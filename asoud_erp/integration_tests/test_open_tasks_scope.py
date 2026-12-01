@@ -31,6 +31,10 @@ class TestOpenTasksScope(APITestCase):
         frappe.db.commit()
 
     def make_action(self, company, rule=None, **settings):
+        # Design edits (save_stage_settings/save_start_settings) need System Manager;
+        # run all fixture creation as Administrator and switch user only for the calls
+        # under test (APITestCase.setUp already starts each test as Administrator).
+        frappe.set_user('Administrator')
         definition, stages = make_definition(company, approvals=0, fields=[])
         stage = next(item for item in stages.values() if item.stage_type == 'User Task')
         config = {'title': 'اقدام کاربر', 'activity_type': 'Data Entry', 'task_purpose': 'Existing',
@@ -57,10 +61,10 @@ class TestOpenTasksScope(APITestCase):
         home = dashboard.get_home_summary(self.company)['data']['open_documents']
         # The paged cartable's meta.total is the shared count, so it must equal the
         # home counter for the same office scope.
-        cartable = workflow_runtime.list_my_workflow_tasks(status='Open', company=self.company, paged=1)['data']
+        cartable = workflow_runtime.list_my_workflow_tasks(status='Open', company=self.company, paged=1)
         self.assertEqual(home['my_open_tasks'], 1)
         self.assertEqual(cartable['meta']['total'], 1)
-        self.assertIn(task, [row['name'] for row in cartable['items']])
+        self.assertIn(task, [row['name'] for row in cartable['data']['items']])
 
     def test_all_offices_covers_every_permitted_office(self):
         definition_a, _ = self.make_action(self.company)
@@ -69,12 +73,12 @@ class TestOpenTasksScope(APITestCase):
         instance_b, task_b = self.start(definition_b)
         frappe.set_user(EMPLOYEE_USER)
         # One office at a time sees only its own task.
-        self.assertEqual(workflow_runtime.list_my_workflow_tasks(status='Open', company=self.company)['data']['meta']['total'], 1)
-        self.assertEqual(workflow_runtime.list_my_workflow_tasks(status='Open', company=SECOND_COMPANY)['data']['meta']['total'], 1)
+        self.assertEqual(workflow_runtime.list_my_workflow_tasks(status='Open', company=self.company)['meta']['total'], 1)
+        self.assertEqual(workflow_runtime.list_my_workflow_tasks(status='Open', company=SECOND_COMPANY)['meta']['total'], 1)
         # all_offices sees both.
-        both = workflow_runtime.list_my_workflow_tasks(status='Open', all_offices=1)['data']
+        both = workflow_runtime.list_my_workflow_tasks(status='Open', all_offices=1)
         self.assertEqual(both['meta']['total'], 2)
-        self.assertEqual({task_a, task_b}, {row['name'] for row in both['items']})
+        self.assertEqual({task_a, task_b}, {row['name'] for row in both['data']})
 
     def test_done_and_cancelled_tasks_are_not_counted(self):
         definition, _ = self.make_action(self.company)
@@ -140,7 +144,7 @@ class TestOpenTasksScope(APITestCase):
                 'assigned_on': now_datetime()}).insert(ignore_permissions=True)
         frappe.set_user(EMPLOYEE_USER)
         self.assertEqual(dashboard.get_home_summary(self.company)['data']['open_documents']['my_open_tasks'], 3)
-        self.assertEqual(workflow_runtime.list_my_workflow_tasks(status='Open', company=self.company)['data']['meta']['total'], 3)
+        self.assertEqual(workflow_runtime.list_my_workflow_tasks(status='Open', company=self.company)['meta']['total'], 3)
 
     def test_inaccessible_office_is_refused_not_ignored(self):
         definition, _ = self.make_action(self.company)
