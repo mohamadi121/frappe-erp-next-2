@@ -1074,21 +1074,24 @@ def _mark_followups(items: list) -> None:
 
 
 @frappe.whitelist()
-def list_my_workflow_tasks(status: str = "Open", start=0, paged=False) -> dict:
+def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=None, all_offices=False) -> dict:
     """Open/closed workflow tasks assigned to the current user.
 
     `paged=1` returns `{items, next_cursor}` with `meta.total`; without it the legacy list
-    (first 200 rows) with `meta.total`. Directive access is applied in SQL before the
-    LIMIT, so every page is full except the last and `next_cursor` is null exactly when
-    no visible row follows.
+    (first 200 rows) with `meta.total`. The shared open-task rule (office scope,
+    directive access, status) is applied in SQL before the LIMIT, so every page is full
+    except the last and `next_cursor` is null exactly when no visible row follows.
+    `company` scopes to one office; `all_offices=1` covers every permitted office;
+    without either every permitted office is covered (backward compatible; the app
+    passes the active office explicitly).
     """
     _require_signed_in()
     if status not in {"Open", "Completed", "Rejected", "Cancelled"}:
         frappe.throw(_("وضعیت وظیفه نامعتبر است."))
-    from asoud_erp.services.directive_access import instance_clause
-    where = ("assigned_to=%(user)s AND status=%(status)s AND (COALESCE(workflow_instance,'')='' OR "
-        "workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE " + instance_clause() + "))")
-    params = {"user": frappe.session.user, "status": status}
+    from asoud_erp.services import open_tasks
+    user = frappe.session.user
+    office = open_tasks.resolve_office(company, all_offices=_is_paged(all_offices))
+    where, params = open_tasks.where_clause(user, company=office, status=status)
     start = max(0, int(start))
     rows = frappe.db.sql(
         "SELECT name, workflow_instance, workflow_stage, task_title, status, action, assigned_on, completed_on, "
@@ -1097,9 +1100,15 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False) -> dict:
         " ORDER BY assigned_on DESC, name DESC LIMIT %(start)s, %(limit)s",
         {**params, "start": start, "limit": TASK_PAGE + 1}, as_dict=True)
     items, cursor = lookahead_page(start, rows, TASK_PAGE)
+    # The shared rule: an Open task the user can no longer act on (lost the stage's
+    # assignee access) is not in the cartable. The cursor stays raw-based so paging
+    # is unaffected by the Python filter.
+    if status == "Open":
+        items = open_tasks.actionable_rows(items, user)
     _mark_followups(items)
     if _is_paged(paged):
-        total = frappe.db.sql("SELECT COUNT(*) FROM `tabASOUD Workflow Task` WHERE " + where, params)[0][0]
+        total = open_tasks.count(user, company=office) if status == "Open" else \
+            frappe.db.sql("SELECT COUNT(*) FROM `tabASOUD Workflow Task` WHERE " + where, params)[0][0]
         return success(dict(items=items, next_cursor=cursor), meta={"total": total})
     return success(items, meta={"total": len(items)})
 

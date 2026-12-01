@@ -8,7 +8,7 @@ import frappe
 from frappe.utils import add_to_date, flt, now_datetime, nowdate
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services import erp_documents
+from asoud_erp.services import erp_documents, open_tasks
 from asoud_erp.services.request_access import require_company
 
 ONLINE_MINUTES = 15
@@ -69,8 +69,9 @@ def _open_documents(company: str) -> dict:
         "draft_journal_entries": _count("Journal Entry", {"company": company, "docstatus": 0}),
         "pending_material_requests": _count("Material Request", {
             "company": company, "docstatus": 1, "status": ["in", ["Pending", "Partially Ordered"]]}),
-        "my_open_tasks": frappe.db.count("ASOUD Workflow Task", {
-            "assigned_to": frappe.session.user, "status": "Open"}),
+        # The shared open-task rule (office scope, directive access, actionability),
+        # so the home counter always agrees with the cartable list.
+        "my_open_tasks": open_tasks.count(frappe.session.user, company=company),
     }
     known = [value for value in counts.values() if value is not None]
     return {**counts, "total": sum(known)}

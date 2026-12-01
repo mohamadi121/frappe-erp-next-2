@@ -11979,6 +11979,18 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.workflow_runtime.list_my_workflow_tasks",
       "parameters": {
+        "all_offices": {
+          "default": false,
+          "name": "all_offices",
+          "required": false,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": null
+        },
         "paged": {
           "default": false,
           "name": "paged",
