@@ -86,6 +86,112 @@ def _notify(user: str, subject: str, instance: str, message: str = "") -> None:
                    ).insert(ignore_permissions=True)
 
 
+# ------------------------------------------------------------------ HR review (B-05)
+
+HR_NOT_FOUND = "وظیفهٔ بررسی منابع انسانی یافت نشد."
+HR_NOT_REVIEW = "این وظیفهٔ بررسی منابع انسانی نیست."
+HR_NOT_ALLOWED = "فقط کارمند منابع انسانی این شرکت می‌تواند نتیجهٔ بررسی را ثبت کند."
+HR_BAD_OUTCOME = "نتیجهٔ بررسی معتبر نیست."
+
+
+def hr_review_officers(company: str, requester: str) -> list[str]:
+    """Enabled HR Manager users the company accepts, excluding the requester (B-05).
+
+    ``_users_for_roles`` narrows with Has Role and ``company_access`` stays the authority.
+    """
+    from asoud_erp.api.v1.workflow_runtime import _users_for_roles
+
+    return [user for user in _users_for_roles(["HR Manager"], company) if user != requester]
+
+
+def create_hr_review_task(request) -> str | None:
+    """One HR review task for a Needs Review request; None when no officer is configured.
+
+    Idempotent: an existing task for the request is returned as-is. The task is assigned to
+    the first valid HR officer (never the requester), in the request's own instance.
+    """
+    from asoud_erp.services import hr_review_task as review
+
+    instance = request.get("workflow_instance")
+    if not instance:
+        return None
+    marker = review.marker(request.name, request.get("subject") or "")
+    existing = _existing_hr_review(instance, marker)
+    if existing:
+        return existing
+    officer = review.resolve_officer(hr_review_officers(request.company, request.owner), request.owner)
+    if not officer:
+        return None
+    definition = frappe.db.get_value("ASOUD Workflow Instance", instance, "workflow_definition")
+    task = frappe.get_doc({
+        "doctype": TASK, "workflow_instance": instance, "workflow_stage": _end_stage(definition),
+        "task_title": review.task_title(request.name, request.get("subject") or ""),
+        "assigned_to": officer, "status": "Open", "assigned_on": now_datetime(),
+        "draft_json": json.dumps({review.MARKER: marker}, ensure_ascii=False),
+    }).insert(ignore_permissions=True)
+    _activity(task, "تخصیص وظیفهٔ بررسی")
+    _notify(officer, task.task_title, instance, "نتیجهٔ بررسی این درخواست را ثبت کنید.")
+    return task.name
+
+
+def _existing_hr_review(instance: str, marker: dict) -> str | None:
+    from asoud_erp.services import hr_review_task as review
+
+    for row in frappe.get_all(TASK, filters={"workflow_instance": instance},
+                              fields=["name", "draft_json"], limit_page_length=0):
+        found = review.hr_review_of(row.draft_json)
+        if found and found.get("request") == marker["request"]:
+            return row.name
+    return None
+
+
+def _lock_hr_review(task_name):
+    """The HR review task and its request, locked, after the role check (endpoint) and company scope."""
+    from asoud_erp.services import hr_review_task as review
+
+    if not isinstance(task_name, str) or not task_name.strip() or not frappe.db.sql(
+            "select name from `tabASOUD Workflow Task` where name=%s for update", task_name.strip()):
+        _fail(HR_NOT_FOUND)
+    task = frappe.get_doc(TASK, task_name.strip())
+    marker = review.hr_review_of(task.draft_json)
+    if not marker:
+        _fail(HR_NOT_REVIEW, frappe.PermissionError)
+    request = frappe.db.get_value(REQUEST, {"workflow_instance": task.workflow_instance},
+                                  ["name", "company", "owner"], as_dict=True)
+    if not request or request.name != marker.get("request"):
+        _fail(HR_NOT_REVIEW, frappe.PermissionError)
+    if not company_access(request.company):
+        _fail(HR_NOT_ALLOWED, frappe.PermissionError)
+    message = review.closed_message(task.status)
+    if message:
+        _fail(message)
+    return task, marker, request
+
+
+def record_hr_review(task_name, outcome: str, reason) -> dict:
+    """An HR officer records the outcome of a Needs Review request (B-05).
+
+    The task closes (Completed/Rejected) with the result text and an activity row; the request
+    stays ``Needs Review`` (the approval is not an operational result).
+    """
+    from asoud_erp.services import hr_review_task as review
+
+    if outcome not in ("completed", "rejected"):
+        _fail(HR_BAD_OUTCOME)
+    task, marker, request = _lock_hr_review(task_name)
+    try:
+        reason = review.clean_review_reason(reason)
+    except ValueError as error:
+        _fail(str(error))
+    status = "Completed" if outcome == "completed" else "Rejected"
+    task.status, task.action, task.comment = status, "Complete" if status == "Completed" else "Reject", reason
+    task.completed_on = now_datetime()
+    task.response_json = json.dumps({"followup": marker, "result": status}, ensure_ascii=False)
+    task.save(ignore_permissions=True)
+    _activity(task, "ثبت نتیجهٔ بررسی منابع انسانی", reason)
+    return {"task": task.name, "status": status, "request": request.name}
+
+
 # ------------------------------------------------------------------ detail for the cartable
 
 

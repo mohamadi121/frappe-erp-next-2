@@ -270,11 +270,13 @@ class TestRegisteredFormExecution(APITestCase):
         request = self.attendance('other')
         reason = REVIEW_REASONS['other']
         self.assertEqual(request['native']['status'], 'Needs Review')
-        self.assertEqual(request['native']['error'], reason)
+        # B-05: the original reason is always kept; a no-officer note may follow it.
+        self.assertTrue(request['native']['error'].startswith(reason))
         self.assertEqual(request['execution']['state'], 'needs_review')
         self.assertEqual(request['execution']['label'], 'نیازمند بررسی')
-        self.assertEqual(request['execution']['error'], reason)
-        self.assertEqual(frappe.db.get_value('ASOUD Workflow Request', request['name'], 'native_error'), reason)
+        self.assertTrue(request['execution']['error'].startswith(reason))
+        self.assertTrue(frappe.db.get_value('ASOUD Workflow Request', request['name'],
+                                            'native_error').startswith(reason))
         filters = {'document_type': 'ASOUD Workflow Instance', 'document_name': request['workflow_instance'],
                    'email_content': reason}
         logs = frappe.get_all('Notification Log', filters=filters, fields=['for_user', 'email_content'])
@@ -287,8 +289,11 @@ class TestRegisteredFormExecution(APITestCase):
         frappe.db.set_value('ASOUD Workflow Request', request['name'], 'native_status', 'needs_review')
         execute()
         execute()
-        self.assertEqual(frappe.db.get_value('ASOUD Workflow Request', request['name'],
-                                           ['native_status', 'native_error']), ('Needs Review', reason))
+        # The patch normalizes the status only; the reason (plus any no-officer note) is kept.
+        self.assertEqual(frappe.db.get_value('ASOUD Workflow Request', request['name'], 'native_status'),
+                         'Needs Review')
+        self.assertTrue(frappe.db.get_value('ASOUD Workflow Request', request['name'],
+                                            'native_error').startswith(reason))
         with patch.object(EXECUTORS['attendance_correction'], 'apply',
                           side_effect=AssertionError('اجرای تکراری')) as apply:
             dispatch(frappe.get_doc('ASOUD Workflow Request', request['name']))

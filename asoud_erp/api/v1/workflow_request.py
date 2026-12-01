@@ -1134,14 +1134,17 @@ def get_certificate(name: str):
 @frappe.whitelist(methods=["POST"])
 def create_native_document(name: str):
     """Retries the native document of an approved request whose first attempt failed."""
-    from asoud_erp.services.request_native_documents import dispatch
+    from asoud_erp.services.request_native_documents import _is_hr_review_kind, dispatch
 
     require_roles(("System Manager", "HR Manager", "Purchase Manager"))
     doc = frappe.get_doc(REQUEST_DOCTYPE, name, for_update=True)
     require_company(doc.company)
     status = frappe.db.get_value("ASOUD Workflow Instance", doc.workflow_instance, "status") \
         if doc.workflow_instance else None
-    if status != "Completed" or doc.native_status != "Failed":
+    # B-05: a Needs Review HR-review request is retried to create its task once an officer exists.
+    retryable = doc.native_status == "Failed" or (
+        doc.native_status == "Needs Review" and _is_hr_review_kind(doc))
+    if status != "Completed" or not retryable:
         templates.throw_error("NATIVE_NOT_RETRYABLE")
     dispatch(doc)
     doc.reload()

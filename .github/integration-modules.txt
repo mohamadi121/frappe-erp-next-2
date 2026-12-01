@@ -61,6 +61,7 @@ test_request_void
 test_form_execution_certificate
 test_form_execution_receipt
 test_form_execution_leave_mission_overtime
+test_hr_review_task
 test_hr_document_privacy
 test_hr_documents_lifecycle
 test_hr_role_grants
