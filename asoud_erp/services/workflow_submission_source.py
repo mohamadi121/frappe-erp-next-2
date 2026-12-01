@@ -5,7 +5,7 @@ import json
 import frappe
 
 from asoud_erp.services.request_access import require_company
-from asoud_erp.services.workflow_submission_policy import normalize, request_mode, require_record_only_policy
+from asoud_erp.services.workflow_submission_policy import normalize, request_mode
 
 DEFINITION = 'ASOUD Workflow Definition'
 ENTRY = 'ASOUD Form Entry'
@@ -293,12 +293,8 @@ def route(form, revision, submitted=None):
     """Called under the native Form row lock, before any submit writes."""
     schema = json.loads(revision.schema_json)
     selection_mode = request_mode(schema)
-    try:
-        require_record_only_policy(selection_mode)
-    except ValueError as error:
-        frappe.throw(str(error))
     if selection_mode == 'RecordOnly':
-        return None  # Only reachable once an authoritative exemption is supported.
+        return None  # Standalone entry: no workflow is started from this submission.
     if selection_mode == 'Fixed':
         workflow = fixed_definition(schema, form.company)
         if workflow.get('source_form'):

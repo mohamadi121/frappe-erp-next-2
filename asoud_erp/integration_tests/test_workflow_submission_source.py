@@ -236,25 +236,27 @@ class TestWorkflowSubmissionSource(APITestCase):
         self.assertEqual(frappe.db.get_value('ASOUD Form', current['name'], 'active_revision'),
             self.source['revision'])
 
-    def test_record_only_requires_approved_policy_not_an_inferred_exemption(self):
+    def test_record_only_publishes_and_submits_as_a_standalone_entry(self):
+        # Behaviour intentionally changed: RecordOnly is now an accepted explicit
+        # mode (owner decision — a form is usable without a workflow). It used to be
+        # refused with «سیاست معتبر»; that refusal is gone. Publishing needs no
+        # workflow, and a submission stores a bare entry with no instance/request/task.
         current = forms.get_form(self.source['name'], manage=1)['data']
         draft = schema()
         draft['workflow_mode'] = 'RecordOnly'
         saved = forms.save_form(self.company, draft, current['name'], current['draft_version'])['data']
-        before = {dt: frappe.db.count(dt) for dt in
-            ('ASOUD Form Entry', 'ASOUD Workflow Instance', 'ASOUD Workflow Task')}
-        with self.assertRaisesRegex(frappe.ValidationError, 'سیاست معتبر'):
-            forms.transition(saved['name'], 'publish', saved['draft_version'])
-        # Defence in depth for an imported published revision, without rewriting
-        # any existing revision. This record is rolled back with the test.
-        rev = forms.store(frappe.get_doc({'doctype': 'ASOUD Form Revision',
-            'form': current['name'], 'version': 99, 'schema_json': json.dumps(draft)}))
-        doc = frappe.get_doc('ASOUD Form', current['name'])
-        doc.active_revision = rev.name
-        forms.store(doc)
+        forms.transition(saved['name'], 'publish', saved['draft_version'])
+        published = forms.get_form(saved['name'])['data']
+        self.assertEqual(published['schema']['workflow_mode'], 'RecordOnly')
         frappe.set_user(EMPLOYEE_USER)
-        with self.assertRaisesRegex(frappe.ValidationError, 'سیاست معتبر'):
-            forms.submit_form(doc.name, rev.name, 'فقط ثبت نامجاز', {'note': 'ویژه'}, uuid4().hex)
+        before = {dt: frappe.db.count(dt) for dt in
+            ('ASOUD Workflow Instance', 'ASOUD Workflow Task', 'ASOUD Workflow Request')}
+        result = forms.submit_form(published['name'], published['revision'], 'فقط ثبت فرم',
+            {'note': 'ویژه'}, uuid4().hex)['data']
+        entry = frappe.get_doc('ASOUD Form Entry', result['name'])
+        self.assertFalse(entry.reference_doctype)
+        self.assertFalse(entry.reference_name)
+        self.assertIsNone(result['workflow_instance'])
         for dt, count in before.items():
             self.assertEqual(frappe.db.count(dt), count)
 
@@ -359,8 +361,8 @@ class TestWorkflowSubmissionSource(APITestCase):
         running = forms.submit_form(self.source['name'], self.source['revision'], 'اجرای قبلی',
             {'note': 'معمولی'}, uuid4().hex)['data']['workflow_instance']
         frappe.set_user('Administrator')
-        # Imported explicit revision: publication remains blocked by policy, but
-        # the direct-start boundary must independently enforce this saved intent.
+        # Imported explicit revision: the direct-start boundary must independently
+        # enforce this saved intent (a RecordOnly entry never starts a workflow).
         draft = schema()
         draft['workflow_mode'] = 'RecordOnly'
         rev = forms.store(frappe.get_doc({'doctype': 'ASOUD Form Revision', 'form': self.source['name'],
