@@ -109,7 +109,13 @@ class TestDuplicateRecordingOnRetry(TemplateTestCase):
         native.dispatch(frappe.get_doc("ASOUD Workflow Request", name))
         self.assertEqual(self.row(name).native_status, "Created")
         self.assertEqual(len(_material_requests(name)), 1)
-        # A second dispatch must not create a second document.
+        # A second dispatch (as the completion hook would do if it fired again) must not
+        # create a second document.
+        native.dispatch(frappe.get_doc("ASOUD Workflow Request", name))
+        self.assertEqual(len(_material_requests(name)), 1)
+        self.assertEqual(self.row(name).native_status, "Created")
+        # Even with the result forgotten, the asoud_request lookup finds the document.
+        frappe.db.set_value("ASOUD Workflow Request", name, "native_status", "")
         native.dispatch(frappe.get_doc("ASOUD Workflow Request", name))
         self.assertEqual(len(_material_requests(name)), 1)
         self.assertEqual(self.row(name).native_status, "Created")
