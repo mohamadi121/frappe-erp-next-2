@@ -43,6 +43,7 @@ test_persian_digits
 test_forms
 test_stage_forms
 test_form_execution
+test_form_standalone_optional_workflow
 test_calendar
 test_directives
 test_organization

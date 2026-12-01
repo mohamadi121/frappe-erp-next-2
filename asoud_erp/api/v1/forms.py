@@ -306,13 +306,9 @@ def native_mapping(schema):
 
 
 def workflow_mapping(schema, company, form=None):
-    from asoud_erp.services.workflow_submission_policy import request_mode, require_record_only_policy
+    from asoud_erp.services.workflow_submission_policy import request_mode
 
     mode = request_mode(schema)
-    try:
-        require_record_only_policy(mode)
-    except ValueError as error:
-        fail(str(error))
     if mode in {'Conditional', 'RecordOnly'}:
         return
     if mode == 'Fixed':

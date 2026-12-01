@@ -1,6 +1,6 @@
 import pytest
 
-from asoud_erp.services.workflow_submission_policy import request_mode, require_record_only_policy
+from asoud_erp.services.workflow_submission_policy import request_mode
 
 
 @pytest.mark.parametrize('mode', [None, ''])
@@ -31,8 +31,14 @@ def test_document_and_stage_contracts_are_unchanged():
         assert request_mode({'kind': kind, 'workflow_mode': 'anything'}) is None
 
 
-def test_record_only_cannot_invent_an_approval_exemption():
-    with pytest.raises(ValueError, match='سیاست معتبر'):
-        require_record_only_policy('RecordOnly')
-    for mode in (None, 'Fixed', 'Conditional'):
-        require_record_only_policy(mode)
+def test_record_only_is_an_accepted_standalone_mode():
+    # The owner decision: a request form is creatable and usable without a workflow.
+    assert request_mode({'kind': 'Request', 'workflow_mode': 'RecordOnly'}) == 'RecordOnly'
+    # RecordOnly needs no workflow identifier (unlike Fixed).
+    assert request_mode({'kind': 'Request', 'workflow_mode': 'RecordOnly', 'workflow': ''}) == 'RecordOnly'
+
+
+def test_invalid_modes_are_still_refused():
+    for mode in (False, 0, [], {}, 'Other', 'recordonly', 'RECORDONLY'):
+        with pytest.raises(ValueError, match='روش اتصال'):
+            request_mode({'kind': 'Request', 'workflow_mode': mode})
