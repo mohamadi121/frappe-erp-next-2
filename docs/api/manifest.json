@@ -11334,7 +11334,7 @@
       "pilot": false
     },
     "asoud_erp.api.v1.workflow_request.add_request_comment": {
-      "description": "Any participant may comment, in any status. Replay-safe through sync.execute_mutation.",
+      "description": "A FULL viewer (owner, privileged manager, current assignee) may comment, in any status.",
       "effectful": false,
       "http": [
         "POST"

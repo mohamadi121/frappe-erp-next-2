@@ -118,10 +118,11 @@ def world(monkeypatch):
     monkeypatch.setattr(module, "require_company", lambda company: None)
     monkeypatch.setattr(module, "validate_link_values", fake_links)
     # Read access is decided by the approved policy level (PA-055); the fake world grants
-    # FULL to the owner and HR Managers, NONE to everyone else.
+    # FULL to the owner and HR Managers, MASKED to the previous-participant user, NONE to
+    # everyone else.
     monkeypatch.setattr(module.request_access, "request_level",
                         lambda doc, user=None: "FULL" if (doc.owner == site.user or "HR Manager" in site.roles)
-                        else "NONE")
+                        else "MASKED" if site.user == "masked@example.com" else "NONE")
     state.module = module
     yield state
     restore()
@@ -429,6 +430,44 @@ def test_comments_are_added_listed_and_notified(world):
         module.list_request_comments(created["name"])
     with pytest.raises(fake.PermissionError_):
         module.add_request_comment(created["name"], "hello")
+
+
+def test_masked_viewer_reads_own_comments_only_and_cannot_add(world):
+    module, site = world.module, world.site
+    created = world.create()
+    site.add("ASOUD Workflow Task", "TASK-M", workflow_instance="WFI-1", workflow_stage="APPROVAL", status="Open",
+             assigned_to="mgr@example.com")
+    site.user = "mgr@example.com"
+    site.roles = ["HR Manager"]
+    module.add_request_comment(created["name"], "نظر مدیر")
+    # A comment the masked user wrote while they were still a current assignee (FULL).
+    site.add("Comment", comment_type="Comment", content="نظر من",
+             reference_doctype="ASOUD Workflow Request", reference_name=created["name"],
+             comment_email="masked@example.com")
+    site.user = "masked@example.com"
+    site.roles = ["Employee"]
+    # The MASKED viewer reads only their own comment; the manager's is not in the page
+    # and the total counts their own rows, not the whole thread.
+    listed = module.list_request_comments(created["name"])
+    assert [row["content"] for row in listed["data"]] == ["نظر من"] and listed["meta"]["total"] == 1
+    # A previous participant may not add a new comment.
+    with pytest.raises(fake.PermissionError_) as error:
+        module.add_request_comment(created["name"], "نظر تازه")
+    assert error.value.title == "COMMENT_ADD_DENIED"
+    # The denied add wrote one audit row and created no comment.
+    audits = [row for row in site.table("ASOUD Security Audit").values()
+              if row.get("action") == "request.comment_add_denied"]
+    assert len(audits) == 1 and audits[0]["result"] == "denied"
+    assert [row for row in site.table("Comment").values()
+            if row.get("reference_name") == created["name"]] and \
+        all(row["content"] != "نظر تازه" for row in site.table("Comment").values())
+    # The detail counts only their own comment.
+    assert module.get_request(created["name"])["data"]["comment_count"] == 1
+    # The FULL owner still sees the whole thread.
+    site.user = "sara@example.com"
+    listed = module.list_request_comments(created["name"])
+    assert [row["content"] for row in listed["data"]] == ["نظر مدیر", "نظر من"]
+    assert listed["meta"]["total"] == 2
 
 
 def test_options_resolve_defaults_and_settings(world, monkeypatch):
