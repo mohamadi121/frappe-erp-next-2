@@ -17,13 +17,6 @@ def request_mode(schema):
     return mode
 
 
-def require_record_only_policy(mode):
-    # No existing, authoritative approval exemption exists. Do not introduce a
-    # blanket policy (or infer one from a preset's name) just to bypass routing.
-    if mode == 'RecordOnly':
-        raise ValueError('فقط ثبت فرم هنوز مجاز نیست؛ سیاست معتبرِ بی‌نیازی این فرم از تأیید مشخص نشده است.')
-
-
 def normalize(value):
     if value is None:
         return None

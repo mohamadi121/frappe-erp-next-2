@@ -1,4 +1,5 @@
 test_workflow_user_actions
+test_open_tasks_scope
 test_workflow_access
 test_workflow_start_settings
 test_workflow_document_access
@@ -42,6 +43,7 @@ test_persian_digits
 test_forms
 test_stage_forms
 test_form_execution
+test_form_standalone_optional_workflow
 test_calendar
 test_directives
 test_organization
@@ -57,10 +59,12 @@ test_form_execution_exit
 test_form_execution_training
 test_confidential_fields
 test_request_access_policy
+test_request_comment_visibility
 test_request_void
 test_form_execution_certificate
 test_form_execution_receipt
 test_form_execution_leave_mission_overtime
+test_hr_review_task
 test_hr_document_privacy
 test_hr_documents_lifecycle
 test_hr_role_grants
@@ -87,3 +91,4 @@ test_workflow_phase_b_core
 test_workflow_completion_guard
 test_security_audit_agent
 test_ai_assistant
+test_phase_c_regression

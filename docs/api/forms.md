@@ -32,10 +32,13 @@ revision; entry values and the editable draft cannot override this choice.
   running instances abort publication and roll back the candidate revision and
   every binding; the previous operational revision remains usable. No bindings
   are detached and no running execution is rewritten.
-- `RecordOnly`: reserved explicit record-only intent. The current schema has no
-  authoritative approval-required policy. Therefore publication/submission of
-  this explicit mode is rejected with a Persian explanation until that policy
-  is approved and implemented. It is not inferred from module, title or fields.
+- `RecordOnly`: explicit record-only intent. A Request form in this mode is
+  creatable and usable **without** a workflow: publication needs no workflow and
+  a submission stores a bare `ASOUD Form Entry` with no `reference_doctype`,
+  `reference_name` or `workflow_instance`. It is not inferred from module, title
+  or fields. A workflow is never forced on it; a user with permission may later
+  connect the same form to an existing workflow by publishing a new revision with
+  `Fixed` or `Conditional` (the old entry and past runs are unchanged).
   Independently, `assert_reference` refuses a direct start from a Request entry
   whose own saved revision explicitly says `RecordOnly`, even when a historical
   reference lookup exists. This does not change completion of existing runs,
@@ -477,6 +480,10 @@ Sensitive masking does not apply here (server side).
   when the instance becomes Completed (approved). For a request without `template_key`, dispatch finds the
   form entry that references the request (`reference_type = 'ASOUD Workflow Request'`,
   `reference_name = request.name`), reads its revision schema, and runs `EXECUTORS[execution.kind]`.
+- A `RecordOnly` (standalone) entry never runs an executor: it has no workflow instance and no
+  `ASOUD Workflow Request`, so `dispatch` is never reached and no native document, Employee Checkin or
+  pay record is created — even when the form declares an `execution` block. The executor only runs after
+  a real, approved workflow instance completes.
 - Same rules as the existing dispatcher:
   - a savepoint;
   - on failure, roll back only the native document and set `native_status = Failed` with a Persian `native_error`; the approval is never undone;

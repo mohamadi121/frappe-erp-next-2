@@ -267,6 +267,60 @@ HR then decides: void and reissue (N6) or fix the equipment.
 
 Deployment: no DocType change, so no `bench migrate`; the new hook entries are read from `hooks.py` on restart.
 
+## HR review task for Needs Review overtime / attendance-correction (B-05)
+
+An approved **overtime** or **attendance-correction** request that ends `Needs Review` must not
+stay without an owner. When the executor returns `needs_review` for one of these two kinds, the
+approval dispatcher (`request_native_documents.dispatch`) creates **one** follow-up task for an
+authorised HR user, in the same savepoint as the `Needs Review` status write (a failure rolls
+both back and the request is `Failed`). No new DocType, no workflow stage, no overtime DocType.
+
+### Task storage (no new DocType, no migration)
+
+The task is an ordinary `ASOUD Workflow Task` of the request's own `ASOUD Workflow Instance`,
+`status=Open`, stage = the definition's `End` stage (last stage if none), title
+«بررسی منابع انسانی: <موضوع درخواست>». The marker is
+`draft_json = {"followup": {"kind": "hr_review", "request": "<request name>", "subject": "<subject>"}}`,
+written only by the server. `list_my_workflow_tasks` lists it in «کارتابل من» with the additive
+`followup` key `"hr_review"`.
+
+### Responsible user (never hard-coded)
+
+The assignee is the first enabled **HR Manager** that the request's company accepts
+(`company_access` is the authority, the same helper the workflow runtime uses), **excluding the
+requester** (a user is never assigned their own review). If no such user exists, **no
+assignee-less task is created**: the request keeps `native_status = "Needs Review"`, its
+`native_error` gains the Persian note «کارمند منابع انسانی برای این شرکت تعیین نشده است؛ پس از
+تعیین، دوباره تلاش کنید.» (the original reason is kept), and the requester + managers are
+notified as today. The retry endpoint (`create_native_document`) then creates the task once an
+officer exists and drops the note.
+
+### `asoud_erp.api.v1.request_followup.record_hr_review` (POST)
+
+Arguments: `task` (task name), `outcome` (`"completed"` or `"rejected"`), `reason` (required,
+trimmed, at most 500 characters). Roles: **HR Manager** of the request's company (role gate via
+`require_roles`, then company scope via `company_access`). Locks the task row, re-checks status,
+then closes the task (`Completed`/`Rejected`) with the result text, writes an activity row
+(«ثبت نتیجهٔ بررسی منابع انسانی») on the instance, and returns
+`{"task", "status", "request"}`. The request **stays `Needs Review`** (the approval is not an
+operational result); the outcome is visible on the request through its workflow history
+(`get_workflow_instance` activities) and the request's stage list.
+
+### Errors (Persian, `frappe.throw`)
+
+| Case | Message | Type |
+|---|---|---|
+| unknown / empty task | «وظیفهٔ بررسی منابع انسانی یافت نشد.» | 417 |
+| task is not an HR review task | «این وظیفهٔ بررسی منابع انسانی نیست.» | 403 |
+| not an HR Manager of the company | «فقط کارمند منابع انسانی این شرکت می‌تواند نتیجهٔ بررسی را ثبت کند.» | 403 |
+| task already closed | «نتیجهٔ بررسی منابع انسانی قبلاً ثبت شده است.» | 417 |
+| task `Cancelled` | «این وظیفه لغو شده است و نتیجهٔ بررسی قابل ثبت نیست.» | 417 |
+| empty reason | «نتیجهٔ بررسی را بنویسید.» | 417 |
+| reason longer than 500 | «نتیجهٔ بررسی نباید بیشتر از ۵۰۰ نویسه باشد.» | 417 |
+| invalid outcome | «نتیجهٔ بررسی معتبر نیست.» | 417 |
+
+Deployment: no DocType change, so no `bench migrate`.
+
 ## Shift request (`shift_request`)
 
 Internal executor, through the existing approval dispatcher and retry endpoint; no new

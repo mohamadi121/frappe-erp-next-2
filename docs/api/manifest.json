@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 387,
+  "method_count": 388,
   "methods": {
     "asoud_erp.api.v1.access_profiles.create_account": {
       "description": null,
@@ -7956,6 +7956,36 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.request_followup.record_hr_review": {
+      "description": "An HR officer records the outcome of a Needs Review request (B-05).",
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.request_followup.record_hr_review",
+      "parameters": {
+        "outcome": {
+          "default": null,
+          "name": "outcome",
+          "required": true,
+          "type": "str"
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": false,
+          "type": "str | None"
+        },
+        "task": {
+          "default": null,
+          "name": "task",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.request_followup.reject_receipt": {
       "description": "The requester reports not receiving the equipment, with a reason; the movement stays a draft.",
       "effectful": true,
@@ -11334,7 +11364,7 @@
       "pilot": false
     },
     "asoud_erp.api.v1.workflow_request.add_request_comment": {
-      "description": "Any participant may comment, in any status. Replay-safe through sync.execute_mutation.",
+      "description": "A FULL viewer (owner, privileged manager, current assignee) may comment, in any status.",
       "effectful": false,
       "http": [
         "POST"
@@ -11979,6 +12009,18 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.workflow_runtime.list_my_workflow_tasks",
       "parameters": {
+        "all_offices": {
+          "default": false,
+          "name": "all_offices",
+          "required": false,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": null
+        },
         "paged": {
           "default": false,
           "name": "paged",

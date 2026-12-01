@@ -62,22 +62,49 @@ def _filters(request_name: str) -> dict:
     return {"comment_type": "Comment", "reference_doctype": REQUEST_DOCTYPE, "reference_name": request_name}
 
 
-def list_comments(request, limit_start: int = 0, limit_page_length: int = 50) -> tuple[list[dict], int]:
-    """`(comments oldest first, total)` of a request; the caller has checked permission."""
+def list_comments(request, limit_start: int = 0, limit_page_length: int = 50, level: str = "FULL") -> tuple[list[dict], int]:
+    """`(comments oldest first, total)` of a request; the caller has checked permission.
+
+    ``level`` is the viewer's approved level (PA-055): a MASKED viewer gets only their own
+    comments, so the page and the total count their own rows, not the whole thread.
+    """
     import frappe
 
-    rows = frappe.get_all(
-        "Comment", filters=_filters(request.name),
-        fields=["name", "content", "comment_email", "owner", "creation"],
-        order_by="creation asc, name asc", limit_start=limit_start, limit_page_length=limit_page_length)
-    total = frappe.db.count("Comment", _filters(request.name))
-    return _serialize(rows, request.company, frappe.session.user), total
+    from asoud_erp.services import comment_visibility
+
+    filters = _filters(request.name)
+    if level == "MASKED":
+        # A comment is the viewer's own when they wrote it (comment_email) or the row was
+        # created by them (owner); the OR is a Python filter, Frappe filters are AND only.
+        user = frappe.session.user
+        rows = [row for row in frappe.get_all(
+            "Comment", filters=filters,
+            fields=["name", "content", "comment_email", "owner", "creation"],
+            order_by="creation asc, name asc", limit_page_length=0)
+            if (row.comment_email or row.owner) == user]
+        total = len(rows)
+        rows = rows[limit_start:limit_start + limit_page_length]
+    else:
+        rows = frappe.get_all(
+            "Comment", filters=filters,
+            fields=["name", "content", "comment_email", "owner", "creation"],
+            order_by="creation asc, name asc", limit_start=limit_start, limit_page_length=limit_page_length)
+        total = frappe.db.count("Comment", filters)
+    return comment_visibility.visible_comments(level, frappe.session.user,
+                                               _serialize(rows, request.company, frappe.session.user)), total
 
 
-def count_comments(request_name: str) -> int:
+def count_comments(request_name: str, level: str = "FULL") -> int:
+    """The number of comments a viewer of ``level`` sees: their own only when MASKED."""
     import frappe
 
-    return frappe.db.count("Comment", _filters(request_name))
+    filters = _filters(request_name)
+    if level == "MASKED":
+        user = frappe.session.user
+        return len([row for row in frappe.get_all(
+            "Comment", filters=filters, fields=["comment_email", "owner"], limit_page_length=0)
+            if (row.comment_email or row.owner) == user])
+    return frappe.db.count("Comment", filters)
 
 
 def add_comment(request, content) -> dict:

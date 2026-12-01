@@ -10,6 +10,7 @@ from asoud_erp.api.v1.responses import success
 from asoud_erp.api.v1.workflow_runtime import _next_stage, start_workflow_instance
 from asoud_erp.services import (
     certificate_access,
+    comment_visibility,
     request_access,
     request_access_policy,
     request_comments,
@@ -475,6 +476,13 @@ def _detail(doc) -> dict:
     if not can_view:
         for stage in stages:
             stage["comment"] = ""
+        # F-6: a MASKED viewer does not read another actor's decision comment either, so
+        # the rejection/return reason (the actor's comment on the task) is hidden from them.
+        rejection_reason = ""
+        return_reason = ""
+    else:
+        rejection_reason = _rejection_reason(doc.workflow_instance)
+        return_reason = _return_reason(doc.workflow_instance) if returned else ""
     return {
         "name": doc.name, "number": doc.name, "company": doc.company, "template_key": doc.template_key or "",
         "template_version": doc.template_version or 0, "workflow_definition": doc.workflow_definition,
@@ -483,12 +491,12 @@ def _detail(doc) -> dict:
         "owner": doc.owner, "requester_name": _requester_name(doc.owner),
         "requester_employee": doc.requester_employee or "", "creation": str(doc.creation or ""),
         "workflow_instance": doc.workflow_instance or "", **status,
-        "request_id": doc.request_id, "rejection_reason": _rejection_reason(doc.workflow_instance),
-        "return_reason": _return_reason(doc.workflow_instance) if returned else "",
+        "request_id": doc.request_id, "rejection_reason": rejection_reason,
+        "return_reason": return_reason,
         "can_edit": bool(can_edit), "can_cancel": bool(owner and running),
         "viewer": build_viewer(owner, _own_open_tasks(doc.workflow_instance) if running else []),
         "item_count": request_serializer.item_count(visible_values), "attachment_count": len(entries),
-        "comment_count": request_comments.count_comments(doc.name),
+        "comment_count": request_comments.count_comments(doc.name, level=level),
         "values": request_serializer.with_attachment_refs(visible_values, by_url),
         "attachments": entries, "fields": fields, "stages": stages,
         "native": {"doctype": doc.native_doctype or "", "name": doc.native_name or "",
@@ -1065,14 +1073,31 @@ def list_request_comments(name: str, limit_start: int = 0, limit_page_length: in
         length = max(1, min(int(limit_page_length), LIST_MAX_PAGE_LENGTH))
     except (TypeError, ValueError):
         frappe.throw(_("شمارهٔ صفحه نامعتبر است."))
-    comments, total = request_comments.list_comments(doc, start, length)
+    # Approved policy (F-6): a MASKED previous participant reads only their own comments;
+    # the level is decided by the request, exactly like the masked values in the detail.
+    level = request_access.request_level(doc)
+    comments, total = request_comments.list_comments(doc, start, length, level=level)
     return success(comments, meta={"total": total, "limit_start": start, "limit_page_length": length})
 
 
 @frappe.whitelist(methods=["POST"])
 def add_request_comment(name: str, content: str = ""):
-    """Any participant may comment, in any status. Replay-safe through sync.execute_mutation."""
-    return success(request_comments.add_comment(_readable_request(name), content))
+    """A FULL viewer (owner, privileged manager, current assignee) may comment, in any status.
+
+    A MASKED previous participant may not: earlier participation does not keep the thread
+    open for them. Replay-safe through sync.execute_mutation.
+    """
+    doc = _readable_request(name)
+    if not comment_visibility.may_add_comment(request_access.request_level(doc)):
+        from asoud_erp.services import security_audit
+
+        security_audit.record("request.comment_add_denied", result="denied",
+                              target_type=REQUEST_DOCTYPE, target=name,
+                              company=doc.company,
+                              details={"endpoint": "add_request_comment"}, commit=True)
+        frappe.throw(comment_visibility.ADD_DENIED, frappe.PermissionError,
+                     title="COMMENT_ADD_DENIED")
+    return success(request_comments.add_comment(doc, content))
 
 
 # ------------------------------------------------------------------ attachments and native documents
@@ -1134,14 +1159,17 @@ def get_certificate(name: str):
 @frappe.whitelist(methods=["POST"])
 def create_native_document(name: str):
     """Retries the native document of an approved request whose first attempt failed."""
-    from asoud_erp.services.request_native_documents import dispatch
+    from asoud_erp.services.request_native_documents import _is_hr_review_kind, dispatch
 
     require_roles(("System Manager", "HR Manager", "Purchase Manager"))
     doc = frappe.get_doc(REQUEST_DOCTYPE, name, for_update=True)
     require_company(doc.company)
     status = frappe.db.get_value("ASOUD Workflow Instance", doc.workflow_instance, "status") \
         if doc.workflow_instance else None
-    if status != "Completed" or doc.native_status != "Failed":
+    # B-05: a Needs Review HR-review request is retried to create its task once an officer exists.
+    retryable = doc.native_status == "Failed" or (
+        doc.native_status == "Needs Review" and _is_hr_review_kind(doc))
+    if status != "Completed" or not retryable:
         templates.throw_error("NATIVE_NOT_RETRYABLE")
     dispatch(doc)
     doc.reload()

@@ -20,8 +20,8 @@ are `frappe.throw` with a code in `_server_messages[].title` (see the table at t
 | `cancel_request(name, reason?)` | POST | `cancel_` | withdraw while in progress |
 | `list_my_requests(company?, template_key?, status_group?, search?, priority?, date_from?, date_to?, limit_start?, limit_page_length≤100)` | GET | read | the caller's own requests |
 | `get_request(name)` | GET | read | detail (owner, System/HR Manager or a task assignee); `viewer = {is_requester, open_task: {name, stage_title, stage_type, approve_action, allow_reject, allow_return, comment_required, reject_comment_required, has_form} or null}` is computed from the caller's own Open task only |
-| `list_request_comments(name, limit_start?, limit_page_length≤100)` | GET | read | free comments, oldest first |
-| `add_request_comment(name, content)` | POST | `add_` | add a comment (1–2000 characters, HTML stripped) |
+| `list_request_comments(name, limit_start?, limit_page_length≤100)` | GET | read | free comments, oldest first; a MASKED viewer gets only their own comments (their own page and total) |
+| `add_request_comment(name, content)` | POST | `add_` | add a comment (1–2000 characters, HTML stripped); FULL viewers only — a MASKED previous participant is refused with `COMMENT_ADD_DENIED` |
 | `get_attachment(name, thumbnail?)` | GET | read | one file; `thumbnail=1` scales an image to at most 256 px |
 | `get_certificate(name)` | GET | requester, HR Manager, System Manager | issued employment certificate PDF as base64; others get «شما اجازهٔ دریافت این گواهی را ندارید.»; `get_request.certificate` is `{number, filename, issued_on}` or null (see [form execution](form-execution.md)) |
 | `create_native_document(name)` | POST | `create_` | retry a failed native document (System, HR or Purchase Manager) |
@@ -83,6 +83,26 @@ the same `actor_name` (the actor's full name, falling back to the raw actor valu
 is missing) and the same parsed `before`/`after`/`labels` (the raw `change_json` column is never
 returned). A MASKED previous assignee sees only their own rows in both endpoints (PA-055 close-out):
 another actor's comment or change lines are not part of their authorized history.
+
+### Confidentiality level on comments (PA-055, F-6)
+
+The request's approved level (FULL / MASKED / NONE, `services/request_access_policy.py`)
+applies to the free-comment thread the same way it applies to the activity history:
+
+- **FULL** (owner, privileged manager with company access, current assignee) reads every
+  comment and may add one.
+- **MASKED** (a previous assignee who acted) reads only their own comments — the page and
+  `meta.total` count their own rows — and may not add a new comment: earlier participation
+  does not keep the thread open for them. A Claim alone is not participation (NONE).
+- **NONE** is denied the read and the write with the existing permission error
+  («مشاهدهٔ این درخواست برای شما مجاز نیست.»); a MASKED add is refused with
+  «افزودن نظر به این درخواست برای شما مجاز نیست.» (`COMMENT_ADD_DENIED`) and one
+  `ASOUD Security Audit` row (`request.comment_add_denied`).
+
+`get_request.comment_count` counts the comments the viewer may see (their own only when
+MASKED), and `get_request.rejection_reason` / `return_reason` (the actor's comment on the
+task) are empty for a MASKED viewer. `list_my_requests` is unchanged: it lists only the
+caller's own requests, whose level is always FULL.
 
 ### Companies and scoping
 

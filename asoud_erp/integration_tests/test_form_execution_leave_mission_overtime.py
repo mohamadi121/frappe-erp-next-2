@@ -411,6 +411,14 @@ class TestDispatch(Base):
             {'key': 'job', 'label': 'شرح', 'type': 'LongText', 'required': True, 'execution_key': 'purpose'}]
 
     def test_overtime_approval_needs_review_with_the_next_day_hours(self):
+        # An active Employee in the request company gives the HR Manager company access, so an
+        # officer exists and the review task is created (B-05) without changing the stored reason.
+        frappe.get_doc({
+            'doctype': 'Employee', 'first_name': 'منابع انسانی', 'company': self.company,
+            'user_id': self.hr, 'status': 'Active', 'gender': 'Male',
+            'date_of_birth': '1990-01-01', 'date_of_joining': '2020-01-01',
+            'create_user_permission': 0,
+        }).insert()
         counts = {name: frappe.db.count(name) for name in ('Additional Salary', 'Attendance Request')}
         approved = self.approve('overtime', self.overtime_fields(), {
             'day': self.day(0), 'from': '23:00', 'to': '02:00', 'to__next_day': True, 'job': 'استقرار'})

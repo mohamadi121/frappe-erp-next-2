@@ -19,6 +19,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, getdate
 
+from asoud_erp.services import hr_review_task
 from asoud_erp.services import leave_balance as lb
 from asoud_erp.services import leave_hours as lh
 from asoud_erp.services import native_payloads as payloads
@@ -59,8 +60,16 @@ def dispatch(request) -> None:
         if not request.workflow_instance or frappe.db.get_value(
                 "ASOUD Workflow Instance", request.workflow_instance, "status") != "Completed":
             return
-    if frappe.db.get_value("ASOUD Workflow Request", request.name, "native_status") in ("Created", "Skipped", "Needs Review"):
+    current = frappe.db.get_value("ASOUD Workflow Request", request.name, "native_status")
+    if current in ("Created", "Skipped"):
         return
+    if current == "Needs Review":
+        # Retry-safe (B-05): an HR-review request dispatched before an officer existed gets
+        # its task now that one may exist. Any other Needs Review request is left alone.
+        _ensure_hr_review_task(request)
+        return
+    is_hr_review = _is_hr_review_kind(request)
+    no_officer = False
     frappe.db.savepoint(SAVEPOINT)
     try:
         if spec:
@@ -78,6 +87,12 @@ def dispatch(request) -> None:
             from asoud_erp.services.request_followup_runtime import create_followup
 
             create_followup(request, result.followup)
+        if result.status == "needs_review" and is_hr_review:
+            # B-05: the review must not stay without an owner. Same savepoint as the status
+            # write, so a failure rolls both back and the request is Failed (retryable).
+            from asoud_erp.services.request_followup_runtime import create_hr_review_task
+
+            no_officer = create_hr_review_task(request) is None
     except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
         raise  # the transaction is already gone; the approval is retried as a whole
     except Exception as error:  # noqa: BLE001 - nothing here may undo the approval (CONTRACT 4.12)
@@ -92,14 +107,47 @@ def dispatch(request) -> None:
         # Marks the request Failed and notifies the requester, HR Managers and System Managers.
         record_native_failure(request.name, message[:ERROR_LIMIT])
         return
+    error = result.reason or ""
+    if no_officer:
+        # B-05: no officer configured; keep the original reason and add the note.
+        error = f"{error} {hr_review_task.NO_OFFICER}"[:ERROR_LIMIT]
     frappe.db.set_value("ASOUD Workflow Request", request.name, {
         "native_doctype": result.doctype or "", "native_name": result.name or "",
         "native_status": "Needs Review" if result.status == "needs_review" else result.status,
-        "native_error": result.reason or "",
+        "native_error": error,
     }, update_modified=False)
     if result.status == "needs_review":
         notify_native_result(request.name, result.reason or "",
                              _("درخواست {0} نیازمند بررسی منابع انسانی است.").format(request.name))
+
+
+def _is_hr_review_kind(request) -> bool:
+    """Whether the request's form execution is an HR-review kind (B-05)."""
+    if request.get("template_key"):
+        return False
+    entry = frappe.db.get_value("ASOUD Form Entry", {
+        "reference_doctype": "ASOUD Workflow Request", "reference_name": request.name,
+        "company": request.company}, ["revision"], as_dict=True)
+    if not entry:
+        return False
+    schema = json.loads(frappe.db.get_value("ASOUD Form Revision", entry.revision, "schema_json") or "{}")
+    return hr_review_task.wants_hr_review(schema.get("execution"))
+
+
+def _ensure_hr_review_task(request) -> None:
+    """Retry-safe (B-05): give an HR-review Needs Review request its task once an officer exists."""
+    if not _is_hr_review_kind(request):
+        return
+    from asoud_erp.services.request_followup_runtime import create_hr_review_task
+
+    if create_hr_review_task(request) is None:
+        return
+    # The task now exists; drop the no-officer note so the stored reason is the executor's again.
+    error = frappe.db.get_value("ASOUD Workflow Request", request.name, "native_error") or ""
+    if hr_review_task.NO_OFFICER in error:
+        frappe.db.set_value("ASOUD Workflow Request", request.name,
+                            "native_error", error.replace(hr_review_task.NO_OFFICER, "").strip()[:ERROR_LIMIT],
+                            update_modified=False)
 
 
 def _error_text(error: Exception) -> str:
