@@ -1,4 +1,5 @@
 test_workflow_user_actions
+test_open_tasks_scope
 test_workflow_access
 test_workflow_start_settings
 test_workflow_document_access

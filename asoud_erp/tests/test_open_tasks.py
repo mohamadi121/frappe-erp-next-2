@@ -1,0 +1,147 @@
+"""Pure tests for the shared open-task rule (no DB, no bench).
+
+``open_tasks`` builds the WHERE clause the home counter, the cartable list and
+"needs my action" all share, and applies the D-07 actionability check in Python.
+These tests pin the SQL shape (named params only, the office subquery, the
+directive-access clause) and the Python actionability filter, with the two
+collaborators (``directive_access.instance_clause`` and
+``workflow_user_action.users_for``) stubbed so the assertions are about
+``open_tasks``' own logic.
+"""
+
+import importlib
+import json
+import re
+import sys
+import types
+
+from asoud_erp.tests import _fake_site as fake
+
+
+def _install(monkeypatch):
+    site = fake.Site()
+    frappe, utils = fake.install(site)
+    for name, module in {"frappe": frappe, "frappe.utils": utils}.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    # Stub the collaborators so the test is about open_tasks' own logic.
+    directive_access = types.ModuleType("asoud_erp.services.directive_access")
+    directive_access.instance_clause = lambda user=None: "1=1"
+    monkeypatch.setitem(sys.modules, "asoud_erp.services.directive_access", directive_access)
+
+    users_for_map = {}
+
+    def users_for(stage, instance):
+        value = users_for_map.get(stage.name)
+        if isinstance(value, Exception):
+            raise value
+        return value or []
+
+    workflow_user_action = types.ModuleType("asoud_erp.services.workflow_user_action")
+    workflow_user_action.users_for = users_for
+    monkeypatch.setitem(sys.modules, "asoud_erp.services.workflow_user_action", workflow_user_action)
+
+    # A fresh import each test, bound to this test's fake frappe.
+    monkeypatch.delitem(sys.modules, "asoud_erp.services.open_tasks", raising=False)
+    open_tasks = importlib.import_module("asoud_erp.services.open_tasks")
+    return site, open_tasks, users_for_map
+
+
+def test_where_clause_without_company_keeps_all_offices(monkeypatch):
+    _, open_tasks, _ = _install(monkeypatch)
+    where, params = open_tasks.where_clause("u@example.com", status="Open")
+    assert "assigned_to=%(user)s" in where
+    assert "status=%(status)s" in where
+    assert params == {"user": "u@example.com", "status": "Open"}
+    # The cartable's directive-access clause is present (the stubbed instance_clause).
+    assert "1=1" in where
+    # No office scope: no company subquery and no company param.
+    assert "company=%(company)s" not in where
+    assert "company" not in params
+
+
+def test_where_clause_with_company_scopes_to_the_office(monkeypatch):
+    _, open_tasks, _ = _install(monkeypatch)
+    where, params = open_tasks.where_clause("u@example.com", company="Tabaan", status="Open")
+    assert "company=%(company)s" in where
+    assert params["company"] == "Tabaan"
+    # The office link is task -> instance -> workflow_definition -> company.
+    assert "workflow_definition IN" in where
+    assert "ASOUD Workflow Definition" in where
+
+
+def test_where_clause_uses_only_named_parameters(monkeypatch):
+    _, open_tasks, _ = _install(monkeypatch)
+    where, _ = open_tasks.where_clause("u@example.com", company="Tabaan", status="Open")
+    assert set(re.findall(r"%\(\w+\)s", where)) == {"%(user)s", "%(status)s", "%(company)s"}
+    stripped = where.replace("%(user)s", "").replace("%(status)s", "").replace("%(company)s", "")
+    assert "%s" not in stripped
+
+
+def test_where_clause_history_status_has_no_office_or_actionability_assumption(monkeypatch):
+    _, open_tasks, _ = _install(monkeypatch)
+    where, params = open_tasks.where_clause("u@example.com", company="Tabaan", status="Completed")
+    assert "status=%(status)s" in where
+    assert params["status"] == "Completed"
+    # The office scope still applies to history rows.
+    assert "company=%(company)s" in where
+
+
+def test_actionable_rows_drops_a_task_the_user_lost_permission_for(monkeypatch):
+    site, open_tasks, users_for_map = _install(monkeypatch)
+    site.add("ASOUD Workflow Stage", "STAGE-OK", config_json=json.dumps({"assignment_rule": {"basis": "Role"}}))
+    site.add("ASOUD Workflow Stage", "STAGE-LOST", config_json=json.dumps({"assignment_rule": {"basis": "Role"}}))
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1")
+    users_for_map["STAGE-OK"] = ["u@example.com"]
+    users_for_map["STAGE-LOST"] = ["someone-else@example.com"]
+    rows = [
+        fake.Dict(name="T-1", workflow_instance="WFI-1", workflow_stage="STAGE-OK"),
+        fake.Dict(name="T-2", workflow_instance="WFI-1", workflow_stage="STAGE-LOST"),
+    ]
+    kept = open_tasks.actionable_rows(rows, "u@example.com")
+    assert [row.name for row in kept] == ["T-1"]
+
+
+def test_actionable_rows_keeps_a_task_without_a_stage(monkeypatch):
+    site, open_tasks, users_for_map = _install(monkeypatch)
+    # An instance-less task has no stage to resolve; the current rules apply.
+    rows = [fake.Dict(name="T-1", workflow_instance=None, workflow_stage=None)]
+    kept = open_tasks.actionable_rows(rows, "u@example.com")
+    assert [row.name for row in kept] == ["T-1"]
+    assert users_for_map == {}  # users_for was never consulted
+
+
+def test_actionable_rows_keeps_a_stage_without_an_assignment_rule(monkeypatch):
+    site, open_tasks, users_for_map = _install(monkeypatch)
+    # A directive/legacy stage has no assignment_rule: the current rules apply.
+    site.add("ASOUD Workflow Stage", "STAGE-DIR", config_json="{}")
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1")
+    rows = [fake.Dict(name="T-1", workflow_instance="WFI-1", workflow_stage="STAGE-DIR")]
+    kept = open_tasks.actionable_rows(rows, "u@example.com")
+    assert [row.name for row in kept] == ["T-1"]
+    assert users_for_map == {}  # users_for was never consulted
+
+
+def test_actionable_rows_treats_a_broken_stage_as_not_actionable(monkeypatch):
+    site, open_tasks, users_for_map = _install(monkeypatch)
+    site.add("ASOUD Workflow Stage", "STAGE-BAD", config_json=json.dumps({"assignment_rule": {"basis": "Role"}}))
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1")
+    users_for_map["STAGE-BAD"] = RuntimeError("no valid assignees")
+    rows = [fake.Dict(name="T-1", workflow_instance="WFI-1", workflow_stage="STAGE-BAD")]
+    kept = open_tasks.actionable_rows(rows, "u@example.com")
+    assert kept == []
+
+
+def test_count_counts_only_actionable_rows(monkeypatch):
+    site, open_tasks, users_for_map = _install(monkeypatch)
+    site.add("ASOUD Workflow Stage", "STAGE-OK", config_json=json.dumps({"assignment_rule": {"basis": "Role"}}))
+    site.add("ASOUD Workflow Stage", "STAGE-LOST", config_json=json.dumps({"assignment_rule": {"basis": "Role"}}))
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1")
+    users_for_map["STAGE-OK"] = ["u@example.com"]
+    users_for_map["STAGE-LOST"] = ["other@example.com"]
+    rows = [
+        fake.Dict(name="T-1", workflow_instance="WFI-1", workflow_stage="STAGE-OK"),
+        fake.Dict(name="T-2", workflow_instance="WFI-1", workflow_stage="STAGE-LOST"),
+    ]
+    monkeypatch.setattr(open_tasks.frappe.db, "sql", lambda query, params, as_dict=False: rows)
+    assert open_tasks.count("u@example.com") == 1

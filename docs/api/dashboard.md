@@ -31,7 +31,7 @@ ERPNext permissions.
 | `today_receipts` / `today_payments` | submitted Payment Entry (`Receive` / `Pay`) posted today, company currency |
 | `today_sales` | submitted Sales Invoice posted today; credit notes are negative, so this is net |
 | `bank_and_cash` | ERPNext `get_balance_on` for every non-group Bank and Cash account of the company |
-| `open_documents.*` | counts the user can see; `my_open_tasks` = open ASOUD workflow tasks assigned to the user |
+| `open_documents.*` | counts the user can see; `my_open_tasks` = the user's open, actionable workflow tasks in `company` (the shared open-task rule, see [workflow-runtime-v1.md](../workflow-runtime-v1.md#shared-open-task-rule)) |
 
 Home card mapping: "دریافتی امروز" → `today_receipts`, "فروش امروز" →
 `today_sales`, "موجودی بانک" → `bank_and_cash.total`, "اسناد باز" →

@@ -135,6 +135,29 @@ permission error. `upload_workflow_attachment` verifies the file's actual bytes
 an instance keeps read access to its detail and history after a task was reassigned
 away from them.
 
+### Shared open-task rule
+
+The home counter (`dashboard.get_home_summary` → `open_documents.my_open_tasks`), the
+cartable list (`list_my_workflow_tasks`) and "needs my action" all use **one** rule,
+built in `services/open_tasks.py`. A task is counted when it is still assigned to the
+user, still `Open`, visible under the cartable's directive-access rule, and (for an
+office scope) belongs to that office. On top of that, an action stage whose authorised
+assignees no longer include the user (the user lost the role/department/company access
+after being assigned) is **not** actionable and is not counted. Done, cancelled and
+reassigned-away tasks are never counted. The counter is a **task** counter, never a
+request counter: a request with three actionable tasks for one user counts 3. Counters
+are computed on read from the same query, never cached, so they update after
+act/reassign/cancel/office change.
+
+`list_my_workflow_tasks` and `get_home_summary` accept an optional office scope:
+
+- `company=<office>` — one office; the task's office is its instance's workflow
+  company (`task → instance → workflow_definition → company`). An office the user may
+  not access is refused with the existing permission error, never silently ignored.
+- `all_offices=1` — every office the user may access.
+- neither — every office the user may access (backward compatible; the app passes the
+  active office explicitly).
+
 ### Batch instance summaries and standard-document attachments
 
 `get_workflow_instance_summaries(names)` returns the summary of up to 100 instances
