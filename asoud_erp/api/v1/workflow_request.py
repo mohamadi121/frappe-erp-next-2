@@ -391,18 +391,23 @@ def _has_acted(instance_name, form_stage) -> bool:
     return bool(frappe.db.exists("ASOUD Workflow Task", filters))
 
 
-def _rejection_reason(instance_name) -> str:
+def _rejection_reason(instance_name, actor=None) -> str:
+    """Latest rejection comment; with ``actor`` only the one that user recorded themselves."""
     if not instance_name:
         return ""
-    return frappe.db.get_value("ASOUD Workflow Task", {"workflow_instance": instance_name, "status": "Rejected"},
-                               "comment", order_by="completed_on desc") or ""
+    filters = {"workflow_instance": instance_name, "status": "Rejected"}
+    if actor:
+        filters["assigned_to"] = actor
+    return frappe.db.get_value("ASOUD Workflow Task", filters, "comment", order_by="completed_on desc") or ""
 
 
-def _return_reason(instance_name) -> str:
+def _return_reason(instance_name, actor=None) -> str:
     if not instance_name:
         return ""
-    return frappe.db.get_value("ASOUD Workflow Task", {"workflow_instance": instance_name, "action": "Return"},
-                               "comment", order_by="completed_on desc") or ""
+    filters = {"workflow_instance": instance_name, "action": "Return"}
+    if actor:
+        filters["assigned_to"] = actor
+    return frappe.db.get_value("ASOUD Workflow Task", filters, "comment", order_by="completed_on desc") or ""
 
 
 def _requester_name(owner: str) -> str:
@@ -476,10 +481,11 @@ def _detail(doc) -> dict:
     if not can_view:
         for stage in stages:
             stage["comment"] = ""
-        # F-6: a MASKED viewer does not read another actor's decision comment either, so
-        # the rejection/return reason (the actor's comment on the task) is hidden from them.
-        rejection_reason = ""
-        return_reason = ""
+        # F-6: a MASKED viewer does not read another actor's decision comment, but does read
+        # the reason they recorded themselves (their own action history).
+        mine = frappe.session.user
+        rejection_reason = _rejection_reason(doc.workflow_instance, actor=mine)
+        return_reason = _return_reason(doc.workflow_instance, actor=mine) if returned else ""
     else:
         rejection_reason = _rejection_reason(doc.workflow_instance)
         return_reason = _return_reason(doc.workflow_instance) if returned else ""
@@ -534,6 +540,10 @@ def _execution(doc, instance_status, privileged, end_outcome=None) -> dict:
         executed_on=str(row.creation) if row else "",
         executed_by_name=get_fullname(row.owner) if row and row.owner != "Administrator" else "")
     block["end_outcome"] = end_outcome
+    if doc.native_status == "Needs Review":
+        from asoud_erp.services import request_followup_runtime
+
+        block["hr_review"] = request_followup_runtime.hr_review_state(doc)
     hr = "HR Manager" in frappe.get_roles()
     block["can_void"] = hr and void_rules.can_void(instance_status, doc.native_status, doc.native_name)
     voided = doc.native_status == void_rules.VOIDED
