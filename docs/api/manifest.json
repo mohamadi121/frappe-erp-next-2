@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 387,
+  "method_count": 388,
   "methods": {
     "asoud_erp.api.v1.access_profiles.create_account": {
       "description": null,
@@ -7947,6 +7947,36 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.request_followup.confirm_receipt",
       "parameters": {
+        "task": {
+          "default": null,
+          "name": "task",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.request_followup.record_hr_review": {
+      "description": "An HR officer records the outcome of a Needs Review request (B-05).",
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.request_followup.record_hr_review",
+      "parameters": {
+        "outcome": {
+          "default": null,
+          "name": "outcome",
+          "required": true,
+          "type": "str"
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": false,
+          "type": "str | None"
+        },
         "task": {
           "default": null,
           "name": "task",

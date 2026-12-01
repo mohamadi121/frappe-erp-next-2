@@ -266,6 +266,13 @@ class TestRegisteredFormExecution(APITestCase):
             'doctype': 'User', 'email': 'hr-' + self.token + '@example.test', 'first_name': 'منابع انسانی',
             'send_welcome_email': 0, 'roles': [{'role': 'HR Manager'}],
         }).insert().name
+        # An active Employee in the request company gives the HR Manager company access, so an
+        # officer exists and the review task is created (B-05) without changing the stored reason.
+        frappe.get_doc({
+            'doctype': 'Employee', 'first_name': 'منابع انسانی', 'company': self.company, 'user_id': hr,
+            'status': 'Active', 'gender': 'Male', 'date_of_birth': '1990-01-01',
+            'date_of_joining': '2020-01-01', 'create_user_permission': 0,
+        }).insert()
         before = frappe.db.count('Employee Checkin', {'employee': self.employee})
         request = self.attendance('other')
         reason = REVIEW_REASONS['other']

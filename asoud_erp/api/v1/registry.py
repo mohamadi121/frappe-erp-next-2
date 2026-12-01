@@ -185,6 +185,7 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.personnel_introduction_letters.finalize_letter": "write",
     "asoud_erp.api.v1.pos.close_pos_session": "write",
     "asoud_erp.api.v1.request_followup.confirm_receipt": "write",
+    "asoud_erp.api.v1.request_followup.record_hr_review": "write",
     "asoud_erp.api.v1.role_access.assign_role": "write",
     "asoud_erp.api.v1.role_access.unassign_role": "write",
     "asoud_erp.api.v1.salary_change_orders.send_salary_change_order_for_review": "write",
@@ -260,6 +261,7 @@ _EFFECTFUL_EXACT: frozenset[str] = frozenset(
         "asoud_erp.api.v1.employment_contracts.finalize_contract",
         "asoud_erp.api.v1.personnel_introduction_letters.finalize_letter",
         "asoud_erp.api.v1.request_followup.confirm_receipt",
+        "asoud_erp.api.v1.request_followup.record_hr_review",
     }
 )
 
