@@ -411,20 +411,24 @@ class TestDispatch(Base):
             {'key': 'job', 'label': 'شرح', 'type': 'LongText', 'required': True, 'execution_key': 'purpose'}]
 
     def test_overtime_approval_needs_review_with_the_next_day_hours(self):
+        # An active Employee in the request company gives the HR Manager company access, so an
+        # officer exists and the review task is created (B-05) without changing the stored reason.
+        frappe.get_doc({
+            'doctype': 'Employee', 'first_name': 'منابع انسانی', 'company': self.company,
+            'user_id': self.hr, 'status': 'Active', 'gender': 'Male',
+            'date_of_birth': '1990-01-01', 'date_of_joining': '2020-01-01',
+            'create_user_permission': 0,
+        }).insert()
         counts = {name: frappe.db.count(name) for name in ('Additional Salary', 'Attendance Request')}
         approved = self.approve('overtime', self.overtime_fields(), {
             'day': self.day(0), 'from': '23:00', 'to': '02:00', 'to__next_day': True, 'job': 'استقرار'})
         self.assertEqual(approved['native']['status'], 'Needs Review')
-        # B-05: the original reason is always kept; a no-officer note may follow it.
         self.assertIn('از ساعت ۲۳:۰۰ تا ساعت ۰۲:۰۰ روز بعد به مدت ۳ ساعت است', approved['native']['error'])
-        self.assertTrue(approved['native']['error'].startswith('نیاز به اقدام HR'))
         self.assertEqual(approved['native']['doctype'], '')
         self.assertEqual(counts, {name: frappe.db.count(name) for name in counts})
-        # The notification carries the original reason (the no-officer note is not part of it).
         logs = frappe.get_all('Notification Log', filters={
             'document_type': 'ASOUD Workflow Instance', 'document_name': approved['workflow_instance'],
-            'email_content': ['like', '%از ساعت ۲۳:۰۰ تا ساعت ۰۲:۰۰ روز بعد به مدت ۳ ساعت است%']},
-            pluck='for_user')
+            'email_content': approved['native']['error']}, pluck='for_user')
         self.assertIn(self.hr, logs)
 
 

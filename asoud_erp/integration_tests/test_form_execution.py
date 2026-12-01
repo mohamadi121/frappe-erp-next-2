@@ -266,17 +266,22 @@ class TestRegisteredFormExecution(APITestCase):
             'doctype': 'User', 'email': 'hr-' + self.token + '@example.test', 'first_name': 'منابع انسانی',
             'send_welcome_email': 0, 'roles': [{'role': 'HR Manager'}],
         }).insert().name
+        # An active Employee in the request company gives the HR Manager company access, so an
+        # officer exists and the review task is created (B-05) without changing the stored reason.
+        frappe.get_doc({
+            'doctype': 'Employee', 'first_name': 'منابع انسانی', 'company': self.company, 'user_id': hr,
+            'status': 'Active', 'gender': 'Male', 'date_of_birth': '1990-01-01',
+            'date_of_joining': '2020-01-01', 'create_user_permission': 0,
+        }).insert()
         before = frappe.db.count('Employee Checkin', {'employee': self.employee})
         request = self.attendance('other')
         reason = REVIEW_REASONS['other']
         self.assertEqual(request['native']['status'], 'Needs Review')
-        # B-05: the original reason is always kept; a no-officer note may follow it.
-        self.assertTrue(request['native']['error'].startswith(reason))
+        self.assertEqual(request['native']['error'], reason)
         self.assertEqual(request['execution']['state'], 'needs_review')
         self.assertEqual(request['execution']['label'], 'نیازمند بررسی')
-        self.assertTrue(request['execution']['error'].startswith(reason))
-        self.assertTrue(frappe.db.get_value('ASOUD Workflow Request', request['name'],
-                                            'native_error').startswith(reason))
+        self.assertEqual(request['execution']['error'], reason)
+        self.assertEqual(frappe.db.get_value('ASOUD Workflow Request', request['name'], 'native_error'), reason)
         filters = {'document_type': 'ASOUD Workflow Instance', 'document_name': request['workflow_instance'],
                    'email_content': reason}
         logs = frappe.get_all('Notification Log', filters=filters, fields=['for_user', 'email_content'])
@@ -289,11 +294,8 @@ class TestRegisteredFormExecution(APITestCase):
         frappe.db.set_value('ASOUD Workflow Request', request['name'], 'native_status', 'needs_review')
         execute()
         execute()
-        # The patch normalizes the status only; the reason (plus any no-officer note) is kept.
-        self.assertEqual(frappe.db.get_value('ASOUD Workflow Request', request['name'], 'native_status'),
-                         'Needs Review')
-        self.assertTrue(frappe.db.get_value('ASOUD Workflow Request', request['name'],
-                                            'native_error').startswith(reason))
+        self.assertEqual(frappe.db.get_value('ASOUD Workflow Request', request['name'],
+                                           ['native_status', 'native_error']), ('Needs Review', reason))
         with patch.object(EXECUTORS['attendance_correction'], 'apply',
                           side_effect=AssertionError('اجرای تکراری')) as apply:
             dispatch(frappe.get_doc('ASOUD Workflow Request', request['name']))
