@@ -134,6 +134,22 @@ def create_hr_review_task(request) -> str | None:
     return task.name
 
 
+def hr_review_state(request) -> str:
+    """"" (no HR review task), "pending" (task still Open) or "reviewed" (task closed).
+
+    Reviewed is not an operational result: the request stays ``Needs Review`` (B-05).
+    """
+    from asoud_erp.services import hr_review_task as review
+
+    instance = request.get("workflow_instance")
+    if not instance:
+        return ""
+    task = _existing_hr_review(instance, review.marker(request.name, request.get("subject") or ""))
+    if not task:
+        return ""
+    return "pending" if frappe.db.get_value(TASK, task, "status") == "Open" else "reviewed"
+
+
 def _existing_hr_review(instance: str, marker: dict) -> str | None:
     from asoud_erp.services import hr_review_task as review
 
