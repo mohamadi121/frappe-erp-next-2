@@ -165,13 +165,21 @@ class TestHrReviewTask(Base):
                               {"day": nowdate(), "from": "23:00", "to": "02:00",
                                "to__next_day": True, "job": "استقرار"})
         task = self.hr_tasks(request["workflow_instance"])[0]
+        # Create the other-company HR fixture as Administrator (the session is switched to the
+        # actor only for the call under test); a User insert as a non-privileged user fails.
+        other_company = frappe.get_all("Company", filters={"name": ["!=", self.company]},
+                                       pluck="name", limit=1)
+        if not other_company:
+            other_company = [frappe.get_doc({"doctype": "Company", "company_name": f"HR other {self.token}",
+                                             "abbr": "hro" + self.token, "country": "United States",
+                                             "default_currency": "USD",
+                                             "chart_of_accounts": "Standard"}).insert().name]
+        other = self.add_hr(company=other_company[0])
         # A non-HR user (the requester) is refused by the role gate.
         frappe.set_user(self.user)
         with self.assertRaises(frappe.PermissionError):
             request_followup.record_hr_review(task, "completed", "ثبت شد")
         # An HR Manager of another company is refused by the company scope.
-        other = self.add_hr(company=frappe.get_all("Company", filters={"name": ["!=", self.company]},
-                                                   pluck="name", limit=1)[0])
         frappe.set_user(other)
         with self.assertRaises(frappe.PermissionError):
             request_followup.record_hr_review(task, "completed", "ثبت شد")
