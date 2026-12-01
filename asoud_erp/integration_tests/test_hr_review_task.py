@@ -13,6 +13,7 @@ from asoud_erp.api.v1 import forms, request_followup, workflow_request, workflow
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import open_task
 from asoud_erp.services import hr_review_task as review
+from asoud_erp.services import open_tasks, request_followup_runtime
 from asoud_erp.services.request_native_documents import dispatch
 
 
@@ -183,6 +184,12 @@ class TestHrReviewTask(Base):
         frappe.set_user(other)
         with self.assertRaises(frappe.PermissionError):
             request_followup.record_hr_review(task, "completed", "ثبت شد")
+        # Before the result: the task is counted, the request shows a pending review.
+        frappe.set_user("Administrator")
+        counted = open_tasks.count(hr)
+        self.assertGreaterEqual(counted, 1)
+        self.assertEqual(request_followup_runtime.hr_review_state(
+            frappe.get_doc("ASOUD Workflow Request", request["name"])), "pending")
         # The officer records the outcome.
         frappe.set_user(hr)
         result = request_followup.record_hr_review(task, "completed", "اضافه‌کار ثبت شد")["data"]
@@ -199,6 +206,11 @@ class TestHrReviewTask(Base):
         # The request stays Needs Review (the approval is not an operational result).
         self.assertEqual(frappe.db.get_value("ASOUD Workflow Request", request["name"], "native_status"),
                          "Needs Review")
+        # Reviewed, but not an operational result: no Created status, and the closed task
+        # is no longer counted as needing the officer's action.
+        self.assertEqual(request_followup_runtime.hr_review_state(
+            frappe.get_doc("ASOUD Workflow Request", request["name"])), "reviewed")
+        self.assertEqual(open_tasks.count(hr), counted - 1)
 
     def test_empty_reason_is_refused_and_closed_task_is_terminal(self):
         hr = self.add_hr()

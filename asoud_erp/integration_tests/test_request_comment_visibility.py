@@ -139,9 +139,17 @@ class TestMaskedSeesOwnOnlyAndCannotAdd(CommentVisibilityCase):
         instance = detail["workflow_instance"]
         act(instance, "Reject", comment="بودجه کافی نیست")  # APPROVER_USER acts -> MASKED
         masked = self._as(APPROVER_USER, workflow_request.get_request, detail["name"])["data"]
-        self.assertEqual(masked["rejection_reason"], "")
+        # The actor who recorded the rejection still reads their own reason.
+        self.assertEqual(masked["rejection_reason"], "بودجه کافی نیست")
         full = self._as(EMPLOYEE_USER, workflow_request.get_request, detail["name"])["data"]
         self.assertEqual(full["rejection_reason"], "بودجه کافی نیست")
+
+    def test_masked_viewer_does_not_read_another_actors_rejection_reason(self):
+        act(self.instance, "Reject", comment="بودجه کافی نیست")  # APPROVER_USER rejects
+        other = self._company_user("f6-other-")
+        self._task(other, "Completed", "Approve")  # a previous participant (MASKED), not the rejecter
+        masked = self._as(other, workflow_request.get_request, self.request)["data"]
+        self.assertEqual(masked["rejection_reason"], "")
 
 
 class TestClaimIsNotParticipation(CommentVisibilityCase):
