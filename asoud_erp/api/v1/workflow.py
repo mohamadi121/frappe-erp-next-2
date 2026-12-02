@@ -16,6 +16,7 @@ from asoud_erp.services.workflow_contract import (
     design_details_summary,
     serialize_workflow,
 )
+from asoud_erp.services.workflow_layout import new_stage_position_below
 from asoud_erp.services.workflow_stage_policy import (
     REQUEST_CATEGORIES,
     ROLE_BASED_TYPES,
@@ -363,6 +364,10 @@ def add_workflow_stage(definition: str, stage_type: str, after_stage: str) -> di
     if existing_next:
         frappe.throw(_("طراح خطی از پیش مرحله‌ای پس از مرحلهٔ انتخاب‌شده دارد."))
     sequence = int(previous.sequence_no or 0) + 1
+    # Same column as the previous stage, one row below its drawn position.
+    position_x, position_y = new_stage_position_below(
+        previous.position_x, previous.position_y, previous.sequence_no
+    )
     stage = frappe.get_doc(
         {
             "doctype": "ASOUD Workflow Stage",
@@ -373,7 +378,8 @@ def add_workflow_stage(definition: str, stage_type: str, after_stage: str) -> di
             "sequence_no": sequence,
             "configuration_status": "Pending" if stage_type != "End" else "Complete",
             "config_json": "{}",
-            "position_y": sequence * 180,
+            "position_x": position_x,
+            "position_y": position_y,
         }
     )
     stage.insert()
