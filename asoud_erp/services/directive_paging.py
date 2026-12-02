@@ -89,7 +89,18 @@ def site_naive_datetime(value, site_timezone: str):
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).strip().replace(" ", "T", 1))
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        raw = str(value).strip().replace(" ", "T", 1)
+        # Python 3.10 accepts an explicit UTC offset but not ISO's trailing Z.
+        if raw.endswith("Z") and len(raw) > 11 and raw[10] == "T":
+            raw = raw[:-1] + "+00:00"
+        # 3.10 can interpret an embedded 'Z' as a separator before an offset.
+        # Accept one UTC designator only, not a mixed 'Z+offset' suffix.
+        if "Z" in raw[11:]:
+            raise ValueError("Invalid UTC designator in reminder datetime")
+        parsed = datetime.fromisoformat(raw)
     if parsed.tzinfo is None:
         return parsed
     return parsed.astimezone(ZoneInfo(site_timezone)).replace(tzinfo=None)
