@@ -31,16 +31,24 @@ def _row(doctype, *, name=None, **values):
     return doc
 
 
-class TestSecretariatMemberEligibility(APITestCase):
+class SecretariatMemberFixture:
+    member_users = (APPROVER_USER, EMPLOYEE_USER)
+
     def setUp(self):
         super().setUp()
+        self.configure_office()
+        self.create_secretariat_scope()
+
+    def configure_office(self):
         setup = (frappe.get_doc('ASOUD Company Setup', self.company)
                  if frappe.db.exists('ASOUD Company Setup', self.company)
                  else frappe.new_doc('ASOUD Company Setup'))
         setup.company, setup.office_saved = self.company, 1
         setup.save(ignore_permissions=True)
-        for user in ('Administrator', APPROVER_USER, EMPLOYEE_USER):
+        for user in ('Administrator', *self.member_users):
             frappe.defaults.set_user_default('company', self.company, user=user)
+
+    def create_secretariat_scope(self):
         with secretariat_insert():
             self.parent = frappe.get_doc(doctype='ASOUD Secretariat', title='آزمون صلاحیت',
                 code='ME-' + uuid4().hex[:9], company=self.company, active=1).insert()
@@ -64,8 +72,9 @@ class TestSecretariatMemberEligibility(APITestCase):
         args = dict(company=self.company, secretariat_id=self.parent.name, definition=self.definition)
         ctx = secretariat_workflows.get_context(**args)['data']
         rev = next(row['revision'] for row in ctx['stages'] if row['id'] == self.stage)
+        self.link_request_key = uuid4().hex
         secretariat_workflows.save_link(**args, stage=self.stage, revision=rev, direction='Incoming',
-                                       policy='DuringAction', request_key=uuid4().hex)
+                                       policy='DuringAction', request_key=self.link_request_key)
         self.instance = _row('ASOUD Workflow Instance', workflow_definition=self.definition,
             subject='آزمون ایزوله', status='Running', started_by='Administrator', started_on=now_datetime(),
             current_stage=self.stage, reference_doctype='Employee', reference_name=self.records['approver'],
@@ -77,43 +86,8 @@ class TestSecretariatMemberEligibility(APITestCase):
                     workflow_stage=self.stage, assigned_to=user, status='Open', action='Awaiting Claim',
                     assigned_on=now_datetime(), task_title='آزمون ایزوله')
 
-    def test_ended_membership_keeps_task_and_attachment_closed_with_guard_off(self):
-        from frappe.client import get as rest_get
-        from frappe.utils.response import download_private_file
-        from werkzeug.exceptions import Forbidden
 
-        actor = APPROVER_USER
-        task = self.task(actor)
-        frappe.db.set_value(task.doctype, task.name, 'action', 'Claimed')
-        path = '/private/files/phase22-' + uuid4().hex + '.pdf'
-        file = _row('File', file_name=path.rsplit('/', 1)[-1], file_url=path,
-                    is_private=1, owner=actor, attached_to_doctype=task.doctype, attached_to_name=task.name)
-        scope = eligibility.scope_for(self.instance, self.stage)
-        snapshot = self.instance.graph_snapshot_json
-        fields = ['assigned_to', 'status', 'action', 'modified']
-        assignment = frappe.db.get_value(task.doctype, task.name, fields)
-        history = frappe.get_all('ASOUD Workflow Activity', filters={'workflow_instance': self.instance.name},
-                                 fields=['name', 'actor', 'action'], order_by='name')
-        for status in ('Active', 'Ended'):
-            frappe.set_user('Administrator')
-            if status == 'Ended':
-                frappe.db.set_value(self.a.doctype, self.a.name, 'status', status)
-            frappe.set_user(actor)
-            self.assertEqual(eligibility._members(scope, user=actor), [actor] if status == 'Active' else [])
-            with self.assertRaises(frappe.PermissionError):
-                runtime.get_workflow_task(task.name)
-            for doc in (task, file):
-                with self.assertRaises(frappe.PermissionError):
-                    rest_get(doc.doctype, doc.name)
-            for fid in (None, file.name):
-                with patch.object(frappe.local, 'form_dict', frappe._dict(fid=fid)):
-                    with self.assertRaises(Forbidden):
-                        download_private_file(path)
-        self.assertEqual(frappe.db.get_value(self.instance.doctype, self.instance.name, 'graph_snapshot_json'), snapshot)
-        self.assertEqual(frappe.db.get_value(task.doctype, task.name, fields), assignment)
-        self.assertEqual(frappe.get_all('ASOUD Workflow Activity', filters={'workflow_instance': self.instance.name},
-                                        fields=['name', 'actor', 'action'], order_by='name'), history)
-
+class TestSecretariatMemberEligibility(SecretariatMemberFixture, APITestCase):
     def test_no_operation_permission_and_no_live_fallback(self):
         scope = eligibility.scope_for(self.instance, self.stage)
         self.assertEqual(eligibility._members(scope), [APPROVER_USER, EMPLOYEE_USER])

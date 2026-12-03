@@ -158,6 +158,50 @@ def request_query(user=None):
         + " AND `tabASOUD Workflow Request`.`company` IN (" + allowed_sql + ")")
 
 
+TASK = 'ASOUD Workflow Task'
+DENIED = 'دسترسی به این رکورد مجاز نیست.'
+
+
+def _guarded_task(task):
+    from asoud_erp.services.workflow_secretariat_members import marked_instance
+
+    return bool(task.get('workflow_instance') and marked_instance(
+        frappe.get_doc('ASOUD Workflow Instance', task.workflow_instance)))
+
+
+def guarded_file_denied(doc, user=None, permission_type='read'):
+    """Resolve every protected parent of a private storage path, not just its selected File row."""
+    from asoud_erp.services.workflow_secretariat_members import read_denied
+
+    user = user or frappe.session.user
+    tasks = set()
+    if doc.attached_to_doctype == TASK:
+        if not doc.attached_to_name:
+            return True
+        tasks.add(doc.attached_to_name)
+    if doc.is_private and doc.file_url:
+        tasks.update(frappe.get_all('File', filters={
+            'file_url': doc.file_url, 'is_private': 1, 'attached_to_doctype': TASK,
+        }, pluck='attached_to_name', limit_page_length=0))
+    for name in tasks:
+        if not name or not frappe.db.exists(TASK, name):
+            return True
+        task = frappe.get_doc(TASK, name)
+        if not task.get('workflow_instance') or not frappe.db.exists('ASOUD Workflow Instance', task.workflow_instance):
+            return True
+        if read_denied(task, user, permission_type):
+            return True
+    return False
+
+
+def file_document_permission(doc, user=None, permission_type=None, ptype=None):
+    # A Boolean denial alone lets native Frappe try DocShare again.
+    action = permission_type or ptype
+    if action in (None, 'read', 'select') and guarded_file_denied(doc, user, action):
+        frappe.throw(DENIED, frappe.PermissionError)
+    return file_permission(doc, user, permission_type)
+
+
 def file_permission(doc, user=None, permission_type=None):
     from asoud_erp.services.communication_access import file_access
     from asoud_erp.services.directive_access import file_permission as directive_file_permission
@@ -193,8 +237,9 @@ def certificate_permission(request, user=None) -> bool:
 def file_query(user=None):
     from asoud_erp.services.communication_access import file_query as ordinary_file_query
     from asoud_erp.services.directive_access import file_clause
-    from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
     user = user or frappe.session.user
+    protected = _guarded_file_sql('`tabFile`')
+    _deny_shared_protected_list('File', user, protected)
     manager = bool(certificate_access.MANAGER_ROLES & set(frappe.get_roles(user)))
     certificate = "" if manager else (
         " AND (COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Workflow Request'"
@@ -205,10 +250,37 @@ def file_query(user=None):
             " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
             + request_query(user) + ")) AND (" + file_clause(user) + ")" + certificate
             + " AND " + ordinary_file_query(user)
-            + " AND (COALESCE(`tabFile`.`attached_to_doctype`,'') != 'ASOUD Workflow Task'"
-            " OR `tabFile`.`attached_to_name` NOT IN (SELECT `name` FROM `tabASOUD Workflow Task`"
-            " WHERE `workflow_instance` IN (SELECT `name` FROM `tabASOUD Workflow Instance` WHERE NOT ("
-            + guarded_instance_clause() + "))))")
+            + " AND NOT " + protected)
+
+
+def _guarded_task_sql(table):
+    from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
+
+    return (f"COALESCE({table}.workflow_instance,'') IN (SELECT name FROM `tabASOUD Workflow Instance`"
+            f" WHERE NOT ({guarded_instance_clause()}))")
+
+
+def _guarded_file_sql(table):
+    def task_file(alias):
+        return (f"(COALESCE({alias}.attached_to_doctype,'')='{TASK}' AND "
+                f"NOT EXISTS (SELECT 1 FROM `tab{TASK}` t JOIN `tabASOUD Workflow Instance` i"
+                f" ON i.name=t.workflow_instance WHERE t.name={alias}.attached_to_name"
+                f" AND NOT ({_guarded_task_sql('t')})))")
+
+    return (f"({task_file(table)} OR (COALESCE({table}.is_private,0)=1"
+            f" AND COALESCE({table}.file_url,'') IN (SELECT f.file_url FROM `tabFile` f"
+            f" WHERE f.is_private=1 AND COALESCE(f.file_url,'')!='' AND {task_file('f')})))")
+
+
+def _deny_shared_protected_list(doctype, user, protected):
+    # Native DatabaseQuery can OR DocShare with its permission filters. Deny
+    # the affected native list, but only for principals with a protected share.
+    if frappe.db.sql(
+        f"SELECT 1 FROM `tabDocShare` s JOIN `tab{doctype}` ON `tab{doctype}`.name=s.share_name"
+        f" WHERE s.share_doctype=%s AND (s.user=%s OR s.everyone=1) AND {protected} LIMIT 1",
+        (doctype, user),
+    ):
+        frappe.throw(DENIED, frappe.PermissionError)
 
 
 
@@ -285,6 +357,13 @@ def workflow_record_permission(doc, user=None, permission_type=None):
     return request_permission(request, user=user, permission_type=permission_type)
 
 
+def task_document_permission(doc, user=None, permission_type=None, ptype=None):
+    allowed = workflow_record_permission(doc, user, permission_type)
+    if allowed is False and (permission_type or ptype) in (None, 'read', 'select') and _guarded_task(doc):
+        frappe.throw(DENIED, frappe.PermissionError)
+    return allowed
+
+
 def instance_query(user=None):
     from asoud_erp.services.directive_access import instance_clause
     from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
@@ -297,6 +376,7 @@ def instance_query(user=None):
 
 def task_query(user=None):
     from asoud_erp.services.directive_access import task_clause
+    _deny_shared_protected_list(TASK, user or frappe.session.user, _guarded_task_sql(f'`tab{TASK}`'))
     return "`tabASOUD Workflow Task`.`workflow_instance` IN (SELECT `name` FROM `tabASOUD Workflow Instance` WHERE " + instance_query(user) + ") AND (" + task_clause(user) + ")"
 
 
