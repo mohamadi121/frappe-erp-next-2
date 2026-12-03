@@ -61,8 +61,9 @@ class TestSpecialisedCompletionGuard(APITestCase):
                                    ["name", "assigned_to"], as_dict=True)
 
     def test_completion_failure_marks_entry_failed_and_keeps_the_approval(self):
-        frappe.set_user(HR_MANAGER_USER)
         definition = self._definition()
+        # APITestCase starts as Administrator for native Workflow fixture setup.
+        frappe.set_user(HR_MANAGER_USER)
         self._publish_template(definition)
         draft = self._draft()
         data = self._send(draft)
@@ -91,8 +92,8 @@ class TestSpecialisedCompletionGuard(APITestCase):
         self.assertGreater(frappe.db.count("Error Log"), logs_before)
 
     def test_completion_success_finalizes_without_a_failure(self):
-        frappe.set_user(HR_MANAGER_USER)
         definition = self._definition()
+        frappe.set_user(HR_MANAGER_USER)
         self._publish_template(definition)
         draft = self._draft()
         data = self._send(draft)
@@ -114,8 +115,8 @@ class TestNonConfiguredStartIdempotency(APITestCase):
         setup_tenancy()
 
     def test_same_request_id_returns_the_same_instance_for_a_non_configured_start(self):
-        frappe.set_user(HR_MANAGER_USER)
         definition, _ = make_definition(company(), approvals=1, fields=[])
+        frappe.set_user(HR_MANAGER_USER)
         request_id = "req-" + uuid4().hex[:16]
         first = workflow_runtime.start_workflow_instance(
             definition=definition, subject="آزمون شروع تکراری", request_id=request_id)["data"]
@@ -131,8 +132,8 @@ class TestNonConfiguredStartIdempotency(APITestCase):
         self.assertEqual(json.loads(activity)["request_id"], request_id)
 
     def test_a_non_configured_start_without_request_id_is_not_deduplicated(self):
-        frappe.set_user(HR_MANAGER_USER)
         definition, _ = make_definition(company(), approvals=1, fields=[])
+        frappe.set_user(HR_MANAGER_USER)
         first = workflow_runtime.start_workflow_instance(
             definition=definition, subject="آزمون شروع بدون شناسه")["data"]
         second = workflow_runtime.start_workflow_instance(
