@@ -19,6 +19,28 @@ def test_payload_accepts_json_object(monkeypatch):
     assert sync._payload(json.dumps({"company": "Test"})) == {"company": "Test"}
 
 
+def test_correspondence_with_no_receipt_projection_returns_only_safe_error(monkeypatch):
+    sync = _load_module(monkeypatch)
+    historical = types.SimpleNamespace(
+        payload_hash="verified",
+        response_json=json.dumps({"ok": True, "data": {"name": "historical-id"}}),
+    )
+    result = sync._completed_response("asoud_erp.api.v1.hr.create_communication", {}, historical)
+    assert result["error"]["code"] == "REPLAY_RESULT_UNAVAILABLE"
+    assert "historical-id" not in json.dumps(result)
+
+
+def test_sensitive_legacy_receipt_with_no_hash_cannot_return_data(monkeypatch):
+    sync = _load_module(monkeypatch)
+    historical = types.SimpleNamespace(
+        payload_hash=None,
+        response_json=json.dumps({"ok": True, "data": {"id": "historical-id"}}),
+    )
+    result = sync._completed_response("asoud_erp.api.v1.directives.issue", {}, historical)
+    assert result["error"]["code"] == "REPLAY_RESULT_UNAVAILABLE"
+    assert "historical-id" not in json.dumps(result)
+
+
 def test_payload_rejects_json_list(monkeypatch):
     sync = _load_module(monkeypatch)
     try:

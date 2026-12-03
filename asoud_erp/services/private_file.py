@@ -22,6 +22,19 @@ class ASOUDPrivateFile(File):
         return super().before_insert()
 
     def is_downloadable(self):
+        if self.is_private and self.file_url:
+            rows = frappe.get_all("File", filters={
+                "file_url": self.file_url,
+                "name": ["!=", self.name],
+                "attached_to_doctype": ["in", [COMMUNICATION, "ASOUD Workflow Task"]],
+            }, fields=["name", "owner", "is_private", "attached_to_doctype",
+                       "attached_to_name", "attached_to_field"], limit_page_length=0)
+            # Frappe resolves a storage URL through every alias. The same bytes
+            # must remain protected even when a different File row is selected.
+            for row in rows:
+                row.doctype = "File"
+                if directive_file_permission(row, permission_type="read") is False:
+                    return False
         permission = file_permission(self, permission_type="read")
         if permission is False:
             return False

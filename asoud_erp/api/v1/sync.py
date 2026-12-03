@@ -16,6 +16,28 @@ _REGISTER_ONLINE_ONLY = {
 }
 
 
+def _completed_response(method, values, receipt):
+    protected = method.startswith(_DIRECTIVES_PREFIX) or method == _ALLOWED_PREFIX + "hr.create_communication"
+    denied = failure("REPLAY_RESULT_UNAVAILABLE", "نتیجهٔ ثبت قبلی قابل بازیابی نیست؛ عملیات دوباره اجرا نشد.")
+    if protected and not getattr(receipt, "payload_hash", None):
+        return denied
+    try:
+        envelope = json.loads(receipt.response_json)
+    except (TypeError, ValueError, RecursionError):
+        return failure("INVALID_RESPONSE", "پاسخ عملیات قابل پردازش نیست.")
+    if not isinstance(envelope, dict) or type(envelope.get("ok")) is not bool:
+        return failure("INVALID_RESPONSE", "پاسخ عملیات قابل پردازش نیست.")
+    if not protected:
+        return envelope
+    # Ordinary correspondence has no approved historical response projection.
+    if not method.startswith(_DIRECTIVES_PREFIX) or not envelope["ok"]:
+        return denied
+    from .directives import replay_completed
+
+    data = replay_completed(method.removeprefix(_DIRECTIVES_PREFIX), values, envelope.get("data"))
+    return success(data) if data is not None else denied
+
+
 def _is_mutation(method: str) -> bool:
     # The allow-list lives in the single classification registry (api/v1/registry.py);
     # this keeps the offline outbox and the read/write classification in one place.
@@ -103,17 +125,7 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
             from asoud_erp.services.sync_replay_pilot import replay
 
             return replay(policy, existing, values, _stored_response(existing.response_json))
-        if method.startswith(_DIRECTIVES_PREFIX):
-            envelope = _stored_response(existing.response_json)
-            if getattr(existing, "payload_hash", None) and envelope["ok"]:
-                from .directives import replay_completed
-
-                data = replay_completed(method.removeprefix(_DIRECTIVES_PREFIX), values, envelope.get("data"))
-                if data is not None:
-                    return success(data)
-            return failure("REPLAY_RESULT_UNAVAILABLE",
-                           "نتیجهٔ ثبت قبلی قابل بازیابی نیست؛ عملیات دوباره اجرا نشد.")
-        return _stored_response(existing.response_json)
+        return _completed_response(method, values, existing)
     if existing:
         return failure("REQUEST_IN_PROGRESS", "این درخواست در حال پردازش است.")
 
