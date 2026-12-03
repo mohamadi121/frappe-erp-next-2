@@ -1,0 +1,176 @@
+"""Record ACL for ordinary internal correspondence. Directive keeps its own policy."""
+
+import frappe
+
+from asoud_erp.services.directive_access import COMMUNICATION, active_user
+from asoud_erp.services.office_permission_scope import has_grant
+
+KINDS = {'Internal Letter', 'Request', 'Announcement', 'Report', 'Suggestion'}
+SENT = {'Sent', 'Closed', 'Archived'}
+DENIED = 'مجوز دسترسی به این مکاتبه احراز نشد.'
+TABLE = '`tabASOUD Internal Communication`'
+
+
+def office(user, *, confidential=False):
+    if not active_user(user):
+        return None
+    values = set(frappe.db.sql("select defvalue from `tabDefaultValue` where parent=%s and defkey='company'",
+                               user, pluck=True))
+    if len(values) == 1 and all(values):
+        return next(iter(values))
+    if values or confidential:
+        return None
+    # Preserve legacy single-office employee access before an office was ever
+    # selected. An explicit empty/mismatched selection never falls back.
+    companies = set(frappe.get_all('Employee', filters={'user_id': user, 'status': 'Active'},
+                                  pluck='company', limit_page_length=0))
+    return next(iter(companies)) if len(companies) == 1 else None
+
+
+def participant(doc, user, action='read'):
+    if (doc.communication_type not in KINDS or office(user, confidential=bool(doc.confidential)) != doc.company
+            or not doc.company or not has_grant(user, doc.company, COMMUNICATION, action)):
+        return False
+    return doc.sender == user or (action == 'read' and doc.status in SENT and any(
+        row.user == user for row in doc.recipients))
+
+
+def permission(doc, user=None, permission_type=None, ptype=None, **kwargs):
+    if doc.communication_type == 'Directive':
+        from asoud_erp.services.directive_access import communication_permission
+
+        return communication_permission(doc, user, ptype or permission_type)
+    user = user or frappe.session.user
+    ptype = ptype or permission_type or 'read'
+    if ptype == 'create':
+        return None  # Controller validates scope, sender and recipients before insert.
+    return None if ptype in ('read', 'select', 'write', 'delete') and participant(
+        doc, user, 'read' if ptype == 'select' else ptype) else False
+
+
+def query(user):
+    company = office(user)
+    if not company or not has_grant(user, company, COMMUNICATION, 'read'):
+        return '1=0'
+    safe_user, safe_company = frappe.db.escape(user), frappe.db.escape(company)
+    ordinary = ','.join(frappe.db.escape(kind) for kind in sorted(KINDS))
+    confidential = '' if office(user, confidential=True) == company else f' AND COALESCE({TABLE}.confidential,0)=0'
+    return (f"({TABLE}.company={safe_company} AND {TABLE}.communication_type IN ({ordinary}){confidential} AND "
+            f"({TABLE}.sender={safe_user} OR ({TABLE}.status IN ('Sent','Closed','Archived') AND EXISTS "
+            f"(SELECT 1 FROM `tabASOUD Communication Recipient` cr WHERE cr.parent={TABLE}.name "
+            f"AND cr.parenttype='{COMMUNICATION}' AND cr.parentfield='recipients' AND cr.user={safe_user}))))")
+
+
+def related_file(file):
+    if file.attached_to_doctype != COMMUNICATION:
+        return None
+    if not file.attached_to_name or not frappe.db.exists(COMMUNICATION, file.attached_to_name):
+        return False
+    doc = frappe.get_doc(COMMUNICATION, file.attached_to_name)
+    return None if doc.communication_type == 'Directive' else doc
+
+
+def file_access(file, user=None, action=None):
+    doc = related_file(file)
+    if doc is None or doc is False:
+        return doc
+    user = user or frappe.session.user
+    if action not in (None, 'read', 'select') or not file.is_private or not participant(doc, user):
+        return False
+    # A safe parent grants no implicit attachment right. Use the existing
+    # File owner or individual native File share; no share is generated here.
+    return file.owner == user or bool(frappe.db.exists('DocShare', {
+        'share_doctype': 'File', 'share_name': file.name, 'user': user, 'read': 1, 'everyone': 0,
+    }))
+
+
+def file_query(user):
+    file = '`tabFile`'
+    uid = frappe.db.escape(user)
+    return (f"(COALESCE({file}.attached_to_doctype,'')!='{COMMUNICATION}' OR "
+            f"{file}.attached_to_name IN (SELECT name FROM {TABLE} WHERE communication_type='Directive') OR "
+            f"({file}.is_private=1 AND {file}.attached_to_name IN (SELECT name FROM {TABLE} WHERE {query(user)}) AND "
+            f"({file}.owner={uid} OR EXISTS (SELECT 1 FROM `tabDocShare` sh WHERE "
+            f"sh.share_doctype='File' AND sh.share_name={file}.name AND sh.user={uid} AND sh.read=1 AND sh.everyone=0))))")
+
+
+def guard_communication(doc, *, action='write'):
+    previous = doc.get_doc_before_save()
+    if doc.communication_type == 'Directive' or (previous and previous.communication_type == 'Directive'):
+        return  # Existing directive controller hooks own this path.
+    user = frappe.session.user
+    if not participant(doc, user, 'create' if doc.is_new() else action):
+        frappe.throw(DENIED, frappe.PermissionError)
+    if previous and (previous.sender != doc.sender or previous.company != doc.company
+                     or not participant(previous, user, action)):
+        frappe.throw(DENIED, frappe.PermissionError)
+    if action != 'delete' and any(doc.get(key) != (previous.get(key) if previous else None)
+            for key in ('workflow_instance', 'primary_executor', 'issued_on', 'closed_on') if doc.get(key)):
+        frappe.throw(DENIED, frappe.PermissionError)
+    if previous and previous.status in SENT and (
+        previous.confidential != doc.confidential or previous.communication_type != doc.communication_type
+        or {row.user for row in previous.recipients} != {row.user for row in doc.recipients}
+    ):
+        frappe.throw(DENIED, frappe.PermissionError)
+    if action != 'delete':
+        from asoud_erp.services.request_access import company_access
+
+        if any(not active_user(row.user) or not company_access(doc.company, row.user) for row in doc.recipients):
+            frappe.throw(DENIED, frappe.PermissionError)
+
+
+def guard_file(doc, method=None):
+    if doc.attached_to_doctype != COMMUNICATION and doc.is_new():
+        return
+    previous = doc.get_doc_before_save()
+    old = related_file(previous) if previous else None
+    target = related_file(doc)
+    if old:
+        fields = ('attached_to_doctype', 'attached_to_name', 'file_url', 'is_private', 'owner')
+        if method != 'on_trash' and any(previous.get(field) != doc.get(field) for field in fields):
+            frappe.throw(DENIED, frappe.PermissionError)
+    if target is False or (target and (not doc.is_private or not participant(target, frappe.session.user, 'write'))):
+        frappe.throw(DENIED, frappe.PermissionError)
+
+
+def guard_share(doc, method=None):
+    if doc.share_doctype != COMMUNICATION:
+        return
+    kind = frappe.db.get_value(COMMUNICATION, doc.share_name, 'communication_type')
+    if kind in KINDS:
+        # Frappe may fall back to DocShare *after* a controller permission denies.
+        # It is not the audience contract for ordinary letters.
+        frappe.throw(DENIED, frappe.PermissionError)
+
+
+def linked_notification(doc):
+    if doc.document_type != COMMUNICATION:
+        return False
+    kind = frappe.db.get_value(COMMUNICATION, doc.document_name, 'communication_type')
+    return kind != 'Directive'
+
+
+def notification_query(user=None):
+    # Raw Log rows can contain legacy confidential titles. The app uses a
+    # separate allowlisted projection; don't return the raw log through REST.
+    return ("(COALESCE(`tabNotification Log`.document_type,'')!='ASOUD Internal Communication' OR "
+            "`tabNotification Log`.document_name IN (SELECT name FROM `tabASOUD Internal Communication` "
+            "WHERE communication_type='Directive'))")
+
+
+def notification_permission(doc, user=None, permission_type=None, ptype=None):
+    action = ptype or permission_type or 'read'
+    if action in ('read', 'select', 'print', 'email', 'export', 'report') and linked_notification(doc):
+        return False
+    return None
+
+
+def notification_guard(doc, method=None):
+    if linked_notification(doc):
+        if (not frappe.db.exists(COMMUNICATION, doc.document_name)
+                or not participant(frappe.get_doc(COMMUNICATION, doc.document_name), doc.for_user)):
+            frappe.throw(DENIED, frappe.PermissionError)
+        doc.subject = 'یک مکاتبه برای شما در دسترس است.'
+        doc.email_content = None
+        # Keep record IDs on the server for rechecking access. This hook does
+        # not emit a new push, email, SMS or post-commit event.

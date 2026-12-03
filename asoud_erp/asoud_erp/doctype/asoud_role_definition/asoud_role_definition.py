@@ -11,6 +11,10 @@ class ASOUDRoleDefinition(Document):
 
     def validate(self):
         before = self.get_doc_before_save()
+        if ((self.get('template_permissions') or '') != ((before.get('template_permissions') if before else None) or '')
+                and (not self.get('template_key')
+                     or frappe.flags.get('asoud_office_template_write') != self.role_code)):
+            frappe.throw('تغییر مستقیم الگوی مجوز مجاز نیست.', frappe.PermissionError)
         if self.get('template_key') or (before and before.get('template_key')):
             if frappe.flags.get('asoud_office_template_write') != self.role_code:
                 frappe.throw('پروفایل دفتر فقط از مسیر پروفایل‌های دسترسی قابل تغییر است.', frappe.PermissionError)

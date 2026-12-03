@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 388,
+  "method_count": 425,
   "methods": {
     "asoud_erp.api.v1.access_profiles.create_account": {
       "description": null,
@@ -233,6 +233,24 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.access_profiles.save_account_access",
       "parameters": {
+        "action_permissions": {
+          "default": null,
+          "name": "action_permissions",
+          "required": false,
+          "type": null
+        },
+        "action_profile_revision": {
+          "default": null,
+          "name": "action_profile_revision",
+          "required": false,
+          "type": null
+        },
+        "action_request_key": {
+          "default": null,
+          "name": "action_request_key",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
@@ -305,6 +323,18 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.access_profiles.save_profile",
       "parameters": {
+        "action_permissions": {
+          "default": null,
+          "name": "action_permissions",
+          "required": false,
+          "type": null
+        },
+        "action_request_key": {
+          "default": null,
+          "name": "action_request_key",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
@@ -8945,6 +8975,1349 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.secretariat_coverage.get_coverage": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_coverage.get_coverage",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": false,
+          "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_coverage.get_coverage_history": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_coverage.get_coverage_history",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": false,
+          "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_coverage.update_coverage": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_coverage.update_coverage",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "coverage": {
+          "default": null,
+          "name": "coverage",
+          "required": true,
+          "type": "str"
+        },
+        "departments": {
+          "default": null,
+          "name": "departments",
+          "required": true,
+          "type": "list[str] | str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_members.add_members": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_members.add_members",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "employees": {
+          "default": null,
+          "name": "employees",
+          "required": true,
+          "type": "list[str] | str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_members.end_membership": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_members.end_membership",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "member_id": {
+          "default": null,
+          "name": "member_id",
+          "required": true,
+          "type": "str"
+        },
+        "modified": {
+          "default": null,
+          "name": "modified",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_members.get_history": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_members.get_history",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "member_id": {
+          "default": null,
+          "name": "member_id",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_members.get_member": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_members.get_member",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "member_id": {
+          "default": null,
+          "name": "member_id",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_members.list_candidates": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_members.list_candidates",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_members.list_members": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_members.list_members",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        },
+        "status": {
+          "default": "all",
+          "name": "status",
+          "required": false,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_members.reactivate_membership": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_members.reactivate_membership",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "member_id": {
+          "default": null,
+          "name": "member_id",
+          "required": true,
+          "type": "str"
+        },
+        "modified": {
+          "default": null,
+          "name": "modified",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.create_secretariat_register": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_registers.create_secretariat_register",
+      "parameters": {
+        "active": {
+          "default": true,
+          "name": "active",
+          "required": false,
+          "type": "bool | str | int"
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "register_code": {
+          "default": null,
+          "name": "register_code",
+          "required": true,
+          "type": "str"
+        },
+        "register_name": {
+          "default": null,
+          "name": "register_name",
+          "required": true,
+          "type": "str"
+        },
+        "register_type": {
+          "default": null,
+          "name": "register_type",
+          "required": true,
+          "type": "str"
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.get_register_create_context": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_registers.get_register_create_context",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.get_secretariat_numbering_history": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_registers.get_secretariat_numbering_history",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "register_id": {
+          "default": null,
+          "name": "register_id",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.get_secretariat_numbering_settings": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_registers.get_secretariat_numbering_settings",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "register_id": {
+          "default": null,
+          "name": "register_id",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.get_secretariat_register": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_registers.get_secretariat_register",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
+        "register_id": {
+          "default": null,
+          "name": "register_id",
+          "required": false,
+          "type": "str | None"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": false,
+          "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.get_secretariat_register_history": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_registers.get_secretariat_register_history",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "register_id": {
+          "default": null,
+          "name": "register_id",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.list_secretariat_registers": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_registers.list_secretariat_registers",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
+        "register_type": {
+          "default": "all",
+          "name": "register_type",
+          "required": false,
+          "type": "str"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": false,
+          "type": "str | None"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        },
+        "status": {
+          "default": "all",
+          "name": "status",
+          "required": false,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.preview_secretariat_numbering": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_registers.preview_secretariat_numbering",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "digit_width": {
+          "default": null,
+          "name": "digit_width",
+          "required": true,
+          "type": "str | int"
+        },
+        "register_abbreviation": {
+          "default": null,
+          "name": "register_abbreviation",
+          "required": true,
+          "type": "str"
+        },
+        "register_id": {
+          "default": null,
+          "name": "register_id",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "separator": {
+          "default": null,
+          "name": "separator",
+          "required": true,
+          "type": "str"
+        },
+        "shared_abbreviation": {
+          "default": null,
+          "name": "shared_abbreviation",
+          "required": true,
+          "type": "str"
+        },
+        "start_number": {
+          "default": null,
+          "name": "start_number",
+          "required": true,
+          "type": "str | int"
+        },
+        "year": {
+          "default": null,
+          "name": "year",
+          "required": true,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.save_secretariat_numbering_settings": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_registers.save_secretariat_numbering_settings",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "digit_width": {
+          "default": null,
+          "name": "digit_width",
+          "required": true,
+          "type": "str | int"
+        },
+        "register_abbreviation": {
+          "default": null,
+          "name": "register_abbreviation",
+          "required": true,
+          "type": "str"
+        },
+        "register_id": {
+          "default": null,
+          "name": "register_id",
+          "required": true,
+          "type": "str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "separator": {
+          "default": null,
+          "name": "separator",
+          "required": true,
+          "type": "str"
+        },
+        "shared_abbreviation": {
+          "default": null,
+          "name": "shared_abbreviation",
+          "required": true,
+          "type": "str"
+        },
+        "start_number": {
+          "default": null,
+          "name": "start_number",
+          "required": true,
+          "type": "str | int"
+        },
+        "year": {
+          "default": null,
+          "name": "year",
+          "required": true,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.suggest_secretariat_register_code": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_registers.suggest_secretariat_register_code",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "register_type": {
+          "default": null,
+          "name": "register_type",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_registers.update_secretariat_register": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_registers.update_secretariat_register",
+      "parameters": {
+        "active": {
+          "default": null,
+          "name": "active",
+          "required": true,
+          "type": "bool | str | int"
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "register_code": {
+          "default": null,
+          "name": "register_code",
+          "required": true,
+          "type": "str"
+        },
+        "register_id": {
+          "default": null,
+          "name": "register_id",
+          "required": true,
+          "type": "str"
+        },
+        "register_name": {
+          "default": null,
+          "name": "register_name",
+          "required": true,
+          "type": "str"
+        },
+        "register_type": {
+          "default": null,
+          "name": "register_type",
+          "required": true,
+          "type": "str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_workflows.get_context": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_workflows.get_context",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "definition": {
+          "default": null,
+          "name": "definition",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_workflows.list_links": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_workflows.list_links",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "direction": {
+          "default": "all",
+          "name": "direction",
+          "required": false,
+          "type": "str"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_workflows.list_recovery_people": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_workflows.list_recovery_people",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "definition": {
+          "default": null,
+          "name": "definition",
+          "required": true,
+          "type": "str"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "stage": {
+          "default": null,
+          "name": "stage",
+          "required": true,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_workflows.list_workflows": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_workflows.list_workflows",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_workflows.save_link": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_workflows.save_link",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "definition": {
+          "default": null,
+          "name": "definition",
+          "required": true,
+          "type": "str"
+        },
+        "direction": {
+          "default": null,
+          "name": "direction",
+          "required": true,
+          "type": "str"
+        },
+        "policy": {
+          "default": null,
+          "name": "policy",
+          "required": true,
+          "type": "str"
+        },
+        "recovery_policy": {
+          "default": null,
+          "name": "recovery_policy",
+          "required": false,
+          "type": "str | dict | None"
+        },
+        "register_id": {
+          "default": null,
+          "name": "register_id",
+          "required": false,
+          "type": "str | None"
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": "str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "stage": {
+          "default": null,
+          "name": "stage",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariats.create_secretariat": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariats.create_secretariat",
+      "parameters": {
+        "active": {
+          "default": null,
+          "name": "active",
+          "required": true,
+          "type": "bool | str | int"
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "coverage": {
+          "default": null,
+          "name": "coverage",
+          "required": true,
+          "type": "str"
+        },
+        "departments": {
+          "default": null,
+          "name": "departments",
+          "required": true,
+          "type": "list[str] | str"
+        },
+        "primary_contact": {
+          "default": null,
+          "name": "primary_contact",
+          "required": false,
+          "type": "str | None"
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": "str"
+        },
+        "title": {
+          "default": null,
+          "name": "title",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariats.get_create_options": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariats.get_create_options",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariats.get_secretariat": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariats.get_secretariat",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": false,
+          "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariats.get_secretariat_edit": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariats.get_secretariat_edit",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariats.list_create_people": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariats.list_create_people",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariats.list_edit_people": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariats.list_edit_people",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariats.list_secretariats": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariats.list_secretariats",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        },
+        "status": {
+          "default": "all",
+          "name": "status",
+          "required": false,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariats.update_secretariat": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariats.update_secretariat",
+      "parameters": {
+        "active": {
+          "default": null,
+          "name": "active",
+          "required": true,
+          "type": "bool | str | int"
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "modified": {
+          "default": null,
+          "name": "modified",
+          "required": true,
+          "type": "str"
+        },
+        "primary_contact": {
+          "default": null,
+          "name": "primary_contact",
+          "required": false,
+          "type": "str | None"
+        },
+        "secretariat_id": {
+          "default": null,
+          "name": "secretariat_id",
+          "required": true,
+          "type": "str"
+        },
+        "title": {
+          "default": null,
+          "name": "title",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.selling.cancel_sales_invoice": {
       "description": null,
       "effectful": true,
@@ -11880,6 +13253,30 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.workflow_runtime.get_task_recovery": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.workflow_runtime.get_task_recovery",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "task": {
+          "default": null,
+          "name": "task",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.workflow_runtime.get_workflow_instance": {
       "description": null,
       "effectful": false,
@@ -12042,6 +13439,36 @@
       },
       "pilot": true
     },
+    "asoud_erp.api.v1.workflow_runtime.list_task_recovery": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.workflow_runtime.list_task_recovery",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "query": {
+          "default": "",
+          "name": "query",
+          "required": false,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.workflow_runtime.mark_workflow_notification_read": {
       "description": null,
       "effectful": false,
@@ -12054,6 +13481,54 @@
         "notification": {
           "default": null,
           "name": "notification",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.workflow_runtime.recover_secretariat_task": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.workflow_runtime.recover_secretariat_task",
+      "parameters": {
+        "assignee": {
+          "default": null,
+          "name": "assignee",
+          "required": true,
+          "type": "str"
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": "str"
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": "str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
+        },
+        "task": {
+          "default": null,
+          "name": "task",
           "required": true,
           "type": "str"
         }

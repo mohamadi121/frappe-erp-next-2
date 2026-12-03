@@ -71,8 +71,8 @@ def request_source() -> str:
 
 
 def record(action, *, result="success", actor=None, target_type="", target="", company="",
-           details=None, source=None, commit=False, agent=None) -> None:
-    """Write one audit row. Never raises into the caller's business flow.
+           details=None, source=None, commit=False, agent=None, strict=False) -> None:
+    """Write one audit row. Strict callers include the write in their transaction.
 
     ``commit=True`` is for failures/denials where the caller is about to raise (which
     rolls the transaction back); the row is kept.
@@ -83,6 +83,8 @@ def record(action, *, result="success", actor=None, target_type="", target="", c
     import frappe
     from frappe.utils import now_datetime
 
+    if strict and commit:
+        raise ValueError("Strict audit must not commit independently.")
     try:
         row = build_row(
             actor=actor if actor is not None else frappe.session.user, action=action, result=result,
@@ -94,4 +96,6 @@ def record(action, *, result="success", actor=None, target_type="", target="", c
             # keeps the row when the caller is about to raise (which rolls the request back)
             frappe.db.commit()
     except Exception:
+        if strict:
+            raise
         frappe.log_error(title="ASOUD Security Audit write failed")

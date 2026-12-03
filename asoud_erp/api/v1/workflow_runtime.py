@@ -598,6 +598,9 @@ def _activate_stage(instance, stage, source_task=None, automatic_trigger=None) -
     draft_json = json.dumps(draft, ensure_ascii=False)
     due_on, reminder_on = _task_deadlines(config)
     users = _users_for_stage(stage, instance)
+    from asoud_erp.services.secretariat_workflow_guard import KEY as secretariat_link_key
+
+    secretariat_stage = secretariat_link_key in config
     if stage.stage_type == "Approval":
         from asoud_erp.services.workflow_task_assignment import approval_assignees
 
@@ -617,7 +620,7 @@ def _activate_stage(instance, stage, source_task=None, automatic_trigger=None) -
                 "assigned_to": user,
                 "status": "Open",
                 "action": 'Awaiting Claim' if config.get('action_contract_version') == 1 and
-                    config.get('assignment_rule', {}).get('delivery') == 'Shared' else None,
+                    (secretariat_stage or config.get('assignment_rule', {}).get('delivery') == 'Shared') else None,
                 "assigned_on": now_datetime(),
                 "due_on": due_on,
                 "reminder_on": reminder_on,
@@ -627,12 +630,13 @@ def _activate_stage(instance, stage, source_task=None, automatic_trigger=None) -
         if config.get('action_contract_version') == 1:
             _record_activity(task, 'Assigned', 'ارجاع اقدام به مسئول مجاز ثبت شد.',
                 reference_doctype='User', reference_name=user)
-        _notify_user(
-            user,
-            _("New workflow task: {0}").format(stage.stage_title),
-            instance,
-            message=instance.subject,
-        )
+        if not secretariat_stage:
+            _notify_user(
+                user,
+                _("New workflow task: {0}").format(stage.stage_title),
+                instance,
+                message=instance.subject,
+            )
 
 
 def _action_context(instance) -> dict:
@@ -1124,7 +1128,9 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False) 
     if status and status not in allowed:
         frappe.throw(_("وضعیت نمونهٔ گردش‌کار نامعتبر است."))
     from asoud_erp.services.directive_access import instance_clause
-    where = "started_by=%(user)s AND " + ("status=%(status)s AND " if status else "") + instance_clause()
+    from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
+    where = ("started_by=%(user)s AND " + ("status=%(status)s AND " if status else "") + instance_clause()
+             + " AND (" + guarded_instance_clause() + ")")
     params = {"user": frappe.session.user, "status": status}
     start = max(0, int(start))
     names = frappe.db.sql_list(
@@ -1141,6 +1147,8 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False) 
 
 @frappe.whitelist()
 def get_workflow_instance(instance: str) -> dict:
+    from asoud_erp.services.workflow_secretariat_members import marked_instance
+
     doc = frappe.get_doc("ASOUD Workflow Instance", instance)
     _assert_instance_access(doc)
     from asoud_erp.services.directive_access import directive_for
@@ -1166,13 +1174,18 @@ def get_workflow_instance(instance: str) -> dict:
     # history. FULL viewers are unchanged.
     from asoud_erp.services import request_access, request_access_policy
 
+    scoped = marked_instance(doc)
+    if scoped:
+        activities = [row for row in activities if row.actor == frappe.session.user]
+    stage_labels = {row.get('name'): row.get('stage_title') for row in
+                    (json.loads(doc.graph_snapshot_json)['stages'] if scoped else [])}
     request = _request_of(doc)
     if request is not None:
         level = request_access.request_level(request)
         activities = request_access_policy.visible_activities(level, frappe.session.user, activities)
     for activity in activities:
         activity.update(activity_change(activity.pop("change_json", None)))
-        activity["stage_title"] = (
+        activity["stage_title"] = (stage_labels.get(activity.workflow_stage) if scoped else
             frappe.db.get_value(
                 "ASOUD Workflow Stage", activity.workflow_stage, "stage_title"
             )
@@ -1288,6 +1301,34 @@ def _request_of(instance):
     return None
 
 
+@frappe.whitelist(methods=["POST"])
+def list_task_recovery(company: str, query: str = '', start=0) -> dict:
+    from asoud_erp.services import workflow_task_recovery
+
+    _require_signed_in()
+    return success(workflow_task_recovery.list_recovery(company, query=query, start=start))
+
+
+@frappe.whitelist(methods=["POST"])
+def get_task_recovery(company: str, task: str) -> dict:
+    from asoud_erp.services import workflow_task_recovery
+
+    _require_signed_in()
+    return success(workflow_task_recovery.detail(company, task))
+
+
+@frappe.whitelist(methods=["POST"])
+def recover_secretariat_task(company: str, task: str, assignee: str, reason: str,
+                             revision: str, request_key: str) -> dict:
+    from asoud_erp.services import workflow_task_recovery
+
+    _require_signed_in()
+    if not company:
+        workflow_task_recovery._deny()
+    return success(workflow_task_recovery.recover(
+        task, assignee, reason, revision, request_key, company=company))
+
+
 @frappe.whitelist()
 def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dict:
     doc = frappe.get_doc("ASOUD Workflow Task", task)
@@ -1332,7 +1373,12 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
         if config.get('action_contract_version') != 1:
             frappe.throw('واگذاری مجدد برای این اقدام فعال نیست.', frappe.PermissionError)
         return success(reassignment_candidates(doc, config, candidate_query, candidate_start))
-    original_access = config.get('action_contract_version') != 1 or config.get('allow_original_access', True)
+    from asoud_erp.services.secretariat_workflow_guard import KEY
+
+    secretariat = KEY in config
+    # A record-level read is not an independent authorisation for all fields.
+    original_access = not secretariat and (
+        config.get('action_contract_version') != 1 or config.get('allow_original_access', True))
     history = _workflow_history(
         doc.workflow_instance,
         ["name", "workflow_task", "workflow_stage", "actor", "action", "comment", "created_on",
@@ -1344,6 +1390,8 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
     if request is not None:
         history = request_access_policy.visible_activities(
             request_access.request_level(request), frappe.session.user, history)
+    elif secretariat:
+        history = [row for row in history if row.actor == frappe.session.user]
     for activity in history:
         activity.update(activity_change(activity.pop("change_json", None)))
     actors = list({activity.actor for activity in history if activity.actor})
@@ -1493,7 +1541,7 @@ def save_workflow_task_draft(task: str, response: str | dict, supplementary_valu
         frappe.get_doc('ASOUD Workflow Instance', doc.workflow_instance, for_update=True)
         doc = frappe.get_doc('ASOUD Workflow Task', task, for_update=True)
         _assert_task_owner(doc)
-        assert_writable(doc, stage_config)
+        assert_writable(doc, stage_config, operation='Draft')
         if not stage_config.get('allow_draft', True):
             frappe.throw('ذخیرهٔ پیش‌نویس برای این اقدام مجاز نیست.')
         values = prepare(doc, stage_config, draft=True, values=values)
@@ -1526,7 +1574,7 @@ def upload_workflow_attachment(task: str, filename: str, content_base64: str) ->
 
         frappe.get_doc('ASOUD Workflow Instance', doc.workflow_instance, for_update=True)
         doc = frappe.get_doc('ASOUD Workflow Task', task, for_update=True)
-        assert_writable(doc, stage_config)
+        assert_writable(doc, stage_config, operation='Attachment')
         _assert_task_owner(doc)
         if not stage_config.get('allow_add_attachments'):
             frappe.throw('افزودن پیوست جدید برای این اقدام مجاز نیست.')
@@ -1618,21 +1666,36 @@ def complete_workflow_task(
     request_id: str | None = None,
 ) -> dict:
     from asoud_erp.services.directive_access import reject_generic
+    from asoud_erp.services.workflow_secretariat_members import check_actor, marked_instance
     from asoud_erp.services.workflow_task_completion import (
         completion_change_json,
+        completion_fingerprint,
         previous_completion,
     )
     _validate_request_id(request_id)
     original = frappe.get_doc("ASOUD Workflow Task", task)
     reject_generic(original)
     _assert_task_owner(original)
-    if original.status != "Open":
+    scope_instance = frappe.get_doc('ASOUD Workflow Instance', original.workflow_instance)
+    scoped = marked_instance(scope_instance)
+    fingerprint = completion_fingerprint(action, comment, response, assignee, supplementary_values) if scoped else None
+    if not scoped and original.status != "Open":
         # A network retry re-sends the same request_id after the decision was
         # already applied; return the stored result instead of a validation error.
         replay = previous_completion(task, request_id)
         if replay:
             return success(replay)
     instance = frappe.get_doc('ASOUD Workflow Instance', original.workflow_instance, for_update=True)
+    if scoped:
+        current = frappe.get_doc('ASOUD Workflow Task', task, for_update=True)
+        _assert_task_owner(current)
+        if current.status != 'Open':
+            if action == 'Complete':
+                check_actor(instance, current.workflow_stage, 'Complete', lock=True)
+                replay = previous_completion(task, request_id, fingerprint=fingerprint)
+                if replay:
+                    return success(replay)
+            frappe.throw('این اقدام دیگر باز نیست.')
     if instance.status != 'Running' or instance.current_stage != original.workflow_stage:
         frappe.throw('این وظیفه دیگر در مرحلهٔ جاری یک فرایند فعال نیست؛ وضعیت صفحه را تازه کنید.')
     original_config = json.loads(stage_for(instance, original.workflow_stage).config_json or '{}')
@@ -1746,7 +1809,7 @@ def complete_workflow_task(
     doc.response_json = json.dumps(normalized_response, ensure_ascii=False)
     doc.completed_on = now_datetime()
     doc.save(ignore_permissions=True)
-    _record_activity(doc, action, doc.comment, change_json=completion_change_json(request_id))
+    _record_activity(doc, action, doc.comment, change_json=completion_change_json(request_id, fingerprint=fingerprint))
     action_labels = {
         "Complete": _("Workflow stage completed"),
         "Approve": _("Workflow request approved"),
@@ -1920,6 +1983,8 @@ def _deadline_task_names(filters):
 
 def process_workflow_deadlines() -> None:
     """Send one reminder/escalation per open task; invoked by the hourly scheduler."""
+    from asoud_erp.services.workflow_secretariat_members import marked_instance
+
     current = now_datetime()
     for name in _deadline_task_names({
         "status": "Open",
@@ -1930,11 +1995,13 @@ def process_workflow_deadlines() -> None:
         frappe.db.savepoint("asoud_deadline_reminder")
         try:
             task = frappe.get_doc("ASOUD Workflow Task", name)
+            instance = frappe.get_doc("ASOUD Workflow Instance", task.workflow_instance)
+            if marked_instance(instance):
+                continue
             if task.get('directive_kind'):
                 from asoud_erp.api.v1.directives import notify_reminder
                 notify_reminder(task)
                 continue
-            instance = frappe.get_doc("ASOUD Workflow Instance", task.workflow_instance)
             _notify_user(
                 task.assigned_to,
                 _("Workflow task is nearing its deadline"),
@@ -1955,6 +2022,9 @@ def process_workflow_deadlines() -> None:
         frappe.db.savepoint("asoud_deadline_overdue")
         try:
             task = frappe.get_doc("ASOUD Workflow Task", name)
+            instance = frappe.get_doc("ASOUD Workflow Instance", task.workflow_instance)
+            if marked_instance(instance):
+                continue
             if task.get("directive_kind"):
                 from asoud_erp.api.v1.directives import notify_overdue
                 notify_overdue(task)
@@ -1966,7 +2036,6 @@ def process_workflow_deadlines() -> None:
 
                 escalate(name, current)
                 continue
-            instance = frappe.get_doc("ASOUD Workflow Instance", task.workflow_instance)
             _notify_user(
                 task.assigned_to,
                 _("Workflow task is overdue"),

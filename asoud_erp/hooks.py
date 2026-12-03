@@ -8,6 +8,11 @@ app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
 doc_events = {
+    "File": {"validate": "asoud_erp.services.communication_access.guard_file",
+             "on_trash": "asoud_erp.services.communication_access.guard_file"},
+    "DocShare": {"validate": ["asoud_erp.services.communication_access.guard_share",
+                              "asoud_erp.services.security_record_access.guard_share"]},
+    "Notification Log": {"before_insert": "asoud_erp.services.communication_access.notification_guard"},
     "Email Queue": {"before_insert": "asoud_erp.services.first_office_setup.block_internal_mail"},
     "*": {
         "validate": ["asoud_erp.services.setup_reset.guard_write", "asoud_erp.services.directive_access.guard_write", "asoud_erp.services.office_permission_scope.guard_write"],
@@ -73,23 +78,39 @@ scheduler_events = {
 
 has_permission = {
     "*": "asoud_erp.services.office_permission_scope.permission",
-    "ASOUD Internal Communication": "asoud_erp.services.directive_access.communication_permission",
+    "ASOUD Access Assignment": "asoud_erp.services.office_permission_scope.access_record_permission",
+    "ASOUD Role Definition": "asoud_erp.services.office_permission_scope.access_record_permission",
+    "ASOUD Secretariat": "asoud_erp.services.secretariat_scope.document_permission",
+    "ASOUD Secretariat Coverage": "asoud_erp.services.secretariat_scope.coverage_permission",
+    "ASOUD Internal Communication": "asoud_erp.services.communication_access.permission",
     "ASOUD Action Execution": "asoud_erp.services.automatic_action_metadata.execution_permission",
     "ASOUD Workflow Request": "asoud_erp.services.request_access.request_permission",
     "File": "asoud_erp.services.request_access.file_permission",
+    "Notification Log": "asoud_erp.services.communication_access.notification_permission",
     "ASOUD Workflow Instance": "asoud_erp.services.request_access.workflow_record_permission",
     "ASOUD Workflow Task": "asoud_erp.services.request_access.workflow_record_permission",
     "ASOUD Workflow Activity": "asoud_erp.services.request_access.workflow_record_permission",
 }
 permission_query_conditions = {
     "*": "asoud_erp.services.office_permission_scope.query",
+    "ASOUD Access Assignment": "asoud_erp.services.office_permission_scope.assignment_query",
+    "ASOUD Security Audit": "asoud_erp.services.security_record_access.audit_query",
+    "ASOUD API Request": "asoud_erp.services.security_record_access.receipt_query",
+    "ASOUD Role Definition": "asoud_erp.services.office_permission_scope.role_definition_query",
+    "ASOUD Secretariat": "asoud_erp.services.secretariat_scope.permission_query",
+    "ASOUD Secretariat Coverage": "asoud_erp.services.secretariat_scope.coverage_query",
     "ASOUD Internal Communication": "asoud_erp.services.directive_access.communication_query",
     "ASOUD Action Execution": "asoud_erp.services.automatic_action_metadata.execution_query",
     "ASOUD Workflow Request": "asoud_erp.services.request_access.request_query",
     "File": "asoud_erp.services.request_access.file_query",
+    "Notification Log": "asoud_erp.services.communication_access.notification_query",
     "ASOUD Workflow Instance": "asoud_erp.services.request_access.instance_query",
     "ASOUD Workflow Task": "asoud_erp.services.request_access.task_query",
     "ASOUD Workflow Activity": "asoud_erp.services.request_access.activity_query",
 }
 
 override_doctype_class = {"File": "asoud_erp.services.private_file.ASOUDPrivateFile"}
+override_whitelisted_methods = {
+    "frappe.desk.form.load.getdoc": "asoud_erp.services.desk_attachment_access.getdoc",
+    "frappe.desk.form.load.get_docinfo": "asoud_erp.services.desk_attachment_access.get_docinfo",
+}

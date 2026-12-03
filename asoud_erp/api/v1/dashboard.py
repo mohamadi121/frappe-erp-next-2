@@ -119,12 +119,31 @@ def get_system_summary() -> dict:
     erp_documents.require_roles("System Manager")
     from frappe.utils.scheduler import is_scheduler_disabled
 
+    from asoud_erp.services.security_record_access import receipt_visibility
+    from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
+
     system_users = {"user_type": "System User", "name": ["not in", frappe.STANDARD_USERS]}
     since_online = add_to_date(now_datetime(), minutes=-ONLINE_MINUTES)
     since_day = add_to_date(now_datetime(), hours=-24)
     stuck_before = add_to_date(now_datetime(), minutes=-STUCK_SYNC_MINUTES)
-    last_sync = frappe.get_all("ASOUD API Request", filters={"status": "Completed"},
-                               fields=["modified"], order_by="modified desc", limit_page_length=1)
+    user = frappe.session.user
+    receipt_scope = receipt_visibility(user)
+    last_sync = frappe.db.sql(
+        "select modified from `tabASOUD API Request` where status=%s and " + receipt_scope
+        + " order by modified desc limit 1", ("Completed",), as_dict=True,
+    )
+    stuck_requests = frappe.db.sql(
+        "select count(*) from `tabASOUD API Request` where status=%s and modified<%s and " + receipt_scope,
+        ("Processing", stuck_before),
+    )[0][0]
+    if user == "Administrator":
+        pending = frappe.db.count("ASOUD Workflow Task", {"status": "Open"})
+    else:
+        pending = frappe.db.sql(
+            "select count(*) from `tabASOUD Workflow Task` where status=%s and workflow_instance in "
+            "(select name from `tabASOUD Workflow Instance` where " + guarded_instance_clause() + ")",
+            ("Open",),
+        )[0][0]
     return success({
         "users": {
             "total": frappe.db.count("User", system_users),
@@ -134,12 +153,11 @@ def get_system_summary() -> dict:
             "online_window_minutes": ONLINE_MINUTES,
         },
         "storage": _storage(),
-        "pending_workflow_tasks": frappe.db.count("ASOUD Workflow Task", {"status": "Open"}),
+        "pending_workflow_tasks": pending,
         "errors_last_24h": frappe.db.count("Error Log", {"creation": [">=", since_day]}),
         "sync": {
             "last_completed_on": str(last_sync[0].modified) if last_sync else None,
-            "stuck_requests": frappe.db.count("ASOUD API Request", {
-                "status": "Processing", "modified": ["<", stuck_before]}),
+            "stuck_requests": stuck_requests,
         },
         "scheduler_enabled": not is_scheduler_disabled(verbose=False),
     })

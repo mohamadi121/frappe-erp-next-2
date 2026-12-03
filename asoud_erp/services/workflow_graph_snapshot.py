@@ -22,7 +22,7 @@ def ready() -> bool:
     return frappe.db.has_column("ASOUD Workflow Instance", "graph_snapshot_json")
 
 
-def capture(definition: str) -> str:
+def capture(definition: str, *, pin_recovery=True) -> str:
     """Serialize the definition's full graph to a JSON string.
 
     Transitions are ordered by ``sequence_no`` so a snapshot read keeps the same
@@ -32,7 +32,12 @@ def capture(definition: str) -> str:
         fields=STAGE_FIELDS, limit_page_length=0)
     transitions = frappe.get_all(TRANSITION, filters={"workflow_definition": definition},
         fields=TRANSITION_FIELDS, order_by="sequence_no asc", limit_page_length=0)
-    return json.dumps({"stages": [dict(row) for row in stages],
+    rows = [dict(row) for row in stages]
+    if pin_recovery and any('"recovery_policy"' in (row.get('config_json') or '') for row in rows):
+        from asoud_erp.services.secretariat_recovery_policy import freeze
+
+        freeze(definition, rows)
+    return json.dumps({"stages": rows,
                        "transitions": [dict(row) for row in transitions]}, ensure_ascii=False)
 
 
@@ -153,7 +158,7 @@ def backfill_snapshot(definition) -> str:
     ``snapshot_source`` marker so readers can tell a backfilled snapshot from a
     frozen one. Readers ignore unknown keys, so the marker is additive.
     """
-    data = json.loads(capture(definition))
+    data = json.loads(capture(definition, pin_recovery=False))
     data["snapshot_source"] = "backfill_live_graph"
     return json.dumps(data, ensure_ascii=False)
 

@@ -4,6 +4,9 @@ from frappe.model.document import Document
 
 class ASOUDAccessAssignment(Document):
     def validate(self):
+        from asoud_erp.services.action_permissions import validate_assignment_write
+
+        validate_assignment_write(self)
         if self.is_new() and self.native_role and self.native_role.startswith('ASOUD-ACCESS-'):
             # Keep legacy technical role assignment behavior; a default Company
             # is not proof that this global row belongs to that office.

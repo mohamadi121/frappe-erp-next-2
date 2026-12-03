@@ -1,5 +1,6 @@
 """Native user-action regressions; no mocked DB and no live production writes."""
 import json
+from unittest.mock import patch
 from uuid import uuid4
 
 import frappe
@@ -237,10 +238,12 @@ class TestWorkflowUserActions(APITestCase):
         for i in range(210):
             email = f'bulk_{i}_{uuid4().hex[:6]}@example.com'
             if not frappe.db.exists('User', email):
-                frappe.get_doc({
-                    'doctype': 'User', 'email': email, 'first_name': f'Bulk {i}',
-                    'enabled': 0, 'user_type': 'System User'
-                }).insert(ignore_permissions=True)
+                # Preserve Frappe throttling outside this isolated mass-fixture setup.
+                with patch('frappe.core.doctype.user.user.throttle_user_creation'):
+                    frappe.get_doc({
+                        'doctype': 'User', 'email': email, 'first_name': f'Bulk {i}',
+                        'enabled': 0, 'user_type': 'System User'
+                    }).insert(ignore_permissions=True)
             frappe.get_doc({
                 'doctype': 'Has Role', 'parent': email, 'parenttype': 'User',
                 'parentfield': 'roles', 'role': role

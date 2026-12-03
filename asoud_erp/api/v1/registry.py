@@ -142,6 +142,11 @@ def _matches_read_rule(method: str) -> bool:
 # nor a read rule. Each entry is the *semantic* kind, with a one-line reason.
 # --------------------------------------------------------------------------- #
 EXACT: dict[str, str] = {
+    # Secretariat administrative actions are online-only, not queued mutations.
+    "asoud_erp.api.v1.secretariat_members.end_membership": "write",
+    "asoud_erp.api.v1.secretariat_members.reactivate_membership": "write",
+    "asoud_erp.api.v1.workflow_runtime.recover_secretariat_task": "write",
+    "asoud_erp.api.v1.secretariat_registers.suggest_secretariat_register_code": "read",
     # --- writes that carry no write verb (queued by the offline outbox) ---
     "asoud_erp.api.v1.directives.issue": "write",
     "asoud_erp.api.v1.directives.start": "write",
