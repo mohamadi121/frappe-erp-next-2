@@ -2,6 +2,8 @@
 
 Office cards and selection: [shared authorised scope and contact validation](offices.md).
 
+Organisation settings: [secretariat directory](secretariats.md).
+
 Workflow user actions: [result forms and shared assignment](workflow-user-actions.md).
 
 Draft path editing: [native insertion, cancellation and safe deletion](workflow-paths.md).

@@ -14,6 +14,9 @@ def require_activation_ready(doc):
     stages = frappe.db.sql('select name, stage_type, stage_title, configuration_status, config_json '
         'from `tabASOUD Workflow Stage` where workflow_definition=%s limit 201 for update',
         (doc.name,), as_dict=True)
+    from asoud_erp.services.secretariat_workflow_guard import forbid_run
+
+    forbid_run(stages)
     edges = frappe.db.sql('select from_stage, to_stage, transition_label, condition_json '
         'from `tabASOUD Workflow Transition` where workflow_definition=%s limit 1001 for update',
         (doc.name,), as_dict=True)

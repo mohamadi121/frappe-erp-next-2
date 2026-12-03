@@ -4,9 +4,15 @@ from typing import Any
 
 import frappe
 
-from .responses import failure
+from .responses import failure, success
 
 _ALLOWED_PREFIX = "asoud_erp.api.v1."
+_DIRECTIVES_PREFIX = _ALLOWED_PREFIX + "directives."
+_REGISTER_ONLINE_ONLY = {
+    "asoud_erp.api.v1.secretariat_registers.create_secretariat_register",
+    "asoud_erp.api.v1.secretariat_registers.update_secretariat_register",
+    "asoud_erp.api.v1.secretariat_registers.save_secretariat_numbering_settings",
+}
 _MUTATION_PREFIXES = (
     "add_",
     "apply_",
@@ -52,14 +58,40 @@ def execute_mutation(
     payload: str | dict[str, Any] | None = None,
 ) -> dict:
     """Execute a v1 mutation once and return the original API envelope."""
+    return _execute_mutation(request_key, target_method, payload)
+
+
+def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -> dict:
+    # Only a server-side test harness may supply the pilot registry. No RPC
+    # argument, site setting, or request header selects this execution path.
     key = (request_key or "").strip()
     method = (target_method or "").strip()
+    policy = None
+    if pilot is not None:
+        policy = pilot.get(method)
+        if policy is None or method != target_method:
+            return failure("METHOD_NOT_ALLOWED", "این متد در محدودهٔ آزمایش نیست.")
     if not key or len(key) > 140:
         return failure("INVALID_REQUEST_KEY", "شناسه یکتای درخواست معتبر نیست.")
+    if key.lower().startswith("secretariat-register-") or method in _REGISTER_ONLINE_ONLY:
+        return failure("METHOD_NOT_ALLOWED", "ایجاد و ویرایش دفتر ثبت فقط در حالت برخط مجاز است.")
+    if (key.lower().startswith('secretariat-recovery-')
+            or method == 'asoud_erp.api.v1.workflow_runtime.recover_secretariat_task'):
+        return failure('METHOD_NOT_ALLOWED', 'تعیین تکلیف دبیرخانه در صف آفلاین مجاز نیست.')
+    if (key.lower().startswith('secretariat-wf-')
+            or method == 'asoud_erp.api.v1.secretariat_workflows.save_link'):
+        return failure('METHOD_NOT_ALLOWED', 'تنظیم ارتباط گردش کار فقط در حالت برخط مجاز است.')
+    if method == 'asoud_erp.api.v1.hr.create_communication':
+        return failure('METHOD_NOT_ALLOWED', 'ارسال مکاتبه فقط در حالت برخط و در دفتر جاری مجاز است.')
     if not method.startswith(_ALLOWED_PREFIX) or not _is_mutation(method):
         return failure("METHOD_NOT_ALLOWED", "این متد برای همگام‌سازی مجاز نیست.")
     if method == "asoud_erp.api.v1.sync.execute_mutation":
         return failure("METHOD_NOT_ALLOWED", "فراخوانی بازگشتی مجاز نیست.")
+    if policy is not None:
+        target = policy.target
+        frappe.is_whitelisted(target)
+        if "POST" not in frappe.allowed_http_methods_for_whitelisted_func.get(target, ()):
+            return failure("METHOD_NOT_ALLOWED", "این متد برای ارسال آزمایشی مجاز نیست.")
     if getattr(getattr(frappe, "local", None), "asoud_personnel_representation", None):
         from asoud_erp.services import personnel_representation
 
@@ -67,6 +99,19 @@ def execute_mutation(
             frappe.throw("این عملیات امنیتی در حالت نمایندگی مجاز نیست.", frappe.PermissionError)
 
     values = _payload(payload)
+    if (key.lower().startswith('action-permissions-')
+            or (method in {'asoud_erp.api.v1.access_profiles.save_profile',
+                           'asoud_erp.api.v1.access_profiles.save_account_access'}
+                and {'action_permissions', 'action_request_key', 'action_profile_revision'} & values.keys())):
+        return failure('METHOD_NOT_ALLOWED', 'تغییر مجوزهای تخصصی فقط در حالت برخط مجاز است.')
+    if method.rsplit('.', 1)[-1] in (
+        'complete_workflow_task', 'save_workflow_task_draft', 'upload_workflow_attachment',
+    ) and isinstance(values.get('task'), str):
+        from asoud_erp.services.workflow_secretariat_members import INSTANCE, marked_instance
+
+        instance = frappe.db.get_value('ASOUD Workflow Task', values['task'], 'workflow_instance')
+        if instance and marked_instance(frappe.get_doc(INSTANCE, instance)):
+            return failure('METHOD_NOT_ALLOWED', 'اقدام دبیرخانه فقط در حالت برخط قابل بررسی است.')
     fingerprint = _fingerprint(method, values)
 
     existing = frappe.db.get_value(
@@ -83,9 +128,26 @@ def execute_mutation(
     ):
         return failure("REQUEST_KEY_CONFLICT", "این شناسه قبلا برای عملیات دیگری ثبت شده است.")
     if existing and existing.status == "Completed":
-        return json.loads(existing.response_json)
+        if policy is not None:
+            from asoud_erp.services.sync_replay_pilot import replay
+
+            return replay(policy, existing, values, _stored_response(existing.response_json))
+        if method.startswith(_DIRECTIVES_PREFIX):
+            envelope = _stored_response(existing.response_json)
+            if getattr(existing, "payload_hash", None) and envelope["ok"]:
+                from .directives import replay_completed
+
+                data = replay_completed(method.removeprefix(_DIRECTIVES_PREFIX), values, envelope.get("data"))
+                if data is not None:
+                    return success(data)
+            return failure("REPLAY_RESULT_UNAVAILABLE",
+                           "نتیجهٔ ثبت قبلی قابل بازیابی نیست؛ عملیات دوباره اجرا نشد.")
+        return _stored_response(existing.response_json)
     if existing:
         return failure("REQUEST_IN_PROGRESS", "این درخواست در حال پردازش است.")
+
+    if policy is not None and policy.before_write is not None:
+        policy.before_write(values)
 
     request_doc = frappe.get_doc(
         {
@@ -96,14 +158,36 @@ def execute_mutation(
             "status": "Processing",
         }
     )
-    request_doc.insert(ignore_permissions=True)
+    if policy is None:
+        request_doc.insert(ignore_permissions=True)
+    else:
+        from asoud_erp.services.sync_replay_pilot import insert_receipt
 
-    result = frappe.get_attr(method)(**values)
+        rejected = insert_receipt(request_doc, fingerprint)
+        if rejected is not None:
+            return rejected
+
+    result = (policy.target if policy is not None else frappe.get_attr(method))(**values)
     if not isinstance(result, dict) or "ok" not in result:
         result = failure("INVALID_RESPONSE", "پاسخ عملیات قابل پردازش نیست.")
     request_doc.status = "Completed"
     request_doc.response_json = json.dumps(result, ensure_ascii=False, default=str)
     request_doc.save(ignore_permissions=True)
+    return result
+
+
+def _stored_response(raw: str | None) -> dict:
+    # A completed receipt is evidence of a historical attempt, independently
+    # of whether its stored envelope can still be decoded. Never retry the
+    # operation or rewrite the receipt just because its response is unusable.
+    try:
+        result = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        result = None
+    if (not isinstance(result, dict) or not isinstance(result.get("ok"), bool)
+            or (result["ok"] and "data" not in result)
+            or (not result["ok"] and not isinstance(result.get("error"), dict))):
+        return failure("INVALID_RESPONSE", "پاسخ عملیات قابل پردازش نیست.")
     return result
 
 

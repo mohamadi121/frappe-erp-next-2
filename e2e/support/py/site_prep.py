@@ -48,6 +48,14 @@ def connect() -> None:
     frappe.set_user("Administrator")
 
 
+def require_replay_test_site() -> None:
+    if (SITE != "form-final-20261120.localhost" or not frappe.conf.allow_tests
+            or os.path.realpath(BENCH) != os.path.expanduser("~/asoud-routing-test-20261111")
+            or frappe.conf.get("db_host") not in (None, "127.0.0.1", "localhost")
+            or frappe.conf.db_name in {"mysql", "mariadb", "production", "frappe"}):
+        raise RuntimeError("Only the isolated replay pilot may change these fixtures")
+
+
 def company() -> str:
     return frappe.db.get_single_value("Global Defaults", "default_company") or frappe.get_all(
         "Company", pluck="name", limit=1
@@ -340,6 +348,193 @@ def main() -> None:
         result = ensure()
     elif action == "status":
         result = state()
+    elif action == "replay-pilot-snapshot":
+        require_replay_test_site()
+        key, kind, source = options["key"], options["kind"], options["source"]
+        if not key.startswith("E2E-B121-"):
+            raise ValueError("Only a B1.2.1 test receipt can be inspected")
+        receipt = frappe.db.get_value("ASOUD API Request", key,
+            ["status", "method", "payload_hash", "modified"], as_dict=True)
+        if kind == "draft" and source.startswith("E2E-B121-"):
+            effect = frappe.db.count("ASOUD Workflow Definition", {"workflow_title": source})
+        elif kind == "note" and (frappe.db.get_value("Notification Log", source, "subject") or "").startswith(
+                "E2E-Replay-Note "):
+            effect = frappe.db.get_value("Notification Log", source, ["read", "modified"])
+        elif kind == "task" and frappe.db.exists("ASOUD Workflow Task", source):
+            instance = frappe.db.get_value("ASOUD Workflow Task", source, "workflow_instance")
+            definition = frappe.db.get_value("ASOUD Workflow Instance", instance, "workflow_definition")
+            title = frappe.db.get_value("ASOUD Workflow Definition", definition, "workflow_title") or ""
+            if not title.startswith("E2E-Replay-Action "):
+                raise ValueError("Only a synthetic task can be inspected")
+            effect = {
+                "saved": bool(frappe.db.get_value("ASOUD Workflow Task", source, "draft_json")),
+                "modified": frappe.db.get_value("ASOUD Workflow Task", source, "modified"),
+                "activities": frappe.db.count("ASOUD Workflow Activity", {"workflow_task": source}),
+            }
+        else:
+            raise ValueError("Unknown synthetic fixture")
+        result = {"receipt": receipt, "effect": effect, "count": frappe.db.count("ASOUD API Request", {"name": key})}
+    elif action in {"replay-pilot-revoke", "replay-pilot-restore", "replay-pilot-make-note", "replay-pilot-make-task",
+                    "replay-pilot-transfer-note", "replay-pilot-drop-note"}:
+        require_replay_test_site()
+        if action == "replay-pilot-make-task":
+            from asoud_erp.api.v1 import workflow, workflow_runtime
+            from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER
+            from asoud_erp.integration_tests.request_fixtures import make_definition
+
+            title = "E2E-Replay-Action " + options["suffix"]
+            definition, stages = make_definition(company(), approvals=0, fields=[])
+            stage = next(item for item in stages.values() if item.stage_type == "User Task")
+            frappe.db.set_value("ASOUD Workflow Definition", definition,
+                                {"status": "Inactive", "workflow_title": title})
+            workflow.save_stage_settings(definition, stage.name, {
+                "title": title, "activity_type": "Data Entry", "task_purpose": "Existing",
+                "assignment_type": "Initiator", "action_contract_version": 1, "result_mode": "Simple",
+                "allow_draft": True, "assignment_rule": {"basis": "Subject", "subject": "Initiator"},
+            })
+            workflow.save_start_settings(definition, "Manual", ["Employee"], "General Subject",
+                settings={"trigger_type": "Manual", "initiator_roles": ["Employee"]})
+            frappe.db.set_value("ASOUD Workflow Definition", definition, "status", "Active")
+            frappe.set_user(EMPLOYEE_USER)
+            instance = workflow_runtime.start_workflow_instance(definition, title, reason="آزمون")["data"]["name"]
+            task = frappe.db.get_value("ASOUD Workflow Task", {"workflow_instance": instance, "assigned_to": EMPLOYEE_USER})
+            frappe.set_user("Administrator")
+            result = {"definition": definition, "task": task}
+        elif action == "replay-pilot-make-note":
+            note = frappe.get_doc({"doctype": "Notification Log", "subject": "E2E-Replay-Note " + options["suffix"],
+                "type": "Alert", "for_user": "asoud.employee@example.com",
+                "document_type": "ASOUD Workflow Instance"}).insert(ignore_permissions=True)
+            result = {"notification": note.name}
+        elif action in {"replay-pilot-transfer-note", "replay-pilot-drop-note"}:
+            name = options["notification"]
+            title = frappe.db.get_value("Notification Log", name, "subject") or ""
+            if not title.startswith("E2E-Replay-Note "):
+                raise ValueError("Only a synthetic pilot notification can be changed")
+            if action == "replay-pilot-transfer-note":
+                frappe.db.set_value("Notification Log", name, "for_user", "e2e.outsider@example.com")
+            else:
+                frappe.delete_doc("Notification Log", name, ignore_permissions=True)
+            result = {"changed": True}
+        else:
+            user = frappe.get_doc("User", "e2e.accounts@example.com")
+            if action == "replay-pilot-revoke":
+                user.remove_roles("Accounts Manager")
+            else:
+                user.add_roles("Accounts Manager")
+            result = {"changed": True}
+        frappe.db.commit()
+    elif action == "secretariat-fixture":
+        from asoud_erp.services.secretariat_create import secretariat_insert
+
+        first, second = company(), ensure_second_company()
+        for owner in (first, second):
+            doc = (frappe.get_doc("ASOUD Company Setup", owner)
+                   if frappe.db.exists("ASOUD Company Setup", owner)
+                   else frappe.new_doc("ASOUD Company Setup"))
+            doc.company, doc.office_saved = owner, 1
+            doc.save(ignore_permissions=True)
+            if not frappe.db.exists("ASOUD Secretariat", {"company": owner, "code": "E2E-SECRETARIAT"}):
+                with secretariat_insert():
+                    frappe.get_doc(dict(doctype="ASOUD Secretariat", company=owner, code="E2E-SECRETARIAT",
+                                        title="دبیرخانه آزمایشی HTTP")).insert()
+        frappe.db.commit()
+        result = {"company": first, "foreign": second}
+    elif action == "secretariat-register-fixture":
+        from asoud_erp.services.secretariat_create import secretariat_insert
+        from asoud_erp.services.secretariat_registers import REGISTER
+
+        first, second = company(), ensure_second_company()
+        parents, records = [], []
+        for i, owner in enumerate((first, first, second), start=1):
+            code = f"E2E-REGISTER-PARENT-{i}" + options.get("suffix", "")
+            parent = frappe.db.get_value("ASOUD Secretariat", {"company": owner, "code": code}, "name")
+            if not parent:
+                with secretariat_insert():
+                    parent = frappe.get_doc(dict(doctype="ASOUD Secretariat", company=owner, code=code,
+                                                 title="دبیرخانه آزمون دفاتر ثبت", active=int(i != 1))).insert().name
+            parents.append(parent)
+            code = "E2E-REG-001"
+            name = frappe.db.get_value(REGISTER, {"secretariat": parent, "register_code": code}, "name")
+            if not name:
+                row = frappe.get_doc(dict(doctype=REGISTER, name=frappe.generate_hash(length=10),
+                                          secretariat=parent, register_name="دفتر آزمون HTTP",
+                                          register_code=code, register_type="Incoming", is_active=1))
+                row.db_insert()  # Isolated fixture: no application write path or series.
+                name = row.name
+            records.append(name)
+        frappe.db.commit()
+        columns = frappe.db.sql("show full columns from `tabASOUD Secretariat Register`", as_dict=True)
+        result = {"company": first, "foreign": second, "parents": parents, "records": records,
+                  "code_collation": next(row.Collation for row in columns if row.Field == "register_code")}
+    elif action == 'secretariat-workflow-fixture':
+        from asoud_erp.api.v1 import workflow
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+
+        if SITE != 'form-final-20261120.localhost' or not BENCH.endswith('/asoud-routing-test-20261111'):
+            raise RuntimeError('Secretariat workflow fixture requires the isolated ASOUD site.')
+        office = company()
+        definition, stages = make_definition(office, approvals=0, fields=[])
+        stage = next(s.name for s in stages.values() if s.stage_type == 'User Task')
+        frappe.db.set_value('ASOUD Workflow Definition', definition,
+                            {'status': 'Inactive', 'readiness_status': 'Pending'})
+        workflow.save_start_settings(definition, 'Manual', ['System Manager'], 'General Subject',
+                                     settings={'trigger_type': 'Manual', 'initiator_roles': ['System Manager']})
+        workflow.save_stage_settings(definition, stage, {
+            'title': 'ثبت دبیرخانه', 'activity_type': 'Data Entry', 'task_purpose': 'Existing',
+            'assignment_type': 'Initiator', 'action_contract_version': 1, 'result_mode': 'Simple',
+            'assignment_rule': {'basis': 'Subject', 'subject': 'Initiator'},
+        })
+        frappe.db.commit()
+        result = {'definition': definition, 'stage': stage}
+    elif action == "secretariat-numbering-test-policy":
+        from frappe.installer import update_site_config
+
+        if SITE != "form-final-20261120.localhost" or not BENCH.endswith("/asoud-routing-test-20261111"):
+            raise RuntimeError("This temporary policy is restricted to the isolated ASOUD checkout.")
+        key = "asoud_secretariat_numbering_office_timezones"
+        path = frappe.get_site_path("site_config.json")
+        with open(path, encoding="utf-8") as config_file:
+            config = json.load(config_file)
+        if "restore" in options:
+            before = json.loads(options["restore"])
+            update_site_config(key, before.get("value") if before.get("present") else "None", site_config_path=path)
+            result = {"restored": True}
+        else:
+            current = config.get(key) or {}
+            update_site_config(key, {**current, company(): "Asia/Tehran"}, site_config_path=path)
+            result = {"present": key in config, "value": config.get(key)}
+    elif action == "secretariat-register-series-snapshot":
+        result = {"series": dict(frappe.db.sql("select name,current from `tabSeries` order by name"))}
+    elif action == "secretariat-coverage-unit":
+        filters = {"company": company(), "department_name": "E2E-Secretariat Coverage"}
+        unit = frappe.db.exists("Department", filters)
+        if not unit:
+            unit = frappe.get_doc(dict(doctype="Department", **filters)).insert().name
+        frappe.db.commit()
+        result = {"unit": unit}
+    elif action in {"secretariat-grant-test-hr", "secretariat-revoke-test-hr"}:
+        user = frappe.get_doc("User", "e2e.admin@example.com")
+        role = next((row for row in user.roles if row.role == "HR Manager"), None)
+        added = False
+        if action == "secretariat-grant-test-hr" and role is None:
+            user.add_roles("HR Manager")
+            added = True
+        elif action == "secretariat-revoke-test-hr" and role is not None:
+            user.remove_roles("HR Manager")
+        frappe.db.commit()
+        result = {"added": added}
+    elif action in {"secretariat-grant-second-office", "secretariat-revoke-second-office"}:
+        rule = {"user": "e2e.admin@example.com", "allow": "Company", "for_value": ensure_second_company(),
+                "apply_to_all_doctypes": 1}
+        name = frappe.db.exists("User Permission", rule)
+        if action == "secretariat-grant-second-office" and not name:
+            name = frappe.get_doc(dict(doctype="User Permission", **rule)).insert(ignore_permissions=True).name
+        elif action == "secretariat-revoke-second-office" and name and name == options.get("grant"):
+            frappe.delete_doc("User Permission", name, ignore_permissions=True)
+        else:
+            name = None
+        frappe.db.commit()
+        result = {"grant": name}
     elif action == 'office-access-fixture':
         import secrets
 
@@ -362,7 +557,9 @@ def main() -> None:
         foreign.set_new_name()
         foreign.db_insert()
         frappe.db.commit()
-        result = {'employee': employee.name, 'user': account['user'], 'token': account['token'],
+        assignment = frappe.db.get_value('ASOUD Access Assignment',
+            {'employee': employee.name, 'company': company()}, 'name')
+        result = {'employee': employee.name, 'user': account['user'], 'token': account['token'], 'assignment': assignment,
             'own': own.name, 'foreign': foreign.name}
     elif action == "activate":
         result = activate(options["definition"])
@@ -370,10 +567,13 @@ def main() -> None:
         result = mark_active(options["definition"])
     elif action == "drop-definition":
         result = drop_definition(options["definition"])
-    elif action in {'drop-wait-test', 'drop-end-test'}:
+    elif action in {'drop-wait-test', 'drop-end-test', 'drop-replay-pilot-test'}:
+        if action == 'drop-replay-pilot-test':
+            require_replay_test_site()
         definition = options['definition']
         title = frappe.db.get_value('ASOUD Workflow Definition', definition, 'workflow_title') or ''
-        expected = 'E2E-Wait ' if action == 'drop-wait-test' else 'E2E-End '
+        expected = {'drop-wait-test': 'E2E-Wait ', 'drop-end-test': 'E2E-End ',
+                    'drop-replay-pilot-test': 'E2E-Replay-Action '}[action]
         if not title.startswith(expected):
             raise ValueError('Only the explicitly scoped isolated test definitions may be cleaned')
         instances = frappe.get_all('ASOUD Workflow Instance', filters={'workflow_definition': definition},

@@ -73,6 +73,140 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         with self.assertRaises(frappe.ValidationError):
             access.save_profile(self.company, legacy['title'], grants={}, name=legacy['name'], modified=legacy['modified'])
 
+    def test_secretariat_descriptors_cannot_be_saved_as_native_grants(self):
+        profile = self.profile()
+        groups = access.list_profiles(self.company)['secretariat_permissions']
+        self.assertEqual([len(group['permissions']) for group in groups], [7, 4, 4, 3])
+        grants = profile['grants'] | {'secretariat.task.reassign': ['write']}
+        with self.assertRaises(frappe.ValidationError):
+            access.save_profile(self.company, profile['title'], name=profile['name'],
+                modified=profile['modified'], grants=grants)
+        self.assertEqual(access.get_profile(self.company, profile['name']), profile)
+
+    def select_action_office(self):
+        office = frappe.get_doc('ASOUD Company Setup', self.company) if frappe.db.exists(
+            'ASOUD Company Setup', self.company) else frappe.new_doc('ASOUD Company Setup')
+        office.company, office.office_saved = self.company, 1
+        office.save(ignore_permissions=True)
+        frappe.defaults.set_user_default('company', self.company)
+
+    def test_action_template_and_assignment_copy_revoke_and_preserve(self):
+        from asoud_erp.services import workflow_secretariat_members as resolver
+
+        self.select_action_office()
+        employee, account = self.account()
+        grant = 'secretariat.registration.incoming'
+        reassign = 'secretariat.task.reassign'
+        profile = access.save_profile(self.company, 'Action template ' + frappe.generate_hash(length=8),
+            grants={'Journal Entry': ['read']}, action_permissions=[grant, reassign])
+        self.assertFalse(scope.has_action_permission(account['user'], self.company, grant))
+        saved = access.save_account_access(self.company, employee.name, profile['grants'], account['token'],
+            profile['name'], [grant, reassign], profile['modified'])
+        self.assertEqual(saved['action_permissions'], [grant, reassign])
+        with self.assertRaises(frappe.TimestampMismatchError):
+            access.save_account_access(self.company, employee.name, {}, account['token'], action_permissions=[])
+        for key in (grant, reassign):
+            self.assertTrue(scope.has_action_permission(account['user'], self.company, key))
+            self.assertFalse(scope.has_action_permission(account['user'], self.second, key))
+        self.assertFalse(scope.has_action_permission(account['user'], self.company, 'secretariat.registration.outgoing'))
+        context = resolver.Scope(self.company, '', 'Incoming', None, None, {})
+        self.assertTrue(resolver.assigned_operation_permission(context, account['user'], 'Claim'))
+        self.assertFalse(resolver._operation_allowed(context, account['user'], 'Claim'))
+        native_only = access.save_profile(self.company, profile['title'], name=profile['name'],
+            modified=profile['modified'], grants={'Journal Entry': ['read', 'write']})
+        self.assertEqual(native_only['action_permissions'], [grant, reassign])
+        access.save_profile(self.company, native_only['title'], name=profile['name'],
+            modified=native_only['modified'], grants={}, action_permissions=[])
+        with self.assertRaises(frappe.TimestampMismatchError):
+            access.save_account_access(self.company, employee.name, {}, saved['token'],
+                profile['name'], [grant, reassign], profile['modified'])
+        self.assertTrue(scope.has_action_permission(account['user'], self.company, grant))
+        native_save = access.save_account_access(self.company, employee.name, {}, saved['token'])
+        self.assertEqual(native_save['action_permissions'], [grant, reassign])
+        revoked = access.save_account_access(self.company, employee.name, {}, native_save['token'], action_permissions=[])
+        self.assertFalse(scope.has_action_permission(account['user'], self.company, grant))
+        unchanged = access.save_account_access(self.company, employee.name, {}, revoked['token'], action_permissions=[])
+        self.assertEqual(revoked['token'], unchanged['token'])
+        _, row = access.assignment(self.company, employee.name)
+        audit = frappe.get_all('ASOUD Security Audit', filters={
+            'action': 'access.action_assignment_change', 'target': row.name,
+        }, fields=['actor', 'company', 'details'], order_by='creation asc')
+        self.assertEqual(len(audit), 2)
+        self.assertEqual([event.actor for event in audit], ['Administrator'] * 2)
+        self.assertEqual([event.company for event in audit], [self.company] * 2)
+        self.assertEqual(frappe.parse_json(audit[0].details)['added'], [grant, reassign])
+        self.assertEqual(frappe.parse_json(audit[1].details)['removed'], [grant, reassign])
+
+    def test_action_audit_failure_rolls_back_native_and_specialized(self):
+        self.select_action_office()
+        employee, account = self.account()
+        with mock.patch.object(access.security_audit, 'record', side_effect=RuntimeError('synthetic audit failure')):
+            with self.assertRaises(RuntimeError):
+                access.save_account_access(self.company, employee.name, {'Journal Entry': ['read']},
+                    account['token'], action_permissions=['secretariat.task.reassign'])
+        current = access.get_account(self.company, employee.name)
+        self.assertEqual(current['grants'], account['grants'])
+        self.assertEqual(current['action_permissions'], [])
+        self.assertEqual(current['token'], account['token'])
+
+    def test_action_storage_rejects_direct_write_wrong_office_and_nonadministrator(self):
+        from asoud_erp.services.action_permissions import assignment_json
+
+        self.select_action_office()
+        employee, account = self.account()
+        _, row = access.assignment(self.company, employee.name)
+        doc = frappe.get_doc('ASOUD Access Assignment', row.name)
+        doc.action_permissions_json = assignment_json(['secretariat.task.reassign'])
+        with self.assertRaises(frappe.PermissionError):
+            doc.save(ignore_permissions=True)
+        previous = frappe.session.user
+        try:
+            frappe.set_user(account['user'])
+            with mock.patch.object(access, 'gate'), self.assertRaises(frappe.PermissionError):
+                access.save_profile(self.company, 'Cannot grant', grants={}, action_permissions=[])
+        finally:
+            frappe.set_user(previous)
+        frappe.defaults.set_user_default('company', self.second)
+        with self.assertRaises(frappe.PermissionError):
+            access.save_account_access(self.company, employee.name, {}, account['token'], action_permissions=[])
+        self.assertEqual(access.get_account(self.company, employee.name)['action_permissions'], [])
+
+    def test_action_online_request_replay_checks_current_state_and_payload(self):
+        from asoud_erp.api.v1 import access_profiles
+
+        self.select_action_office()
+        employee, account = self.account()
+        request = dict(company=self.company, employee=employee.name, grants={}, token=account['token'],
+                       action_permissions=['secretariat.task.reassign'], action_request_key=frappe.generate_hash(length=20))
+        first = access_profiles.save_account_access(**request)['data']
+        retry = access_profiles.save_account_access(**request)['data']
+        self.assertEqual(first['token'], retry['token'])
+        _, assignment = access.assignment(self.company, employee.name)
+        audit = frappe.db.get_value('ASOUD Security Audit', {
+            'target': assignment.name, 'action': 'access.action_assignment_change',
+        }, 'details')
+        self.assertTrue(frappe.parse_json(audit)['request_ref'].startswith('action-permissions-'))
+        with self.assertRaises(frappe.TimestampMismatchError):
+            access_profiles.save_account_access(**(request | {'action_permissions': []}))
+        access.save_account_access(self.company, employee.name, {}, first['token'], action_permissions=[])
+        with self.assertRaises(frappe.TimestampMismatchError):
+            access_profiles.save_account_access(**request)
+        frappe.defaults.set_user_default('company', self.second)
+        with self.assertRaises(frappe.PermissionError):
+            access_profiles.save_account_access(**request)
+
+    def test_corrupt_action_assignment_fails_closed_and_is_not_overwritten(self):
+        self.select_action_office()
+        employee, account = self.account()
+        _, row = access.assignment(self.company, employee.name)
+        raw = '{"schema_version":99,"action_permissions":["secretariat.task.reassign"]}'
+        frappe.db.set_value('ASOUD Access Assignment', row.name, 'action_permissions_json', raw)
+        self.assertFalse(scope.has_action_permission(account['user'], self.company, 'secretariat.task.reassign'))
+        self.assertTrue(access.get_account(self.company, employee.name)['action_permissions_invalid'])
+        native = access.get_account(self.company, employee.name)
+        access.save_account_access(self.company, employee.name, {}, native['token'])
+        self.assertEqual(frappe.db.get_value('ASOUD Access Assignment', row.name, 'action_permissions_json'), raw)
+
     def test_delete_only_unlinked_profile_in_own_office(self):
         profile = self.profile()
         with self.assertRaises(frappe.PermissionError):

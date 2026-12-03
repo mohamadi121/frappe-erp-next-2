@@ -1249,6 +1249,9 @@ def assert_design_valid(definition: str) -> None:
     from asoud_erp.services.workflow_contract import structural_issues
 
     stages, transitions = _graph_rows(definition)
+    from asoud_erp.services.secretariat_workflow_guard import forbid_run
+
+    forbid_run(stages)
     if structural_issues(stages, transitions):
         frappe.throw('این گردش‌کار معتبر نیست و تا اصلاح طراحی قابل اجرا نیست.')
 

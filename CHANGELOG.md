@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Secretariat phase 5.4: store scoped Jalali period settings, protect shared symbols and record native history without allocating numbers.
+
+- Secretariat phase 5.3: edit register settings with revision checks, native Version verification and scoped history; enable tracking in existing DocType metadata.
+
+- Secretariat phase 5.2: add online-only register creation and suggestions, with canonical per-parent codes and transactional retries; no schema or numbering changes.
+
+- Add the read-only Secretariat register directory with isolated parent scope and no numbering or creation workflow.
+
+- Add current-office Secretariat coverage editing using the existing Department links and verifiable native Frappe Version history.
+
+- Add office-scoped administrative secretariat memberships with transactional registration and status history; membership does not grant roles or correspondence permissions.
+
+- Secretariat phase 4.1: restrict edits to the current office and record, guard against stale changes and track changes in native Version. No new migration.
+
+- Secretariat phase 3: add read-only details with active-office and document checks. No new migration.
+
+- Secretariat phase 2: validate creation against the current office, allocate codes with the native series, and make retries safe without schema changes.
+
+- Secretariat phase 1: add an office-scoped definition and paginated read-only directory. Initial deployment requires `bench migrate`; no seed records or updates to existing correspondence. Version 1.1 requires the requested office to match the account's current office and adds no schema change. Branch coverage still requires a verified Company link.
+
 - Enable audited personnel representation by default for the main Administrator; keep explicit site opt-out and the secure transport requirement. No migration is needed for this setting change.
 
 - Personnel: allow initial Party Profile before native Employee prerequisites are filled; return office chart job options without assigning positions.

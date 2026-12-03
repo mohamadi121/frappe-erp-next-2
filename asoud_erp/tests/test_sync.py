@@ -198,3 +198,16 @@ def test_set_default_office_is_accepted_as_a_queued_mutation(monkeypatch):
     assert sync._is_mutation("asoud_erp.api.v1.setup.set_default_office")
     assert not sync._is_mutation("asoud_erp.api.v1.setup.set_something_else")
     assert not sync._is_mutation("asoud_erp.api.v1.other.set_default_office")
+
+
+def test_specialized_permissions_are_never_replayed_offline(monkeypatch):
+    sync = _load_module(monkeypatch)
+    methods = ["asoud_erp.api.v1.access_profiles.save_profile",
+               "asoud_erp.api.v1.access_profiles.save_account_access"]
+    for method in methods:
+        for name, value in [('action_permissions', []), ('action_request_key', 'abcd'),
+                            ('action_profile_revision', 'stamp')]:
+            result = sync.execute_mutation('offline-test', method, {name: value})
+            assert result['error']['code'] == 'METHOD_NOT_ALLOWED'
+        result = sync.execute_mutation('ACTION-PERMISSIONS-existing-receipt', method, {})
+        assert result['error']['code'] == 'METHOD_NOT_ALLOWED'

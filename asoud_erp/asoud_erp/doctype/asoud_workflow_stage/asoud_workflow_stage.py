@@ -26,6 +26,9 @@ class ASOUDWorkflowStage(Document):
         if not isinstance(config, dict):
             frappe.throw(_("Stage configuration must be a JSON object"))
         previous = self.get_doc_before_save()
+        from asoud_erp.services.secretariat_workflow_guard import guard_stage
+
+        guard_stage(self, config, previous)
         if previous:
             old = json.loads(previous.config_json or '{}')
             is_v1 = (config.get('action_contract_version') == 1 or old.get('action_contract_version') == 1)
@@ -49,6 +52,8 @@ class ASOUDWorkflowStage(Document):
         self.config_json = json.dumps(config, ensure_ascii=False)
 
     def on_trash(self) -> None:
+        from asoud_erp.services.secretariat_workflow_guard import forbid_run
         from asoud_erp.services.workflow_condition_binding import assert_design_editable
 
         assert_design_editable(self)
+        forbid_run([self])

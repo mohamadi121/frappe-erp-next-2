@@ -586,10 +586,14 @@ def cancel(instance):
 
 
 def run(execution):
+    from asoud_erp.services.workflow_secretariat_members import marked_instance
+
     receipt = frappe.get_doc(RECEIPT, execution, for_update=True)
     if receipt.status not in {"Pending", "Retry Pending"}:
         return
     if receipt.next_attempt and get_datetime(receipt.next_attempt) > now_datetime():
+        return
+    if marked_instance(frappe.get_doc("ASOUD Workflow Instance", receipt.workflow_instance)):
         return
     receipt.attempts = int(receipt.attempts or 0) + 1
     receipt.started_on = now_datetime()
@@ -602,6 +606,8 @@ def run(execution):
     if receipt.status != "Running":
         return
     instance = frappe.get_doc("ASOUD Workflow Instance", receipt.workflow_instance, for_update=True)
+    if marked_instance(instance):
+        return
     if instance.status != "Running" or instance.current_stage != receipt.workflow_stage:
         receipt.status = "Cancelled"
         receipt.save(ignore_permissions=True)

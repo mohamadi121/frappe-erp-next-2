@@ -226,8 +226,11 @@ def schedule(instance, stage, config):
 def run(name):
     """One native transaction: lock, source refresh, idempotent continuation, audit."""
     from asoud_erp.api.v1.workflow_runtime import _activate_stage
+    from asoud_erp.services.workflow_secretariat_members import marked_instance
 
     instance = frappe.get_doc(INSTANCE, name, for_update=True)
+    if marked_instance(instance):
+        return  # Non-operational linkage must not resume from a worker.
     snapshot = json.loads(instance.wait_snapshot_json or '{}')
     # A parked (Past) wait is re-checked so a corrected source date can resume it.
     if snapshot.get('state') not in {'Waiting', 'Past'}:
