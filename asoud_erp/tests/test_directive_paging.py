@@ -1,5 +1,7 @@
 import re
 
+import pytest
+
 from asoud_erp.services.directive_paging import HISTORY_SQL, history_limits, next_cursor, review_index
 
 
@@ -74,3 +76,23 @@ def test_site_naive_datetime_converts_offsets_and_keeps_naive():
     from asoud_erp.services.directive_paging import site_naive_datetime
     assert site_naive_datetime("2026-10-23T09:00:00", "Asia/Tehran") == datetime(2026, 10, 23, 9)
     assert site_naive_datetime("2026-10-23T06:00:00Z", "Asia/Tehran") == datetime(2026, 10, 23, 9, 30)
+
+
+@pytest.mark.parametrize("value", [
+    "2026-10-23T06:00:00.125Z", " 2026-10-23 06:00:00.125Z ", "2026-10-23T06:00:00.125+00:00",
+    "2026-10-23T09:30:00.125+03:30", "2026-10-23T02:00:00.125-04:00", "2026-10-23T09:30:00.125",
+])
+def test_directive_only_iso_variants_preserve_instant_and_precision(value):
+    from datetime import datetime
+
+    from asoud_erp.services.directive_paging import site_naive_datetime
+
+    assert site_naive_datetime(value, "Asia/Tehran") == datetime(2026, 10, 23, 9, 30, 0, 125000)
+
+
+@pytest.mark.parametrize("value", [None, "", "2026-10-23Z", "xZ", "2026-10-23T06:00Z+00:00", "2026-13-99T06:00Z"])
+def test_directive_iso_normalization_does_not_admit_invalid_values(value):
+    from asoud_erp.services.directive_paging import site_naive_datetime
+
+    with pytest.raises(ValueError):
+        site_naive_datetime(value, "Asia/Tehran")
