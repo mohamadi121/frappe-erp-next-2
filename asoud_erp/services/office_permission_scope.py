@@ -88,7 +88,9 @@ def _management_office(user):
 
 def access_record_permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
     user = user or frappe.session.user
-    company = doc.get('company')
+    # Frappe can populate Company before the native create check, earlier than
+    # the Role Definition validator clears it for legacy technical roles.
+    company = document_company(doc) if doc.doctype == 'ASOUD Role Definition' else doc.get('company')
     if user == 'Administrator' or not company:
         return None  # Original native policy for legacy technical definitions.
     if _management_office(user) != company:

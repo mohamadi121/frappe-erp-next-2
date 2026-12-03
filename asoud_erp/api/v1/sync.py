@@ -21,12 +21,7 @@ def _completed_response(method, values, receipt):
     denied = failure("REPLAY_RESULT_UNAVAILABLE", "نتیجهٔ ثبت قبلی قابل بازیابی نیست؛ عملیات دوباره اجرا نشد.")
     if protected and not getattr(receipt, "payload_hash", None):
         return denied
-    try:
-        envelope = json.loads(receipt.response_json)
-    except (TypeError, ValueError, RecursionError):
-        return failure("INVALID_RESPONSE", "پاسخ عملیات قابل پردازش نیست.")
-    if not isinstance(envelope, dict) or type(envelope.get("ok")) is not bool:
-        return failure("INVALID_RESPONSE", "پاسخ عملیات قابل پردازش نیست.")
+    envelope = _stored_response(receipt.response_json)
     if not protected:
         return envelope
     # Ordinary correspondence has no approved historical response projection.
