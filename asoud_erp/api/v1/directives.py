@@ -13,12 +13,13 @@ from pathlib import Path
 import frappe
 from frappe.utils import get_datetime, get_fullname, getdate, now_datetime, nowdate, strip_html
 
-from asoud_erp.api.v1.responses import success
+from asoud_erp.api.v1.responses import failure, success
 from asoud_erp.services.directive_access import (
     ADAPTER_PREFIX,
     COMMUNICATION,
     active_user,
     can_read,
+    selected_file_office,
     service_write,
 )
 from asoud_erp.services.directive_paging import HISTORY_SQL, history_limits, review_index, site_naive_datetime
@@ -133,12 +134,19 @@ def _file_row(doc):
                 content_type=Path(doc.file_name or "").suffix)
 
 
-def _files(doctype, name, field=None):
+def _file_docs(doctype, name, field=None):
     filters = {"attached_to_doctype": doctype, "attached_to_name": name, "is_private": 1}
     if field:
         filters["attached_to_field"] = field
-    return [_file_row(frappe.get_doc("File", n)) for n in frappe.get_all("File", filters=filters,
-        pluck="name", limit_page_length=0)]
+    return (frappe.get_doc("File", n) for n in frappe.get_all(
+        "File", filters=filters, pluck="name", limit_page_length=0))
+
+
+def _files(doctype, name, field=None):
+    from asoud_erp.services.directive_access import file_permission
+
+    return [_file_row(file) for file in _file_docs(doctype, name, field)
+            if file_permission(file, permission_type="read") is True]
 
 
 def _state(doc):
@@ -187,6 +195,59 @@ def _view(doc):
         creation=str(doc.creation), sender=get_fullname(doc.sender))
 
 
+def replay_completed(action, payload, data, *, receipt_directive=None):
+    """Re-authorize the result with current access, never rerun the write."""
+    acknowledgements = {"issue", "start", "report", "review", "transfer", "close"}
+    if action not in acknowledgements | {"save_draft", "upload", "upload_attachment"} or not isinstance(data, dict):
+        return None
+    company = payload.get("company")
+    actor = frappe.session.user
+    if not isinstance(company, str) or not company or not active_user(actor):
+        return None
+    if not selected_file_office(company, actor, lock=True):
+        return None
+    from asoud_erp.services.request_access import company_access
+
+    if not company_access(company, actor):
+        return None
+    attachment = action in {"upload", "upload_attachment"}
+    name = payload.get("directive") if attachment else data.get("id")
+    if not isinstance(name, str) or not name or (receipt_directive is not None and receipt_directive != name):
+        return None
+    if action != "save_draft" and name != payload.get("directive"):
+        return None
+    if action == "save_draft":
+        draft = payload.get("payload")
+        if isinstance(draft, str):
+            try:
+                draft = json.loads(draft)
+            except (ValueError, RecursionError):
+                return None
+        if not isinstance(draft, dict) or (draft.get("id") and draft["id"] != name):
+            return None
+    try:
+        doc = frappe.get_doc(COMMUNICATION, name, for_update=True)
+        if doc.company != company or doc.communication_type != "Directive" or not can_read(doc, actor):
+            return None
+        if attachment:
+            from asoud_erp.services.directive_access import directive_for, file_permission
+
+            if not isinstance(data.get("id"), str) or not data["id"]:
+                return None
+            file = frappe.get_doc("File", data["id"])
+            parent = directive_for(file)
+            if parent and parent.name == name and file_permission(file, actor, "read"):
+                return _file_row(file)
+            return None
+    except (frappe.DoesNotExistError, frappe.PermissionError):
+        return None
+    if action == "save_draft":
+        if doc.sender != actor or type(data.get("version")) is not int:
+            return None
+        return {"id": name, "version": data["version"]}
+    return {"id": name}
+
+
 def _mutation(action, payload, request_key, fn):
     if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", str(request_key or "")):
         frappe.throw("شناسه درخواست معتبر نیست.")
@@ -201,8 +262,14 @@ def _mutation(action, payload, request_key, fn):
         receipt = frappe.get_doc("ASOUD Directive Receipt", key)
         if receipt.actor != actor or receipt.payload_hash != digest:
             frappe.throw("شناسه تکراری با اطلاعات متفاوت ارسال شده است.")
-        _get(receipt.directive, payload["company"])
-        return success(json.loads(receipt.result_json))
+        try:
+            stored = json.loads(receipt.result_json)
+        except (TypeError, ValueError, RecursionError):
+            stored = None
+        result = replay_completed(action, payload, stored, receipt_directive=receipt.directive)
+        if result is None:
+            return failure("REPLAY_RESULT_UNAVAILABLE", "نتیجهٔ ثبت قبلی قابل بازیابی نیست؛ عملیات دوباره اجرا نشد.")
+        return success(result)
     with service_write():
         result, doc = fn()
         frappe.get_doc(dict(doctype="ASOUD Directive Receipt", request_key=key, actor=actor,
@@ -282,9 +349,8 @@ def _bind(doc, ids, task=None):
         f.save(ignore_permissions=True)
     if not task:
         # Remove from the form, not from storage: pending files remain owner-only.
-        for old in _files(COMMUNICATION, doc.name, "directive"):
-            if old['id'] not in ids:
-                f = frappe.get_doc("File", old['id'])
+        for f in _file_docs(COMMUNICATION, doc.name, "directive"):
+            if f.name not in ids:
                 f.attached_to_field = "directive_pending"
                 f.save(ignore_permissions=True)
 
@@ -611,12 +677,13 @@ def upload_attachment(company,directive,filename,content_base64,request_key):
 
 @frappe.whitelist()
 def download_attachment(company,attachment):
-    f=frappe.get_doc('File',attachment)
     from asoud_erp.services.directive_access import directive_for, file_permission
-    doc=directive_for(f)
-    if not doc or (company and doc.company!=company) or not file_permission(f,permission_type='read'):
-        frappe.throw('اجازه دریافت فایل را ندارید.',frappe.PermissionError)
-    _get(doc.name,company)
+
+    # Missing and out-of-scope attachments have the same response.
+    f = frappe.get_doc('File', attachment) if frappe.db.exists('File', attachment) else None
+    doc = directive_for(f) if f else None
+    if not doc or (company and doc.company != company) or not file_permission(f, permission_type='read'):
+        frappe.throw('اجازه دریافت فایل را ندارید.', frappe.PermissionError)
     content=f.get_content()
     if isinstance(content,str):
         content=content.encode('utf-8')

@@ -47,6 +47,7 @@ def where_clause(user, company=None, status="Open"):
     existing company-scoped workflow queries use).
     """
     from asoud_erp.services.directive_access import instance_clause
+    from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
 
     parts = ["assigned_to=%(user)s", "status=%(status)s"]
     params = {"user": user, "status": status}
@@ -54,7 +55,8 @@ def where_clause(user, company=None, status="Open"):
     # is not a directive, or the user is in the directive's communication scope.
     parts.append(
         "(COALESCE(workflow_instance,'')='' OR workflow_instance IN "
-        "(SELECT name FROM " + INSTANCE_TABLE + " WHERE " + instance_clause(user) + "))"
+        "(SELECT name FROM " + INSTANCE_TABLE + " WHERE " + instance_clause(user)
+        + " AND (" + guarded_instance_clause() + ")))"
     )
     if company:
         parts.append(

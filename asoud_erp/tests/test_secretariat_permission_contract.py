@@ -1,0 +1,56 @@
+import pytest
+
+from asoud_erp.services import action_permissions as actions
+from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS, profile_groups
+
+
+def test_catalog_describes_all_titles_and_independent_actions():
+    groups = profile_groups()
+    assert [group['key'] for group in groups] == ['management', 'access', 'operations', 'oversight']
+    assert [len(group['permissions']) for group in groups] == [7, 4, 4, 3]
+    actions = []
+    for group in groups:
+        assert group['items'] == [row['title'] for row in group['permissions']]
+        for row in group['permissions']:
+            assert row['editable'] is False and row['operational'] is False
+            assert row['grantable'] == set(row['action_keys']).issubset(GRANTABLE_ACTIONS)
+            assert row['status']
+            actions.extend(row['action_keys'])
+    assert len(actions) == len(set(actions)) == 20
+    assert {
+        'secretariat.registration.incoming', 'secretariat.registration.outgoing',
+        'secretariat.registration.void', 'secretariat.delivery.receive',
+        'secretariat.delivery.send', 'secretariat.task.reassign',
+    } <= set(actions)
+
+
+def test_acl_is_distinct_from_inactive_and_management_controls():
+    groups = {group['key']: group['permissions'] for group in profile_groups()}
+    assert {row['state'] for row in groups['management']} == {'existing'}
+    assert [row['state'] for row in groups['access']] == ['inactive', 'record_acl', 'record_acl', 'record_acl']
+    assert {row['state'] for row in groups['operations'] + groups['oversight']} == {'inactive'}
+
+
+def test_template_and_assignment_formats_are_independent():
+    native = {'Journal Entry': ['read']}
+    key = 'secretariat.task.reassign'
+    assert actions.template('{"Journal Entry": ["read"]}') == (native, [])
+    assert actions.template(actions.template_json(native, [key])) == (native, [key])
+    assert actions.assigned(actions.assignment_json([key])) == [key]
+    assert actions.assigned(None) == []
+    assert actions.assigned('') == []
+    assert any(row['editable'] for group in profile_groups(True) for row in group['permissions'])
+
+
+@pytest.mark.parametrize('value', [None, {}, [True], ['secretariat.settings.read'],
+                                  ['unknown'], ['secretariat.task.reassign'] * 2])
+def test_rejects_invalid_grant_payloads(value):
+    with pytest.raises(ValueError):
+        actions.keys(value)
+
+
+@pytest.mark.parametrize('raw', ['{', '[]', '{"schema_version":9,"action_permissions":[]}',
+                                  '{"schema_version":1,"action_permissions":[],"unknown":true}'])
+def test_rejects_invalid_stored_assignments(raw):
+    with pytest.raises(ValueError):
+        actions.assigned(raw)

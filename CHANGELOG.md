@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Private directive attachment reads now require the selected office, including native Frappe previews and File metadata. The private download hook also enforces a directive's file policy when storage is shared. No change to public files, upload storage, or schema.
+
+- Completed directive retries now require the current office and record access before returning a minimal acknowledgement. Attachment retries also require current private-file access. Completed receipt contents are never rewritten. No migration.
+
 - Directive reminders accept ISO 8601 UTC timestamps ending in `Z` on Python 3.10, in addition to explicit offsets. No schema change or migration.
 
 - گردش‌کار — اصلاح BUG-2: `add_workflow_stage` از این‌به‌بعد مرحلهٔ تازه را در همان ستون مرحلهٔ قبلی و یک ردیف پایین‌تر از نقطهٔ رسم‌شدهٔ آن ذخیره می‌کند (پیش‌تر فقط `position_y = sequence*180` ذخیره می‌شد و `position_x` خالی می‌ماند، به‌همین‌دلیل مرحلهٔ تازه در لبهٔ چپ بوم می‌افتاد). نقطهٔ مؤثر مرحلهٔ قبلی دقیقاً مثل بوم Flutter محاسبه می‌شود: اگر `position_x` یا `position_y` غیرصفر باشد همان نقطه، وگرنه ستون پیش‌فرض `(155, 40 + sequence*175)`؛ مقادیر `None` به‌عنوان ۰. محاسبه در تابع pure `services/workflow_layout.py` (ثابت‌ها `DEFAULT_COLUMN_X`/`DEFAULT_TOP_Y`/`ROW_STEP` بازتاب چیدمان پیش‌فرض بوم). مختصات مرحلهٔ قبلی و سایر مراحل هرگز تغییر نمی‌کند؛ `add_condition_branch` (±180) بدون تغییر. آزمون‌های pure در `asoud_erp/tests/test_workflow_stage_position.py` (شامل آزمون‌های fake-site روی endpoint واقعی). بدون تغییر schema، بدون migration.
@@ -39,6 +43,26 @@
 - Password reset: codes are no longer rejected when the token picked up a default Company (Frappe fills missing Link fields from the global default, so a `password_reset` token issued for a Guest request carried the site's default Company and the activation-only company/employee binding check in `consume()` refused it). The company binding check now applies to activation tokens only. No schema change, no migration; sites with a global default Company were affected.
 
 - Persian reason for the repeated-automatic-activation stop: re-entering an automatic (schema_version 2) stage with the same trigger now raises `REPEATED_ACTIVATION` («ورود دوباره به یک مرحلهٔ خودکار با همان محرک مجاز نیست؛ پیش از تکرار این اقدام یک وظیفهٔ انسانی در مسیر قرار دهید.») instead of the old English sentence. New pure test `asoud_erp/tests/test_automatic_action_loop.py` drives the real `schedule`/`run`/`_finish`/`_activate_stage` on the in-memory fake site (not MariaDB, no real RQ worker; `perform()` and the service identity are stubbed) and pins the bounded loop, the Persian receipt error, the no-Error-route `Failed` instance and the fresh-trigger re-entry. No schema change, no migration.
+- Secretariat phase 5.4: store scoped Jalali period settings, protect shared symbols and record native history without allocating numbers.
+
+- Secretariat phase 5.3: edit register settings with revision checks, native Version verification and scoped history; enable tracking in existing DocType metadata.
+
+- Secretariat phase 5.2: add online-only register creation and suggestions, with canonical per-parent codes and transactional retries; no schema or numbering changes.
+
+- Add the read-only Secretariat register directory with isolated parent scope and no numbering or creation workflow.
+
+- Add current-office Secretariat coverage editing using the existing Department links and verifiable native Frappe Version history.
+
+- Add office-scoped administrative secretariat memberships with transactional registration and status history; membership does not grant roles or correspondence permissions.
+
+- Secretariat phase 4.1: restrict edits to the current office and record, guard against stale changes and track changes in native Version. No new migration.
+
+- Secretariat phase 3: add read-only details with active-office and document checks. No new migration.
+
+- Secretariat phase 2: validate creation against the current office, allocate codes with the native series, and make retries safe without schema changes.
+
+- Secretariat phase 1: add an office-scoped definition and paginated read-only directory. Initial deployment requires `bench migrate`; no seed records or updates to existing correspondence. Version 1.1 requires the requested office to match the account's current office and adds no schema change. Branch coverage still requires a verified Company link.
+
 - Enable audited personnel representation by default for the main Administrator; keep explicit site opt-out and the secure transport requirement. No migration is needed for this setting change.
 
 - Personnel: allow initial Party Profile before native Employee prerequisites are filled; return office chart job options without assigning positions.

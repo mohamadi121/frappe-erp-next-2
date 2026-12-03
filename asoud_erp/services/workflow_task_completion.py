@@ -6,18 +6,27 @@ the server returns the original outcome. The ``request_id`` is stored on the
 completion activity so a retry can find it.
 """
 import json
+from hashlib import sha256
 
 import frappe
 
 
-def completion_change_json(request_id):
+def completion_fingerprint(*values):
+    payload = json.dumps(values, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+    return sha256(payload.encode()).hexdigest()
+
+
+def completion_change_json(request_id, *, fingerprint=None):
     """The completion activity's ``change_json``; a ``request_id`` makes a retry idempotent."""
     if not request_id:
         return None
-    return json.dumps({"request_id": request_id}, ensure_ascii=False)
+    data = {"request_id": request_id}
+    if fingerprint:
+        data['fingerprint'] = fingerprint
+    return json.dumps(data, ensure_ascii=False)
 
 
-def previous_completion(task_name, request_id):
+def previous_completion(task_name, request_id, *, fingerprint=None):
     """The stored result of an earlier completion made with the same ``request_id``, or None.
 
     Only activities written for this exact task are considered, so a ``request_id``
@@ -38,6 +47,8 @@ def previous_completion(task_name, request_id):
         except (TypeError, ValueError):
             continue
         if data.get("request_id") == request_id:
+            if fingerprint and data.get('fingerprint') != fingerprint:
+                frappe.throw('این شناسه قبلاً برای محتوای دیگری ثبت شده است.')
             instance_status = frappe.db.get_value(
                 "ASOUD Workflow Instance", row.workflow_instance, "status"
             )

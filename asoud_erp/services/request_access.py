@@ -159,7 +159,11 @@ def request_query(user=None):
 
 
 def file_permission(doc, user=None, permission_type=None):
+    from asoud_erp.services.communication_access import file_access
     from asoud_erp.services.directive_access import file_permission as directive_file_permission
+    result = file_access(doc, user, permission_type)
+    if result is not None:
+        return result
     result = directive_file_permission(doc, user, permission_type)
     if result is not None:
         return result
@@ -187,7 +191,9 @@ def certificate_permission(request, user=None) -> bool:
 
 
 def file_query(user=None):
+    from asoud_erp.services.communication_access import file_query as ordinary_file_query
     from asoud_erp.services.directive_access import file_clause
+    from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
     user = user or frappe.session.user
     manager = bool(certificate_access.MANAGER_ROLES & set(frappe.get_roles(user)))
     certificate = "" if manager else (
@@ -197,7 +203,12 @@ def file_query(user=None):
         + frappe.db.escape(user) + "))")
     return ("(COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Workflow Request'"
             " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
-            + request_query(user) + ")) AND (" + file_clause(user) + ")" + certificate)
+            + request_query(user) + ")) AND (" + file_clause(user) + ")" + certificate
+            + " AND " + ordinary_file_query(user)
+            + " AND (COALESCE(`tabFile`.`attached_to_doctype`,'') != 'ASOUD Workflow Task'"
+            " OR `tabFile`.`attached_to_name` NOT IN (SELECT `name` FROM `tabASOUD Workflow Task`"
+            " WHERE `workflow_instance` IN (SELECT `name` FROM `tabASOUD Workflow Instance` WHERE NOT ("
+            + guarded_instance_clause() + "))))")
 
 
 
@@ -209,6 +220,11 @@ def _workflow_read_base(doc, user, permission_type):
     request doc when the instance references one (else None).
     """
     from asoud_erp.services.directive_access import workflow_permission
+    from asoud_erp.services.workflow_secretariat_members import read_denied
+
+    if doc.get('workflow_instance') or doc.doctype == 'ASOUD Workflow Instance':
+        if read_denied(doc, user, permission_type):
+            return False, None
 
     result = workflow_permission(doc, user, permission_type)
     if result is not None:
@@ -271,10 +287,12 @@ def workflow_record_permission(doc, user=None, permission_type=None):
 
 def instance_query(user=None):
     from asoud_erp.services.directive_access import instance_clause
+    from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
     from asoud_erp.services.workflow_submission_source import instance_clause as submitted_clause
     return ("(COALESCE(`tabASOUD Workflow Instance`.`reference_doctype`, '') != 'ASOUD Workflow Request'"
         " OR `tabASOUD Workflow Instance`.`reference_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
-        + request_query(user) + ")) AND (" + instance_clause(user) + ") AND (" + submitted_clause(user) + ")")
+        + request_query(user) + ")) AND (" + instance_clause(user) + ") AND (" + submitted_clause(user)
+        + ") AND (" + guarded_instance_clause() + ")")
 
 
 def task_query(user=None):

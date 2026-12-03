@@ -3,6 +3,15 @@ import frappe
 
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services import office_permission_profiles as service
+from asoud_erp.services.action_permissions import OMITTED, online_request
+
+
+def _strict_request(fields):
+    # Frappe drops unknown kwargs before calling a whitelisted method. Inspect
+    # the original request too so opaque flags cannot become part of the API.
+    payload = getattr(frappe.local, 'form_dict', None) or {}
+    if set(payload) - {*fields, 'cmd'}:
+        frappe.throw('درخواست ذخیره مجوز تخصصی فیلد نامعتبر دارد.')
 
 
 @frappe.whitelist()
@@ -23,8 +32,28 @@ def get_profile(company, name):
 
 
 @frappe.whitelist(methods=['POST'])
-def save_profile(company, title, grants, description='', name=None, modified=None):
-    return success(service.save_profile(company, title, description, frappe.parse_json(grants), name, modified))
+def save_profile(company, title, grants, description='', name=None, modified=None, action_permissions=OMITTED,
+                 action_request_key=None):
+    grants = frappe.parse_json(grants)
+    if action_permissions is OMITTED and action_request_key is None:
+        return success(service.save_profile(company, title, description, grants, name, modified))
+    if action_permissions is OMITTED:
+        frappe.throw('مجموعه مجوز تخصصی در درخواست مشخص نشده است.')
+    _strict_request({'company', 'title', 'grants', 'description', 'name', 'modified',
+                     'action_permissions', 'action_request_key'})
+    action_permissions = frappe.parse_json(action_permissions)
+
+    def read(saved):
+        doc = frappe.get_doc('ASOUD Role Definition', saved['name'], for_update=True)
+        if doc.company != company or not doc.enabled or not doc.template_key:
+            frappe.throw('الگوی این دفتر دیگر معتبر نیست.', frappe.PermissionError)
+        return service.profile_row(doc)
+
+    result = online_request(company, 'asoud_erp.api.v1.access_profiles.save_profile', action_request_key,
+        [title, grants, description, name, modified, action_permissions],
+        lambda: service.save_profile(company, title, description, grants, name, modified, action_permissions),
+        read)
+    return success(result)
 
 
 @frappe.whitelist(methods=['POST'])
@@ -48,8 +77,39 @@ def create_account(company, employee, contact=None, method='email', invite=0, de
 
 
 @frappe.whitelist(methods=['POST'])
-def save_account_access(company, employee, grants, token, profile=None):
-    return success(service.save_account_access(company, employee, frappe.parse_json(grants), token, profile))
+def save_account_access(company, employee, grants, token, profile=None, action_permissions=OMITTED,
+                        action_profile_revision=None, action_request_key=None):
+    grants = frappe.parse_json(grants)
+    if action_permissions is OMITTED and action_profile_revision is None and action_request_key is None:
+        return success(service.save_account_access(company, employee, grants, token, profile))
+    if action_permissions is OMITTED:
+        frappe.throw('مجموعه مجوز تخصصی در درخواست مشخص نشده است.')
+    _strict_request({'company', 'employee', 'grants', 'token', 'profile',
+                     'action_permissions', 'action_profile_revision', 'action_request_key'})
+    action_permissions = frappe.parse_json(action_permissions)
+    _, row = service.assignment(company, employee)
+
+    def read(saved):
+        # A completed receipt cannot authorize a now-invalid assignment.
+        from asoud_erp.services.office_permission_scope import action_assignment
+
+        live = action_assignment(row.user, company, lock=True)
+        if not live or live.employee != employee or live.name != row.name:
+            frappe.throw('تخصیص این حساب دیگر معتبر نیست.', frappe.PermissionError)
+        revision = frappe.db.get_value('ASOUD Access Assignment', live.name, 'modified', for_update=True)
+        if str(revision) != saved['revision']:
+            frappe.throw('دسترسی حساب تغییر کرده است؛ نسخه جاری را بازبینی کنید.', frappe.TimestampMismatchError)
+        result = service.get_account(company, employee)
+        if result.get('action_permissions_invalid') or result.get('user') != row.user or not result.get('token'):
+            frappe.throw('تخصیص این حساب دیگر معتبر نیست.', frappe.PermissionError)
+        return result
+
+    result = online_request(company, 'asoud_erp.api.v1.access_profiles.save_account_access', action_request_key,
+        [employee, grants, token, profile, action_permissions, action_profile_revision],
+        lambda: service.save_account_access(company, employee, grants, token, profile, action_permissions,
+                                           action_profile_revision),
+        read, target=row.user)
+    return success(result)
 
 
 @frappe.whitelist(methods=['POST'])

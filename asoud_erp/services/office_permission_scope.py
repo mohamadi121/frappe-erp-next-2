@@ -26,6 +26,96 @@ def has_grant(user, company, doctype, action, level=0):
                for p in frappe.get_meta(doctype).permissions)
 
 
+def action_assignment(user, company, *, lock=False):
+    """Return only the unique, live account assignment. Ignore profile links."""
+    from asoud_erp.services import action_permissions
+    from asoud_erp.services.office_permission_profiles import account_role
+
+    if not user or not company or user in {'Guest', 'Administrator'} or not action_permissions.field_ready():
+        return None
+    # The left joins retain invalid rows for duplicate detection instead of
+    # dropping them and accidentally selecting a second, apparently valid row.
+    rows = frappe.db.sql(
+        "select a.name, a.employee, a.native_role, a.action_permissions_json, "
+        "u.enabled, u.user_type, e.company as employee_company, e.user_id, e.status, "
+        "r.name as role_exists, r.disabled as role_disabled, s.office_saved "
+        "from `tabASOUD Access Assignment` a "
+        "left join `tabUser` u on u.name=a.user "
+        "left join `tabEmployee` e on e.name=a.employee "
+        "left join `tabRole` r on r.name=a.native_role "
+        "left join `tabASOUD Company Setup` s on s.name=a.company "
+        "where a.user=%s and a.company=%s limit 2" + (" for update" if lock else ""),
+        (user, company), as_dict=True)
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    if (row.native_role != account_role(user, company) or not row.role_exists or row.role_disabled
+            or not row.enabled or row.user_type != 'System User' or not row.office_saved
+            or row.employee_company != company or row.user_id != user or row.status != 'Active'):
+        return None
+    return row
+
+
+def has_action_permission(user, company, action, *, lock=False):
+    """This decision is not record ACL, eligibility, or permission to execute."""
+    from asoud_erp.services.action_permissions import GRANTABLE_ACTIONS, assigned
+
+    if action not in GRANTABLE_ACTIONS:
+        return False
+    row = action_assignment(user, company, lock=lock)
+    if not row:
+        return False
+    try:
+        return action in assigned(row.action_permissions_json)
+    except (TypeError, ValueError):
+        frappe.logger('asoud.security').warning('Invalid action permission assignment: %s', row.name)
+        return False
+
+
+def _management_office(user):
+    from asoud_erp.services.office_access import effective_roles
+    from asoud_erp.services.request_access import company_access
+    from asoud_erp.services.secretariat_routing import office_matches
+
+    company = frappe.defaults.get_user_default('company', user=user)
+    if (company and office_matches(company, user)
+            and company_access(company, user)
+            and frappe.db.get_value('ASOUD Company Setup', company, 'office_saved')
+            and 'ASOUD Role Assigner' in effective_roles(user, company)):
+        return company
+    return None
+
+
+def access_record_permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
+    user = user or frappe.session.user
+    # Frappe can populate Company before the native create check, earlier than
+    # the Role Definition validator clears it for legacy technical roles.
+    company = document_company(doc) if doc.doctype == 'ASOUD Role Definition' else doc.get('company')
+    if user == 'Administrator' or not company:
+        return None  # Original native policy for legacy technical definitions.
+    if _management_office(user) != company:
+        return False
+    return permission(doc, user, ptype=ptype, permission_type=permission_type, **kwargs)
+
+
+def _access_record_query(doctype, user):
+    user = user or frappe.session.user
+    if user == 'Administrator':
+        return ''
+    company = _management_office(user)
+    field = f'`tab{doctype}`.company'
+    condition = f"coalesce({field}, '') = ''"
+    return f'({condition} OR {field} = {frappe.db.escape(company)})' if company else condition
+
+
+def assignment_query(user=None):
+    return _access_record_query('ASOUD Access Assignment', user)
+
+
+def role_definition_query(user=None):
+    return _access_record_query('ASOUD Role Definition', user)
+
+
 def document_company(doc):
     if doc.doctype == 'ASOUD Role Definition' and not doc.get('template_key'):
         return None  # legacy technical role, not an office template
@@ -47,6 +137,11 @@ def document_company(doc):
 
 def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
     user = user or frappe.session.user
+    if doc.doctype in {'ASOUD Security Audit', 'ASOUD API Request'}:
+        from asoud_erp.services.security_record_access import permission as technical_permission
+
+        # Run before tenant/native denials that Frappe may turn into a share check.
+        technical_permission(doc, user=user)
     if user == 'Administrator' or user == 'Guest':
         return None
     if doc.doctype == 'Company' and doc.is_new() and (ptype or permission_type) == 'create':

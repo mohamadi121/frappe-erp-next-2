@@ -37,6 +37,31 @@ def _employee_row(doc) -> dict:
     }
 
 
+def _unread_dashboard(user):
+    from asoud_erp.services.communication_access import office, query
+    from asoud_erp.services.directive_access import communication_query
+    from asoud_erp.services.request_access import company_access
+    from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
+
+    pending = frappe.db.sql(
+        "SELECT COUNT(*) FROM `tabASOUD Workflow Task` WHERE assigned_to=%s AND status='Open' "
+        "AND (workflow_instance IS NULL OR workflow_instance NOT IN "
+        "(SELECT name FROM `tabASOUD Workflow Instance` WHERE NOT ("
+        + guarded_instance_clause() + ")))", user)[0][0]
+    selected = office(user, confidential=True)
+    company = selected or office(user)
+    received = 0
+    if company and frappe.db.exists("Company", company) and company_access(company, user):
+        # Preserve ordinary correspondence's existing single-office fallback only.
+        where = communication_query(user) if selected else query(user)
+        received = frappe.db.sql(
+            "SELECT COUNT(*) FROM `tabASOUD Internal Communication` WHERE company=%s AND (" + where
+            + ") AND EXISTS (SELECT 1 FROM `tabASOUD Communication Recipient` r "
+            "WHERE r.parent=`tabASOUD Internal Communication`.name AND r.parenttype='ASOUD Internal Communication' "
+            "AND r.parentfield='recipients' AND r.user=%s AND r.read_at IS NULL)", (company, user))[0][0]
+    return _notifications(user, count=True), pending, received
+
+
 @frappe.whitelist()
 def get_dashboard(company: str | None = None):
     employee_name = frappe.db.get_value(
@@ -50,11 +75,7 @@ def get_dashboard(company: str | None = None):
         if not selected_company:
             companies = frappe.get_all("Company", limit=1, pluck="name")
             selected_company = companies[0] if companies else None
-        unread = frappe.db.count("Notification Log", {"for_user": frappe.session.user, "read": 0})
-        pending = frappe.db.count("ASOUD Workflow Task", {"assigned_to": frappe.session.user, "status": "Open"})
-        received = frappe.db.count(
-            "ASOUD Communication Recipient", {"user": frappe.session.user, "read_at": ["is", "not set"]}
-        )
+        unread, pending, received = _unread_dashboard(frappe.session.user)
         return success({
             "manager_access": True,
             "company": selected_company,
@@ -65,9 +86,7 @@ def get_dashboard(company: str | None = None):
     employee = frappe.get_doc("Employee", employee_name)
     selected_company = company or employee.company
     today_report = frappe.db.get_value("ASOUD Work Report", {"employee": employee.name, "report_date": nowdate()}, ["name", "status"], as_dict=True)
-    unread = frappe.db.count("Notification Log", {"for_user": frappe.session.user, "read": 0})
-    pending = frappe.db.count("ASOUD Workflow Task", {"assigned_to": frappe.session.user, "status": "Open"})
-    received = frappe.db.count("ASOUD Communication Recipient", {"user": frappe.session.user, "read_at": ["is", "not set"]})
+    unread, pending, received = _unread_dashboard(frappe.session.user)
     return success({"employee": _employee_row(employee), "company": selected_company, "today_report": today_report, "pending_tasks": pending, "unread_notifications": unread, "unread_communications": received})
 
 
@@ -204,15 +223,21 @@ def review_report(report: str, action: str, comment: str | None = None):
 
 @frappe.whitelist()
 def list_communications(box: str = "inbox", limit_start: int = 0, limit_page_length: int = 30):
+    from asoud_erp.services.directive_access import communication_query
+
     user = frappe.session.user
     if box == "sent":
-        filters = {"sender": user}
+        mailbox = "m.sender=%(actor)s"
     else:
-        parents = frappe.get_all("ASOUD Communication Recipient", filters={"user": user}, pluck="parent", limit_page_length=500)
-        filters = {"name": ["in", parents or [""]]}
-    from asoud_erp.services.directive_access import can_read
-    rows = frappe.get_all("ASOUD Internal Communication", filters=filters, fields=["name", "subject", "sender", "communication_type", "priority", "confidential", "due_date", "status", "modified"], order_by="modified desc", limit_start=int(limit_start), limit_page_length=min(int(limit_page_length), 100))
-    return success([r for r in rows if r.communication_type != "Directive" or can_read(frappe.get_doc("ASOUD Internal Communication",r.name))])
+        mailbox = ("EXISTS (SELECT 1 FROM `tabASOUD Communication Recipient` r WHERE r.parent=m.name "
+                   "AND r.parenttype='ASOUD Internal Communication' AND r.parentfield='recipients' AND r.user=%(actor)s)")
+    where = communication_query(user).replace("`tabASOUD Internal Communication`.", "m.")
+    return success(frappe.db.sql(
+        "SELECT m.name,m.subject,m.sender,m.communication_type,m.priority,m.confidential,m.due_date,m.status,m.modified "
+        "FROM `tabASOUD Internal Communication` m WHERE " + mailbox + " AND " + where
+        + " ORDER BY m.modified DESC,m.name DESC LIMIT %(offset)s,%(size)s",
+        {'actor': user, 'offset': max(0, int(limit_start)), 'size': max(1, min(int(limit_page_length), 100))},
+        as_dict=True))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -236,4 +261,22 @@ def create_communication(payload):
 
 @frappe.whitelist()
 def list_notifications(limit_start: int = 0, limit_page_length: int = 30):
-    return success(frappe.get_all("Notification Log", filters={"for_user": frappe.session.user}, fields=["name", "subject", "email_content", "document_type", "document_name", "read", "creation"], order_by="creation desc", limit_start=int(limit_start), limit_page_length=min(int(limit_page_length), 100)))
+    return success(_notifications(frappe.session.user, offset=limit_start, size=limit_page_length))
+
+
+def _notifications(user, *, count=False, offset=0, size=30):
+    from asoud_erp.services.communication_access import query
+
+    where = (" FROM `tabNotification Log` n LEFT JOIN `tabASOUD Internal Communication` c "
+             "ON n.document_type='ASOUD Internal Communication' AND c.name=n.document_name WHERE n.for_user=%(user)s AND "
+             "(COALESCE(n.document_type,'')!='ASOUD Internal Communication' OR c.communication_type='Directive' OR "
+             + query(user).replace("`tabASOUD Internal Communication`.", "c.") + ")")
+    if count:
+        return frappe.db.sql("SELECT COUNT(*)" + where + " AND n.`read`=0", {'user': user})[0][0]
+    safe = "c.name IS NOT NULL AND c.communication_type!='Directive'"
+    fields = (f"SELECT n.name,n.`read`,n.creation,IF({safe},%(notice)s,n.subject) subject,"
+              f"IF({safe},NULL,n.email_content) email_content,IF({safe},NULL,n.document_type) document_type,"
+              f"IF({safe},NULL,n.document_name) document_name")
+    return frappe.db.sql(fields + where + " ORDER BY n.creation DESC,n.name DESC LIMIT %(offset)s,%(size)s",
+        {'user': user, 'notice': 'یک مکاتبه برای شما در دسترس است.',
+         'offset': max(0, int(offset)), 'size': max(1, min(100, int(size)))}, as_dict=True)

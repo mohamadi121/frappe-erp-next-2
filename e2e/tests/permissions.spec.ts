@@ -11,14 +11,15 @@
  */
 
 import { ApiSession, expect, test } from '../support/fixtures';
-import { METHOD, errorText } from '../support/api';
+import { METHOD, errorText, parse } from '../support/api';
 import { RUN_ID, requestId, subject } from '../support/config';
 import { loadState, sitePrep } from '../support/state';
 
 const state = loadState();
 
 test('office profiles copy explicitly and enforce native direct-link boundaries over HTTP', async ({api}) => {
-  const fixture = sitePrep<{employee: string; user: string; token: string; own: string; foreign: string}>('office-access-fixture');
+  const fixture = sitePrep<{employee: string; user: string; token: string; assignment: string;
+    own: string; foreign: string}>('office-access-fixture');
   const admin = await api.login('admin'); // explicit office delegate, no Employee
   const outsider = await api.login('employee');
   const guest = await api.anonymous();
@@ -29,14 +30,45 @@ test('office profiles copy explicitly and enforce native direct-link boundaries 
   expect((await outsider.get(prefix + 'list_profiles', {company: state.company})).status).toBe(403);
   expect((await guest.get(prefix + 'list_profiles', {company: state.company})).status).toBe(403);
   expect((await admin.get(prefix + 'get_profile', {company: state.second_company, name: profile.name})).status).toBe(403);
+  const specialized = {
+    action_permissions: ['secretariat.task.reassign'],
+    action_request_key: requestId('ACCESS', 'action'),
+  };
+  expect((await admin.post(prefix + 'save_account_access', {
+    ...specialized, company: state.company, employee: fixture.employee, token: fixture.token, grants: {},
+  })).status).toBe(403);
+  const assignmentResource = '/api/resource/ASOUD%20Access%20Assignment/' + encodeURIComponent(fixture.assignment);
+  const profileResource = '/api/resource/ASOUD%20Role%20Definition/' + encodeURIComponent(profile.name);
+  const raw = JSON.stringify({schema_version: 1, action_permissions: specialized.action_permissions});
+  const headers = {'X-Frappe-CSRF-Token': await admin.csrf()};
+  expect((await admin.context.put(assignmentResource, {headers, data: {action_permissions_json: raw}}))
+    .status()).toBe(403);
+  expect((await outsider.context.get(assignmentResource)).status()).toBe(403);
+  expect((await outsider.get('frappe.desk.form.load.getdoc', {
+    doctype: 'ASOUD Access Assignment', name: fixture.assignment,
+  })).status).toBe(403);
+  expect((await admin.context.post('/api/resource/ASOUD%20Access%20Assignment', {headers, data: {
+    user: fixture.user, company: state.company, employee: fixture.employee,
+    native_role: 'System Manager', action_permissions_json: raw,
+  }})).status()).toBe(403);
+  expect((await admin.context.put(profileResource, {headers, data: {template_permissions: raw}}))
+    .status()).toBe(403);
+  for (const reference_doctype of ['ASOUD Access Assignment', 'ASOUD Role Definition']) {
+    const response = await parse(await admin.context.post('/api/resource/Data%20Import', {headers, data: {
+      reference_doctype, import_type: 'Update Existing Records',
+    }}));
+    expect(response.status, errorText(response)).toBe(417);
+    expect(errorText(response)).toContain('Data Import is not allowed');
+  }
   await admin.mutate(prefix + 'save_account_access', {
     company: state.company, employee: fixture.employee, token: fixture.token,
     profile: profile.name, grants: {'Journal Entry': ['read']},
   });
-  const account = await admin.read<{grants: Record<string, string[]>}>(prefix + 'get_account', {
+  const account = await admin.read<{grants: Record<string, string[]>; action_permissions: string[]}>(prefix + 'get_account', {
     company: state.company, employee: fixture.employee,
   });
   expect(account.grants['Journal Entry']).toEqual(['read']);
+  expect(account.action_permissions).toEqual([]);
   // Login uses the existing one-time-password flow, without printing it.
   const activation = await admin.mutate<{temporary_password: string}>(prefix + 'invite_account', {
     company: state.company, employee: fixture.employee,

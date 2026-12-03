@@ -60,6 +60,26 @@ class TestSupport(APITestCase):
 
 
 class TestSyncReplay(APITestCase):
+    def test_completed_receipt_with_unusable_response_does_not_repeat_mutation(self):
+        frappe.set_user(EMPLOYEE_USER)
+        key = "asoud-test-key-" + frappe.generate_hash(length=12)
+        method = "asoud_erp.api.v1.support.create_issue"
+        payload = {"subject": "آزمون رسید تکمیل‌شده " + key}
+        first = sync.execute_mutation(key, method, payload)
+        self.assertTrue(first["ok"])
+        identity = frappe.db.get_value("ASOUD API Request", key, ["owner", "status", "method", "payload_hash"])
+        for value in (None, "", "{", "[]", '{"ok":"true"}', '{"ok":true}', '{"ok":false}'):
+            with self.subTest(value=value):
+                # Only the isolated fixture changes the stored response.
+                frappe.db.set_value("ASOUD API Request", key, "response_json", value)
+                before = frappe.db.get_value("ASOUD API Request", key, "response_json")
+                result = sync.execute_mutation(key, method, payload)
+                self.assertEqual(result["error"]["code"], "INVALID_RESPONSE")
+                self.assertEqual(frappe.db.count("Issue", {"subject": payload["subject"]}), 1)
+                self.assertEqual(frappe.db.get_value("ASOUD API Request", key, "response_json"), before)
+                self.assertEqual(frappe.db.get_value(
+                    "ASOUD API Request", key, ["owner", "status", "method", "payload_hash"]), identity)
+
     def test_request_key_is_bound_to_its_user(self):
         frappe.set_user(EMPLOYEE_USER)
         key = "asoud-test-key-" + frappe.generate_hash(length=12)

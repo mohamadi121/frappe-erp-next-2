@@ -19,6 +19,28 @@ def test_payload_accepts_json_object(monkeypatch):
     assert sync._payload(json.dumps({"company": "Test"})) == {"company": "Test"}
 
 
+def test_correspondence_with_no_receipt_projection_returns_only_safe_error(monkeypatch):
+    sync = _load_module(monkeypatch)
+    historical = types.SimpleNamespace(
+        payload_hash="verified",
+        response_json=json.dumps({"ok": True, "data": {"name": "historical-id"}}),
+    )
+    result = sync._completed_response("asoud_erp.api.v1.hr.create_communication", {}, historical)
+    assert result["error"]["code"] == "REPLAY_RESULT_UNAVAILABLE"
+    assert "historical-id" not in json.dumps(result)
+
+
+def test_sensitive_legacy_receipt_with_no_hash_cannot_return_data(monkeypatch):
+    sync = _load_module(monkeypatch)
+    historical = types.SimpleNamespace(
+        payload_hash=None,
+        response_json=json.dumps({"ok": True, "data": {"id": "historical-id"}}),
+    )
+    result = sync._completed_response("asoud_erp.api.v1.directives.issue", {}, historical)
+    assert result["error"]["code"] == "REPLAY_RESULT_UNAVAILABLE"
+    assert "historical-id" not in json.dumps(result)
+
+
 def test_payload_rejects_json_list(monkeypatch):
     sync = _load_module(monkeypatch)
     try:
@@ -232,3 +254,14 @@ def test_unknown_method_names_are_still_rejected(monkeypatch):
         "asoud_erp.api.v1.sync.execute_mutation",
     ):
         assert not sync._is_mutation(name), name
+def test_specialized_permissions_are_never_replayed_offline(monkeypatch):
+    sync = _load_module(monkeypatch)
+    methods = ["asoud_erp.api.v1.access_profiles.save_profile",
+               "asoud_erp.api.v1.access_profiles.save_account_access"]
+    for method in methods:
+        for name, value in [('action_permissions', []), ('action_request_key', 'abcd'),
+                            ('action_profile_revision', 'stamp')]:
+            result = sync.execute_mutation('offline-test', method, {name: value})
+            assert result['error']['code'] == 'METHOD_NOT_ALLOWED'
+        result = sync.execute_mutation('ACTION-PERMISSIONS-existing-receipt', method, {})
+        assert result['error']['code'] == 'METHOD_NOT_ALLOWED'
