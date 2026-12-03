@@ -88,11 +88,25 @@ def file_permission(doc, user=None, permission_type=None):
     user = user or frappe.session.user
     if permission_type not in (None, "read", "select") or not doc.is_private or not can_read(directive, user):
         return False
+    from asoud_erp.services.request_access import company_access
+
+    if not company_access(directive.company, user) or not selected_file_office(directive.company, user):
+        return False
     if doc.attached_to_doctype == "ASOUD Workflow Task":
         return workflow_permission(frappe.get_doc(doc.attached_to_doctype, doc.attached_to_name), user, "read")
     if doc.attached_to_field == "directive":
         return True
     return doc.owner == user  # staged uploads are private even from the issuer
+
+
+def selected_file_office(company, user, *, lock=False):
+    if not company or user in (None, "Guest"):
+        return False
+    offices = frappe.db.sql(
+        "select defvalue from `tabDefaultValue` where parent=%s and defkey='company'"
+        + (" for update" if lock else ""), user, pluck=True,
+    )
+    return set(offices) == {company}
 
 
 def _protected(doc):
@@ -160,10 +174,19 @@ def task_clause(user=None):
 def file_clause(user=None):
     raw_user = user or frappe.session.user
     user = frappe.db.escape(raw_user)
+    office = (f"(SELECT CASE WHEN COUNT(DISTINCT defvalue)=1 THEN MIN(defvalue) ELSE NULL END "
+              f"FROM `tabDefaultValue` WHERE parent={user} AND defkey='company')")
+    scoped = (
+        "NOT EXISTS (SELECT 1 FROM `tabASOUD Internal Communication` d WHERE d.communication_type='Directive'"
+        " AND ((`tabFile`.attached_to_doctype='ASOUD Internal Communication' AND d.name=`tabFile`.attached_to_name)"
+        " OR (`tabFile`.attached_to_doctype='ASOUD Workflow Task' AND d.workflow_instance IN"
+        " (SELECT workflow_instance FROM `tabASOUD Workflow Task` WHERE name=`tabFile`.attached_to_name)))"
+        f" AND `tabFile`.is_private=1 AND NOT (d.company <=> {office}))"
+    )
     return ("(COALESCE(`tabFile`.attached_to_doctype,'') != 'ASOUD Internal Communication' OR "
         "`tabFile`.attached_to_name IN (SELECT name FROM `tabASOUD Internal Communication` WHERE "
         + communication_query(raw_user) + ")) AND (COALESCE(`tabFile`.attached_to_doctype,'') != 'ASOUD Workflow Task' OR "
         "`tabFile`.attached_to_name IN (SELECT name FROM `tabASOUD Workflow Task` WHERE "
         + task_clause(raw_user) + " AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE "
         + instance_clause(raw_user) + "))) AND (COALESCE(`tabFile`.attached_to_field,'') != 'directive_pending' OR "
-        f"`tabFile`.owner={user})")
+        f"`tabFile`.owner={user}) AND ({scoped})")

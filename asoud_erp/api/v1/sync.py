@@ -5,9 +5,32 @@ from typing import Any
 import frappe
 
 from .registry import is_queued_mutation
-from .responses import failure
+from .responses import failure, success
 
 _ALLOWED_PREFIX = "asoud_erp.api.v1."
+_DIRECTIVES_PREFIX = _ALLOWED_PREFIX + "directives."
+
+
+def _completed_response(method, values, receipt):
+    protected = method.startswith(_DIRECTIVES_PREFIX) or method == _ALLOWED_PREFIX + "hr.create_communication"
+    denied = failure("REPLAY_RESULT_UNAVAILABLE", "نتیجهٔ ثبت قبلی قابل بازیابی نیست؛ عملیات دوباره اجرا نشد.")
+    if protected and not getattr(receipt, "payload_hash", None):
+        return denied
+    try:
+        envelope = json.loads(receipt.response_json)
+    except (TypeError, ValueError, RecursionError):
+        return failure("INVALID_RESPONSE", "پاسخ عملیات قابل پردازش نیست.")
+    if not isinstance(envelope, dict) or type(envelope.get("ok")) is not bool:
+        return failure("INVALID_RESPONSE", "پاسخ عملیات قابل پردازش نیست.")
+    if not protected:
+        return envelope
+    # Ordinary correspondence has no approved historical response projection.
+    if not method.startswith(_DIRECTIVES_PREFIX) or not envelope["ok"]:
+        return denied
+    from .directives import replay_completed
+
+    data = replay_completed(method.removeprefix(_DIRECTIVES_PREFIX), values, envelope.get("data"))
+    return success(data) if data is not None else denied
 
 
 def _is_mutation(method: str) -> bool:
@@ -54,7 +77,7 @@ def execute_mutation(
     ):
         return failure("REQUEST_KEY_CONFLICT", "این شناسه قبلا برای عملیات دیگری ثبت شده است.")
     if existing and existing.status == "Completed":
-        return json.loads(existing.response_json)
+        return _completed_response(method, values, existing)
     if existing:
         return failure("REQUEST_IN_PROGRESS", "این درخواست در حال پردازش است.")
 

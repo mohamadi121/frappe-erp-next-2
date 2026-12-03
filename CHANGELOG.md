@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Private directive attachment reads now require the selected office, including native Frappe previews and File metadata. The private download hook also enforces a directive's file policy when storage is shared. No change to public files, upload storage, or schema.
+
+- Completed directive retries now require the current office and record access before returning a minimal acknowledgement. Attachment retries also require current private-file access. Completed receipt contents are never rewritten. No migration.
+
 - Directive reminders accept ISO 8601 UTC timestamps ending in `Z` on Python 3.10, in addition to explicit offsets. No schema change or migration.
 
 - گردش‌کار — اصلاح BUG-2: `add_workflow_stage` از این‌به‌بعد مرحلهٔ تازه را در همان ستون مرحلهٔ قبلی و یک ردیف پایین‌تر از نقطهٔ رسم‌شدهٔ آن ذخیره می‌کند (پیش‌تر فقط `position_y = sequence*180` ذخیره می‌شد و `position_x` خالی می‌ماند، به‌همین‌دلیل مرحلهٔ تازه در لبهٔ چپ بوم می‌افتاد). نقطهٔ مؤثر مرحلهٔ قبلی دقیقاً مثل بوم Flutter محاسبه می‌شود: اگر `position_x` یا `position_y` غیرصفر باشد همان نقطه، وگرنه ستون پیش‌فرض `(155, 40 + sequence*175)`؛ مقادیر `None` به‌عنوان ۰. محاسبه در تابع pure `services/workflow_layout.py` (ثابت‌ها `DEFAULT_COLUMN_X`/`DEFAULT_TOP_Y`/`ROW_STEP` بازتاب چیدمان پیش‌فرض بوم). مختصات مرحلهٔ قبلی و سایر مراحل هرگز تغییر نمی‌کند؛ `add_condition_branch` (±180) بدون تغییر. آزمون‌های pure در `asoud_erp/tests/test_workflow_stage_position.py` (شامل آزمون‌های fake-site روی endpoint واقعی). بدون تغییر schema، بدون migration.

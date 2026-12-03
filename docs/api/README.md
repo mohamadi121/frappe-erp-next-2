@@ -2,6 +2,21 @@
 
 Office cards and selection: [shared authorised scope and contact validation](offices.md).
 
+For directives, completed mutation receipts return a minimal acknowledgement only
+after verifying the account, selected office and current directive access.
+Attachment acknowledgements are rebuilt with the current private-file policy.
+An unavailable acknowledgement returns `REPLAY_RESULT_UNAVAILABLE`; the original
+operation is not rerun. Ordinary correspondence acknowledgements are not
+replayed through the generic sync endpoint. This does not classify the saved
+responses of unrelated mutation endpoints or enable the Secretariat runtime.
+
+Private directive attachments also require a currently selected office. This
+applies to the directive API, native private URLs (including inline previews) and
+REST File reads. The storage locator is not an entitlement. The stricter check
+is specific to directive sources; it does not change public file exposure,
+regenerate old URLs, or migrate existing attachments. Flutter opens the bytes
+returned by the directive API, without a separate preview authorization path.
+
 Workflow user actions: [result forms and shared assignment](workflow-user-actions.md).
 
 Draft path editing: [native insertion, cancellation and safe deletion](workflow-paths.md).

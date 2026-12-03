@@ -93,3 +93,7 @@ permission_query_conditions = {
 }
 
 override_doctype_class = {"File": "asoud_erp.services.private_file.ASOUDPrivateFile"}
+override_whitelisted_methods = {
+    "frappe.desk.form.load.getdoc": "asoud_erp.services.desk_attachment_access.getdoc",
+    "frappe.desk.form.load.get_docinfo": "asoud_erp.services.desk_attachment_access.get_docinfo",
+}

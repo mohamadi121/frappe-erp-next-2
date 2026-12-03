@@ -1,11 +1,12 @@
 """Directives lifecycle and tenant isolation integration tests."""
 
+import base64
 import uuid
 
 import frappe
 from frappe.utils import add_days, add_to_date, get_datetime, get_fullname, now_datetime, nowdate
 
-from asoud_erp.api.v1 import directives, workflow_runtime
+from asoud_erp.api.v1 import directives, sync, workflow_runtime
 from asoud_erp.integration_tests.fixtures import (
     APPROVER_USER,
     EMPLOYEE_USER,
@@ -38,6 +39,27 @@ class TestDirectivesLifecycle(APITestCase):
         _employee(EXECUTOR2_USER, "Executor Two", reports_to=approver_emp)
         _employee(UNRELATED_USER, "Unrelated Person", reports_to=None)
         frappe.db.commit()
+
+    def test_attachment_keeps_office_boundary_for_administrator_with_two_offices(self):
+        image = b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
+        unique = uuid.uuid4().hex
+        content = base64.b64encode(base64.b64decode(image) + unique.encode()).decode()
+        frappe.set_user("Administrator")
+        frappe.defaults.set_user_default("company", self.company, user="Administrator")
+        draft = directives.save_draft(self.company, {
+            "subject": "E2E office attachment", "body": "Synthetic office-scoped content",
+            "executor_ids": [EMPLOYEE_USER], "primary_id": EMPLOYEE_USER,
+        }, _key("office-draft"))["data"]
+        row = directives.upload_attachment(
+            self.company, draft["id"], f"E2E-{unique}.png", content, _key("office-upload"),
+        )["data"]
+        file = frappe.get_doc("File", row["id"])
+        self.assertTrue(file.is_downloadable())
+        frappe.defaults.set_user_default("company", self.second, user="Administrator")
+        self.assertFalse(file.has_permission("read"))
+        self.assertFalse(file.is_downloadable())
+        with self.assertRaises(frappe.PermissionError):
+            directives.download_attachment(self.company, file.name)
 
     def test_full_directive_lifecycle_and_transfer(self):
         # 1. Approver creates a draft directive with Employee as initial executor
@@ -263,6 +285,88 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
         return frappe.db.count("Notification Log", {
             "for_user": user, "subject": "یادآوری انجام دستور: " + DIRECTIVE_SUBJECT,
         })
+
+    def test_completed_directive_sync_uses_current_access_without_another_action(self):
+        directive_id = self._issue([EMPLOYEE_USER], EMPLOYEE_USER)
+        frappe.set_user(EMPLOYEE_USER)
+        values = {"company": self.company, "directive": directive_id, "request_key": _key("start")}
+        key = _key("sync")
+        method = "asoud_erp.api.v1.directives.start"
+        frappe.defaults.set_user_default("company", self.company, user=EMPLOYEE_USER)
+        self.assertTrue(sync.execute_mutation(key, method, values)["ok"])
+        instance = self._instance(directive_id)
+        counts = {"workflow_instance": instance, "action": "شروع کار"}
+        count = frappe.db.count("ASOUD Workflow Activity", counts)
+        self.assertEqual(count, 1)
+        receipt = frappe.db.get_value("ASOUD API Request", key, "response_json")
+        self.assertEqual(sync.execute_mutation(key, method, values)["data"], {"id": directive_id})
+        # A completed receipt does not override the office that is now selected.
+        frappe.defaults.set_user_default("company", "", user=EMPLOYEE_USER)
+        self.assertEqual(sync.execute_mutation(key, method, values)["error"]["code"], "REPLAY_RESULT_UNAVAILABLE")
+        frappe.defaults.set_user_default("company", self.company, user=EMPLOYEE_USER)
+        employee = frappe.db.get_value("Employee", {"user_id": EMPLOYEE_USER, "company": self.company})
+        frappe.db.set_value("Employee", employee, "status", "Inactive")
+        self.assertEqual(sync.execute_mutation(key, method, values)["error"]["code"], "REPLAY_RESULT_UNAVAILABLE")
+        self.assertEqual(frappe.db.count("ASOUD Workflow Activity", counts), count)
+        self.assertEqual(frappe.db.get_value("ASOUD API Request", key, "response_json"), receipt)
+
+    def test_attachment_policy_tracks_current_office_and_active_recipient(self):
+        image = b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
+        frappe.set_user(APPROVER_USER)
+        frappe.defaults.set_user_default("company", self.company, user=APPROVER_USER)
+        payload = self._payload([EMPLOYEE_USER], EMPLOYEE_USER)
+        draft = directives.save_draft(self.company, payload, _key("draft"))["data"]
+        attached = directives.upload_attachment(
+            self.company, draft["id"], f"E2E-{uuid.uuid4()}.png", image.decode(), _key("upload"),
+        )["data"]["id"]
+        doc = frappe.get_doc("File", attached)
+        self.assertTrue(doc.has_permission("read"))
+        self.assertEqual(doc.get_content(), base64.b64decode(image))
+        frappe.defaults.set_user_default("company", self.company, user=EMPLOYEE_USER)
+        self.assertFalse(doc.has_permission("read", user=EMPLOYEE_USER))
+        directives.save_draft(
+            self.company, dict(payload, id=draft["id"], version=draft["version"], attachment_ids=[attached]),
+            _key("bind"),
+        )
+        directives.issue(self.company, draft["id"], _key("issue"))
+        # A normal share to a currently authorized recipient is not permanent
+        # authority to read a private file once the source policy denies access.
+        from frappe.share import add as share_file
+
+        frappe.set_user("Administrator")
+        share_file("File", attached, user=EMPLOYEE_USER, read=1, notify=0)
+        frappe.set_user(EMPLOYEE_USER)
+        doc.reload()
+        self.assertTrue(doc.is_downloadable())
+        self.assertIn(attached, frappe.get_list("File", filters={"name": attached}, pluck="name"))
+        report_attachment = directives.upload_attachment(
+            self.company, draft["id"], f"E2E-{uuid.uuid4()}.png",
+            base64.b64encode(base64.b64decode(image) + b"synthetic report").decode(), _key("report-upload"),
+        )["data"]["id"]
+        directives.report(self.company, draft["id"], {
+            "body": "E2E synthetic report", "done_date": str(nowdate()), "attachment_ids": [report_attachment],
+        }, _key("report"))
+        task_file = frappe.get_doc("File", report_attachment)
+        self.assertEqual(task_file.attached_to_doctype, "ASOUD Workflow Task")
+        self.assertTrue(task_file.is_downloadable())
+        frappe.defaults.set_user_default("company", "", user=EMPLOYEE_USER)
+        self.assertFalse(doc.has_permission("read"))
+        self.assertFalse(doc.is_downloadable())
+        self.assertNotIn(attached, frappe.get_list("File", filters={"name": attached}, pluck="name"))
+        frappe.defaults.set_user_default("company", self.company, user=EMPLOYEE_USER)
+        employee = frappe.db.get_value("Employee", {"user_id": EMPLOYEE_USER, "company": self.company})
+        frappe.db.set_value("Employee", employee, "status", "Inactive")
+        self.assertFalse(doc.is_downloadable())
+        self.assertFalse(task_file.is_downloadable())
+        frappe.db.set_value("Employee", employee, "status", "Active")
+        self.assertTrue(doc.is_downloadable())
+        frappe.db.set_value("User", EMPLOYEE_USER, "enabled", 0)
+        self.assertFalse(doc.has_permission("read"))
+        self.assertFalse(doc.is_downloadable())
+        self.assertFalse(task_file.is_downloadable())
+        self.assertTrue(frappe.db.exists("DocShare", {
+            "share_doctype": "File", "share_name": attached, "user": EMPLOYEE_USER, "read": 1,
+        }))
 
     def test_start_moves_only_the_recipient_from_pending(self):
         directive_id = self._issue([EMPLOYEE_USER, EXECUTOR2_USER], EMPLOYEE_USER)
