@@ -7,7 +7,7 @@ from frappe.utils import add_to_date, now_datetime
 from asoud_erp.api.v1 import access_profiles, account_security
 from asoud_erp.integration_tests import fixtures
 from asoud_erp.integration_tests.tenancy import setup_tenancy
-from asoud_erp.services import access_catalog_layout, account_recovery
+from asoud_erp.services import access_catalog_layout, account_recovery, office_account_invitation
 from asoud_erp.services import office_permission_profiles as access
 from asoud_erp.services import office_permission_scope as scope
 
@@ -30,6 +30,59 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
     def profile(self, company=None, grants=None):
         return access.save_profile(company or self.company, 'Profile ' + frappe.generate_hash(length=12),
             grants=grants or {'Journal Entry': ['read', 'create', 'write']})
+
+    def test_new_office_account_username_and_manual_activation_without_contact(self):
+        employee = self.employee(self.company)
+        username = 'manual_' + frappe.generate_hash(length=12).lower()
+        with self.assertRaises(frappe.ValidationError):
+            access.create_account(self.company, employee.name, username=username, channels=['email'])
+        self.assertFalse(frappe.db.get_value('Employee', employee.name, 'user_id'))
+        account = access.create_account(self.company, employee.name, username=username.upper(), channels=['manual'])
+        self.assertEqual(account['username'], username)
+        self.assertEqual(account['login'], account['user'])
+        self.assertEqual(account['grants'], {})
+        self.assertEqual(account['account_status'], 'pending')
+        other = self.employee(self.company)
+        with self.assertRaises(frappe.ValidationError):
+            access.create_account(self.company, other.name, username=username, channels=['manual'])
+        with self.assertRaises(frappe.PermissionError):
+            office_account_invitation.issue(self.second, employee.name, ['manual'])
+        with mock.patch.object(office_account_invitation, '_send_email') as email, \
+                mock.patch.object(office_account_invitation, '_send_sms') as sms:
+            first = office_account_invitation.issue(self.company, employee.name, ['manual'])
+            second = office_account_invitation.issue(self.company, employee.name, ['manual'])
+        email.assert_not_called()
+        sms.assert_not_called()
+        token = frappe.db.get_value('ASOUD Account Token',
+            {'user': account['user'], 'purpose': 'activation', 'consumed_on': ['is', 'not set']},
+            ['token_hash', 'company'], as_dict=True)
+        self.assertEqual(token.company, self.company)
+        self.assertNotEqual(second['code'], token.token_hash)
+        password = 'Avocado-Fog-Trade-9463!'
+        with self.assertRaises(frappe.ValidationError):
+            account_security.activate_account(first['login'], first['code'], password, password)
+        self.assertTrue(account_security.activate_account(second['login'], second['code'], password, password)['data']['changed'])
+        with self.assertRaises(frappe.ValidationError):
+            account_security.activate_account(second['login'], second['code'], password, password)
+        with self.assertRaises(frappe.PermissionError):
+            office_account_invitation.issue(self.company, employee.name, ['manual'])
+
+    def test_new_office_account_selected_channels_share_code_and_report_provider_failure(self):
+        employee, account = self.account()
+        frappe.db.set_value('Employee', employee.name, {'cell_number': '09120000000',
+                                                        'personal_email': 'hr-contact@example.com'})
+        with mock.patch.object(office_account_invitation, '_send_sms', return_value=True) as sms, \
+                mock.patch.object(office_account_invitation, '_send_email', return_value=False) as email:
+            result = office_account_invitation.issue(self.company, employee.name, ['mobile', 'email', 'manual'])
+        self.assertEqual(result['delivery_outcomes'], {'mobile': 'accepted', 'email': 'failed', 'manual': 'issued'})
+        self.assertEqual(sms.call_args.args[0], '09120000000')
+        self.assertEqual(email.call_args.args[0], 'hr-contact@example.com')
+        self.assertEqual(sms.call_args.args[1], email.call_args.args[1])
+        self.assertIn(result['code'], sms.call_args.args[1])
+        audit = frappe.db.get_value('ASOUD Security Audit',
+            {'action': 'account.office_invitation_attempt', 'company': self.company, 'target': account['user']}, 'details')
+        self.assertNotIn(result['code'], audit)
+        self.assertIn('failed', audit)
 
     def test_account_lifecycle_preserves_employee_and_revokes_invitation(self):
         employee, account = self.account()

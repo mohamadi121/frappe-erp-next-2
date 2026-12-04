@@ -79,8 +79,13 @@ def change_account_state(company, employee, action, reason):
 
 
 @frappe.whitelist(methods=['POST'])
-def create_account(company, employee, contact=None, method='email', invite=0, delivery=None):
-    return success(service.create_account(company, employee, contact, method, bool(frappe.utils.cint(invite)), delivery))
+def create_account(company, employee, contact=None, method='email', invite=0, delivery=None,
+                   username=None, channels=None):
+    if username is None and channels is None:
+        return success(service.create_account(company, employee, contact, method, bool(frappe.utils.cint(invite)), delivery))
+    _strict_request({'company', 'employee', 'username', 'channels'})
+    return success(service.create_account(
+        company, employee, username=username, channels=frappe.parse_json(channels)))
 
 
 @frappe.whitelist(methods=['POST'])
@@ -120,7 +125,12 @@ def save_account_access(company, employee, grants, token, profile=None, action_p
 
 
 @frappe.whitelist(methods=['POST'])
-def invite_account(company, employee, registered=0, delivery=None):
+def invite_account(company, employee, registered=0, delivery=None, channels=None):
+    if channels is not None:
+        from asoud_erp.services import office_account_invitation
+
+        _strict_request({'company', 'employee', 'channels'})
+        return success(office_account_invitation.issue(company, employee, frappe.parse_json(channels)))
     return success(service.invite_account(company, employee, registered=bool(frappe.utils.cint(registered)),
                                           delivery=delivery))
 

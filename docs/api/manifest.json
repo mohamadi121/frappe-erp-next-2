@@ -48,6 +48,12 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.access_profiles.create_account",
       "parameters": {
+        "channels": {
+          "default": null,
+          "name": "channels",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
@@ -81,6 +87,12 @@
         "method": {
           "default": "email",
           "name": "method",
+          "required": false,
+          "type": null
+        },
+        "username": {
+          "default": null,
+          "name": "username",
           "required": false,
           "type": null
         }
@@ -195,6 +207,12 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.access_profiles.invite_account",
       "parameters": {
+        "channels": {
+          "default": null,
+          "name": "channels",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",

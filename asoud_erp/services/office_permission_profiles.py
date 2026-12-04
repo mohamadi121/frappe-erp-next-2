@@ -5,6 +5,7 @@ one account/office role. Legacy global assignments are reported, not guessed or 
 """
 import hashlib
 import json
+import re
 
 import frappe
 
@@ -250,9 +251,12 @@ def get_account(company, employee):
                 fields=['parent', 'permlevel', *MEDIUM_ACTIONS], limit_page_length=0):
             key = p.parent + (f'::{p.permlevel}' if p.permlevel else '')
             grants[key] = [a for a in MEDIUM_ACTIONS if p.get(a)]
-    login = (doc.user_id or '').removesuffix('@users.asoud.invalid')
-    method = 'mobile' if (doc.user_id or '').endswith('@users.asoud.invalid') else 'email'
-    user = frappe.db.get_value('User', doc.user_id, ['enabled', 'creation', 'last_login', 'modified'],
+    raw_login = doc.user_id or ''
+    suffix = '@users.asoud.invalid'
+    mobile_login = raw_login.endswith(suffix) and raw_login.removesuffix(suffix).isdigit()
+    login = raw_login.removesuffix(suffix) if mobile_login else raw_login
+    method = 'mobile' if mobile_login else 'email'
+    user = frappe.db.get_value('User', doc.user_id, ['enabled', 'creation', 'last_login', 'modified', 'username'],
                                as_dict=True) if doc.user_id else None
     enabled = bool(user and user.enabled)
     pending = bool(row and row.user == doc.user_id and enabled and account_state.get(row.user)['activation_pending'])
@@ -274,8 +278,8 @@ def get_account(company, employee):
         'company': company, 'target_type': 'User', 'target': doc.user_id,
         'action': ['in', ['access.account_create', 'account.office_disable', 'account.office_enable',
                          'account.office_cancel_invitation', 'account.manual_invitation_issue',
-                         'account.invitation_send', 'access.account_save']],
-    }, fields=['occurred_on', 'actor', 'action'], limit_page_length=15) if row and row.user == doc.user_id else []
+                         'account.invitation_send', 'account.office_invitation_attempt', 'access.account_save']],
+    }, fields=['occurred_on', 'actor', 'action', 'result'], limit_page_length=15) if row and row.user == doc.user_id else []
     return {'employee': employee, 'title': doc.employee_name, 'designation': doc.designation or '',
         'company': company, 'department': doc.department or '',
         'personnel_code': doc.employee_number or employee,
@@ -284,7 +288,8 @@ def get_account(company, employee):
         'account_modified_on': user.modified if user else None, 'account_history': history,
         'can_manage_state': bool(row and row.user == doc.user_id and can_manage(doc.user_id)),
         'user': doc.user_id or '', 'legacy': bool(doc.user_id and not row),
-        'login': login, 'registered_delivery': bool(login and login == registered_contact(doc, method)),
+        'login': login, 'username': user.get('username') if user else None,
+        'registered_delivery': bool(login and login == registered_contact(doc, method)),
         'account_status': ('no_account' if not doc.user_id else 'disabled' if not enabled else
                            'pending' if pending else 'active'),
         'activation_pending': pending,
@@ -452,10 +457,21 @@ def registered_contact(doc, method):
     return ''
 
 
-def create_account(company, employee, contact=None, method='email', invite=False, delivery=None):
+def create_account(company, employee, contact=None, method='email', invite=False, delivery=None,
+                   *, username=None, channels=None):
     from asoud_erp.services.credential_policy import normalize_email, normalize_mobile
 
     doc = person(company, employee)
+    channel_flow = username is not None or channels is not None
+    if channel_flow:
+        from asoud_erp.services import office_account_invitation
+
+        channels = office_account_invitation.validate_channels(doc, channels)
+        username = username.strip().lower() if isinstance(username, str) else ''
+        if not re.fullmatch(r'[a-z][a-z0-9_]{2,39}', username) or username in {'administrator', 'guest'}:
+            frappe.throw('نام کاربری باید ۳ تا ۴۰ نویسه باشد، با حرف انگلیسی آغاز شود و فقط حرف، عدد یا زیرخط داشته باشد.')
+        if frappe.db.exists('User', {'username': username}):
+            frappe.throw('این نام کاربری قبلاً ثبت شده است.')
     if delivery not in (None, 'manual_code') or (delivery and not invite):
         frappe.throw('روش تحویل دعوت‌نامه معتبر نیست.')
     use_registered_contact = contact is None
@@ -464,7 +480,10 @@ def create_account(company, employee, contact=None, method='email', invite=False
     if doc.user_id:
         frappe.throw('این پرونده حساب دارد؛ از جزئیات حساب استفاده کنید.')
     try:
-        if method == 'mobile':
+        if channel_flow:
+            mobile = ''
+            login = username + '@users.asoud.invalid'
+        elif method == 'mobile':
             mobile = normalize_mobile(contact)
             if not mobile:
                 raise ValueError('شماره موبایل الزامی است.')
@@ -483,14 +502,22 @@ def create_account(company, employee, contact=None, method='email', invite=False
     frappe.db.savepoint('office_account_create')
     try:
         # Native Employee linking never creates a new Employee or a personnel profile.
-        frappe.db.sql('select name from tabEmployee where name=%s for update', (employee,))
-        if frappe.db.get_value('Employee', employee, 'user_id'):
+        live_employee = frappe.db.get_value('Employee', employee,
+            ['user_id', 'company', 'status', 'cell_number', 'personal_email', 'company_email'],
+            as_dict=True, for_update=True)
+        if not live_employee or live_employee.company != company or live_employee.status != 'Active':
+            frappe.throw('پروندهٔ پرسنلی فعال در این دفتر پیدا نشد.', frappe.PermissionError)
+        if live_employee.user_id:
             frappe.throw('این پرونده هم‌زمان به حساب دیگری متصل شده است.')
+        if channel_flow:
+            office_account_invitation.validate_channels(live_employee, channels)
         role = account_role(login, company)
         frappe.get_doc({'doctype': 'Role', 'role_name': role, 'desk_access': 1}).insert(ignore_permissions=True)
         user = frappe.get_doc({'doctype': 'User', 'email': login, 'first_name': doc.first_name,
             'last_name': doc.last_name, 'mobile_no': mobile or None, 'send_welcome_email': 0,
             'user_type': 'System User', 'roles': [{'role': 'Employee'}]})
+        if channel_flow:
+            user.username = username
         user.insert(ignore_permissions=True)
         doc.user_id = user.name
         # A global Employee/Department User Permission would also restrict a later
@@ -509,10 +536,12 @@ def create_account(company, employee, contact=None, method='email', invite=False
         state.activation_pending = 1
         state.save(ignore_permissions=True)
         result = get_account(company, employee)
-        if invite:
+        if invite and not channel_flow:
             result['activation'] = invite_account(company, employee, registered=use_registered_contact,
                                                   delivery=delivery)
         security_audit.record('access.account_create', company=company, target_type='User', target=user.name)
+        if channel_flow:
+            result['login'] = user.name
         return result
     except Exception:
         frappe.db.rollback(save_point='office_account_create')
