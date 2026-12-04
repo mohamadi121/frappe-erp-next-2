@@ -142,6 +142,7 @@ def _matches_read_rule(method: str) -> bool:
 # nor a read rule. Each entry is the *semantic* kind, with a one-line reason.
 # --------------------------------------------------------------------------- #
 EXACT: dict[str, str] = {
+    "asoud_erp.api.v1.personnel.remove_personnel_portrait": "write",
     # Secretariat administrative actions are online-only, not queued mutations.
     "asoud_erp.api.v1.secretariat_members.end_membership": "write",
     "asoud_erp.api.v1.secretariat_members.reactivate_membership": "write",
@@ -252,6 +253,7 @@ def classify(method: str) -> str:
 _EFFECTFUL_PREFIXES: tuple[str, ...] = ("submit_", "cancel_", "void_", "approve_", "reject_", "delete_")
 _EFFECTFUL_EXACT: frozenset[str] = frozenset(
     {
+        "asoud_erp.api.v1.personnel.remove_personnel_portrait",
         "asoud_erp.api.v1.organization.reset_chart",
         "asoud_erp.api.v1.setup_reset.perform",
         "asoud_erp.api.v1.pos.close_pos_session",

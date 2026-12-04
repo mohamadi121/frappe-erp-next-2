@@ -76,12 +76,19 @@ def photo_record(party_profile, employee=None):
     native = native_photo(employee or (row and row.employee))
     if native:
         return native
-    return frappe.db.get_value(
+    fallback = frappe.db.get_value(
         "ASOUD Personnel Record",
         {"party": party_profile, "company": row and row.company, "kind": "photo"},
-        "name",
+        ["name", "creation"],
         order_by="creation desc",
+        as_dict=True,
     )
+    if not fallback:
+        return None
+    # Detaching the portrait must not make an older photo current.
+    removed_on = frappe.db.get_value("ASOUD Personnel Operation",
+        {"party": party_profile, "action": "portrait_clear"}, "creation", order_by="creation desc")
+    return None if removed_on and removed_on >= fallback.creation else fallback.name
 
 
 def _row(doc, include_financial=False):
@@ -180,6 +187,34 @@ def _receipt(person, request_id, action, digest):
 def _save_receipt(person, request_id, action, digest):
     frappe.get_doc({"doctype": "ASOUD Personnel Operation", "party": person.name,
                     "request_id": request_id, "action": action, "fingerprint": digest}).insert(ignore_permissions=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def remove_personnel_portrait(name, expected_photo, request_id):
+    """Detach the visible portrait, without deleting File or personnel history."""
+    from asoud_erp.services.personnel_employee import employee_for
+    from asoud_erp.services.personnel_native import fingerprint
+
+    _person(name, write=True)
+    _request(request_id)
+    if not isinstance(expected_photo, str) or not expected_photo or len(expected_photo) > 160:
+        frappe.throw("شناسه عکس پرسنل معتبر نیست.")
+    person = _lock_person(name)
+    employee = employee_for(person, lock=True)
+    digest = fingerprint({"expected_photo": expected_photo})
+    if _receipt(person, request_id, "portrait_clear", digest):
+        return success({"removed": True, "profile_id": person.name})
+    if frappe.db.exists("ASOUD Personnel Record", {"request_id": request_id}):
+        frappe.throw("این شناسه برای عملیات دیگری ثبت شده است.")
+    current = photo_record(person.name, employee.name)
+    if current and current != expected_photo:
+        frappe.throw("عکس پرسنل تغییر کرده است. پرونده را تازه کنید.")
+    if current:
+        if native_photo(employee.name) == current:
+            employee.image = None
+            employee.save(ignore_permissions=True)
+        _save_receipt(person, request_id, "portrait_clear", digest)
+    return success({"removed": True, "profile_id": person.name})
 
 
 @frappe.whitelist(methods=["POST"])

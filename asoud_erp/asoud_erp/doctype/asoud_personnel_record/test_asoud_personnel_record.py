@@ -43,6 +43,37 @@ class TestASOUDPersonnelNative(FrappeTestCase):
         return {"kind": "attendance", "title": "Work day", "date": "2026-01-02",
                 "start": "08:00", "end": "16:00"}
 
+    def test_portrait_removal_keeps_private_file_history_and_rechecks_permissions(self):
+        png = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgAB"
+               "SK+kcQAAAABJRU5ErkJggg==")
+        record = self.add({"kind": "photo", "title": "Portrait", "date": "2026-01-02",
+                           "filename": "portrait.png", "file": png}, "portrait-image-001")
+        file = frappe.db.get_value("ASOUD Personnel Record", record, "native_name")
+        expected = f"native:File:{file}"
+        self.assertEqual(personnel.photo_record(self.person.name), expected)
+        with self.assertRaises(frappe.ValidationError):
+            personnel.remove_personnel_portrait(self.person.name, "stale", "portrait-clear-stale")
+        account = frappe.get_doc({"doctype": "User", "email": "portrait-employee@example.invalid",
+            "first_name": "Portrait", "send_welcome_email": 0, "roles": [{"role": "Employee"}]}).insert()
+        self.employee.reload()
+        self.employee.user_id = account.name
+        self.employee.save()
+        frappe.set_user(account.name)
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                personnel.remove_personnel_portrait(self.person.name, expected, "portrait-clear-denied")
+        finally:
+            frappe.set_user("Administrator")
+        for _ in range(2):
+            result = personnel.remove_personnel_portrait(self.person.name, expected, "portrait-clear-valid")
+            self.assertTrue(result["data"]["removed"])
+        self.assertFalse(frappe.db.get_value("Employee", self.employee.name, "image"))
+        self.assertIsNone(personnel.photo_record(self.person.name))
+        self.assertTrue(frappe.db.exists("File", {"name": file, "is_private": 1}))
+        self.assertTrue(frappe.db.exists("ASOUD Personnel Record", record))
+        self.assertEqual(base64.b64decode(personnel.get_record(record)["data"]["file"]), base64.b64decode(png))
+        self.assertEqual(frappe.db.count("ASOUD Personnel Operation", {"request_id": "portrait-clear-valid"}), 1)
+
     def test_update_personnel_normalises_persian_digits(self):
         from asoud_erp.services.personnel_employee import profile_revision
 
