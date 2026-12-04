@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Personnel portraits can be detached by an authorized HR manager without deleting the private file or historical record. The previous photo does not reappear after detaching it.
+
 - Private directive attachment reads now require the selected office, including native Frappe previews and File metadata. The private download hook also enforces a directive's file policy when storage is shared. No change to public files, upload storage, or schema.
 
 - Completed directive retries now require the current office and record access before returning a minimal acknowledgement. Attachment retries also require current private-file access. Completed receipt contents are never rewritten. No migration.

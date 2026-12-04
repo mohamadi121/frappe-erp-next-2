@@ -31,6 +31,13 @@ returned** and cannot be edited here; HR keeps them on the ERPNext Employee form
 
 Document files keep using `personnel.get_record(id)` (it returns `file` as base64).
 
+`POST asoud_erp.api.v1.personnel.remove_personnel_portrait` takes `name`,
+`expected_photo` (the last visible `header.photo_record`) and `request_id`. It
+requires HR write access for the profile's company and a linked Employee.
+It returns `{removed: true, profile_id: ...}` and refuses to clear a different
+portrait if the photo has changed. Only the current attachment is detached;
+the private File and personnel history remain. This action is online-only.
+
 ### File object
 
 ```json
