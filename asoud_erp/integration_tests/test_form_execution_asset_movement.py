@@ -4,6 +4,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, nowdate
 
+from asoud_erp.services.equipment_request_view import movement
 from asoud_erp.services.form_execution.asset_movement import apply
 
 
@@ -69,6 +70,21 @@ class TestAssetMovementExecution(FrappeTestCase):
         self.assertFalse(frappe.db.get_value('Asset', self.asset.name, 'custodian'))
         self.assertEqual(frappe.db.get_value('Comment', dict(reference_doctype=doc.doctype,
             reference_name=doc.name, comment_type='Comment'), 'content'), 'تحویل تجهیز')
+
+    def test_equipment_tracking_counts_only_submitted_unique_asset(self):
+        result = apply(self.request, self.params)
+        self.request.update({'native_status': 'Created', 'native_doctype': result.doctype, 'native_name': result.name})
+        values = {'equipment_request_type': 'receive_equipment', 'applicant_employee': self.employee,
+                  'requested_equipment': [{'item': self.asset.item_code, 'quantity': 1}]}
+        self.assertEqual(movement(self.request, values), {'state': 'draft'})
+        frappe.get_doc(result.doctype, result.name).submit()
+        self.assertEqual(movement(self.request, values), {
+            'state': 'submitted', 'rows': [{'index': 0, 'quantity': 1}],
+        })
+        values['requested_equipment'] *= 2
+        self.assertEqual(movement(self.request, values), {'state': 'submitted', 'rows': []})
+        values['equipment_request_type'] = 'return_equipment'
+        self.assertEqual(movement(self.request, values), {})
 
     def test_receipt_requires_requester_custodian(self):
         self.params['direction'] = 'Receipt'

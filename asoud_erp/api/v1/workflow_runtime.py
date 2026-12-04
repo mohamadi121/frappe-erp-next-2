@@ -1409,8 +1409,44 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
         return workflow_request.mask_request_values(request.name, values) if request else values
 
     submitted_form = task_snapshot(instance) if original_access else {}
+    source_form_values = bool(submitted_form)
+    if (original_access and not submitted_form and request
+            and request_access.request_level(request) == request_access_policy.FULL):
+        from asoud_erp.services.workflow_submission_source import linked_hr_form_snapshot
+
+        submitted_form = linked_hr_form_snapshot(
+            request, ('shift_change', 'settlement', 'training', 'equipment', 'mission', 'overtime'),
+        ) or {}
     if submitted_form and request:
         submitted_form = {**submitted_form, "values": _mask_request_values(submitted_form.get("values"))}
+    if submitted_form and submitted_form.get('builtin_key') == 'shift_change':
+        from asoud_erp.services.shift_request_view import comparison
+
+        submitted_form['shift_comparison'] = comparison(
+            submitted_form['company'], submitted_form['values'], task_assignee=doc.assigned_to,
+        )
+        if submitted_form['shift_comparison']['viewer'] == 'colleague':
+            # A colleague acts on the exchange, not on the applicant's reason.
+            submitted_form['values'] = {
+                key: value for key, value in submitted_form['values'].items()
+                if key not in {'reason', 'reason_description', 'additional_notes'}
+            }
+    if submitted_form and submitted_form.get('builtin_key') == 'settlement':
+        from asoud_erp.services.settlement_request_view import reviewer_view
+
+        submitted_form.update(reviewer_view(instance, submitted_form['company'], stage, config, submitted_form['values']))
+    if submitted_form and submitted_form.get('builtin_key') == 'training':
+        from asoud_erp.services.training_request_view import reviewer_view
+
+        submitted_form.update(reviewer_view(stage, config, submitted_form, request))
+    if submitted_form and submitted_form.get('builtin_key') == 'equipment':
+        from asoud_erp.services.equipment_request_view import reviewer_view
+
+        submitted_form.update(reviewer_view(stage, config, submitted_form, request))
+    if submitted_form and submitted_form.get('builtin_key') in {'mission', 'overtime'}:
+        from asoud_erp.services.period_request_view import reviewer_view
+
+        submitted_form.update(reviewer_view(config, submitted_form, request))
     # A request instance's values are already carried (masked) in `request_values`; dumping
     # the request's raw fields here would leak values_json/attachments_json to a MASKED viewer.
     if (original_access and not submitted_form and request is None
@@ -1505,7 +1541,7 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
             "document": document_context,
             "submitted_form": submitted_form,
             "request_values": _mask_request_values(
-                submitted_form['values'] if submitted_form else request_values_for_instance(frappe, instance))
+                submitted_form['values'] if source_form_values else request_values_for_instance(frappe, instance))
                 if original_access else {},
         }
     )

@@ -455,8 +455,83 @@ def sanitized(schema, data):
                     for row in (value or []) if isinstance(row, dict)]
             safe.append(item)
             visible[item['key']] = value
+            if item['type'] == 'Time' and item.get('next_day_allowed') is True:
+                companion = f"{item['key']}__next_day"
+                if data.get(companion) is True:
+                    visible[companion] = True
         section['fields'] = safe
     return schema, visible
+
+
+def hr_entry_metadata(entry, data, *, include_applicant=True):
+    """Presentation metadata for the built-in form, after the caller's ACL."""
+    from asoud_erp.services.hr_form_catalog import form_name
+
+    key = next((key for key in ('traffic_correction', 'salary_advance', 'employment_certificate', 'shift_change',
+                                'settlement', 'training', 'equipment', 'mission', 'overtime')
+                if entry.form == form_name(entry.company, key)), None)
+    if not key:
+        return {}
+    employee = data.get('applicant_employee') if include_applicant else None
+    return {
+        'builtin_key': key,
+        'number': entry.name,
+        **({'currency': frappe.db.get_value('Company', entry.company, 'default_currency') or ''}
+           if key in {'salary_advance', 'training'} else {}),
+        'applicant_name': (
+            frappe.db.get_value('Employee', {'name': employee, 'company': entry.company}, 'employee_name')
+            if isinstance(employee, str) and employee else None
+        ) or '',
+    }
+
+
+def linked_hr_form_snapshot(request, builtin_keys):
+    """Caller must already have FULL original-request access."""
+    from asoud_erp.services.hr_form_catalog import form_name
+
+    entry_name = frappe.db.get_value('ASOUD Form Entry', {
+        'company': request.company,
+        'form': ['in', [form_name(request.company, key) for key in builtin_keys]],
+        'reference_doctype': 'ASOUD Workflow Request', 'reference_name': request.name,
+    }, 'name')
+    if not entry_name:
+        return None
+    entry = frappe.get_doc('ASOUD Form Entry', entry_name)
+    schema, submitted = values(entry)
+    schema, submitted = sanitized(schema, submitted)
+    return {'company': entry.company, 'schema': schema, 'values': submitted,
+            'subject': entry.subject, **hr_entry_metadata(entry, submitted, include_applicant=False)}
+
+
+def salary_advance_stage_amount(instance):
+    """Only an actual, configured approval; never infer a final amount or payment."""
+    from decimal import Decimal, InvalidOperation
+
+    from asoud_erp.services.workflow_graph_snapshot import stage_for
+
+    approvals = frappe.get_all('ASOUD Workflow Task', filters={
+        'workflow_instance': instance.name, 'action': 'Approve', 'status': 'Completed',
+    }, fields=['workflow_stage', 'response_json'], order_by='completed_on desc, name desc',
+        limit_page_length=20)
+    for row in approvals:
+        stage = stage_for(instance, row.workflow_stage)
+        if not stage or stage.stage_type != 'Approval':
+            continue
+        config = json.loads(stage.config_json or '{}')
+        if not any(isinstance(field, dict) and field.get('key') == 'approved_amount' and
+                   field.get('type') in ('Currency', 'Number') and
+                   field.get('max_from_request') == 'requested_amount' and
+                   not field.get('sensitive') for field in config.get('form_fields') or []):
+            continue
+        response = json.loads(row.response_json or '{}')
+        try:
+            amount = Decimal(str(response.get('approved_amount')))
+        except InvalidOperation:
+            continue
+        if amount.is_finite() and amount > 0:
+            text = format(amount, 'f')
+            return text.rstrip('0').rstrip('.') if '.' in text else text
+    return None
 
 
 def task_snapshot(instance):
@@ -469,7 +544,8 @@ def task_snapshot(instance):
     if schema['kind'] == 'Document':
         frappe.get_doc(entry.reference_doctype, entry.reference_name).check_permission('read')
     schema, data = sanitized(schema, data)
-    return {'company': entry.company, 'schema': schema, 'values': data, 'subject': entry.subject}
+    return {'company': entry.company, 'schema': schema, 'values': data, 'subject': entry.subject,
+            **hr_entry_metadata(entry, data, include_applicant=False)}
 
 
 def instance_permission(instance, user=None, permission_type=None):

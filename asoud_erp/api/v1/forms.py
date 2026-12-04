@@ -209,8 +209,13 @@ def get_form(name, manage=0, revision_name=None):
     for field in fields(schema):
         if field.get('default_source'):
             field['default'] = default_value(field, doc.company)
+    from asoud_erp.services.hr_form_catalog import form_name
+
+    currency = ({'currency': frappe.db.get_value('Company', doc.company, 'default_currency') or ''}
+                if doc.name in (form_name(doc.company, 'salary_advance'), form_name(doc.company, 'training')) else {})
     return success({'name': doc.name, 'company': doc.company, 'schema': schema, 'revision': rev.name, 'version': rev.version,
         'active_revision': doc.active_revision, 'disabled': bool(doc.disabled),
+        **currency,
         'submission_source_version': int(frappe.get_meta('ASOUD Workflow Definition').has_field('source_form'))})
 
 
@@ -853,6 +858,84 @@ def get_entry(name):
                     value = [{c['key']: row.get(c['native_key']) for c in field['columns'] if c.get('native_key')} for row in (value or [])]
                 native_values[field['key']] = value
             result['values'] = native_values
+    from asoud_erp.services.workflow_submission_source import hr_entry_metadata
+
+    hr_metadata = hr_entry_metadata(entry, result['values'])
+    if hr_metadata:
+        result.update(hr_metadata)
+        if (hr_metadata['builtin_key'] in {'mission', 'overtime'} and entry.owner == frappe.session.user
+                and entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'):
+            from asoud_erp.services.period_request_view import result_state
+
+            result['period_result'] = result_state(native, hr_metadata['builtin_key'], result['values'])
+        if (hr_metadata['builtin_key'] == 'equipment' and entry.owner == frappe.session.user
+                and entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'):
+            from asoud_erp.services.equipment_request_view import movement
+
+            result['equipment_movement'] = movement(native, result['values'])
+        if (hr_metadata['builtin_key'] == 'training' and entry.owner == frappe.session.user
+                and entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'):
+            from asoud_erp.services.training_request_view import enrollment
+
+            result['training_outcome'] = enrollment(native, result['values'])
+        if hr_metadata['builtin_key'] == 'shift_change':
+            from asoud_erp.services.shift_request_view import comparison
+
+            result['shift_comparison'] = comparison(
+                entry.company, result['values'],
+                owner_form=entry.form if entry.owner == frappe.session.user else None,
+            )
+            if (entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'
+                    and native.native_doctype == 'Shift Request' and native.native_name
+                    and frappe.has_permission('Shift Request', 'read', native.native_name)):
+                draft = frappe.db.get_value('Shift Request', {
+                    'name': native.native_name, 'company': entry.company,
+                }, 'docstatus')
+                if draft == 0:
+                    result['shift_draft_created'] = True
+        if (hr_metadata['builtin_key'] == 'employment_certificate'
+                and entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'):
+            from asoud_erp.api.v1.workflow_request import _certificate_summary
+
+            certificate = _certificate_summary(native)
+            if certificate is not None:
+                result['certificate'] = certificate
+        instance = (
+            native.workflow_instance if entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'
+            else frappe.db.get_value('ASOUD Workflow Instance', {
+                'reference_doctype': 'ASOUD Form Entry', 'reference_name': entry.name,
+            }, 'name')
+        )
+        if instance:
+            from asoud_erp.api.v1.workflow_runtime import _assert_instance_access
+
+            try:
+                workflow_instance = frappe.get_doc('ASOUD Workflow Instance', instance)
+                _assert_instance_access(workflow_instance)
+            except (frappe.PermissionError, frappe.DoesNotExistError):
+                result['workflow_tracking_unavailable'] = True
+            else:
+                result['workflow_instance'] = instance
+                if hr_metadata['builtin_key'] == 'settlement' and entry.owner == frappe.session.user:
+                    from asoud_erp.services.settlement_request_view import clearance, final_statement
+
+                    result['settlement_units'] = clearance(workflow_instance, entry.company)
+                    if entry.reference_doctype == 'ASOUD Workflow Request':
+                        result['settlement_statement'] = final_statement(
+                            workflow_instance, entry.company, result['values'].get('applicant_employee'),
+                        )
+                if hr_metadata['builtin_key'] == 'shift_change':
+                    from asoud_erp.services.shift_request_view import pending_colleague
+
+                    result['shift_colleague_pending'] = pending_colleague(
+                        workflow_instance, entry.company, result['values'],
+                    )
+                if hr_metadata['builtin_key'] == 'salary_advance':
+                    from asoud_erp.services.workflow_submission_source import salary_advance_stage_amount
+
+                    amount = salary_advance_stage_amount(workflow_instance)
+                    if amount is not None:
+                        result['stage_approved_amount'] = amount
     return success(result)
 
 

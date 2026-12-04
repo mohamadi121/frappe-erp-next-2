@@ -190,6 +190,41 @@ class TestCertificateIssue(CertificateCase):
 
 
 class TestCertificateDispatch(CertificateCase):
+    def test_builtin_entry_shows_only_issued_certificate_after_approval(self):
+        source = forms.open_builtin(self.company, 'employment_certificate', manage=1)['data']
+        schema = source['schema']
+        definition, _ = make_definition(self.company, fields=[])
+        schema.update(workflow=definition, workflow_mode='Fixed', execution={'kind': 'certificate_issue'})
+        bindings = {'recipient': 'recipient', 'purpose': 'purpose',
+                    'include_compensation': 'include_compensation'}
+        for section in schema['sections']:
+            for field in section['fields']:
+                if field['key'] in bindings:
+                    field['execution_key'] = bindings[field['key']]
+        saved = forms.save_form(self.company, schema, name=source['name'],
+                                expected_version=source['draft_version'])['data']
+        revision = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']['active_revision']
+        frappe.set_user(self.user)
+        entry = forms.submit_form(saved['name'], revision, 'درخواست گواهی اشتغال به کار',
+                                  OK, frappe.generate_hash(length=24))['data']
+        before = forms.get_entry(entry['name'])['data']
+        self.assertEqual(before['builtin_key'], 'employment_certificate')
+        self.assertNotIn('certificate', before)
+        task = open_task(before['workflow_instance'])
+        frappe.set_user(task.assigned_to)
+        workflow_runtime.complete_workflow_task(task.name, 'Approve')
+        frappe.set_user('Administrator')
+        file_name = frappe.db.get_value('ASOUD Workflow Request', entry['reference_name'], 'native_name')
+        if file_name:
+            self.files.append(frappe.get_doc('File', file_name).get_full_path())
+        frappe.set_user(self.user)
+        issued = forms.get_entry(entry['name'])['data']
+        self.assertEqual(issued['certificate']['filename'], f"{issued['certificate']['number']}.pdf")
+        self.assertTrue(workflow_request.get_certificate(entry['reference_name'])['data']['content_base64'])
+        frappe.set_user(self.other)
+        with self.assertRaises(frappe.PermissionError):
+            forms.get_entry(entry['name'])
+
     def test_approval_attaches_certificate_and_redispatch_does_not_issue_twice(self):
         approved = self.approve({'rec': 'بانک ملی', 'pur': 'bank', 'cmp': 'no'})
         self.assertEqual((approved['native']['status'], approved['native']['doctype']), ('Created', 'File'))
