@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 425,
+  "method_count": 426,
   "methods": {
     "asoud_erp.api.v1.access_profiles.create_account": {
       "description": null,
@@ -6709,6 +6709,36 @@
         "company": {
           "default": null,
           "name": "company",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.personnel.remove_personnel_portrait": {
+      "description": "Detach the visible portrait, without deleting File or personnel history.",
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.personnel.remove_personnel_portrait",
+      "parameters": {
+        "expected_photo": {
+          "default": null,
+          "name": "expected_photo",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
           "required": true,
           "type": null
         }
