@@ -72,6 +72,13 @@ def get_account(company, employee):
 
 
 @frappe.whitelist(methods=['POST'])
+def change_account_state(company, employee, action, reason):
+    from asoud_erp.services.office_account_lifecycle import change
+
+    return success(change(company, employee, action, reason))
+
+
+@frappe.whitelist(methods=['POST'])
 def create_account(company, employee, contact=None, method='email', invite=0, delivery=None):
     return success(service.create_account(company, employee, contact, method, bool(frappe.utils.cint(invite)), delivery))
 

@@ -164,6 +164,7 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.hr.save_report": "write",
     # --- writes that carry no write verb and are NOT queued by the outbox ---
     "asoud_erp.api.v1.access_profiles.invite_account": "write",
+    "asoud_erp.api.v1.access_profiles.change_account_state": "write",
     "asoud_erp.api.v1.account_security.activate_account": "write",
     "asoud_erp.api.v1.account_security.change_password": "write",
     "asoud_erp.api.v1.account_security.confirm_password_reset": "write",
@@ -262,6 +263,7 @@ _EFFECTFUL_EXACT: frozenset[str] = frozenset(
         "asoud_erp.api.v1.workflow.set_workflow_status",
         "asoud_erp.api.v1.document_templates.set_document_template_status",
         "asoud_erp.api.v1.auth.set_account_enabled",
+        "asoud_erp.api.v1.access_profiles.change_account_state",
         "asoud_erp.api.v1.role_access.assign_role",
         "asoud_erp.api.v1.role_access.unassign_role",
         "asoud_erp.api.v1.employment_certificates.finalize_certificate",

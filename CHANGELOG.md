@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Office account details show HR identity and lifecycle history; the site Administrator can cancel a pending invitation, disable a login or enable it again without deleting personnel or access assignments.
+
 - Mission and overtime form entries show actual execution outcomes without treating a workflow approval as an attendance record or as payment.
 
 - Built-in equipment requests distinguish requested quantities from verified native movements without inferring quantities from workflow approval.

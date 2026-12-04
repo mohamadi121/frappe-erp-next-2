@@ -4,7 +4,7 @@ from unittest import mock
 import frappe
 from frappe.utils import add_to_date, now_datetime
 
-from asoud_erp.api.v1 import account_security
+from asoud_erp.api.v1 import access_profiles, account_security
 from asoud_erp.integration_tests import fixtures
 from asoud_erp.integration_tests.tenancy import setup_tenancy
 from asoud_erp.services import access_catalog_layout, account_recovery
@@ -30,6 +30,35 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
     def profile(self, company=None, grants=None):
         return access.save_profile(company or self.company, 'Profile ' + frappe.generate_hash(length=12),
             grants=grants or {'Journal Entry': ['read', 'create', 'write']})
+
+    def test_account_lifecycle_preserves_employee_and_revokes_invitation(self):
+        employee, account = self.account()
+        user = account['user']
+        self.assertEqual(account['account_status'], 'pending')
+        self.assertTrue(account['can_manage_state'])
+        self.assertFalse(account['mobile'])
+        access.invite_account(self.company, employee.name, delivery='manual_code')
+        token = frappe.db.get_value('ASOUD Account Token', {'user': user, 'purpose': 'activation'}, 'name')
+        self.assertTrue(token)
+        frappe.set_user(fixtures.EMPLOYEE_USER)
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                access_profiles.change_account_state(self.company, employee.name, 'disable', 'بررسی')
+        finally:
+            frappe.set_user('Administrator')
+        access_profiles.change_account_state(self.company, employee.name, 'cancel_invitation', 'لغو به درخواست کاربر')
+        self.assertTrue(frappe.db.get_value('ASOUD Account Token', token, 'consumed_on'))
+        self.assertEqual(access.get_account(self.company, employee.name)['account_status'], 'pending')
+        access.invite_account(self.company, employee.name, delivery='manual_code')
+        access_profiles.change_account_state(self.company, employee.name, 'disable', 'پایان دسترسی موقت')
+        self.assertFalse(frappe.db.get_value('User', user, 'enabled'))
+        self.assertEqual(access.get_account(self.company, employee.name)['account_status'], 'disabled')
+        self.assertEqual(frappe.db.get_value('Employee', employee.name, 'user_id'), user)
+        self.assertFalse(frappe.db.exists('ASOUD Account Token', {'user': user, 'consumed_on': ['is', 'not set']}))
+        access_profiles.change_account_state(self.company, employee.name, 'enable', 'بازگشایی حساب')
+        after = access.get_account(self.company, employee.name)
+        self.assertEqual(after['account_status'], 'pending')
+        self.assertIn('account.office_enable', {row.action for row in after['account_history']})
 
     def test_shared_catalog_layout_is_not_a_permission_source(self):
         profile = self.profile()

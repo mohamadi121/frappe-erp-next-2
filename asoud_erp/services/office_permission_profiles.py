@@ -252,7 +252,11 @@ def get_account(company, employee):
             grants[key] = [a for a in MEDIUM_ACTIONS if p.get(a)]
     login = (doc.user_id or '').removesuffix('@users.asoud.invalid')
     method = 'mobile' if (doc.user_id or '').endswith('@users.asoud.invalid') else 'email'
-    enabled = bool(doc.user_id and frappe.db.get_value('User', doc.user_id, 'enabled'))
+    user = frappe.db.get_value('User', doc.user_id, ['enabled', 'creation', 'last_login', 'modified'],
+                               as_dict=True) if doc.user_id else None
+    enabled = bool(user and user.enabled)
+    pending = bool(row and row.user == doc.user_id and enabled and account_state.get(row.user)['activation_pending'])
+    from asoud_erp.services.office_account_lifecycle import can_manage
     from asoud_erp.services.office_permission_scope import action_assignment
     from asoud_erp.services.secretariat_permission_contract import profile_groups
 
@@ -266,14 +270,24 @@ def get_account(company, employee):
             frappe.logger('asoud.security').warning('Invalid action permission assignment: %s', live.name)
     can_edit = bool(live and not action_invalid and actions.office_authority(company))
     available = catalog()
+    history = frappe.get_all('ASOUD Security Audit', filters={
+        'company': company, 'target_type': 'User', 'target': doc.user_id,
+        'action': ['in', ['access.account_create', 'account.office_disable', 'account.office_enable',
+                         'account.office_cancel_invitation', 'account.manual_invitation_issue',
+                         'account.invitation_send', 'access.account_save']],
+    }, fields=['occurred_on', 'actor', 'action'], limit_page_length=15) if row and row.user == doc.user_id else []
     return {'employee': employee, 'title': doc.employee_name, 'designation': doc.designation or '',
         'company': company, 'department': doc.department or '',
+        'personnel_code': doc.employee_number or employee,
+        'mobile': registered_contact(doc, 'mobile'), 'email': registered_contact(doc, 'email'),
+        'created_on': user.creation if user else None, 'last_login': user.last_login if user else None,
+        'account_modified_on': user.modified if user else None, 'account_history': history,
+        'can_manage_state': bool(row and row.user == doc.user_id and can_manage(doc.user_id)),
         'user': doc.user_id or '', 'legacy': bool(doc.user_id and not row),
         'login': login, 'registered_delivery': bool(login and login == registered_contact(doc, method)),
-        'account_status': 'no_account' if not doc.user_id else ('active' if enabled else 'disabled'),
-        'activation_pending': bool(row and row.user == doc.user_id and row.user
-            and enabled
-            and account_state.get(row.user)['activation_pending']),
+        'account_status': ('no_account' if not doc.user_id else 'disabled' if not enabled else
+                           'pending' if pending else 'active'),
+        'activation_pending': pending,
         'profile': row.managed_role if row else None, 'token': str(row.modified) if row else None,
         'grants': grants, 'catalog': available, 'catalog_layout': access_catalog_layout.read(available),
         'action_permissions': specialized, 'action_permissions_invalid': action_invalid,
@@ -392,7 +406,7 @@ def list_accounts(company):
         and representation_is_enabled()
     )
     rows = frappe.get_all('Employee', filters={'company': company, 'status': 'Active'},
-        fields=['name', 'employee_name', 'designation', 'department', 'user_id',
+        fields=['name', 'employee_name', 'employee_number', 'designation', 'department', 'user_id',
                 'cell_number', 'personal_email', 'company_email'],
         order_by='employee_name asc', limit_page_length=500)
     users = [row.user_id for row in rows if row.user_id]
@@ -427,7 +441,12 @@ def registered_contact(doc, method):
         if method == 'mobile':
             return normalize_mobile(doc.get('cell_number')) or ''
         if method == 'email':
-            return normalize_email(doc.get('personal_email') or doc.get('company_email')) or ''
+            for field in ('personal_email', 'company_email'):
+                try:
+                    if email := normalize_email(doc.get(field)):
+                        return email
+                except ValueError:
+                    continue
     except ValueError:
         pass
     return ''
@@ -501,12 +520,17 @@ def create_account(company, employee, contact=None, method='email', invite=False
 
 
 def invite_account(company, employee, registered=False, delivery=None):
+    from asoud_erp.services import account_recovery
     from asoud_erp.services.hr_onboarding import _activate
 
     doc, row = assignment(company, employee)
+    account_state.ensure(row.user, lock=True)
+    user = frappe.get_doc('User', row.user, for_update=True)
+    if not user.enabled or row.user in {'Administrator', 'Guest'}:
+        frappe.throw('ارسال دعوت برای این حساب مجاز نیست.', frappe.PermissionError)
+    if account_recovery._throttle(f'asoud_office_invite:{row.user}'):
+        frappe.throw('تعداد تلاش‌های دعوت زیاد است؛ بعداً دوباره تلاش کنید.')
     if delivery == 'manual_code':
-        if row.user in {'Administrator', 'Guest'} or not frappe.db.get_value('User', row.user, 'enabled'):
-            frappe.throw('صدور کد دعوت برای این حساب مجاز نیست.', frappe.PermissionError)
         return _activate(row.user, '', 'manual_code', company=company)
     if delivery is not None:
         frappe.throw('روش تحویل دعوت‌نامه معتبر نیست.')
