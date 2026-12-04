@@ -1,5 +1,23 @@
 # Office-bound access templates and user accounts
 
+## Office-managed account lifecycle
+
+`get_account` exposes the linked HR contact information, personnel code,
+native creation/last-login/modification dates and recent office-scoped
+account audit entries, without returning secrets. Its four status keys
+match the account directory: `no_account`, `pending`, `active`, `disabled`.
+
+`POST access_profiles.change_account_state` accepts `company`, `employee`,
+`action` (`disable`, `enable`, or `cancel_invitation`) and a short `reason`.
+The server validates the existing active personnel link and requires the
+site Administrator for changing a global login; an office permission
+delegation alone does not grant this ability. Disable revokes the native
+API key, password reset key, outstanding ASOUD account tokens and temporary
+password validity. Disable and cancel invitation schedule native session
+revocation after the transaction succeeds. Cancellation leaves an
+unactivated account in the pending state so a fresh invitation can be
+issued. No HR records, assignments or permission templates are rewritten.
+
 ## Architecture and migration
 
 Templates extend `ASOUD Role Definition` with optional `company`,

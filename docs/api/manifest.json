@@ -1,8 +1,44 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 426,
+  "method_count": 427,
   "methods": {
+    "asoud_erp.api.v1.access_profiles.change_account_state": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.access_profiles.change_account_state",
+      "parameters": {
+        "action": {
+          "default": null,
+          "name": "action",
+          "required": true,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.access_profiles.create_account": {
       "description": null,
       "effectful": false,
