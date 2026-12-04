@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Mission and overtime form entries show actual execution outcomes without treating a workflow approval as an attendance record or as payment.
+
+- Built-in equipment requests distinguish requested quantities from verified native movements without inferring quantities from workflow approval.
+
+- Built-in training requests distinguish an estimate from budget approval and display only verified native enrolment and result information.
+
+- Built-in settlement requests show actual unit-task progress and distinguish a proposed end date from a permitted, submitted final statement.
+
 - Personnel portraits can be detached by an authorized HR manager without deleting the private file or historical record. The previous photo does not reappear after detaching it.
 
 - Private directive attachment reads now require the selected office, including native Frappe previews and File metadata. The private download hook also enforces a directive's file policy when storage is shared. No change to public files, upload storage, or schema.

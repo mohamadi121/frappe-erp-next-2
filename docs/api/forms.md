@@ -426,7 +426,22 @@ the example does not perform stock delivery, return, or inventory movement.
 Any active employee of the company consumes forms: `list_forms(company)`, `get_form(name)`,
 `get_link_options(company, source, ...)`, `upload_file(form, filename, content)`,
 `submit_form(name, revision_name, subject, values, request_key)`, `list_my_entries(company)`,
-and `get_entry(name)`. Plain employees without an application role can list published forms,
+and `get_entry(name)`. The built-in traffic correction, salary advance, employment certificate and shift change entries
+also return their `builtin_key`, `number`,
+known `applicant_name`, and the linked `workflow_instance` only if the existing runtime ACL permits
+reading it. A known link that cannot be read is marked `workflow_tracking_unavailable`; no workflow
+status or history is inferred from that flag. For salary advance, `get_form` and the entry details report
+the company's configured `currency` without conversion. `stage_approved_amount` appears only when a permitted
+workflow contains an actual approval with the configured `approved_amount` field. It is not a final or paid amount.
+An employment certificate entry includes `certificate` metadata only when its linked request has
+an issued PDF and the existing certificate download policy permits that caller. File bytes are
+still served by `workflow_request.get_certificate`; reading the form does not issue a document.
+Shift details show the submitted proposals and current schedules only where the existing
+`employee_schedule` policy allows them. Waiting for the colleague means an actual open task at
+the current stage belongs to that active colleague. The assigned colleague's original-form view
+does not expose the applicant's reason. A draft native Shift Request does not certify that the
+work schedule changed. Approval and task assignment remain configured by the existing workflow.
+Plain employees without an application role can list published forms,
 submit request forms (which run through the active ASOUD workflow), read their own entries,
 and use the personal calendar API. Users who are not active employees of the company are
 refused access.
@@ -571,3 +586,45 @@ Deployment requires `bench migrate` to add the native status option.
 The execution catalog includes `employee_advance`, `attendance_correction`, and
 `asset_movement`. Parameter `types` use the form-builder schema type names;
 workflow stage aliases are accepted separately by mapping validation.
+
+### Settlement request tracking
+
+`forms.get_entry` identifies the built-in `settlement` form. After entry and
+workflow access checks, the owner can see `settlement_units`: units with real
+tasks explicitly routed to them in the frozen workflow. The list excludes
+cancelled tasks and does not imply asset or financial clearance. No units are
+inferred from a sample, live chart or a future workflow stage. A legacy stage
+with multiple possible departments is not attributed to an individual unit.
+
+The existing task endpoint adds a settlement view only after existing
+task/original-document access checks. The unit view omits supplementary
+notes. The final statement identifier is shown only when the linked native
+record is submitted and the viewer has native read permission. No workflow,
+permission, or execution policy is changed.
+
+### Training request tracking
+
+The built-in `training` entry keeps the original schema and course picker
+scope. `training_outcome` reports only an enrolment linked to the request
+and verified against the participant in the same company's native event.
+A draft participant is not a confirmed enrolment. A submitted Training
+Result for that participant can be indicated without exposing grades or
+comments. Task readers follow existing original-access and native read
+rules. This adds no budget state, payment, or course-creation action.
+
+### Equipment request tracking
+
+The `equipment` view keeps the existing Item picker for receipt and the
+employee-scoped Asset picker for return. `equipment_movement` projects only
+the correctly linked native Asset Movement for the request and its employee.
+A draft has no moved quantity. A submitted single asset is attributed only
+to a uniquely identifiable request row; grouped assets and duplicate item
+rows are not allocated. Workflow approval is not turned into a quantity.
+
+### Mission and overtime tracking
+
+The `mission` and `overtime` forms expose `period_result` after existing entry
+or original-task access checks. Mission distinguishes a draft Attendance
+Request from a submitted one belonging to the request employee. Overtime
+uses the existing HR review outcome; no payment is implied. A visible
+overnight time in a task snapshot keeps its next-day flag.

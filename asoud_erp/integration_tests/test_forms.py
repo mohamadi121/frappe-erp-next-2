@@ -41,6 +41,312 @@ def document_schema(title="سند آزمایشی"):
 
 
 class TestForms(APITestCase):
+    def test_training_tracks_enrollment_without_confusing_approval_and_budget(self):
+        from asoud_erp.api.v1 import workflow_runtime
+        from asoud_erp.integration_tests.fixtures import APPROVER_USER, EMPLOYEE_USER
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+        from asoud_erp.integration_tests.test_form_execution_training import make_event
+        from asoud_erp.services.form_schema import fields
+
+        source = forms.open_builtin(self.company, "training", manage=1)["data"]
+        definition, _ = make_definition(self.company, approvals=1, fields=[])
+        schema = source["schema"]
+        schema.update(workflow=definition, workflow_mode="Fixed")
+        for field in fields(schema):
+            if field["key"] == "training_course":
+                field["execution_key"] = "training_event"
+        schema["execution"] = {"kind": "training_enrollment"}
+        saved = forms.save_form(self.company, schema, name=source["name"],
+                                expected_version=source["draft_version"])["data"]
+        revision = forms.transition(saved["name"], "publish", saved["draft_version"])["data"]["active_revision"]
+        event = make_event(self.company)
+        frappe.set_user(EMPLOYEE_USER)
+        entry = forms.submit_form(
+            name=source["name"], revision_name=revision, subject="درخواست آموزش", request_key="training-view",
+            values={"request_type": "existing_course", "training_course": event,
+                    "training_goal": "job_skill", "cost_status": "no_cost"},
+        )["data"]
+        detail = forms.get_entry(entry["name"])["data"]
+        self.assertEqual(detail["builtin_key"], "training")
+        self.assertEqual(detail["training_outcome"], {})
+        task = frappe.db.get_value("ASOUD Workflow Task", {
+            "workflow_instance": detail["workflow_instance"], "status": "Open",
+        }, "name")
+        frappe.set_user(APPROVER_USER)
+        snapshot = workflow_runtime.get_workflow_task(task)["data"]["submitted_form"]
+        self.assertEqual(snapshot["training_viewer"], "manager")
+        self.assertEqual(snapshot["training_outcome"], {})
+        with self.assertRaises(frappe.PermissionError):
+            forms.get_entry(entry["name"])
+        workflow_runtime.complete_workflow_task(task, "Approve", response={})
+        frappe.set_user(EMPLOYEE_USER)
+        outcome = forms.get_entry(entry["name"])["data"]["training_outcome"]
+        self.assertEqual(outcome["registration"], "listed")
+        self.assertNotIn("result_recorded", outcome)
+        self.assertNotIn("budget_status", outcome)
+
+    def test_settlement_tracks_real_unit_and_preserves_proposed_end_date(self):
+        from asoud_erp.api.v1 import workflow_runtime
+        from asoud_erp.integration_tests.fixtures import APPROVER_USER, EMPLOYEE_USER
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+
+        source = forms.open_builtin(self.company, "settlement", manage=1)["data"]
+        definition, stages = make_definition(self.company, approvals=1, fields=[])
+        approval = next(stage for stage in stages.values() if stage.stage_type == "Approval")
+        department = frappe.get_doc({
+            "doctype": "Department", "department_name": "ASOUD Settlement Inventory",
+            "company": self.company,
+        }).insert(ignore_permissions=True)
+        frappe.db.set_value("Employee", self.records["approver"], "department", department.name)
+        config = json.loads(approval.config_json)
+        config.update(assignment_type="Department", approver_departments=[department.name])
+        frappe.db.set_value(approval.doctype, approval.name, "config_json", json.dumps(config))
+        schema = source["schema"]
+        schema.update(workflow=definition, workflow_mode="Fixed")
+        saved = forms.save_form(self.company, schema, name=source["name"],
+                                expected_version=source["draft_version"])["data"]
+        revision = forms.transition(saved["name"], "publish", saved["draft_version"])["data"]["active_revision"]
+        initial_end = frappe.db.get_value("Employee", self.records["employee"], "relieving_date")
+        frappe.set_user(EMPLOYEE_USER)
+        entry = forms.submit_form(
+            name=source["name"], revision_name=revision, subject="درخواست تسویه‌حساب", request_key="settlement-view",
+            values={"settlement_reason": "resignation", "proposed_end_date": "2026-12-20",
+                    "property_declaration": "needs_review", "additional_notes": "Private notes"},
+        )["data"]
+        detail = forms.get_entry(entry["name"])["data"]
+        self.assertEqual(detail["builtin_key"], "settlement")
+        self.assertEqual(detail["settlement_units"], [{"name": department.department_name, "status": "Open"}])
+        self.assertIsNone(detail["settlement_statement"])
+        self.assertEqual(frappe.db.get_value("Employee", self.records["employee"], "relieving_date"), initial_end)
+        task = frappe.db.get_value("ASOUD Workflow Task", {
+            "workflow_instance": detail["workflow_instance"], "status": "Open",
+        }, "name")
+        frappe.set_user(APPROVER_USER)
+        snapshot = workflow_runtime.get_workflow_task(task)["data"]["submitted_form"]
+        self.assertEqual(snapshot["settlement_viewer"], "unit")
+        self.assertEqual(snapshot["settlement_unit"], department.department_name)
+        self.assertNotIn("additional_notes", snapshot["values"])
+        with self.assertRaises(frappe.PermissionError):
+            forms.get_entry(entry["name"])
+        workflow_runtime.complete_workflow_task(task, "Approve", response={})
+        frappe.set_user(EMPLOYEE_USER)
+        self.assertEqual(forms.get_entry(entry["name"])["data"]["settlement_units"][0]["status"], "Completed")
+
+    def test_fixed_shift_task_shows_linked_form_without_changing_request_values(self):
+        from asoud_erp.api.v1 import workflow_runtime
+        from asoud_erp.integration_tests.fixtures import APPROVER_USER, EMPLOYEE_USER
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+
+        source = forms.open_builtin(self.company, "shift_change", manage=1)["data"]
+        definition, _ = make_definition(self.company, approvals=1, fields=[])
+        schema = source["schema"]
+        schema.update(workflow=definition, workflow_mode="Fixed")
+        saved = forms.save_form(self.company, schema, name=source["name"],
+                                expected_version=source["draft_version"])["data"]
+        revision = forms.transition(saved["name"], "publish", saved["draft_version"])["data"]["active_revision"]
+        shift = frappe.get_doc({
+            "doctype": "Shift Type", "name": "ASOUD Fixed Shift View",
+            "start_time": "12:00:00", "end_time": "18:00:00",
+        }).insert(ignore_permissions=True).name
+        frappe.set_user(EMPLOYEE_USER)
+        entry = forms.submit_form(
+            name=source["name"], revision_name=revision, subject="درخواست تغییر شیفت", request_key="fixed-shift-view",
+            values={"change_type": "swap_with_colleague", "duration_mode": "single_day", "change_date": "2026-10-23",
+                    "reason": "medical", "exchange_colleague": self.records["approver"],
+                    "requested_shifts": [{"date": "2026-10-23", "shift_type": shift}]},
+        )["data"]
+        self.assertEqual(entry["reference_doctype"], "ASOUD Workflow Request")
+        detail = forms.get_entry(entry["name"])["data"]
+        self.assertTrue(detail["shift_colleague_pending"])
+        task = frappe.db.get_value("ASOUD Workflow Task", {
+            "workflow_instance": detail["workflow_instance"], "status": "Open",
+        }, "name")
+        frappe.set_user(APPROVER_USER)
+        task_detail = workflow_runtime.get_workflow_task(task)["data"]
+        snapshot = task_detail["submitted_form"]
+        self.assertEqual(snapshot["shift_comparison"]["viewer"], "colleague")
+        self.assertEqual(snapshot["values"]["requested_shifts"][0]["shift_type"], shift)
+        self.assertNotIn("reason", snapshot["values"])
+        self.assertNotIn("requested_shifts", task_detail["request_values"])
+
+    def test_shift_view_distinguishes_selected_colleague_from_org_reviewer(self):
+        from asoud_erp.api.v1 import workflow, workflow_runtime
+        from asoud_erp.integration_tests.fixtures import APPROVER_USER, EMPLOYEE_USER
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+
+        source = forms.open_builtin(self.company, "shift_change")["data"]
+        shifts = [frappe.get_doc({
+            "doctype": "Shift Type", "name": label,
+            "start_time": start, "end_time": end,
+        }).insert(ignore_permissions=True).name for label, start, end in [
+            ("ASOUD Shift View Morning", "08:00:00", "16:00:00"),
+            ("ASOUD Shift View Evening", "16:00:00", "23:00:00"),
+        ]]
+        frappe.db.set_value("Employee", self.records["employee"], "default_shift", shifts[0])
+        colleague = self.records["approver"]
+        frappe.db.set_value("Employee", colleague, "default_shift", shifts[1])
+        definition, stages = make_definition(self.company, approvals=1, fields=[])
+        frappe.db.set_value("ASOUD Workflow Definition", definition, "status", "Inactive")
+        workflow.save_start_settings(definition, "Document Event", [], "Referenced Document")
+        first = next(s for s in stages.values() if s.stage_type == "User Task")
+        approval = next(s for s in stages.values() if s.stage_type == "Approval")
+        workflow.save_stage_settings(definition, first.name, {
+            "title": "بررسی درخواست شیفت", "activity_type": "Review", "assignment_type": "Initiator",
+            "submission_source": {"form": source["name"], "revision": source["revision"]},
+        })
+        frappe.db.set_value("ASOUD Workflow Definition", definition, "status", "Active")
+        for mode, expected_viewer in (("swap_with_colleague", "colleague"), ("self_change", "reviewer")):
+            frappe.set_user(EMPLOYEE_USER)
+            entry = forms.submit_form(
+                name=source["name"], revision_name=source["revision"], subject="درخواست تغییر شیفت",
+                request_key=f"shift-view-{mode}",
+                values={"change_type": mode, "duration_mode": "single_day", "change_date": "2026-10-23",
+                        "reason": "medical", "requested_shifts": [{"date": "2026-10-23", "shift_type": shifts[1]}],
+                        **({"exchange_colleague": colleague} if mode == "swap_with_colleague" else {})},
+            )["data"]
+            detail = forms.get_entry(entry["name"])["data"]
+            self.assertEqual(detail["shift_comparison"]["viewer"], "applicant")
+            self.assertEqual(detail["shift_comparison"]["applicant_current"][0]["shift_type"], shifts[0])
+            self.assertEqual(detail["shift_comparison"]["applicant_proposed"][0]["shift_type"], shifts[1])
+            self.assertFalse(detail["shift_colleague_pending"])
+            instance = detail["workflow_instance"]
+            first_task = frappe.db.get_value(
+                "ASOUD Workflow Task", {"workflow_instance": instance, "workflow_stage": first.name}, "name",
+            )
+            workflow_runtime.complete_workflow_task(first_task, "Complete", response={})
+            detail = forms.get_entry(entry["name"])["data"]
+            self.assertEqual(detail["shift_colleague_pending"], mode == "swap_with_colleague")
+            self.assertNotIn("shift_draft_created", detail)
+            task = frappe.db.get_value(
+                "ASOUD Workflow Task", {"workflow_instance": instance, "workflow_stage": approval.name}, "name",
+            )
+            frappe.set_user(APPROVER_USER)
+            snapshot = workflow_runtime.get_workflow_task(task)["data"]["submitted_form"]
+            self.assertEqual(snapshot["shift_comparison"]["viewer"], expected_viewer)
+            if expected_viewer == "colleague":
+                self.assertNotIn("reason", snapshot["values"])
+                self.assertEqual(snapshot["shift_comparison"]["colleague_current"][0]["shift_type"], shifts[1])
+            else:
+                self.assertEqual(snapshot["values"]["reason"], "medical")
+            with self.assertRaises(frappe.PermissionError):
+                forms.get_entry(entry["name"])
+
+    def test_salary_advance_shows_only_actual_stage_approval(self):
+        from asoud_erp.api.v1 import workflow, workflow_runtime
+        from asoud_erp.integration_tests.fixtures import APPROVER_USER, EMPLOYEE_USER
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+
+        source = forms.open_builtin(self.company, "salary_advance")["data"]
+        self.assertIn("currency", source)
+        definition, stages = make_definition(self.company, approvals=1, fields=[])
+        frappe.db.set_value("ASOUD Workflow Definition", definition, "status", "Inactive")
+        workflow.save_start_settings(definition, "Document Event", [], "Referenced Document")
+        first = next(s for s in stages.values() if s.stage_type == "User Task")
+        approval = next(s for s in stages.values() if s.stage_type == "Approval")
+        workflow.save_stage_settings(definition, first.name, {
+            "title": "بررسی درخواست مساعده", "activity_type": "Review", "assignment_type": "Initiator",
+            "submission_source": {"form": source["name"], "revision": source["revision"]},
+        })
+        config = json.loads(approval.config_json)
+        config.update(form_fields=[
+            {"key": "approved_amount", "label": "مبلغ مورد تأیید مدیر", "type": "Currency", "required": True,
+             "max_from_request": "requested_amount", "min_value_exclusive": 0,
+             "reason_required_if_less_than": "requested_amount", "reason_field": "reduction_reason"},
+            {"key": "reduction_reason", "label": "علت کاهش مبلغ", "type": "Long Text"},
+        ])
+        frappe.db.set_value("ASOUD Workflow Stage", approval.name, "config_json", json.dumps(config))
+        frappe.db.set_value("ASOUD Workflow Definition", definition, "status", "Active")
+        frappe.set_user(EMPLOYEE_USER)
+        entry = forms.submit_form(
+            name=source["name"], revision_name=source["revision"],
+            subject="درخواست مساعده", request_key="salary-advance-details-key",
+            values={"requested_amount": "20000000", "advance_reason": "essential_personal_expenses",
+                    "repayment_method": "payroll_deduction", "installment_count": "installments_2"},
+        )["data"]
+        registered = forms.get_entry(entry["name"])["data"]
+        self.assertEqual(registered["builtin_key"], "salary_advance")
+        self.assertEqual(registered["currency"], source["currency"])
+        self.assertNotIn("stage_approved_amount", registered)
+        instance = registered["workflow_instance"]
+        review_task = frappe.db.get_value(
+            "ASOUD Workflow Task", {"workflow_instance": instance, "workflow_stage": first.name}, "name",
+        )
+        workflow_runtime.complete_workflow_task(review_task, "Complete", response={})
+        approval_task = frappe.db.get_value(
+            "ASOUD Workflow Task", {"workflow_instance": instance, "workflow_stage": approval.name}, "name",
+        )
+        self.assertEqual(frappe.db.get_value("ASOUD Workflow Task", approval_task, "assigned_to"), APPROVER_USER)
+        frappe.set_user(APPROVER_USER)
+        snapshot = workflow_runtime.get_workflow_task(approval_task)["data"]["submitted_form"]
+        self.assertEqual(snapshot["builtin_key"], "salary_advance")
+        self.assertNotIn("advance_reason", snapshot["values"])
+        with self.assertRaises(frappe.ValidationError):
+            workflow_runtime.complete_workflow_task(approval_task, "Approve", response={"approved_amount": "15000000"})
+        workflow_runtime.complete_workflow_task(approval_task, "Approve", response={
+            "approved_amount": "15000000", "reduction_reason": "مبلغ در این مرحله کاهش یافت.",
+        })
+        frappe.set_user(EMPLOYEE_USER)
+        approved = forms.get_entry(entry["name"])["data"]
+        self.assertEqual(approved["stage_approved_amount"], "15000000")
+        self.assertNotIn("paid_amount", approved)
+
+    def test_traffic_entry_read_keeps_scope_and_identifies_the_builtin(self):
+        source = forms.open_builtin(self.company, "traffic_correction")["data"]
+        frappe.set_user(MANAGER_USER)
+        entry = forms.submit_form(
+            name=source["name"], revision_name=source["revision"],
+            subject="درخواست اصلاح تردد", request_key="traffic-details-test-key",
+            values={
+                "correction_type": "missing_check_in",
+                "attendance_date": "2026-01-01",
+                "proposed_check_in_time": "08:00",
+                "correction_reason": "ثبت ورود فراموش شده است.",
+            },
+        )["data"]
+        detail = forms.get_entry(entry["name"])["data"]
+        self.assertEqual(detail["builtin_key"], "traffic_correction")
+        self.assertEqual(detail["number"], entry["name"])
+        self.assertEqual(detail["values"]["proposed_check_in_time"], "08:00")
+        self.assertNotIn("workflow_instance", detail)
+        frappe.set_user("Guest")
+        with self.assertRaises(frappe.PermissionError):
+            forms.get_entry(entry["name"])
+
+    def test_traffic_entry_reopens_the_real_workflow_and_task_snapshot(self):
+        from asoud_erp.api.v1 import workflow, workflow_runtime
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+
+        source = forms.open_builtin(self.company, "traffic_correction")["data"]
+        definition, stages = make_definition(self.company, approvals=0, fields=[])
+        frappe.db.set_value("ASOUD Workflow Definition", definition, "status", "Inactive")
+        workflow.save_start_settings(definition, "Document Event", [], "Referenced Document")
+        stage = next(s for s in stages.values() if s.stage_type == "User Task")
+        workflow.save_stage_settings(definition, stage.name, {
+            "title": "بررسی ثبت تردد", "activity_type": "Review", "assignment_type": "Initiator",
+            "submission_source": {"form": source["name"], "revision": source["revision"]},
+        })
+        frappe.db.set_value("ASOUD Workflow Definition", definition, "status", "Active")
+        frappe.set_user(MANAGER_USER)
+        entry = forms.submit_form(
+            name=source["name"], revision_name=source["revision"],
+            subject="درخواست اصلاح تردد", request_key="traffic-tracking-test-key",
+            values={"correction_type": "missing_check_in", "attendance_date": "2026-01-01",
+                    "proposed_check_in_time": "08:14", "correction_reason": "ثبت نشده است."},
+        )["data"]
+        detail = forms.get_entry(entry["name"])["data"]
+        self.assertTrue(detail["workflow_instance"])
+        self.assertEqual(detail["workflow_instance"], entry["workflow_instance"])
+        tracking = workflow_runtime.get_workflow_instance(detail["workflow_instance"])["data"]
+        self.assertEqual(tracking["reference_name"], entry["name"])
+        self.assertEqual(tracking["status"], "Running")
+        task = frappe.db.get_value(
+            "ASOUD Workflow Task", {"workflow_instance": tracking["name"]}, "name",
+        )
+        snapshot = workflow_runtime.get_workflow_task(task)["data"]["submitted_form"]
+        self.assertEqual(snapshot["builtin_key"], "traffic_correction")
+        self.assertEqual(snapshot["values"]["proposed_check_in_time"], "08:14")
+        self.assertEqual(snapshot["applicant_name"], "")
+
     def test_document_sections_can_move_existing_fields_without_changing_keys(self):
         original = document_schema()
         name = forms.save_form(self.company, original, client_id="f8" * 12)["data"]["name"]

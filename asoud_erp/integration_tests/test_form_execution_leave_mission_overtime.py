@@ -8,6 +8,7 @@ from asoud_erp.integration_tests.fixtures import APPROVER_USER, APITestCase
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import open_task
 from asoud_erp.services.form_execution import leave_application, mission, overtime
+from asoud_erp.services.period_request_view import result_state
 
 
 def rows(doctype, **filters):
@@ -200,6 +201,10 @@ class TestMissionExecution(Base):
         attendance = rows('Attendance', attendance_request=doc.name)
         self.assertEqual(sorted((str(row.attendance_date), row.status, row.docstatus) for row in attendance),
                          [(self.day(index), 'Present', 1) for index in range(3)])
+        self.request.update({'native_status': 'Created', 'native_doctype': doc.doctype, 'native_name': doc.name})
+        self.assertEqual(result_state(self.request, 'mission', {'applicant_employee': self.employee}), 'submitted')
+        self.assertEqual(result_state(self.request, 'mission', {'applicant_employee': self.records['approver']}), '')
+        self.assertEqual(result_state(self.request, 'overtime', {'applicant_employee': self.employee}), '')
 
     def test_half_day_marks_half_day_attendance(self):
         doc = frappe.get_doc('Attendance Request', mission.apply(self.request, self.params(
