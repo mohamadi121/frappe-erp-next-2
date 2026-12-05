@@ -19,6 +19,7 @@ regenerate old URLs, or migrate existing attachments. Flutter opens the bytes
 returned by the directive API, without a separate preview authorization path.
 
 Workflow user actions: [result forms and shared assignment](workflow-user-actions.md).
+- [Confidential data in manually started workflows](workflow-confidentiality.md)
 
 Draft path editing: [native insertion, cancellation and safe deletion](workflow-paths.md).
 
