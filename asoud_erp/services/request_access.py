@@ -320,6 +320,51 @@ def _workflow_read_base(doc, user, permission_type):
     return None, frappe.get_doc("ASOUD Workflow Request", instance.reference_name)
 
 
+def instance_company(instance):
+    """The office of a workflow instance: the company of its definition."""
+    return frappe.db.get_value("ASOUD Workflow Definition", instance.workflow_definition, "company")
+
+
+def unlinked(instance) -> bool:
+    """Whether ``instance`` was started by hand (no request, form entry or document behind it)."""
+    return not instance.get("reference_doctype")
+
+
+def instance_level(instance, user=None):
+    """The PA-055 level (FULL/MASKED/NONE) of ``user`` for a manually started instance.
+
+    The same rule as ``request_level``: the starter, a privileged manager of the office and
+    the holder of an Open task are FULL; a user who decided on a task is MASKED; anyone
+    else is NONE, including a user whose task was Cancelled without a decision. A workflow
+    manager role (Accounts Manager) alone grants nothing.
+    """
+    user = user or frappe.session.user
+    if not company_access(instance_company(instance), user):
+        return policy.NONE
+    task_rows = [{"status": row.status, "acted": row.status == "Completed"}
+                 for row in frappe.get_all(TASK, filters={"workflow_instance": instance.name, "assigned_to": user},
+                                           fields=["status"], limit_page_length=0)]
+    acted = bool(frappe.db.exists("ASOUD Workflow Activity", {
+        "workflow_instance": instance.name, "actor": user, "action": ["in", list(DECISION_ACTIONS)]}))
+    privileged = bool({"System Manager", "HR Manager"}.intersection(frappe.get_roles(user)))
+    return policy.classify(instance.started_by == user, privileged, task_rows, acted)
+
+
+def _unlinked_instance_of(doc):
+    instance = doc if doc.doctype == "ASOUD Workflow Instance" else frappe.get_doc(
+        "ASOUD Workflow Instance", doc.workflow_instance)
+    return instance if unlinked(instance) else None
+
+
+def _unlinked_permission(instance, user, permission_type, levels):
+    conf = getattr(frappe, "conf", None) or {}
+    if user == conf.get("asoud_workflow_service_user"):
+        return None if company_access(instance_company(instance), user) else False
+    if permission_type not in (None, "read", "select"):
+        return False
+    return instance_level(instance, user) in levels
+
+
 def workflow_read_allowed(doc, user=None, permission_type=None):
     """Whether the masked whitelisted endpoints may show a task/instance/activity (PA-055).
 
@@ -333,7 +378,10 @@ def workflow_read_allowed(doc, user=None, permission_type=None):
     user = user or frappe.session.user
     decision, request = _workflow_read_base(doc, user, permission_type)
     if request is None:
-        return decision
+        manual = _unlinked_instance_of(doc) if decision is None else None
+        if manual is None:
+            return decision
+        return _unlinked_permission(manual, user, permission_type, (policy.FULL, policy.MASKED))
     conf = getattr(frappe, "conf", None) or {}
     if user == conf.get("asoud_workflow_service_user"):
         return None if company_access(request.company, user) else False
@@ -353,7 +401,12 @@ def workflow_record_permission(doc, user=None, permission_type=None):
     user = user or frappe.session.user
     decision, request = _workflow_read_base(doc, user, permission_type)
     if request is None:
-        return decision
+        # A manual instance follows the same FULL-only raw rule; before PA-055 reached it,
+        # None handed the read to the doctype role (Accounts User/Manager read every task).
+        manual = _unlinked_instance_of(doc) if decision is None else None
+        if manual is None:
+            return decision
+        return _unlinked_permission(manual, user, permission_type, (policy.FULL,))
     return request_permission(request, user=user, permission_type=permission_type)
 
 
@@ -368,10 +421,37 @@ def instance_query(user=None):
     from asoud_erp.services.directive_access import instance_clause
     from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
     from asoud_erp.services.workflow_submission_source import instance_clause as submitted_clause
-    return ("(COALESCE(`tabASOUD Workflow Instance`.`reference_doctype`, '') != 'ASOUD Workflow Request'"
-        " OR `tabASOUD Workflow Instance`.`reference_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
-        + request_query(user) + ")) AND (" + instance_clause(user) + ") AND (" + submitted_clause(user)
-        + ") AND (" + guarded_instance_clause() + ")")
+    reference = "COALESCE(`tabASOUD Workflow Instance`.`reference_doctype`, '')"
+    return ("((" + reference + " = 'ASOUD Workflow Request'"
+        " AND `tabASOUD Workflow Instance`.`reference_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
+        + request_query(user) + ")) OR " + reference + " IN ('ASOUD Form Entry', 'ASOUD Internal Communication')"
+        " OR (" + reference + " NOT IN ('ASOUD Workflow Request', 'ASOUD Form Entry', 'ASOUD Internal Communication')"
+        " AND " + unlinked_instance_query(user) + ")) AND (" + instance_clause(user) + ") AND ("
+        + submitted_clause(user) + ") AND (" + guarded_instance_clause() + ")")
+
+
+def unlinked_instance_query(user=None):
+    """The raw-list scope of an instance without a request, form entry or directive (PA-055).
+
+    FULL only, like ``request_query``: the starter, the holder of an Open task, or a
+    privileged manager, always inside an office the user may access. It only narrows the
+    list; the ``has_permission`` hook stays the authority for a single document.
+    """
+    user = user or frappe.session.user
+    if user == "Guest":
+        return "1=0"
+    allowed = [company for company in frappe.get_all("Company", pluck="name") if company_access(company, user)]
+    if not allowed:
+        return "1=0"
+    office = ("`tabASOUD Workflow Instance`.`workflow_definition` IN (SELECT `name` FROM "
+              "`tabASOUD Workflow Definition` WHERE `company` IN ("
+              + ",".join(frappe.db.escape(company) for company in allowed) + "))")
+    if {"System Manager", "HR Manager"}.intersection(frappe.get_roles(user)):
+        return office
+    actor = frappe.db.escape(user)
+    return ("(`tabASOUD Workflow Instance`.`started_by` = " + actor
+            + " OR `tabASOUD Workflow Instance`.`name` IN (SELECT `workflow_instance` FROM "
+            "`tabASOUD Workflow Task` WHERE `assigned_to` = " + actor + " AND `status` = 'Open')) AND " + office)
 
 
 def task_query(user=None):

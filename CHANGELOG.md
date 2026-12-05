@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Manually started workflows follow the PA-055 confidential-data policy: a previous assignee reads masked values and only their own history, a holder whose task was cancelled without a decision and any unrelated user (including Accounts User/Manager and other offices) are denied, and raw REST reads of workflow tasks, instances and activities are FULL only. No migration.
+
 - Office account details show HR identity and lifecycle history; the site Administrator can cancel a pending invitation, disable a login or enable it again without deleting personnel or access assignments.
 
 - Mission and overtime form entries show actual execution outcomes without treating a workflow approval as an attendance record or as payment.

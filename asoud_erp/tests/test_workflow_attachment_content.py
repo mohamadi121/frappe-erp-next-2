@@ -10,7 +10,7 @@ import base64
 import pytest
 
 from asoud_erp.tests import _fake_site as fake
-from asoud_erp.tests._workflow_access_world import make_world
+from asoud_erp.tests._workflow_access_world import make_world, office_members
 
 
 def _b64(data: bytes) -> str:
@@ -19,7 +19,7 @@ def _b64(data: bytes) -> str:
 
 def _open_task(site, task="T1", user="sara@example.com"):
     site.add("ASOUD Workflow Instance", "WFI-1", status="Running", started_by="other@example.com",
-             reference_doctype=None)
+             reference_doctype=None, workflow_definition=office_members(site, user))
     site.add("ASOUD Workflow Stage", "STAGE-1", stage_type="User Task", config_json="{}")
     site.add("ASOUD Workflow Task", task, workflow_instance="WFI-1", workflow_stage="STAGE-1",
              status="Open", assigned_to=user)

@@ -416,7 +416,8 @@ def _completed_task_rows(instance, exclude_task: str | None = None) -> list[dict
     return result
 
 
-def _previous_task_data(instance, exclude_task: str | None = None) -> list[dict]:
+def _previous_task_data(instance, exclude_task: str | None = None, masked: bool = False) -> list[dict]:
+    """Completed task responses; ``masked`` hides each legacy stage's sensitive values (PA-055)."""
     sections = []
     for row in reversed(_completed_task_rows(instance, exclude_task)):
         response = strip_supplementary(json.loads(row.get("response_json") or "{}"))
@@ -431,6 +432,10 @@ def _previous_task_data(instance, exclude_task: str | None = None) -> list[dict]
             fields = list(schema_fields(action_schema))
         else:
             fields = row.get('form_fields', [])
+            if masked:
+                from asoud_erp.services.request_serializer import masked_values
+
+                response = masked_values(response, fields)
         labels = {
             field.get("key"): field.get("label") or field.get("key")
             for field in fields
@@ -1172,16 +1177,15 @@ def get_workflow_instance(instance: str) -> dict:
     # Approved policy (PA-055 close-out): a MASKED previous assignee sees only their own
     # activity rows; another actor's comment or change_json is not part of their authorized
     # history. FULL viewers are unchanged.
-    from asoud_erp.services import request_access, request_access_policy
+    from asoud_erp.services import request_access_policy
 
     scoped = marked_instance(doc)
     if scoped:
         activities = [row for row in activities if row.actor == frappe.session.user]
     stage_labels = {row.get('name'): row.get('stage_title') for row in
                     (json.loads(doc.graph_snapshot_json)['stages'] if scoped else [])}
-    request = _request_of(doc)
-    if request is not None:
-        level = request_access.request_level(request)
+    level = _instance_level_of(doc)
+    if level is not None:
         activities = request_access_policy.visible_activities(level, frappe.session.user, activities)
     for activity in activities:
         activity.update(activity_change(activity.pop("change_json", None)))
@@ -1301,6 +1305,18 @@ def _request_of(instance):
     return None
 
 
+def _instance_level_of(instance, request=None):
+    """The signed-in user's PA-055 level for a request or manual instance, else None."""
+    from asoud_erp.services import request_access
+
+    request = request if request is not None else _request_of(instance)
+    if request is not None:
+        return request_access.request_level(request)
+    if request_access.unlinked(instance):
+        return request_access.instance_level(instance)
+    return None
+
+
 @frappe.whitelist(methods=["POST"])
 def list_task_recovery(company: str, query: str = '', start=0) -> dict:
     from asoud_erp.services import workflow_task_recovery
@@ -1340,16 +1356,20 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
     from asoud_erp.services import request_access, request_access_policy
 
     request = _request_of(instance)
+    level = _instance_level_of(instance, request)
     # A user whose task was Cancelled without acting (NONE) is the task's holder but must not
     # read the request values; the owner check alone would not stop them. (A stranger probing
-    # a task name is denied by the owner check below, without an audit row.)
-    if (request is not None and doc.assigned_to == frappe.session.user
-            and request_access.request_level(request) == request_access_policy.NONE):
+    # a task name is denied by the owner check below, without an audit row.) A manual instance
+    # follows the same rule.
+    if doc.assigned_to == frappe.session.user and level == request_access_policy.NONE:
         from asoud_erp.services import security_audit
 
         security_audit.record("task.read_denied", result="denied", target_type="ASOUD Workflow Task",
-                              target=task, company=request.company,
-                              details={"endpoint": "get_workflow_task", "request": request.name},
+                              target=task, company=request.company if request is not None
+                              else request_access.instance_company(instance),
+                              details={"endpoint": "get_workflow_task",
+                                       **({"request": request.name} if request is not None
+                                          else {"instance": instance.name})},
                               commit=True)
         frappe.throw(_("مشاهدهٔ این وظیفه برای شما مجاز نیست."), frappe.PermissionError)
     _assert_task_owner(doc)
@@ -1387,9 +1407,8 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
     # Approved policy (PA-055 close-out): a MASKED previous assignee sees only their own
     # activity rows in the task history; another actor's comment or change lines are not
     # their history. The instance endpoint applies the same policy to the same rows.
-    if request is not None:
-        history = request_access_policy.visible_activities(
-            request_access.request_level(request), frappe.session.user, history)
+    if level is not None:
+        history = request_access_policy.visible_activities(level, frappe.session.user, history)
     elif secretariat:
         history = [row for row in history if row.actor == frappe.session.user]
     for activity in history:
@@ -1537,7 +1556,8 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
             "history": history,
             "previous_data": workflow_request.mask_previous_data(
                 request.name, _previous_task_data(instance, exclude_task=doc.name)) if request
-                else _previous_task_data(instance, exclude_task=doc.name),
+                else _previous_task_data(instance, exclude_task=doc.name,
+                                         masked=level == request_access_policy.MASKED),
             "document": document_context,
             "submitted_form": submitted_form,
             "request_values": _mask_request_values(
