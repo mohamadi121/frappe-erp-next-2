@@ -110,6 +110,13 @@ def _row(doc, include_financial=False):
     from asoud_erp.services.personnel_employee import shared_values
 
     row.update(shared_values(doc))
+    department = row.get("department")
+    if department:
+        title = frappe.db.get_value(
+            "Department", {"name": department, "company": doc.company}, "department_name"
+        )
+        if title:
+            row["department_label"] = frappe._(title)
     return row
 
 

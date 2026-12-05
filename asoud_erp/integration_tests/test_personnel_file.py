@@ -266,7 +266,22 @@ class TestPersonnelFile(FrappeTestCase):
     def test_contract_rules(self):
         with self.assertRaises(frappe.ValidationError):
             personnel_file.save_contract(self.person.name, "2026-01-01", "   ")
+        with self.assertRaisesRegex(frappe.ValidationError, "تاریخ شروع"):
+            personnel_file.save_contract(self.person.name, "", "terms")
+        with self.assertRaisesRegex(frappe.ValidationError, "تاریخ پایان"):
+            personnel_file.save_contract(self.person.name, "2026-01-02", "terms", end_date="2026-01-01")
         with self.assertRaises(frappe.ValidationError):
             personnel_file.save_contract(self.person.name, "2026-01-01", "terms", file="bm90IGEgcGRm")
         with self.assertRaises(frappe.ValidationError):
             personnel_file.add_promotion(self.person.name, nowdate(), designation="کارشناس فروش")
+
+    def test_contract_requires_employee_and_personnel_show_department_title(self):
+        profile = personnel.get_personnel(self.person.name)["data"]["profile"]
+        self.assertEqual(profile["department"], self.department)
+        self.assertEqual(profile["department_label"], "فروش")
+        self.assertFalse(profile["needs_employee_details"])
+        frappe.db.set_value("ASOUD Party Profile", self.person.name, "employee", None)
+        profile = personnel.get_personnel(self.person.name)["data"]["profile"]
+        self.assertTrue(profile["needs_employee_details"])
+        with self.assertRaisesRegex(frappe.ValidationError, "پرونده پرسنلی را تکمیل کنید"):
+            personnel_file.save_contract(self.person.name, "2026-01-01", "terms")

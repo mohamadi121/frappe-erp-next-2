@@ -474,9 +474,19 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
     ``file`` is an optional base64 PDF/PNG/JPEG of the signed contract, stored privately.
     Submitting locks the contract; ERPNext derives its status from the signature and dates.
     """
-    person, employee = _employee_of(name)
+    _require_manager()
+    person = personnel_api._person(name, write=True)
+    if not person.get("employee"):
+        frappe.throw("برای ثبت قرارداد، ابتدا پرونده پرسنلی را تکمیل کنید تا به پرونده استخدامی متصل شود.")
+    employee = employee_for(person, lock=True)
     if not (terms or "").strip():
-        frappe.throw(_("Contract terms are required"))
+        frappe.throw("شرح قرارداد الزامی است.")
+    if not start_date:
+        frappe.throw("تاریخ شروع قرارداد الزامی است.")
+    start = getdate(start_date)
+    end = getdate(end_date) if end_date else None
+    if end and end < start:
+        frappe.throw("تاریخ پایان قرارداد نباید قبل از تاریخ شروع باشد.")
     if contract:
         doc = frappe.get_doc("Contract", contract)
         if doc.party_type != "Employee" or doc.party_name != employee.name:
@@ -487,7 +497,7 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
         doc = frappe.new_doc("Contract")
         doc.update({"party_type": "Employee", "party_name": employee.name})
     doc.update({
-        "start_date": getdate(start_date), "end_date": getdate(end_date) if end_date else None,
+        "start_date": start, "end_date": end,
         "contract_terms": html.escape(terms.strip()).replace("\n", "<br>"),
         "is_signed": cint(is_signed), "party_full_name": employee.employee_name,
     })
