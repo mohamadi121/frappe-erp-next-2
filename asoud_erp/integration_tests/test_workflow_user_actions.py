@@ -139,7 +139,8 @@ class TestWorkflowUserActions(APITestCase):
         frappe.set_user(APPROVER_USER)
         peer = frappe.db.get_value('ASOUD Workflow Task', {'workflow_instance': instance, 'assigned_to': APPROVER_USER}, 'name')
         self.assertEqual(frappe.db.get_value('ASOUD Workflow Task', peer, 'status'), 'Cancelled')
-        with self.assertRaises(frappe.ValidationError):
+        # A peer whose shared task was cancelled without a decision has no access to the run.
+        with self.assertRaises(frappe.PermissionError):
             workflow_runtime.complete_workflow_task(peer, 'Claim')
         frappe.set_user(EMPLOYEE_USER)
         workflow_runtime.complete_workflow_task(task, 'Complete', response={'action_result': 'done'})
