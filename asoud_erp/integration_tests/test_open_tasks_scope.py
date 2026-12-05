@@ -24,11 +24,21 @@ class TestOpenTasksScope(APITestCase):
         cls.account = _user('asoud.open-tasks@example.com', ['System Manager'])
         # The account and the starter both need access to both offices so the
         # two-company scope tests can start a workflow in each.
+        cls.granted = []
         for company in (cls.company, SECOND_COMPANY):
             for user in (cls.account, EMPLOYEE_USER):
                 if not frappe.db.exists('User Permission', {'user': user, 'allow': 'Company', 'for_value': company}):
                     frappe.permissions.add_user_permission('Company', company, user, ignore_permissions=True)
+                    cls.granted.append((user, company))
         frappe.db.commit()
+
+    @classmethod
+    def tearDownClass(cls):
+        # Later modules (office navigation) expect EMPLOYEE_USER to see only its own office.
+        for user, company in cls.granted:
+            frappe.db.delete('User Permission', {'user': user, 'allow': 'Company', 'for_value': company})
+        frappe.db.commit()
+        super().tearDownClass()
 
     def make_action(self, company, rule=None, **settings):
         # Design edits (save_stage_settings/save_start_settings) need System Manager;
