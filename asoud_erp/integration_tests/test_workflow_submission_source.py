@@ -8,7 +8,8 @@ import frappe
 from asoud_erp.api.v1 import forms, workflow, workflow_runtime
 from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, EMPLOYEE_USER, APITestCase
 from asoud_erp.integration_tests.request_fixtures import make_definition
-from asoud_erp.integration_tests.tenancy import EMPLOYEE_B_USER, setup_tenancy
+from asoud_erp.integration_tests.request_helpers import valid_pdf_bytes
+from asoud_erp.integration_tests.tenancy import EMPLOYEE_B_USER, MANAGER_USER, setup_tenancy
 from asoud_erp.services.workflow_submission_source import sanitized
 
 
@@ -73,6 +74,37 @@ class TestWorkflowSubmissionSource(APITestCase):
         self.assertEqual(frappe.db.get_value('ASOUD Workflow Instance', instance.name, 'status'), 'Completed')
         self.assertEqual(frappe.db.count('ASOUD Workflow Request'), before)
         self.assertEqual(json.loads(frappe.db.get_value('ASOUD Form Entry', result['name'], 'values_json'))['secret'], 'خصوصی')
+
+    def test_private_files_of_a_submission_are_not_readable_by_a_manager_role_alone(self):
+        frappe.set_user(EMPLOYEE_USER)
+        result = forms.submit_form(self.source['name'], self.source['revision'], 'ثبت با پیوست',
+            {'note': 'اطلاعات'}, uuid4().hex)['data']
+        task = frappe.db.get_value('ASOUD Workflow Task', {'workflow_instance': result['workflow_instance']}, 'name')
+
+        def attach(doctype, name, label):
+            return frappe.get_doc({'doctype': 'File', 'file_name': f'{label}-{uuid4().hex[:6]}.pdf',
+                'content': valid_pdf_bytes(), 'is_private': 1, 'attached_to_doctype': doctype,
+                'attached_to_name': name}).insert(ignore_permissions=True).name
+
+        entry_file = attach('ASOUD Form Entry', result['name'], 'entry')
+        task_file = attach('ASOUD Workflow Task', task, 'task')
+
+        def can_read(user, file):
+            frappe.set_user(user)
+            try:
+                return bool(frappe.has_permission('File', 'read', frappe.get_doc('File', file)))
+            finally:
+                frappe.set_user('Administrator')
+
+        # The submitter and the task's assignee (the same user here) keep reading both files.
+        self.assertTrue(can_read(EMPLOYEE_USER, entry_file))
+        self.assertTrue(can_read(EMPLOYEE_USER, task_file))
+        # An Accounts Manager of the office who is not part of the run reads neither.
+        self.assertFalse(can_read(MANAGER_USER, entry_file))
+        self.assertFalse(can_read(MANAGER_USER, task_file))
+        # Another office's employee reads neither.
+        self.assertFalse(can_read(EMPLOYEE_B_USER, entry_file))
+        self.assertFalse(can_read(EMPLOYEE_B_USER, task_file))
 
     def test_published_revision_change_requires_explicit_rebinding(self):
         current = forms.get_form(self.source['name'], manage=1)['data']
