@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Request workflows also mask the confidential fields of later legacy User Task stages for a previous assignee (MASKED): before, `previous_data` masked only the request form fields, so such a stage's confidential value and file reached them unmasked. FULL viewers are unchanged. No migration.
+
 - A holder whose own workflow task was Cancelled without a decision (for example after losing a shared claim) now gets a Persian validation error saying why the task is closed when they act on it (complete, claim, draft, upload), instead of a generic access denial. Reads of that task stay denied. No migration.
 - Integration test guard: a module that grants a Company permission to a shared fixture user must clean it up, so CI shard order cannot change another module's result.
 - Manually started workflows follow the PA-055 confidential-data policy: a previous assignee reads masked values and only their own history, a holder whose task was cancelled without a decision and any unrelated user (including Accounts User/Manager and other offices) are denied, and raw REST reads of workflow tasks, instances and activities are FULL only. No migration.
