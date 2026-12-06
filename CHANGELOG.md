@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Workflow runs started from a standard document (for example a Purchase Order) follow the same FULL/MASKED/NONE levels as manual runs: reading the reference document alone no longer opens the run's tasks, attachments or history, and a previous assignee who decided reads masked values. Participants and the office's System Manager keep their access. This narrows the PA-046 rule that a task attachment was readable by anyone who could read the document. No migration.
+
 - Manually started workflows follow the PA-055 confidential-data policy: a previous assignee reads masked values and only their own history, a holder whose task was cancelled without a decision and any unrelated user (including Accounts User/Manager and other offices) are denied, and raw REST reads of workflow tasks, instances and activities are FULL only. No migration.
 
 - Office account details show HR identity and lifecycle history; the site Administrator can cancel a pending invitation, disable a login or enable it again without deleting personnel or access assignments.
