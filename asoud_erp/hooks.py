@@ -84,7 +84,7 @@ has_permission = {
     "ASOUD Secretariat Coverage": "asoud_erp.services.secretariat_scope.coverage_permission",
     "ASOUD Internal Communication": "asoud_erp.services.communication_access.permission",
     "ASOUD Action Execution": "asoud_erp.services.automatic_action_metadata.execution_permission",
-    "ASOUD Workflow Request": "asoud_erp.services.request_access.request_permission",
+    "ASOUD Workflow Request": "asoud_erp.services.request_access.request_rest_permission",
     "File": "asoud_erp.services.request_access.file_document_permission",
     "Notification Log": "asoud_erp.services.communication_access.notification_permission",
     "ASOUD Workflow Instance": "asoud_erp.services.request_access.workflow_record_permission",

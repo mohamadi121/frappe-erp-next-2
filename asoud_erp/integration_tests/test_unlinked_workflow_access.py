@@ -221,9 +221,15 @@ class UnlinkedWorkflowAccessTest(APITestCase):
         self.approve(run)
         self.assertFalse(self.raw_read(run.current, TASK, run.form_task))
 
-    def test_system_manager_of_the_office_keeps_raw_read(self):
-        # Unchanged PA-055: a privileged manager of the office is FULL (a separate decision).
+    def test_system_manager_reads_through_the_workflow_api_but_not_raw_rest(self):
+        # The office's System Manager keeps FULL in the dedicated API; the raw document and
+        # REST layer (get_list/get_doc) must not be a way around the masking.
         run = self.build()
-        self.assertTrue(self.raw_read(run.system_manager, TASK, run.form_task))
-        rows = self.raw_tasks(run.system_manager, run)
-        self.assertIn(run.form_task, [row["name"] for row in rows])
+        self.assertTrue(as_user(run.system_manager, workflow_runtime.get_workflow_instance, run.instance)["data"])
+        values = previous_values(as_user(run.system_manager, workflow_runtime.get_workflow_task,
+                                         run.approval)["data"])
+        self.assertEqual(values["salary"], SECRET)
+        self.assertFalse(self.raw_read(run.system_manager, TASK, run.form_task))
+        self.assertEqual(self.raw_tasks(run.system_manager, run), [])
+        self.assertEqual(as_user(run.system_manager, frappe.get_list, "ASOUD Workflow Instance",
+                                 filters={"name": run.instance}), [])

@@ -75,7 +75,15 @@ def _form_stage_of(doc):
     return form_stage_name(definition)
 
 
-def request_level(doc, user=None):
+#: Roles that read every run of their office through the raw document/REST layer. System
+#: Manager is deliberately absent: it keeps FULL through the dedicated workflow API
+#: (``request_level``/``instance_level`` without ``raw``), but raw REST must not be a way
+#: around the masking for someone who is not part of the run.
+RAW_PRIVILEGED_ROLES = frozenset({"HR Manager"})
+PRIVILEGED_ROLES = frozenset({"System Manager", "HR Manager"})
+
+
+def request_level(doc, user=None, raw=False):
     """The approved access level (FULL/MASKED/NONE) of ``user`` for this request (PA-055).
 
     The office boundary is enforced here, not only in ``request_permission``: a user without
@@ -115,11 +123,17 @@ def request_level(doc, user=None):
             fields=["workflow_stage"], limit_page_length=0)
         acted = any(not is_submission(row.workflow_stage) for row in activities)
     # company_access is already guaranteed above, so only the role matters here.
-    privileged = bool({"System Manager", "HR Manager"}.intersection(frappe.get_roles(user)))
+    roles = RAW_PRIVILEGED_ROLES if raw else PRIVILEGED_ROLES
+    privileged = bool(roles.intersection(frappe.get_roles(user)))
     return policy.classify(doc.owner == user, privileged, task_rows, acted)
 
 
-def request_permission(doc, user=None, permission_type=None):
+def request_rest_permission(doc, user=None, permission_type=None):
+    """The ``has_permission`` hook of a request: raw REST/document reads (no System Manager bypass)."""
+    return request_permission(doc, user, permission_type, raw=True)
+
+
+def request_permission(doc, user=None, permission_type=None, raw=False):
     user = user or frappe.session.user
     conf = getattr(frappe, "conf", None) or {}
     if user == conf.get("asoud_workflow_service_user"):
@@ -133,7 +147,7 @@ def request_permission(doc, user=None, permission_type=None):
     # Raw document read (REST / frappe.get_doc) is granted only at FULL: the owner, a
     # privileged manager with company access, or the current assignee. A previous assignee
     # who acted (MASKED) reads through the masked whitelisted APIs, not the raw document.
-    return request_level(doc, user) == policy.FULL
+    return request_level(doc, user, raw=raw) == policy.FULL
 
 
 def request_query(user=None):
@@ -145,7 +159,7 @@ def request_query(user=None):
     if not allowed:
         return "1=0"
     allowed_sql = ",".join(frappe.db.escape(company) for company in allowed)
-    if {"System Manager", "HR Manager"}.intersection(frappe.get_roles(user)):
+    if RAW_PRIVILEGED_ROLES.intersection(frappe.get_roles(user)):
         return "`tabASOUD Workflow Request`.`company` IN (" + allowed_sql + ")"
     # FULL only (PA-055): the owner, the current assignee (a task still Open for them), or a
     # privileged manager. A previous assignee who acted (MASKED) is excluded from the raw
@@ -218,7 +232,7 @@ def file_permission(doc, user=None, permission_type=None):
         if not doc.is_private or not doc.attached_to_name:
             return False
         request = frappe.get_doc(doc.attached_to_doctype, doc.attached_to_name)
-        allowed = request_permission(request, user=user, permission_type=permission_type)
+        allowed = request_rest_permission(request, user=user, permission_type=permission_type)
         if allowed and doc.get("attached_to_field") == certificate_access.FIELD:
             return certificate_permission(request, user)
         return allowed
@@ -330,7 +344,7 @@ def unlinked(instance) -> bool:
     return not instance.get("reference_doctype")
 
 
-def instance_level(instance, user=None):
+def instance_level(instance, user=None, raw=False):
     """The PA-055 level (FULL/MASKED/NONE) of ``user`` for a manually started instance.
 
     The same rule as ``request_level``: the starter, a privileged manager of the office and
@@ -346,7 +360,8 @@ def instance_level(instance, user=None):
                                            fields=["status"], limit_page_length=0)]
     acted = bool(frappe.db.exists("ASOUD Workflow Activity", {
         "workflow_instance": instance.name, "actor": user, "action": ["in", list(DECISION_ACTIONS)]}))
-    privileged = bool({"System Manager", "HR Manager"}.intersection(frappe.get_roles(user)))
+    roles = RAW_PRIVILEGED_ROLES if raw else PRIVILEGED_ROLES
+    privileged = bool(roles.intersection(frappe.get_roles(user)))
     return policy.classify(instance.started_by == user, privileged, task_rows, acted)
 
 
@@ -362,7 +377,7 @@ def _unlinked_permission(instance, user, permission_type, levels):
         return None if company_access(instance_company(instance), user) else False
     if permission_type not in (None, "read", "select"):
         return False
-    return instance_level(instance, user) in levels
+    return instance_level(instance, user, raw=True) in levels
 
 
 def workflow_read_allowed(doc, user=None, permission_type=None):
@@ -407,7 +422,7 @@ def workflow_record_permission(doc, user=None, permission_type=None):
         if manual is None:
             return decision
         return _unlinked_permission(manual, user, permission_type, (policy.FULL,))
-    return request_permission(request, user=user, permission_type=permission_type)
+    return request_rest_permission(request, user=user, permission_type=permission_type)
 
 
 def task_document_permission(doc, user=None, permission_type=None, ptype=None):
@@ -446,7 +461,7 @@ def unlinked_instance_query(user=None):
     office = ("`tabASOUD Workflow Instance`.`workflow_definition` IN (SELECT `name` FROM "
               "`tabASOUD Workflow Definition` WHERE `company` IN ("
               + ",".join(frappe.db.escape(company) for company in allowed) + "))")
-    if {"System Manager", "HR Manager"}.intersection(frappe.get_roles(user)):
+    if RAW_PRIVILEGED_ROLES.intersection(frappe.get_roles(user)):
         return office
     actor = frappe.db.escape(user)
     return ("(`tabASOUD Workflow Instance`.`started_by` = " + actor
