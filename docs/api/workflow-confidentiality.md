@@ -36,7 +36,7 @@ sensitive and file values from `previous_data` for every viewer; they are unchan
 
 ## Not changed
 
-- Request instances (`ASOUD Workflow Request`) keep their PA-055 behaviour.
+- Request instances (`ASOUD Workflow Request`) keep their PA-055 behaviour, with one addition: for a MASKED viewer, `previous_data` also masks the `sensitive` fields of later legacy User Task stages (each stage by its own `form_fields`), not only the request form fields.
 - A System Manager of the office stays FULL, also through raw REST (a separate policy decision).
 - Instances started from a form entry or an internal communication keep their own rules.
 

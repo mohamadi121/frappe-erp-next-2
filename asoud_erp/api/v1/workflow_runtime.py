@@ -1536,6 +1536,8 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
         from asoud_erp.services.workflow_user_action import prepare
 
         action_data = prepare(doc, config)
+    previous_data = _previous_task_data(instance, exclude_task=doc.name,
+                                        masked=level == request_access_policy.MASKED)
     supplementary_form = None
     binding = read_binding(config)
     if binding:
@@ -1563,10 +1565,9 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
             "draft": draft,
             "response": strip_supplementary(json.loads(doc.response_json or "{}")),
             "history": history,
-            "previous_data": workflow_request.mask_previous_data(
-                request.name, _previous_task_data(instance, exclude_task=doc.name)) if request
-                else _previous_task_data(instance, exclude_task=doc.name,
-                                         masked=level == request_access_policy.MASKED),
+            # Each legacy stage masks its own sensitive fields; a request also masks its form fields.
+            "previous_data": workflow_request.mask_previous_data(request.name, previous_data) if request
+                else previous_data,
             "document": document_context,
             "submitted_form": submitted_form,
             "request_values": _mask_request_values(
