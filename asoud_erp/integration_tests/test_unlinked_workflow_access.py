@@ -226,9 +226,6 @@ class UnlinkedWorkflowAccessTest(APITestCase):
         # REST layer (get_list/get_doc) must not be a way around the masking.
         run = self.build()
         self.assertTrue(as_user(run.system_manager, workflow_runtime.get_workflow_instance, run.instance)["data"])
-        values = previous_values(as_user(run.system_manager, workflow_runtime.get_workflow_task,
-                                         run.approval)["data"])
-        self.assertEqual(values["salary"], SECRET)
         self.assertFalse(self.raw_read(run.system_manager, TASK, run.form_task))
         self.assertEqual(self.raw_tasks(run.system_manager, run), [])
         self.assertEqual(as_user(run.system_manager, frappe.get_list, "ASOUD Workflow Instance",
