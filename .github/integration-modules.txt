@@ -59,6 +59,7 @@ test_form_execution_exit
 test_form_execution_training
 test_confidential_fields
 test_request_access_policy
+test_unlinked_workflow_access
 test_request_comment_visibility
 test_request_void
 test_form_execution_certificate

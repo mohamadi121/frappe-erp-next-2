@@ -10,12 +10,12 @@ import json
 import pytest
 
 from asoud_erp.tests import _fake_site as fake
-from asoud_erp.tests._workflow_access_world import make_world
+from asoud_erp.tests._workflow_access_world import make_world, office_members
 
 
 def _completed_task(site, task="T1", instance="WFI-1", stage="STAGE-1", user="sara@example.com"):
     site.add("ASOUD Workflow Instance", instance, status="Completed", started_by="other@example.com",
-             reference_doctype=None)
+             reference_doctype=None, workflow_definition=office_members(site, user))
     site.add("ASOUD Workflow Stage", stage, stage_type="Approval", config_json="{}")
     site.add("ASOUD Workflow Task", task, workflow_instance=instance, workflow_stage=stage,
              status="Completed", assigned_to=user, action="Approve")

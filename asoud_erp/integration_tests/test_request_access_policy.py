@@ -23,7 +23,12 @@ from asoud_erp.integration_tests.fixtures import (
 )
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import act, valid_pdf_bytes
-from asoud_erp.integration_tests.tenancy import HR_MANAGER_USER, SECOND_COMPANY, setup_tenancy
+from asoud_erp.integration_tests.tenancy import (
+    HR_MANAGER_USER,
+    SECOND_COMPANY,
+    SYSTEM_APPROVER_USER,
+    setup_tenancy,
+)
 
 SECRET = "درمان بیماری خاص"
 MASK = "محرمانه"
@@ -150,6 +155,16 @@ class TestRequesterAndAssignee(ConfidentialRequestCase):
         self.assertEqual(data["values"]["reason"], SECRET)
         self.assertTrue(self.raw_read(HR_MANAGER_USER, request))
         self.assertTrue(self.file_read(HR_MANAGER_USER, file))
+
+
+    def test_system_manager_reads_through_the_api_but_not_raw_rest(self):
+        # The office's System Manager keeps FULL in the dedicated API; the raw document, REST
+        # list and File layers must not hand over the values of a request they are not part of.
+        request, file = self.submit_confidential()
+        self.assertEqual(self.detail_as(SYSTEM_APPROVER_USER, request)["values"]["reason"], SECRET)
+        self.assertFalse(self.raw_read(SYSTEM_APPROVER_USER, request))
+        self.assertEqual(self.raw_list(SYSTEM_APPROVER_USER, request), [])
+        self.assertFalse(self.file_read(SYSTEM_APPROVER_USER, file))
 
 
 class TestPreviousAssigneeMasked(ConfidentialRequestCase):

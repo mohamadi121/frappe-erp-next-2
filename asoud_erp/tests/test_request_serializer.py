@@ -5,6 +5,8 @@ from asoud_erp.services.request_serializer import (
     item_count,
     item_rows_of,
     mask_sensitive_values,
+    masked_values,
+    strip_refs,
     with_attachment_refs,
 )
 
@@ -98,3 +100,34 @@ def test_a_field_already_sensitive_in_the_workflow_stays_sensitive():
     from asoud_erp.services.request_serializer import overlay_sensitive
 
     assert overlay_sensitive([{"key": "k", "sensitive": True}], [])[0]["sensitive"] is True
+
+
+def test_masked_values_hide_sensitive_values_and_only_their_files():
+    fields = [
+        {"key": "salary", "type": "Long Text", "sensitive": True},
+        {"key": "proof", "type": "Attachment", "sensitive": True},
+        {"key": "invoice", "type": "Attachment"},
+        {"key": "note", "type": "Long Text"},
+    ]
+    values = {"salary": "SECRET", "proof": "/private/files/proof.pdf",
+              "invoice": "/private/files/invoice.pdf", "note": "public"}
+    assert masked_values(values, fields) == {
+        "salary": "محرمانه", "proof": "محرمانه", "invoice": "/private/files/invoice.pdf", "note": "public"}
+    assert values["salary"] == "SECRET"
+
+
+def test_masked_values_drop_a_hidden_file_that_another_key_repeats():
+    fields = [{"key": "proof", "type": "Attachment", "sensitive": True}, {"key": "copy", "type": "Long Text"}]
+    values = {"proof": "/private/files/p.pdf", "copy": "/private/files/p.pdf"}
+    assert masked_values(values, fields) == {"proof": "محرمانه"}
+
+
+def test_masked_values_without_sensitive_fields_change_nothing():
+    fields = [{"key": "note", "type": "Long Text"}]
+    assert masked_values({"note": "x", "extra": 1}, fields) == {"note": "x", "extra": 1}
+
+
+def test_strip_refs_removes_hidden_urls_inside_table_rows():
+    hidden = {"/private/files/a.pdf"}
+    values = {"rows": [{"file": "/private/files/a.pdf", "qty": 1}, "text"], "f": "/private/files/a.pdf", "k": 2}
+    assert strip_refs(values, hidden) == {"rows": [{"qty": 1}, "text"], "k": 2}
