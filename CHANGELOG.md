@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Workflow runs started from a standard document (for example a Purchase Order) follow the same FULL/MASKED/NONE levels as manual runs: reading the reference document alone no longer opens the run's tasks, attachments or history, and a previous assignee who decided reads masked values. Participants and the office's System Manager keep their access. This narrows the PA-046 rule that a task attachment was readable by anyone who could read the document. No migration.
+
 - A holder whose own workflow task was Cancelled without a decision (for example after losing a shared claim) now gets a Persian validation error saying why the task is closed when they act on it (complete, claim, draft, upload), instead of a generic access denial. Reads of that task stay denied. No migration.
 - Integration test guard: a module that grants a Company permission to a shared fixture user must clean it up, so CI shard order cannot change another module's result.
 - Manually started workflows follow the PA-055 confidential-data policy: a previous assignee reads masked values and only their own history, a holder whose task was cancelled without a decision and any unrelated user (including Accounts User/Manager and other offices) are denied, and raw REST reads of workflow tasks, instances and activities are FULL only. No migration.

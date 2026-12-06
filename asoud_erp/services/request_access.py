@@ -309,12 +309,14 @@ def _workflow_read_base(doc, user, permission_type):
         return instance_permission(instance, user, permission_type), None
     if instance.reference_doctype and instance.reference_doctype not in (
             "ASOUD Workflow Request", "ASOUD Form Entry"):
-        # A standard ERPNext reference document (e.g. Purchase Order): a task
-        # attachment on it is readable exactly when the user may read the document.
+        # A standard ERPNext reference document (e.g. Purchase Order): the user must be able
+        # to read the document, and the run then follows the same PA-055 level as a manual
+        # run (reading the document alone shows no task content).
         if not instance.reference_name:
             return False, None
-        return bool(frappe.has_permission(instance.reference_doctype, "read",
-                                          instance.reference_name, user=user)), None
+        if not frappe.has_permission(instance.reference_doctype, "read", instance.reference_name, user=user):
+            return False, None
+        return None, None
     if instance.reference_doctype != "ASOUD Workflow Request":
         return None, None
     return None, frappe.get_doc("ASOUD Workflow Request", instance.reference_name)
@@ -325,9 +327,16 @@ def instance_company(instance):
     return frappe.db.get_value("ASOUD Workflow Definition", instance.workflow_definition, "company")
 
 
+POLICY_REFERENCES = ("ASOUD Workflow Request", "ASOUD Form Entry", "ASOUD Internal Communication")
+
+
 def unlinked(instance) -> bool:
-    """Whether ``instance`` was started by hand (no request, form entry or document behind it)."""
-    return not instance.get("reference_doctype")
+    """Whether ``instance`` has no request, form entry or communication behind it.
+
+    A run started by hand and a run started from a standard document both follow
+    ``instance_level``.
+    """
+    return instance.get("reference_doctype") not in POLICY_REFERENCES
 
 
 def instance_level(instance, user=None):

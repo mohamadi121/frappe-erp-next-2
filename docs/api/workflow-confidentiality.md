@@ -39,3 +39,7 @@ sensitive and file values from `previous_data` for every viewer; they are unchan
 - Request instances (`ASOUD Workflow Request`) keep their PA-055 behaviour.
 - A System Manager of the office stays FULL, also through raw REST (a separate policy decision).
 - Instances started from a form entry or an internal communication keep their own rules.
+
+## Runs started from a document
+
+A run whose reference is a standard document (not a request, form entry or communication) uses the same levels as a manual run. The user must also be able to read the reference document; reading it is no longer enough to see task content, attachments or history.
