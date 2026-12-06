@@ -10,6 +10,10 @@ request instance. The access level of a user is decided per instance:
 | MASKED | a user who decided on a task (Approve, Reject, Return, Complete, Follow Up, Blocked, Reassigned, Resubmitted) | own task only; `previous_data` with every `sensitive` field of a legacy stage replaced by `محرمانه` and files only those fields point to removed; history limited to the user's own rows | denied |
 | NONE | everyone else, including a holder whose task was Cancelled without a decision, an unrelated employee, another office, and an Accounts User or Accounts Manager who is not part of the run | `PermissionError` | denied |
 
+A holder whose task was Cancelled without a decision is denied reads (as above), but an
+action on that task (`complete_workflow_task`, `save_workflow_task_draft`) is refused with a
+validation error saying the task was taken by a colleague, not a generic access denial.
+
 The office of an instance is the `company` of its workflow definition. A workflow manager
 role (Accounts Manager) does not grant access to the content of runs by itself.
 

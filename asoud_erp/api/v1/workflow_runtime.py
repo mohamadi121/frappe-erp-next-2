@@ -59,7 +59,14 @@ def _assert_generic_access(doc):
         frappe.throw("شما به گردش‌کار این درخواست دسترسی ندارید.", frappe.PermissionError)
 
 
+def _assert_cancelled_own_task(doc) -> None:
+    # A cancelled own task is NONE for reads, but a write must say it was taken, not "no access".
+    if doc.assigned_to == frappe.session.user and doc.status == "Cancelled":
+        frappe.throw(_("این وظیفه دیگر باز نیست؛ همکار دیگری آن را دریافت کرده است."))
+
+
 def _assert_task_owner(doc) -> None:
+    _assert_cancelled_own_task(doc)
     _assert_generic_access(doc)
     if doc.assigned_to != frappe.session.user:
         frappe.throw(_("این کار به کاربر دیگری واگذار شده است؛ اجازهٔ تصمیم‌گیری ندارید."), frappe.PermissionError)
