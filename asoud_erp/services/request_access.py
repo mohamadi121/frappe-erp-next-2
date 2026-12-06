@@ -81,6 +81,10 @@ def _form_stage_of(doc):
 #: around the masking for someone who is not part of the run.
 RAW_PRIVILEGED_ROLES = frozenset({"HR Manager"})
 PRIVILEGED_ROLES = frozenset({"System Manager", "HR Manager"})
+#: Frappe hands a has_permission hook ``ptype``, which these hooks historically ignored: every
+#: check (read, write, create) was answered by the read rule. Only the read checks use the
+#: stricter raw rule; any other check keeps the earlier answer so writes stay as they were.
+READ_ACTIONS = (None, "read", "select")
 
 
 def request_level(doc, user=None, raw=False):
@@ -128,9 +132,9 @@ def request_level(doc, user=None, raw=False):
     return policy.classify(doc.owner == user, privileged, task_rows, acted)
 
 
-def request_rest_permission(doc, user=None, permission_type=None):
+def request_rest_permission(doc, user=None, permission_type=None, ptype=None):
     """The ``has_permission`` hook of a request: raw REST/document reads (no System Manager bypass)."""
-    return request_permission(doc, user, permission_type, raw=True)
+    return request_permission(doc, user, permission_type, raw=(permission_type or ptype) in READ_ACTIONS)
 
 
 def request_permission(doc, user=None, permission_type=None, raw=False):
@@ -213,10 +217,10 @@ def file_document_permission(doc, user=None, permission_type=None, ptype=None):
     action = permission_type or ptype
     if action in (None, 'read', 'select') and guarded_file_denied(doc, user, action):
         frappe.throw(DENIED, frappe.PermissionError)
-    return file_permission(doc, user, permission_type)
+    return file_permission(doc, user, permission_type, ptype=ptype)
 
 
-def file_permission(doc, user=None, permission_type=None):
+def file_permission(doc, user=None, permission_type=None, ptype=None):
     from asoud_erp.services.communication_access import file_access
     from asoud_erp.services.directive_access import file_permission as directive_file_permission
     result = file_access(doc, user, permission_type)
@@ -233,12 +237,12 @@ def file_permission(doc, user=None, permission_type=None):
                                     as_dict=True)
         if entry and entry.reference_doctype == "ASOUD Form Entry" and entry.reference_name:
             return form_entry_file_permission(entry.reference_name, user, permission_type, task)
-        return workflow_record_permission(task, user=user, permission_type=permission_type)
+        return workflow_record_permission(task, user=user, permission_type=permission_type, ptype=ptype)
     if doc.attached_to_doctype == "ASOUD Workflow Request":
         if not doc.is_private or not doc.attached_to_name:
             return False
         request = frappe.get_doc(doc.attached_to_doctype, doc.attached_to_name)
-        allowed = request_rest_permission(request, user=user, permission_type=permission_type)
+        allowed = request_rest_permission(request, user=user, permission_type=permission_type, ptype=ptype)
         if allowed and doc.get("attached_to_field") == certificate_access.FIELD:
             return certificate_permission(request, user)
         return allowed
@@ -394,13 +398,13 @@ def _unlinked_instance_of(doc):
     return instance if unlinked(instance) else None
 
 
-def _unlinked_permission(instance, user, permission_type, levels):
+def _unlinked_permission(instance, user, permission_type, levels, raw=False):
     conf = getattr(frappe, "conf", None) or {}
     if user == conf.get("asoud_workflow_service_user"):
         return None if company_access(instance_company(instance), user) else False
     if permission_type not in (None, "read", "select"):
         return False
-    return instance_level(instance, user, raw=True) in levels
+    return instance_level(instance, user, raw=raw) in levels
 
 
 def workflow_read_allowed(doc, user=None, permission_type=None):
@@ -428,7 +432,7 @@ def workflow_read_allowed(doc, user=None, permission_type=None):
     return request_level(request, user) in (policy.FULL, policy.MASKED)
 
 
-def workflow_record_permission(doc, user=None, permission_type=None):
+def workflow_record_permission(doc, user=None, permission_type=None, ptype=None):
     """Raw REST ``has_permission`` for a task/instance/activity (PA-055).
 
     For a request instance this is FULL-only: a MASKED viewer must not read the form task's
@@ -437,6 +441,7 @@ def workflow_record_permission(doc, user=None, permission_type=None):
     use ``workflow_read_allowed`` (via ``_assert_generic_access``), not this hook.
     """
     user = user or frappe.session.user
+    reading = (permission_type or ptype) in READ_ACTIONS
     decision, request = _workflow_read_base(doc, user, permission_type)
     if request is None:
         # A manual instance follows the same FULL-only raw rule; before PA-055 reached it,
@@ -444,12 +449,12 @@ def workflow_record_permission(doc, user=None, permission_type=None):
         manual = _unlinked_instance_of(doc) if decision is None else None
         if manual is None:
             return decision
-        return _unlinked_permission(manual, user, permission_type, (policy.FULL,))
-    return request_rest_permission(request, user=user, permission_type=permission_type)
+        return _unlinked_permission(manual, user, permission_type, (policy.FULL,), raw=reading)
+    return request_permission(request, user=user, permission_type=permission_type, raw=reading)
 
 
 def task_document_permission(doc, user=None, permission_type=None, ptype=None):
-    allowed = workflow_record_permission(doc, user, permission_type)
+    allowed = workflow_record_permission(doc, user, permission_type, ptype=ptype)
     if allowed is False and (permission_type or ptype) in (None, 'read', 'select') and _guarded_task(doc):
         frappe.throw(DENIED, frappe.PermissionError)
     return allowed
