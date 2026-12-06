@@ -31,10 +31,21 @@ def test_cancelled_own_task_holder_gets_validation_error(world):
     site = world.site
     _manual_instance(site)
     site.add(TASK, "T-CANCELLED", workflow_instance="WFI-1", assigned_to="user-b@example.com",
-             status="Cancelled")
+             status="Cancelled", action="Claimed Elsewhere")
     site.user = "user-b@example.com"
     doc = world.frappe.get_doc(TASK, "T-CANCELLED")
-    with pytest.raises(fake.ValidationError):
+    with pytest.raises(fake.ValidationError, match="همکار دیگری"):
+        world.runtime._assert_task_owner(doc)
+
+
+def test_cancelled_own_task_without_claim_reason_says_the_run_moved_on(world):
+    site = world.site
+    _manual_instance(site)
+    site.add(TASK, "T-CANCELLED-OTHER", workflow_instance="WFI-1", assigned_to="user-b@example.com",
+             status="Cancelled", action="")
+    site.user = "user-b@example.com"
+    doc = world.frappe.get_doc(TASK, "T-CANCELLED-OTHER")
+    with pytest.raises(fake.ValidationError, match="عبور کرده"):
         world.runtime._assert_task_owner(doc)
 
 

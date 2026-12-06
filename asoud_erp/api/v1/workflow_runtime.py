@@ -60,9 +60,11 @@ def _assert_generic_access(doc):
 
 
 def _assert_cancelled_own_task(doc) -> None:
-    # A cancelled own task is NONE for reads, but a write must say it was taken, not "no access".
+    # A cancelled own task is NONE for reads, but a write must say why it is closed, not "no access".
     if doc.assigned_to == frappe.session.user and doc.status == "Cancelled":
-        frappe.throw(_("این وظیفه دیگر باز نیست؛ همکار دیگری آن را دریافت کرده است."))
+        if doc.action == "Claimed Elsewhere":
+            frappe.throw(_("این وظیفه دیگر باز نیست؛ همکار دیگری آن را دریافت کرده است."))
+        frappe.throw(_("این وظیفه دیگر باز نیست؛ گردش‌کار از این مرحله عبور کرده یا پایان یافته است."))
 
 
 def _assert_task_owner(doc) -> None:
