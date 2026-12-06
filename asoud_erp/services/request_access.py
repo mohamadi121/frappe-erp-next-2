@@ -225,9 +225,15 @@ def file_permission(doc, user=None, permission_type=None):
     result = directive_file_permission(doc, user, permission_type)
     if result is not None:
         return result
+    if doc.attached_to_doctype == "ASOUD Form Entry" and doc.attached_to_name:
+        return form_entry_file_permission(doc.attached_to_name, user, permission_type)
     if doc.attached_to_doctype == "ASOUD Workflow Task" and doc.attached_to_name:
-        return workflow_record_permission(frappe.get_doc("ASOUD Workflow Task", doc.attached_to_name),
-                                          user=user, permission_type=permission_type)
+        task = frappe.get_doc("ASOUD Workflow Task", doc.attached_to_name)
+        entry = frappe.db.get_value("ASOUD Workflow Instance", task.workflow_instance, ["reference_doctype", "reference_name"],
+                                    as_dict=True)
+        if entry and entry.reference_doctype == "ASOUD Form Entry" and entry.reference_name:
+            return form_entry_file_permission(entry.reference_name, user, permission_type, task)
+        return workflow_record_permission(task, user=user, permission_type=permission_type)
     if doc.attached_to_doctype == "ASOUD Workflow Request":
         if not doc.is_private or not doc.attached_to_name:
             return False
@@ -237,6 +243,23 @@ def file_permission(doc, user=None, permission_type=None):
             return certificate_permission(request, user)
         return allowed
     return None
+
+
+def form_entry_file_permission(entry_name, user=None, permission_type=None, task=None) -> bool:
+    """A private file of a submitted form entry or of a task in its run.
+
+    Only the submitter, and the assignee of the task the file is attached to, may read it.
+    The manager roles that open the submission in the inbox (Accounts Manager and the like)
+    get the masked workflow views, not the private files, exactly as they cannot read the
+    entry's own document through REST.
+    """
+    user = user or frappe.session.user
+    entry = frappe.db.get_value("ASOUD Form Entry", entry_name, ["owner", "company"], as_dict=True)
+    if not entry or not company_access(entry.company, user):
+        return False
+    if entry.owner == user:
+        return True
+    return bool(task is not None and task.assigned_to == user and permission_type in (None, "read", "select"))
 
 
 def certificate_permission(request, user=None) -> bool:

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Private files attached to a submitted form entry, or to a task in its run, can be read only by the submitter and by the assignee of that task; an Accounts Manager of the office who is not part of the run could download them by role alone. The inbox views are unchanged. No migration.
 - The raw document/REST layer (`/api/resource`, `get_list`, `get_doc`, File download) no longer gives a System Manager the contents of requests, tasks, instances and activities of runs they are not part of. The System Manager keeps full access through the workflow API, and HR Manager is unchanged. No migration.
 - A holder whose own workflow task was Cancelled without a decision (for example after losing a shared claim) now gets a Persian validation error saying why the task is closed when they act on it (complete, claim, draft, upload), instead of a generic access denial. Reads of that task stay denied. No migration.
 - Integration test guard: a module that grants a Company permission to a shared fixture user must clean it up, so CI shard order cannot change another module's result.
