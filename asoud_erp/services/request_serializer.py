@@ -74,6 +74,26 @@ def hidden_file_urls(values: dict, fields: list[dict], can_view: bool) -> set[st
             - {ref for _scope, ref in attachment_references(fields, masked)})
 
 
+def strip_refs(values: dict, hidden: set[str]) -> dict:
+    """A copy of ``values`` without any string (also inside table rows) that is a hidden file url."""
+    result = {}
+    for key, value in (values or {}).items():
+        if isinstance(value, str) and value in hidden:
+            continue
+        if isinstance(value, list):
+            result[key] = [strip_refs(row, hidden) if isinstance(row, dict) else row for row in value]
+        else:
+            result[key] = value
+    return result
+
+
+def masked_values(values: dict, fields: list[dict]) -> dict:
+    """What a MASKED viewer may read: sensitive values masked, files only they point to removed."""
+    masked = mask_sensitive_values(values, fields, False)
+    hidden = hidden_file_urls(values, fields, False)
+    return strip_refs(masked, hidden) if hidden else masked
+
+
 def item_rows_of(values: dict | None) -> list[dict]:
     """The item rows of a request: the `items` field, else the first list of rows with an item code."""
     values = values or {}

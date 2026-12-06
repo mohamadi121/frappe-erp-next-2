@@ -141,6 +141,10 @@ class TestWorkflowUserActions(APITestCase):
         self.assertEqual(frappe.db.get_value('ASOUD Workflow Task', peer, 'status'), 'Cancelled')
         with self.assertRaises(frappe.ValidationError):
             workflow_runtime.complete_workflow_task(peer, 'Claim')
+        with self.assertRaises(frappe.PermissionError):
+            workflow_runtime.get_workflow_task(peer)
+        with self.assertRaises(frappe.ValidationError):
+            workflow_runtime.save_workflow_task_draft(peer, {'action_note': 'x'})
         frappe.set_user(EMPLOYEE_USER)
         workflow_runtime.complete_workflow_task(task, 'Complete', response={'action_result': 'done'})
         self.assertEqual(frappe.db.get_value('ASOUD Workflow Instance', instance, 'status'), 'Completed')
