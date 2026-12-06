@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Workflow runs started from a standard document (for example a Purchase Order) follow the same FULL/MASKED/NONE levels as manual runs: reading the reference document alone no longer opens the run's tasks, attachments or history, and a previous assignee who decided reads masked values. Participants and the office's System Manager keep their access. This narrows the PA-046 rule that a task attachment was readable by anyone who could read the document. No migration.
+
 - Request workflows also mask the confidential fields of later legacy User Task stages for a previous assignee (MASKED): before, `previous_data` masked only the request form fields, so such a stage's confidential value and file reached them unmasked. FULL viewers are unchanged. No migration.
 
 - Private files attached to a submitted form entry, or to a task in its run, can be read only by the submitter and by the assignee of that task; an Accounts Manager of the office who is not part of the run could download them by role alone. The inbox views are unchanged. No migration.

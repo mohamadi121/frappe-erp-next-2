@@ -60,6 +60,7 @@ test_form_execution_training
 test_confidential_fields
 test_request_access_policy
 test_unlinked_workflow_access
+test_document_run_access
 test_request_legacy_stage_confidential
 test_request_comment_visibility
 test_request_void
