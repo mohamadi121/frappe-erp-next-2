@@ -548,7 +548,17 @@ def task_snapshot(instance):
             **hr_entry_metadata(entry, data, include_applicant=False)}
 
 
-def instance_permission(instance, user=None, permission_type=None):
+#: Roles that open every submission of the office in the form inbox (the masked workflow API).
+MANAGER_ROLES = frozenset({'System Manager', 'HR Manager', 'Accounts Manager'})
+
+
+def instance_permission(instance, user=None, permission_type=None, raw=False):
+    """Read access to the run of a form entry.
+
+    ``raw`` is the REST/document layer: there a manager role alone is not enough, because the
+    raw task and activity rows hold the unmasked responses of every stage. The masked workflow
+    API (``raw=False``) keeps the manager roles for the inbox.
+    """
     from asoud_erp.services.request_access import company_access
 
     user = user or frappe.session.user
@@ -560,8 +570,8 @@ def instance_permission(instance, user=None, permission_type=None):
     if entry.reference_doctype and entry.reference_name and not frappe.has_permission(
             entry.reference_doctype, 'read', entry.reference_name, user=user):
         return False
-    return bool(entry.owner == user or {'System Manager', 'HR Manager', 'Accounts Manager'} &
-        set(frappe.get_roles(user)) or frappe.db.exists('ASOUD Workflow Task', {
+    return bool(entry.owner == user or (not raw and MANAGER_ROLES & set(frappe.get_roles(user))) or
+        frappe.db.exists('ASOUD Workflow Task', {
             'workflow_instance': instance.name, 'assigned_to': user}))
 
 
@@ -574,7 +584,8 @@ def instance_clause(user=None):
         return "COALESCE(`tabASOUD Workflow Instance`.`reference_doctype`, '') != 'ASOUD Form Entry'"
     scope = ','.join(frappe.db.escape(c) for c in companies)
     actor = frappe.db.escape(user)
-    manager = bool({'System Manager', 'HR Manager', 'Accounts Manager'} & set(frappe.get_roles(user)))
+    # Only the raw REST list uses this clause; managers read through the masked API instead.
+    manager = False
     people = '1=1' if manager else (f"e.owner={actor} OR EXISTS (SELECT name FROM `tabASOUD Workflow Task` t "
         f"WHERE t.workflow_instance=`tabASOUD Workflow Instance`.name AND t.assigned_to={actor})")
     return ("(COALESCE(`tabASOUD Workflow Instance`.`reference_doctype`, '') != 'ASOUD Form Entry' OR "

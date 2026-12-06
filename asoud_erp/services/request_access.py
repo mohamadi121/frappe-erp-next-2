@@ -325,7 +325,7 @@ def _deny_shared_protected_list(doctype, user, protected):
 
 
 
-def _workflow_read_base(doc, user, permission_type):
+def _workflow_read_base(doc, user, permission_type, raw=False):
     """The shared task/instance/activity read rule (PA-055).
 
     Returns ``(decision, request)`` where ``decision`` is the answer for non-request
@@ -347,7 +347,7 @@ def _workflow_read_base(doc, user, permission_type):
     if instance.reference_doctype == 'ASOUD Form Entry':
         from asoud_erp.services.workflow_submission_source import instance_permission
 
-        return instance_permission(instance, user, permission_type), None
+        return instance_permission(instance, user, permission_type, raw=raw), None
     if instance.reference_doctype and instance.reference_doctype not in (
             "ASOUD Workflow Request", "ASOUD Form Entry"):
         # A standard ERPNext reference document (e.g. Purchase Order): the user must be able
@@ -451,7 +451,7 @@ def workflow_record_permission(doc, user=None, permission_type=None, ptype=None)
     """
     user = user or frappe.session.user
     reading = (permission_type or ptype) in READ_ACTIONS
-    decision, request = _workflow_read_base(doc, user, permission_type)
+    decision, request = _workflow_read_base(doc, user, permission_type, raw=reading)
     if request is None:
         # A manual instance follows the same FULL-only raw rule; before PA-055 reached it,
         # None handed the read to the doctype role (Accounts User/Manager read every task).

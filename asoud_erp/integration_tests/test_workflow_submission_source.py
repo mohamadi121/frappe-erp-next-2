@@ -9,7 +9,13 @@ from asoud_erp.api.v1 import forms, workflow, workflow_runtime
 from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, EMPLOYEE_USER, APITestCase
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import valid_pdf_bytes
-from asoud_erp.integration_tests.tenancy import EMPLOYEE_B_USER, MANAGER_USER, setup_tenancy
+from asoud_erp.integration_tests.tenancy import (
+    EMPLOYEE_B_USER,
+    MANAGER_USER,
+    SYSTEM_APPROVER_USER,
+    setup_tenancy,
+)
+from asoud_erp.services import request_access
 from asoud_erp.services.workflow_submission_source import sanitized
 
 
@@ -105,6 +111,29 @@ class TestWorkflowSubmissionSource(APITestCase):
         # Another office's employee reads neither.
         self.assertFalse(can_read(EMPLOYEE_B_USER, entry_file))
         self.assertFalse(can_read(EMPLOYEE_B_USER, task_file))
+
+    def test_manager_roles_do_not_read_the_run_through_raw_rest(self):
+        frappe.set_user(EMPLOYEE_USER)
+        result = forms.submit_form(self.source['name'], self.source['revision'], 'ثبت اصلی',
+            {'note': 'اطلاعات'}, uuid4().hex)['data']
+        frappe.set_user('Administrator')
+        instance = frappe.get_doc('ASOUD Workflow Instance', result['workflow_instance'])
+        task = frappe.get_doc('ASOUD Workflow Task', frappe.db.get_value(
+            'ASOUD Workflow Task', {'workflow_instance': instance.name}, 'name'))
+        for doc in (instance, task):
+            for manager in (MANAGER_USER, SYSTEM_APPROVER_USER):
+                # The raw document layer shows the unmasked task responses of every stage.
+                self.assertFalse(request_access.workflow_record_permission(doc, manager, 'read'), (doc.doctype, manager))
+                # The masked inbox API keeps the manager roles.
+                self.assertTrue(request_access.workflow_read_allowed(doc, manager, 'read'), (doc.doctype, manager))
+            self.assertTrue(request_access.workflow_record_permission(doc, EMPLOYEE_USER, 'read'))
+        clause = request_access.instance_query(MANAGER_USER)
+        frappe.set_user(MANAGER_USER)
+        try:
+            self.assertEqual(frappe.get_list('ASOUD Workflow Instance', filters={'name': instance.name}), [])
+        finally:
+            frappe.set_user('Administrator')
+        self.assertIn('e.owner=', clause)
 
     def test_published_revision_change_requires_explicit_rebinding(self):
         current = forms.get_form(self.source['name'], manage=1)['data']

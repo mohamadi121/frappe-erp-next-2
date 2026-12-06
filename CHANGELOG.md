@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The run of a submitted form entry is no longer readable through raw REST by the Accounts Manager, HR Manager or System Manager role alone: its tasks hold the unmasked responses of every stage, including sensitive fields of later stages. The submitter and task holders keep reading; the masked inbox API keeps the manager roles. No migration.
 - Workflow runs started from a standard document (for example a Purchase Order) follow the same FULL/MASKED/NONE levels as manual runs: reading the reference document alone no longer opens the run's tasks, attachments or history, and a previous assignee who decided reads masked values. Participants and the office's System Manager keep their access. This narrows the PA-046 rule that a task attachment was readable by anyone who could read the document. No migration.
 
 - Request workflows also mask the confidential fields of later legacy User Task stages for a previous assignee (MASKED): before, `previous_data` masked only the request form fields, so such a stage's confidential value and file reached them unmasked. FULL viewers are unchanged. No migration.
