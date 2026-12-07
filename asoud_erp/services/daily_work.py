@@ -21,8 +21,9 @@ def _optional(subject, load, errors):
 
 
 def _employee(company, user):
-    rows = frappe.get_all("Employee", filters={"company": company, "user_id": user, "status": "Active"},
-                          fields=["name", "employee_name", "designation", "department"], limit_page_length=2)
+    from asoud_erp.services.form_execution.exit import live_employee_links
+
+    rows = live_employee_links(user, company)
     return (rows[0], "linked") if len(rows) == 1 else (None, "ambiguous" if rows else "unlinked")
 
 

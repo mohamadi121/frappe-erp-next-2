@@ -85,6 +85,22 @@ def ended_employees(company, employees):
     return ended
 
 
+def live_employee_links(user, company=None):
+    """Find current Employee links without treating standalone office access as employment."""
+    import frappe
+
+    filters = {'user_id': user, 'status': 'Active'}
+    if company:
+        filters['company'] = company
+    rows = frappe.get_all('Employee', filters=filters, fields=['name', 'company', 'employee_name', 'designation', 'department'],
+                          order_by='name', limit_page_length=0)
+    offices = {}
+    for row in rows:
+        offices.setdefault(row.company, []).append(row.name)
+    ended = {name for office, employees in offices.items() for name in ended_employees(office, employees)}
+    return [row for row in rows if row.name not in ended]
+
+
 def build(params: dict, ctx: dict) -> dict:
     if not isinstance(ctx, dict):
         raise ValueError('اطلاعات تسویه حساب معتبر نیست.')

@@ -16,11 +16,13 @@ def _payload(value):
 
 
 def _employee_for_user(user: str | None = None):
+    from asoud_erp.services.form_execution.exit import live_employee_links
+
     user = user or frappe.session.user
-    name = frappe.db.get_value("Employee", {"user_id": user, "status": "Active"}, "name")
-    if not name:
+    rows = live_employee_links(user)
+    if len(rows) != 1:
         frappe.throw(_("No active Employee is linked to this user"))
-    return frappe.get_doc("Employee", name)
+    return frappe.get_doc("Employee", rows[0].name)
 
 
 def _employee_row(doc) -> dict:
@@ -64,10 +66,10 @@ def _unread_dashboard(user):
 
 @frappe.whitelist()
 def get_dashboard(company: str | None = None):
-    employee_name = frappe.db.get_value(
-        "Employee", {"user_id": frappe.session.user, "status": "Active"}, "name"
-    )
-    if not employee_name:
+    from asoud_erp.services.form_execution.exit import live_employee_links
+
+    rows = live_employee_links(frappe.session.user, company)
+    if len(rows) != 1:
         roles = set(frappe.get_roles(frappe.session.user))
         if not roles.intersection({"System Manager", "HR Manager"}):
             frappe.throw(_("No active Employee is linked to this user"))
@@ -75,6 +77,8 @@ def get_dashboard(company: str | None = None):
         if not selected_company:
             companies = frappe.get_all("Company", limit=1, pluck="name")
             selected_company = companies[0] if companies else None
+        if selected_company:
+            require_company(selected_company)
         unread, pending, received = _unread_dashboard(frappe.session.user)
         return success({
             "manager_access": True,
@@ -83,9 +87,10 @@ def get_dashboard(company: str | None = None):
             "unread_notifications": unread,
             "unread_communications": received,
         })
-    employee = frappe.get_doc("Employee", employee_name)
-    selected_company = company or employee.company
-    today_report = frappe.db.get_value("ASOUD Work Report", {"employee": employee.name, "report_date": nowdate()}, ["name", "status"], as_dict=True)
+    employee = frappe.get_doc("Employee", rows[0].name)
+    selected_company = employee.company
+    today_report = frappe.db.get_value("ASOUD Work Report", {"company": selected_company, "employee": employee.name,
+        "report_date": nowdate()}, ["name", "status"], as_dict=True)
     unread, pending, received = _unread_dashboard(frappe.session.user)
     return success({"employee": _employee_row(employee), "company": selected_company, "today_report": today_report, "pending_tasks": pending, "unread_notifications": unread, "unread_communications": received})
 
@@ -125,21 +130,18 @@ def _report_actor(company_hint: str | None = None):
     A system administrator needs no personnel file to report: the report is then keyed by the
     login account (``reporter``) in an office the administrator can access. Everybody else must
     have an active Employee, exactly as before."""
+    from asoud_erp.services.form_execution.exit import live_employee_links
     from asoud_erp.services.system_admin import is_system_admin
 
     company = company_hint or frappe.defaults.get_user_default("company")
     user = frappe.session.user
     if company_hint:
         require_company(company_hint)
-    filters = {"user_id": user, "status": "Active"}
-    if company:
-        rows = frappe.get_all("Employee", filters={**filters, "company": company}, pluck="name", limit_page_length=2)
-    else:
-        rows = frappe.get_all("Employee", filters=filters, pluck="name", limit_page_length=2)
+    rows = live_employee_links(user, company)
     if len(rows) > 1:
         frappe.throw("پروندهٔ فعال گزارش کار یکتا نیست؛ دفتر و انتساب پرسنل را بررسی کنید.")
     if rows:
-        employee = frappe.get_doc("Employee", rows[0])
+        employee = frappe.get_doc("Employee", rows[0].name)
         return employee, employee.company
     if not is_system_admin():
         frappe.throw(_("No active Employee is linked to this user"))
