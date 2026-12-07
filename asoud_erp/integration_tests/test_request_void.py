@@ -120,7 +120,7 @@ class TestRequestVoid(APITestCase):
     def test_approved_exit_cuts_off_employment_access_after_last_working_day(self):
         from unittest.mock import patch
 
-        from asoud_erp.api.v1 import hr_self_service
+        from asoud_erp.api.v1 import hr, hr_self_service, personnel_file
         from asoud_erp.services.office_permission_profiles import account_role
         from asoud_erp.services.office_permission_scope import native_roles
         from asoud_erp.services.request_access import company_access
@@ -149,6 +149,15 @@ class TestRequestVoid(APITestCase):
             try:
                 with self.assertRaises(frappe.PermissionError):
                     hr_self_service.list_my_employee_advances()
+                daily = personnel_file.get_my_home(self.company)['data']
+                self.assertEqual(daily['employee'], '')
+                self.assertFalse(daily['daily_links']['attendance'])
+                self.assertFalse(daily['daily_links']['report'])
+                with self.assertRaises(frappe.PermissionError):
+                    personnel_file.get_my_home()
+                for read in (hr.get_my_profile, hr._report_actor, lambda: hr.get_dashboard(company=self.company)):
+                    with self.assertRaises(frappe.ValidationError):
+                        read()
             finally:
                 frappe.set_user('Administrator')
             permission.delete()

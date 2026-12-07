@@ -51,10 +51,12 @@ def _has(doctype: str) -> bool:
 
 
 def _my_profile() -> str:
-    employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user, "status": "Active"},
-                                   ["name", "company"], as_dict=True)
-    if not employee:
+    from asoud_erp.services.form_execution.exit import live_employee_links
+
+    rows = live_employee_links(frappe.session.user)
+    if len(rows) != 1:
         frappe.throw(_("No active Employee is linked to this user"), frappe.PermissionError)
+    employee = rows[0]
     profile = frappe.db.get_value("ASOUD Party Profile", {"employee": employee.name, "company": employee.company},
                                   "name")
     if not profile:
@@ -835,9 +837,11 @@ def get_my_home(company: str | None = None) -> dict:
         from asoud_erp.services.daily_work import overview
 
         return success(overview(company))
+    from asoud_erp.services.form_execution.exit import live_employee_links
+
     user = frappe.session.user
-    employee_name = frappe.db.get_value("Employee", {"user_id": user, "status": "Active"}, "name")
-    if not employee_name:
+    rows = live_employee_links(user)
+    if len(rows) != 1:
         person = own_admin_person(user)
         if not person:
             frappe.throw(_("No active Employee is linked to this user"), frappe.PermissionError)
@@ -855,7 +859,7 @@ def get_my_home(company: str | None = None) -> dict:
             },
             "announcements": _announcements(),
         })
-    employee = frappe.get_doc("Employee", employee_name)
+    employee = frappe.get_doc("Employee", rows[0].name)
     profile = frappe.db.get_value("ASOUD Party Profile", {"employee": employee.name, "company": employee.company},
                                   "name")
     photo = None
