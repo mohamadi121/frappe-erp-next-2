@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from asoud_erp.services.personnel_contract import PERSONAL_FIELDS, validate_record
+from asoud_erp.services.personnel_contract import PERSONAL_FIELDS, validate_profile_update, validate_record
 
 
 def test_financial_fields_excluded():
@@ -44,14 +44,14 @@ def api(monkeypatch):
     utils.get_datetime = lambda value: datetime.fromisoformat(str(value))
     utils.strip_html = lambda value: value
     monkeypatch.setitem(sys.modules, "frappe.utils", utils)
-    fake.db = SimpleNamespace(get_value=Mock(return_value="another@example.com"))
+    fake.db = SimpleNamespace(get_value=Mock(return_value="another@example.com"), table_exists=lambda _: False)
     fake.get_doc = Mock(return_value=SimpleNamespace(company="office", employee="EMP1", roles_text='["Employee"]'))
     monkeypatch.setitem(sys.modules, "frappe", fake)
     path = Path(__file__).parents[1] / "api" / "v1" / "personnel.py"
     spec = importlib.util.spec_from_file_location("personnel_test_api", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    for service in ("personnel_employee", "personnel_native"):
+    for service in ("personnel_employee", "personnel_native", "office_permission_scope"):
         key = "asoud_erp.services." + service
         service_spec = importlib.util.spec_from_file_location(key, Path(__file__).parents[1] / "services" / (service + ".py"))
         loaded = importlib.util.module_from_spec(service_spec)
@@ -111,7 +111,8 @@ def test_update_retry_rejects_different_payload(api):
 @pytest.fixture
 def record_api(api):
     api.frappe.get_roles = lambda: ["HR Manager"]
-    api._person = Mock(return_value=SimpleNamespace(name="allowed", company="office"))
+    api._person = Mock(return_value=SimpleNamespace(name="allowed", company="office", employee=None))
+    api.frappe.db.table_exists = Mock(return_value=False)
     api.frappe.TimestampMismatchError = RuntimeError
     api.frappe.db.sql = Mock()
     api.frappe.db.get_value = Mock(return_value=None)
@@ -209,3 +210,16 @@ def test_document_metadata_is_validated_and_kept():
                    {"document_number": "x" * 141}):
         with pytest.raises(ValueError):
             validate_record({**record, **change})
+def test_personal_edit_validates_changed_contact_and_keeps_legacy_values():
+    with pytest.raises(ValueError, match="ایمیل"):
+        validate_profile_update({"company_email": "not-an-email"}, {})
+    with pytest.raises(ValueError, match="تاریخ تولد"):
+        validate_profile_update({"birth_date": "2021-02-31"}, {})
+    with pytest.raises(ValueError, match="کد پستی"):
+        validate_profile_update({"residence_country": "Iran", "postal_code": "SW1A 1AA"}, {})
+    with pytest.raises(ValueError, match="تماس اضطراری"):
+        validate_profile_update({"emergency_contact_name": "علی رضایی"}, {})
+    validate_profile_update(
+        {"residence_country": "United Kingdom", "postal_code": "SW1A 1AA", "phone": "+442079460000"}, {}
+    )
+    validate_profile_update({"email": "legacy", "postal_code": "old"}, {"email": "legacy", "postal_code": "old"})

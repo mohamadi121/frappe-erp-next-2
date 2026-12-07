@@ -8,7 +8,7 @@ own panel (خانه · اطلاعات من). Everything is read from standard re
 | header, personal, organization, employment | Employee (+ Iranian fields on ASOUD Party Profile) |
 | education, previous work | Employee *Education* and *External Work History* tables (previous salary is never returned) |
 | contracts | ERPNext **Contract** with `party_type = Employee`; signed copy as a private File on the Contract |
-| salary | HRMS Salary Structure Assignment (current and history) and the latest submitted Salary Slip |
+| salary | HRMS Salary Structure Assignment (current and history) and the latest submitted Salary Slip, scoped to the Employee and their office |
 | documents | private Files on the Employee, with category/number/expiry kept on ASOUD Personnel Record |
 | history | joining date, internal work history, HRMS Employee Promotion and Transfer, contracts, salary assignments, relieving date |
 | attendance | this month's submitted Attendance and the last Employee Checkin |
@@ -20,6 +20,8 @@ all writes. An employee: only their own file, read-only. **Bank details are neve
 returned** and cannot be edited here; HR keeps them on the ERPNext Employee form.
 
 ## Reading
+
+For employment-derived office access, an approved exit applies after its recorded last working day (inclusive, in the site's timezone). The server uses the date recorded by the completed, non-voided exit execution, not a date edited on `Employee`. This cutoff neither disables the `User` nor authorizes settlement or payment. Independent office grants remain subject to their own permissions.
 
 | Method | HTTP | Purpose |
 | --- | --- | --- |
@@ -110,7 +112,29 @@ Values and their meaning:
 | `personnel.update_personnel(name, values, revision, request_id)` | POST | also accepts `marital_status`, `blood_group`, `emergency_contact_name`, `emergency_phone`, `emergency_relation`, `company_email`, `branch`, `reports_to` (Employee id, same company), `final_confirmation_date`, `contract_end_date`, `notice_number_of_days`, all written to Employee |
 | `personnel.add_record(name, payload, request_id)` | POST | documents accept `document_category`, `document_number`, `expiry_date` (not before `date`) |
 | `save_contract(name, start_date, terms, end_date?, contract?, is_signed=0, file?, filename?, submit=0)` | POST | creates, or edits while draft, an ERPNext Contract; `file` = base64 PDF/PNG/JPEG ≤ 5 MB; submitting a contract with an end date also updates the Employee's *contract end date*; returns the contracts list |
-| `add_promotion(name, promotion_date, designation?, department?, branch?, remarks?)` | POST | HRMS Employee Promotion; submitted (and applied to the Employee) when the date is today or earlier, kept as draft otherwise |
+| `add_promotion(name, promotion_date, designation?, department?, branch?, remarks?, position_code?, manager_mode?, manager?, employment_type?)` | POST | `remarks` is required. `employment_type` is a native Employment Type link and is recorded separately in Employee Promotion, with previous/next values. Future records remain drafts without a scheduler. Chart-managed position/manager changes keep their existing path. |
+
+The file includes `open_requests: {state, count?}` for request records explicitly
+linked to this Employee and visible under the normal request ACL in the file's
+office. States are `ready`, `unavailable`, `forbidden`, and `error`; zero is a
+valid count. `document_followup_count` counts registered expiring/expired
+documents without assuming a checklist of mandatory documents. Legacy money
+values stay readable for authorized profiles; new amounts cannot be written
+through `personnel.update_personnel`.
+
+Daily work reports keep their original office and reporter. A direct reviewer
+must be the employee's current active manager with an enabled account and
+existing company access. Otherwise the existing manager pool handles review.
+Only submitted or under-review reports accept a decision; finalized reports
+cannot be rewritten through the API or native document saves.
+
+For accounts managed by office access profiles, the office's native grants
+limit existing HR rights; a separate office grant cannot supply personnel
+write, financial metadata or native payroll/contract reads in this office.
+Employee self-service and the existing unmanaged permissions stay unchanged.
+For managed accounts, access to another employee's records requires an office grant on `ASOUD Personnel Record`. Attendance and appraisal also require the corresponding native document grant. Separate read, create and write checks apply; an existing live personal read is not a write grant. The permission table does not grant deletion of official HR records. Native Attendance and Full and Final Statement support explicit submit/cancel grants, separate from create; they do not grant approval of ASOUD workflow tasks.
+An exit date on an active record is shown as planned. A native settlement
+draft is never reported as paid; payment requires a submitted Paid statement.
 | `create_announcement(title, content, expire_on?)` | POST | a public Frappe Note shown on every employee's home screen |
 
 ## Employee home — `get_my_home()`

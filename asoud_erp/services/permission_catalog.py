@@ -24,7 +24,15 @@ ACTION_TITLES = {
 }
 
 #: Read-only configuration screens expose just «read» in every level.
-READ_ONLY_DOCTYPES = frozenset({"User", "System Settings"})
+READ_ONLY_DOCTYPES = frozenset({"User", "System Settings", "Salary Structure Assignment"})
+
+# Office templates cannot grant deletion of official HR records. Native
+# workflows keep their existing cancellation and amendment authorities.
+PROTECTED_HR_DOCTYPES = frozenset({
+    'Employee', 'ASOUD Personnel Record', 'Contract', 'Employee Checkin', 'Attendance',
+    'Salary Slip', 'Payroll Entry', 'Additional Salary', 'Employee Promotion',
+    'Employee Transfer', 'Exit Interview', 'Full and Final Statement',
+})
 
 MODULES: dict[str, tuple[tuple[str, str], ...]] = {
     "حسابداری": (("Journal Entry", "سند حسابداری"), ("Payment Entry", "دریافت و پرداخت"), ("Account", "حساب‌ها")),
@@ -35,6 +43,7 @@ MODULES: dict[str, tuple[tuple[str, str], ...]] = {
     "منابع انسانی": (
         ("Employee", "پرسنل (پرونده پرسنلی)"),
         ("ASOUD Party Profile", "اشخاص و پرونده‌های شخصی"),
+        ("ASOUD Personnel Record", "مدارک و سوابق پرسنلی"),
         ("Department", "واحدهای سازمانی"),
         ("Designation", "سمت‌ها"),
         ("Branch", "شعبه‌ها"),
@@ -53,6 +62,7 @@ MODULES: dict[str, tuple[tuple[str, str], ...]] = {
         ("Employee Advance", "مساعده"),
         ("Expense Claim", "هزینه‌های پرسنلی"),
         ("Salary Structure", "ساختار حقوق"),
+        ("Salary Structure Assignment", "تخصیص مؤثر ساختار حقوق"),
         ("Salary Slip", "فیش حقوقی"),
         ("Payroll Entry", "محاسبه حقوق"),
         ("Additional Salary", "حقوق و کسورات اضافی"),
@@ -76,10 +86,11 @@ def levels_for(doctype: str, is_submittable: bool = False) -> dict[str, list[str
     """The actions each level offers for one document type."""
     if doctype in READ_ONLY_DOCTYPES:
         return {"simple": ["read"], "medium": ["read"], "advanced": ["read"]}
-    advanced = list(MEDIUM_ACTIONS)
+    medium = [action for action in MEDIUM_ACTIONS if action != 'delete' or doctype not in PROTECTED_HR_DOCTYPES]
+    advanced = list(medium)
     advanced += [a for a in SUBMIT_ACTIONS if is_submittable]
     advanced += list(EXTRA_ACTIONS)
-    return {"simple": ["read"], "medium": list(MEDIUM_ACTIONS), "advanced": advanced}
+    return {"simple": ["read"], "medium": medium, "advanced": advanced}
 
 
 def validate_grant(values, allowed: set[str]) -> str | None:

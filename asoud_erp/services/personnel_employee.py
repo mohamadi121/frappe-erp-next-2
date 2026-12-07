@@ -58,19 +58,62 @@ def chart_jobs(company):
     if not company:
         return []
     raw = frappe.db.get_value("ASOUD Organization Chart", {"company": company}, "structure_json")
-    return [{"title": row["title"], "department": row.get("department_id") or ""}
+    return [{"title": row["title"], "department": row.get("department_id") or "",
+             "designation": row.get("designation_id")}
             for row in json.loads(raw or "[]") if row.get("title")]
+
+def chart_assignment(company, employee):
+    """Only explicit native links; never infer an assignment from names or dates."""
+    if not employee:
+        return None
+    raw = frappe.db.get_value("ASOUD Organization Chart", {"company": company}, "structure_json")
+    key = f"employee:{employee}"
+    matches = [row for row in json.loads(raw or "[]")
+               if key in (row.get("occupants") or []) or row.get("employee") == key]
+    if len(matches) != 1:
+        return {"managed": True} if matches else None
+    row = matches[0]
+    history = [item for item in row.get("assignment_history", [])
+               if item.get("employee") == key and not item.get("ended_at")]
+    return {
+        "managed": True, "title": row.get("title"), "department": row.get("department_id"),
+        "position_id": row["code"], "designation": row.get("designation_id"),
+        "manager_mode": history[0].get("reporting_policy", {}).get("mode") if len(history) == 1 else None,
+        "started_at": history[0].get("started_at") if len(history) == 1 else None,
+    }
+
+
+def validate_manager_chain(employee):
+    seen = {employee.name}
+    current = employee.reports_to
+    while current:
+        if current in seen:
+            frappe.throw("این انتخاب باعث ایجاد چرخه در رابطهٔ مدیر مستقیم می‌شود.")
+        seen.add(current)
+        manager = frappe.db.get_value(
+            "Employee", {"name": current, "company": employee.company}, ["reports_to"], as_dict=True,
+        )
+        current = manager.reports_to if manager else None
+
+
+def _assignable_filters(key, company):
+    if key == "department":
+        return {"company": company, "is_group": 0, "disabled": 0}
+    if key == "reports_to":
+        return {"company": company, "status": "Active"}
+    return {}
 
 
 def resolve_link(key, value, company):
     if not value or key not in LINK_FIELDS:
         return value
     doctype, title_field = LINK_FIELDS[key]
+    scope = _assignable_filters(key, company)
     if frappe.db.exists(doctype, value):
-        return value
-    filters = {title_field: value}
-    if key in {"department", "reports_to"}:
-        filters["company"] = company
+        if not scope or frappe.db.exists(doctype, {**scope, "name": value}):
+            return value
+        frappe.throw("این گزینه در دفتر جاری قابل تخصیص نیست.")
+    filters = {**scope, title_field: value}
     matches = frappe.get_all(doctype, filters=filters, pluck="name", limit_page_length=2)
     if len(matches) != 1:
         frappe.throw(f"Select an existing {doctype}; the supplied name is missing or ambiguous")
@@ -78,22 +121,32 @@ def resolve_link(key, value, company):
 
 
 def profile_options(company):
+    from asoud_erp.services.person_identity import employee_codes
+
     result = {}
-    jobs = {job["title"] for job in chart_jobs(company)}
+    chart = chart_jobs(company)
     for key, (doctype, label) in LINK_FIELDS.items():
         if key == "reports_to":
             continue
-        filters = {"company": company, "is_group": 0} if key == "department" else {}
-        if key == "job_title" and jobs:
-            filters["designation_name"] = ["in", sorted(jobs)]
+        filters = _assignable_filters(key, company)
         result[key] = [
             {"name": row.name, "label": row.get(label) or row.name}
             for row in frappe.get_all(doctype, filters=filters, fields=["name", label],
                                       order_by="name", limit_page_length=0)
         ]
-    result["reports_to"] = frappe.get_all("Employee", filters={"company": company, "status": "Active"},
-                                          fields=["name", "employee_name", "designation"],
+    result["reports_to"] = frappe.get_all("Employee", filters=_assignable_filters("reports_to", company),
+                                          fields=["name", "employee_name", "designation", "department"],
                                           order_by="employee_name", limit_page_length=0)
+    codes = employee_codes(company, [row["name"] for row in result["reports_to"]])
+    units = {row["name"]: row["label"] for row in result["department"]}
+    for row in result["reports_to"]:
+        row["department_label"] = units.get(row["department"], "")
+        row["shared_person_code"] = codes.get(row["name"])
+    result["job_departments"] = {
+        row["name"]: sorted({job["department"] for job in chart
+                             if job["designation"] == row["name"] and job["department"]})
+        for row in result["job_title"]
+    }
     return result
 
 
@@ -130,6 +183,11 @@ def profile_revision(person, lock=False):
 
 def write_shared(person, values):
     employee = employee_for(person, lock=True)
+    assignment = chart_assignment(employee.company, employee.name)
+    if any(key in values and str(values[key] or "") != str(employee.get(EMPLOYEE_FIELDS[key]) or "")
+           for key in ("department", "job_title", "reports_to")) and assignment:
+        frappe.throw("برای تغییر واحد یا جایگاه این پرسنل از مدیریت انتساب در ساختار سازمانی استفاده کنید.")
+    reports_to_before = employee.reports_to
     for key, target in EMPLOYEE_FIELDS.items():
         if key not in values:
             continue
@@ -137,7 +195,12 @@ def write_shared(person, values):
             if values[key]:
                 frappe.throw(f"Employee field {target} is unavailable; install the matching HRMS version")
             continue
-        value = resolve_link(key, values[key] or None, employee.company)
+        value = values[key] or None
+        if key in LINK_FIELDS and str(value or "") == str(employee.get(target) or ""):
+            # A historical assignment may no longer be selectable. An unrelated
+            # edit must not detach it or make the whole profile impossible to edit.
+            continue
+        value = resolve_link(key, value, employee.company)
         if key == "display_name":
             if not str(value or "").strip():
                 frappe.throw("Name is required")
@@ -161,6 +224,8 @@ def write_shared(person, values):
             frappe.throw("An employee cannot report to themselves")
         if frappe.db.get_value("Employee", employee.reports_to, "company") != employee.company:
             frappe.throw("The manager must belong to the same company")
+        if employee.reports_to != reports_to_before:
+            validate_manager_chain(employee)
     employee.save(ignore_permissions=True)
     return employee
 

@@ -5,7 +5,7 @@ import json
 import frappe
 from frappe.utils import now_datetime
 
-from asoud_erp.services import account_state, security_audit
+from asoud_erp.services import account_state, person_identity, security_audit
 from asoud_erp.services.credential_policy import (
     clean_name,
     normalize_email,
@@ -59,6 +59,7 @@ def mark_first_office(company: str, user: str) -> None:
     settings.save(ignore_permissions=True)
     frappe.db.set_value("ASOUD Company Setup", company, "office_admin", user, update_modified=False)
     frappe.defaults.set_user_default("company", company, user=user)
+    person_identity.assign_staged_first_office_admin(company, user)
 
 
 # --- admin profile -----------------------------------------------------------------------
@@ -102,7 +103,8 @@ def read_admin_profile(user: str) -> dict:
     }
 
 
-def save_admin_profile(first_name, last_name, mobile, national_id=None, email=None, personal_details=None) -> dict:
+def save_admin_profile(first_name, last_name, mobile, national_id=None, email=None, personal_details=None,
+                       identity_request_id=None) -> dict:
     user = require_admin()
     try:
         first = clean_name(first_name, "نام")
@@ -119,7 +121,7 @@ def save_admin_profile(first_name, last_name, mobile, national_id=None, email=No
     clash = frappe.db.get_value("User", {"mobile_no": mobile_n, "name": ["!=", user]}, "name")
     if clash:
         frappe.throw("این شماره موبایل برای حساب دیگری ثبت شده است.", frappe.ValidationError)
-    person = person_for_user(user, nid)
+    person = person_for_user(user, None if identity_request_id else nid)
     before_mobile = frappe.db.get_value("User", user, "mobile_no")
     before_mail = frappe.db.get_value("ASOUD Party Profile", person, "email") if person else None
     extra = {}
@@ -160,9 +162,26 @@ def save_admin_profile(first_name, last_name, mobile, national_id=None, email=No
         profile.update(values)
         profile.save(ignore_permissions=True)
     else:
-        office = first_office_record()
+        office = first_office_record() if identity_request_id is None or first_office_exists() else None
+        if office and identity_request_id is not None:
+            from asoud_erp.services.request_access import company_access
+
+            if not company_access(office["company"], user):
+                office = None
         profile = frappe.get_doc({"doctype": "ASOUD Party Profile", "roles_text": "[]",
                                   "company": office["company"] if office else None, **values})
+        if identity_request_id is not None and profile.company:
+            from asoud_erp.services.request_access import require_company
+
+            require_company(profile.company)
+            prepared = person_identity.prepare_creation(
+                profile.company, identity_request_id, {"flow": "admin", **values}, full, nid,
+            )
+            if prepared[0]:
+                frappe.throw("درخواست قبلی باید از پروندهٔ مرتبط با همین حساب بازخوانی شود.")
+            person_identity.prepare_new_profile(profile, prepared)
+        elif identity_request_id is not None:
+            person_identity.stage_first_office_admin(profile, user, identity_request_id)
         profile.insert(ignore_permissions=True)
 
     state = account_state.ensure(user, lock=True)

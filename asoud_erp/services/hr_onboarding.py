@@ -14,7 +14,7 @@ import string
 
 import frappe
 
-from asoud_erp.services import account_recovery, account_state, security_audit
+from asoud_erp.services import account_recovery, account_state, person_identity, security_audit
 from asoud_erp.services.credential_policy import (
     clean_name,
     normalize_email,
@@ -65,7 +65,8 @@ def _register_gate(company: str) -> None:
 
 def register(company, first_name, last_name, mobile, email, *, national_id=None, gender=None,
              birth_date=None, date_of_joining=None, job_title=None, department=None, roles=None,
-             activation="invite", detail_groups=None, hr_lead=False, request_id=None) -> dict:
+             activation="invite", detail_groups=None, hr_lead=False, request_id=None,
+             identity_request_id=None) -> dict:
     """Idempotent personnel registration. Returns ids, never a stored secret (a temporary password
     appears exactly once, in this response)."""
     from asoud_erp.api.v1 import auth, party
@@ -101,21 +102,40 @@ def register(company, first_name, last_name, mobile, email, *, national_id=None,
     # Everything below is serialised: two simultaneous registrations of the same person must
     # end with exactly one Person, one Employee and one User.
     _lock_definitions()
+    title = f"{first} {last}"
+    prepared = None
+    if identity_request_id is not None:
+        payload = [title, mobile_n, mail, nid, gender, birth_date, date_of_joining, job_title,
+                   department, roles, activation, detail_groups, hr_lead]
+        prepared = person_identity.prepare_creation(
+            company, identity_request_id, {"flow": "hr", "payload": payload}, title, nid,
+        )
+        if prepared[0]:
+            return replay(prepared[0], mail, company)
     if request_id:
         done = frappe.db.get_value("ASOUD Personnel Operation", {"request_id": request_id},
                                    ["party", "action"], as_dict=True)
         if done and done.action == "register_personnel":
-            return replay(done.party, mail)
+            return replay(done.party, mail, company)
 
     existing_user = frappe.db.get_value("User", mail, ["name", "enabled"], as_dict=True)
-    person = find_person(nid, mobile_n, existing_user.name if existing_user else None)
+    person = find_person(None if prepared else nid, None if prepared else mobile_n,
+                         existing_user.name if existing_user else None)
     employee_name = None
     if person:
         profile = frappe.get_doc("ASOUD Party Profile", person, for_update=True)
+        if profile.company != company:
+            frappe.throw("پروندهٔ موجود به این دفتر تعلق ندارد.", frappe.PermissionError)
         if profile.employee:
-            emp = frappe.db.get_value("Employee", profile.employee, ["company", "user_id", "status"], as_dict=True)
+            from asoud_erp.services.form_execution.exit import ended_employees
+
+            emp = frappe.db.get_value("Employee", profile.employee, ["company", "user_id", "status"],
+                                      as_dict=True, for_update=True)
             if emp and emp.company != company:
                 frappe.throw("این شخص پرسنل دفتر دیگری است؛ پرونده پرسنلی تکراری ساخته نمی‌شود.",
+                             frappe.ValidationError)
+            if emp and (emp.status != "Active" or ended_employees(company, [profile.employee])):
+                frappe.throw("این دورهٔ همکاری پایان یافته یا فعال نیست؛ ثبت اولیه جایگزین استخدام مجدد نیست.",
                              frappe.ValidationError)
             employee_name = profile.employee
             if emp and emp.user_id and emp.user_id != mail:
@@ -123,7 +143,6 @@ def register(company, first_name, last_name, mobile, email, *, national_id=None,
     else:
         profile = frappe.new_doc("ASOUD Party Profile")
 
-    title = f"{first} {last}"
     profile.update({"party_type": "Individual", "display_name": title, "company": company, "mobile": mobile_n,
                     "email": mail, "national_id": nid or profile.get("national_id"),
                     "employee_gender": gender or profile.get("employee_gender"),
@@ -146,6 +165,16 @@ def register(company, first_name, last_name, mobile, email, *, national_id=None,
     if elevated:
         frappe.set_user("Administrator")
     try:
+        if prepared and profile.is_new():
+            person_identity.prepare_new_profile(profile, prepared)
+            if profile.identity_review_required:
+                # Preserve the office-local candidate, but never activate an
+                # account or allocate financial references for an uncertain match.
+                profile.insert(ignore_permissions=True)
+                security_audit.record("hr.personnel_register", target_type="ASOUD Party Profile",
+                                      target=profile.name, company=company,
+                                      details={"identity_review_required": True, "account_created": False})
+                return replay(profile.name, mail, company, replayed=False)
         profile.employee = party._ensure_employee(
             employee_name, title, company, profile.employee_gender, profile.birth_date,
             profile.date_of_joining, mobile_n, mail)
@@ -188,17 +217,24 @@ def register(company, first_name, last_name, mobile, email, *, national_id=None,
                                    "activation": activation, "roles": list(roles or [])})
     return {"person": profile.name, "employee": profile.employee, "user": user, "company": company,
             "reused_person": bool(person), "account_created": not bool(existing_user),
-            "roles": granted, "activation": activation_info, "hr_lead": bool(hr_lead)}
+            "roles": granted, "activation": activation_info, "hr_lead": bool(hr_lead),
+            "shared_person_code": person_identity.profile_codes(company, [profile.as_dict()]).get(profile.name)}
 
 
 def employee_exists_for(mail: str) -> bool:
     return bool(frappe.db.exists("Employee", {"user_id": mail}))
 
 
-def replay(person: str, mail: str) -> dict:
-    profile = frappe.db.get_value("ASOUD Party Profile", person, ["employee", "user", "company"], as_dict=True)
+def replay(person: str, mail: str, company: str, replayed=True) -> dict:
+    profile = frappe.db.get_value("ASOUD Party Profile", person,
+                                  ["name", "employee", "user", "company", "email",
+                                   "person_identity", "identity_review_required"], as_dict=True, for_update=True)
+    if not profile or profile.company != company or (profile.user or profile.email) != mail:
+        frappe.throw("درخواست قبلی به این پرونده و دفتر تعلق ندارد.", frappe.PermissionError)
     return {"person": person, "employee": profile.employee, "user": profile.user, "company": profile.company,
-            "replayed": True, "activation": {"method": None}}
+            "shared_person_code": person_identity.profile_codes(company, [profile], current=True).get(person),
+            "identity_review_required": bool(profile.identity_review_required),
+            "replayed": replayed, "activation": {"method": None}}
 
 
 def _scope_of(code: str) -> str:

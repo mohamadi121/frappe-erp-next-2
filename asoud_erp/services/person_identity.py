@@ -1,0 +1,391 @@
+"""Organization-scoped person codes; never resolves a person by a guessed match."""
+
+import hashlib
+import json
+from uuid import UUID
+
+IDENTITY = "ASOUD Person Identity"
+PARTY = "ASOUD Party Profile"
+MISSING_CODE = "ثبت نشده"
+SERIES = "ASOUD-PERSON-"
+
+
+def organization_for(company, companies, offices):
+    if not company or company not in offices or company not in companies:
+        return None
+    seen = set()
+    node = company
+    while node and node in companies and node not in seen:
+        seen.add(node)
+        parent, is_group = companies[node]
+        if node != company and not is_group:
+            return None
+        if not parent:
+            if str(offices.get(node) or "").strip() not in ("", "ندارد"):
+                return None
+            return node
+        node = parent
+    return None
+
+
+def request_key(actor, value):
+    return fingerprint([actor, str(UUID(str(value)))])
+
+
+def fingerprint(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str).encode()
+    ).hexdigest()
+
+
+def _structure():
+    import frappe
+
+    return (
+        {row.name: (row.parent_company, row.is_group)
+         for row in frappe.get_all("Company", fields=["name", "parent_company", "is_group"])},
+        {row.company: row.parent_office for row in frappe.get_all(
+            "ASOUD Company Setup", fields=["company", "parent_office"])},
+    )
+
+
+def prepare_creation(company, request_id, payload, title, national_id):
+    """Call only after existing Party authorization, in the save transaction."""
+    import frappe
+
+    if not company:
+        frappe.throw("برای تخصیص کد شخص، دفتر کار را انتخاب کنید.")
+    try:
+        key = request_key(frappe.session.user, request_id)
+    except ValueError:
+        frappe.throw("شناسه درخواست ثبت شخص معتبر نیست.")
+    digest = fingerprint(payload)
+    structure = _structure()
+    organization = organization_for(company, *structure)
+    # Lock before reading, even under MariaDB's repeatable-read isolation.
+    if not frappe.db.get_value("Company", organization or company, "name", for_update=True):
+        frappe.throw("دفتر کار معتبر نیست.")
+    _lock_series(SERIES)
+    existing = frappe.db.get_value(
+        PARTY, {"identity_request_key": key},
+        ["name", "company", "identity_request_hash"], as_dict=True, for_update=True,
+    )
+    if existing:
+        if existing.company != company or existing.identity_request_hash != digest:
+            frappe.throw("این شناسه درخواست قبلاً با اطلاعات دیگری ثبت شده است.")
+        return existing.name, None, False, key, digest, None
+    # An existing national ID anywhere is a review signal only; the database
+    # retains its old uniqueness rule. Do not expose the owner's office.
+    if national_id:
+        conflicts = frappe.db.get_value(PARTY, {"national_id": national_id}, "name", for_update=True)
+        if conflicts:
+            return None, organization, True, key, digest, national_id
+    if not organization:
+        return None, None, True, key, digest, None
+    offices = tuple(office for office in structure[1] if organization_for(office, *structure) == organization)
+    # Names are a review signal only, not a way to link or to identify the
+    # matching person. Include inactive and historical Party records.
+    candidates = frappe.db.sql(
+        """select name from `tabASOUD Party Profile`
+           where company in %(offices)s and party_type = 'Individual'
+             and trim(display_name) = %(title)s limit 1 for update""",
+        {"offices": offices, "title": title},
+    )
+    return None, organization, bool(candidates), key, digest, None
+
+
+def _lock_series(series):
+    import frappe
+
+    # Seed with an upsert rather than getseries's read-then-insert on first use.
+    frappe.db.multisql({
+        "mariadb": "insert into `tabSeries` (name, current) values (%s, 0) on duplicate key update name = name",
+        "postgres": 'insert into "tabSeries" (name, current) values (%s, 0) on conflict (name) do nothing',
+    }, (series,))
+
+
+def allocate(organization):
+    import frappe
+    from frappe.model.naming import getseries
+
+    _lock_series(SERIES)
+    identity = frappe.get_doc({
+        "doctype": IDENTITY,
+        "organization": organization,
+        "person_code": SERIES + getseries(SERIES, 8),
+        "verification_status": "Pending",
+    })
+    # Internal record of an already authorized individual Party creation.
+    identity.flags.asoud_identity_creation = True
+    return identity.insert(ignore_permissions=True).name
+
+
+def profile_codes(company, rows, current=False):
+    """Project only codes of the supplied, already authorized office rows."""
+    return {name: data[0] for name, data in profile_identities(company, rows, current).items()}
+
+
+def profile_identities(company, rows, current=False):
+    """Return display code and real verification state, scoped to this office."""
+    import frappe
+
+    links = {row.get("name"): row.get("person_identity") for row in rows
+             if row.get("company") == company and row.get("person_identity")}
+    if not links or not (organization := organization_for(company, *_structure())):
+        return {}
+    codes = {name: (code, status) for name, code, status in frappe.db.get_values(
+        IDENTITY, {"name": ["in", list(links.values())], "organization": organization},
+        ["name", "person_code", "verification_status"],
+        for_update=current,
+    )}
+    return {party: codes[link] for party, link in links.items() if codes.get(link)}
+
+
+def prepare_new_profile(profile, prepared):
+    """Apply the authorized common registration decision before inserting a Party."""
+    _, organization, review, key, digest, candidate = prepared
+    profile.flags.asoud_identity_creation = {
+        "identity_request_key": key, "identity_request_hash": digest, "identity_review_required": int(review),
+        "identity_review_national_id": candidate,
+    }
+    profile.identity_review_required = int(review)
+    if candidate:
+        profile.national_id = None
+    if organization and not review:
+        profile.flags.asoud_identity_creation["person_identity"] = allocate(organization)
+
+
+def _first_office_marker(actor):
+    return fingerprint(["first-office-admin-pending", actor])
+
+
+def stage_first_office_admin(profile, actor, request_id):
+    """Reserve this new registration until the first office actually exists."""
+    import frappe
+
+    try:
+        key = request_key(actor, request_id)
+    except ValueError:
+        frappe.throw("شناسه درخواست ثبت شخص معتبر نیست.")
+    _lock_series(SERIES)
+    if frappe.db.get_value(PARTY, {"identity_request_key": key}, "name", for_update=True):
+        frappe.throw("این شناسه درخواست قبلاً ثبت شده است.")
+    candidate = profile.national_id if profile.national_id and frappe.db.get_value(
+        PARTY, {"national_id": profile.national_id}, "name", for_update=True,
+    ) else None
+    prepare_new_profile(profile, (None, None, True, key, _first_office_marker(actor), candidate))
+    # Frappe fills Link fields from global defaults at insert time. An
+    # unfinished bootstrap has no office, regardless of that preference.
+    profile.flags.asoud_identity_creation["company"] = None
+
+
+def assign_staged_first_office_admin(company, actor):
+    """Only completes a new, actor-bound first-run registration; never backfills."""
+    import frappe
+
+    from asoud_erp.services.request_access import require_company
+
+    require_company(company)
+    structure = _structure()
+    organization = organization_for(company, *structure)
+    frappe.db.get_value("Company", organization or company, "name", for_update=True)
+    _lock_series(SERIES)
+    name = frappe.db.get_value(
+        PARTY, {"user": actor, "company": ["is", "not set"], "employee": ["is", "not set"],
+                "identity_request_hash": _first_office_marker(actor)}, "name", for_update=True,
+    )
+    if not name:
+        return
+    profile = frappe.get_doc(PARTY, name, for_update=True)
+    if not profile.identity_request_key or profile.person_identity or profile.disabled:
+        return
+    offices = [office for office in structure[1] if organization_for(office, *structure) == organization]
+    same_name = organization and frappe.db.get_value(
+        PARTY, {"company": ["in", offices], "party_type": "Individual", "display_name": profile.display_name},
+        "name", for_update=True,
+    )
+    needs_review = bool(not organization or same_name or profile.identity_review_national_id)
+    profile.company = company
+    profile.flags.asoud_first_office_binding = {
+        "identity_review_required": int(needs_review),
+        "person_identity": None if needs_review else allocate(organization),
+    }
+    profile.save(ignore_permissions=True)
+
+
+def eligible_review(company, rows, identities):
+    import frappe
+
+    if (frappe.session.user != "Administrator" and "System Manager" not in frappe.get_roles()) or not company:
+        return set()
+    if not organization_for(company, *_structure()):
+        return set()
+    return {row.get("name") for row in rows
+            if row.get("identity_request_key") and not row.get("disabled")
+            and row.get("party_type") == "Individual"
+            and (row.get("identity_review_required") or identities.get(row.get("name"), (None, None))[1] == "Pending")
+            and frappe.has_permission(PARTY, "write", doc=row.get("name"))}
+
+
+def employee_codes(company, employees):
+    """Call with authorized same-office Employee IDs; reject ambiguous mappings."""
+    import frappe
+
+    if not company or not employees or not frappe.get_meta(PARTY).has_field("person_identity"):
+        return {}
+    employees = frappe.get_all("Employee", filters={"company": company, "name": ["in", list(employees)]},
+                               pluck="name")
+    if not employees:
+        return {}
+    rows = frappe.get_all(
+        PARTY, filters={"company": company, "employee": ["in", list(employees)], "party_type": "Individual"},
+        fields=["name", "company", "employee", "person_identity"],
+    )
+    by_employee = {}
+    for row in rows:
+        by_employee.setdefault(row.employee, []).append(row)
+    codes = profile_codes(company, rows)
+    return {employee: codes[rows[0].name] for employee, rows in by_employee.items()
+            if len(rows) == 1 and rows[0].name in codes}
+
+
+def employee_code(company, employee):
+    return employee_codes(company, [employee]).get(employee) if employee else None
+
+
+def employees_matching_code(company, query):
+    """Only candidate IDs; the caller must still apply its Employee filters."""
+    import frappe
+
+    from asoud_erp.services.party_validation import normalize_numeric
+
+    term = (normalize_numeric(query) or "").upper()
+    if not term.startswith(SERIES) or not term[len(SERIES):].isascii() or not term[len(SERIES):].isdigit():
+        return []
+    rows = frappe.get_all(PARTY, filters={"company": company, "person_identity": ["like", term + "%"]},
+                          fields=["name", "company", "person_identity", "employee"])
+    valid = profile_codes(company, rows)
+    return [row.employee for row in rows if row.employee and row.name in valid]
+
+
+def review_options(company, profile):
+    import frappe
+
+    from asoud_erp.services.party_validation import is_valid_iranian_national_code, normalize_numeric
+    from asoud_erp.services.request_access import company_access
+
+    if not frappe.db.exists(PARTY, {"name": profile, "company": company}):
+        frappe.throw("پرونده در این دفتر قابل بررسی نیست.", frappe.PermissionError)
+    doc = frappe.get_doc(PARTY, profile)
+    doc.check_permission("write")
+    row = doc.as_dict()
+    if not eligible_review(company, [row], profile_identities(company, [row])):
+        return {"can_confirm": False, "sources": []}
+    national_id = normalize_numeric(doc.national_id or doc.get("identity_review_national_id"))
+    if not national_id or not is_valid_iranian_national_code(national_id):
+        return {"can_confirm": False, "sources": []}
+    sources = []
+    structure = _structure()
+    organization = organization_for(company, *structure)
+    if not doc.person_identity:
+        others = frappe.get_all(
+            PARTY, filters={"national_id": national_id, "party_type": "Individual", "disabled": 0},
+            fields=["name", "display_name", "company", "person_identity", "identity_request_key"],
+        )
+        for other in others:
+            if (other.company and other.company != company and other.identity_request_key
+                    and organization_for(other.company, *structure) == organization
+                    and company_access(other.company) and frappe.has_permission(PARTY, "read", doc=other.name)
+                    and profile_identities(other.company, [other]).get(other.name, (None, None))[1] == "Verified"
+                    and not frappe.db.exists(PARTY, {"company": company, "person_identity": other.person_identity})):
+                sources.append({"profile": other.name, "name": other.display_name, "office": other.company})
+    return {"can_confirm": bool(doc.national_id), "sources": sources}
+
+
+def review_identity(profile, source_profile=None):
+    """Explicit human approval for new registrations; not a legacy linker."""
+    import frappe
+
+    from asoud_erp.services.party_validation import is_valid_iranian_national_code, normalize_numeric
+    from asoud_erp.services.request_access import require_company
+
+    def reject():
+        frappe.throw("هویت برای این اقدام قابل تأیید نیست؛ دفتر، پرونده و کد ملی را بررسی کنید.")
+
+    ids = sorted({profile, source_profile} - {None})
+    authorized = {}
+    structure = _structure()
+    for key in ids:
+        company = frappe.db.get_value(PARTY, key, "company")
+        if not company:
+            reject()
+        require_company(company)
+        document = frappe.get_doc(PARTY, key)
+        document.check_permission("write" if key == profile else "read")
+        scope = organization_for(company, *structure)
+        if not scope:
+            reject()
+        authorized[key] = (company, scope)
+    if source_profile == profile or len({scope for _, scope in authorized.values()}) != 1:
+        reject()
+    organization = authorized[profile][1]
+    frappe.db.get_value("Company", organization, "name", for_update=True)
+    _lock_series(SERIES)
+    documents = {key: frappe.get_doc(PARTY, key, for_update=True) for key in ids}
+    for key, document in documents.items():
+        if (document.company != authorized[key][0] or document.party_type != "Individual"
+                or document.disabled or not document.get("identity_request_key")):
+            reject()
+    target = documents[profile]
+    national_id = normalize_numeric(target.national_id or target.get("identity_review_national_id"))
+    if source_profile and target.person_identity and target.person_identity == documents[source_profile].person_identity:
+        national_id = national_id or normalize_numeric(documents[source_profile].national_id)
+    if not national_id or not is_valid_iranian_national_code(national_id):
+        reject()
+    if source_profile:
+        source = documents[source_profile]
+        if (source.company == target.company or normalize_numeric(source.national_id) != national_id
+                or not source.person_identity or target.person_identity not in (None, "", source.person_identity)
+                or (not target.person_identity and not target.identity_review_required)):
+            reject()
+        identity = frappe.get_doc(IDENTITY, source.person_identity, for_update=True)
+        if identity.organization != organization or identity.verification_status != "Verified":
+            reject()
+        if target.person_identity != identity.name:
+            if frappe.db.get_value(
+                PARTY, {"company": target.company, "person_identity": identity.name}, "name", for_update=True,
+            ):
+                reject()
+            target.flags.asoud_identity_review = identity.name
+            target.save()
+    else:
+        link = target.person_identity
+        if not link:
+            if not target.identity_review_required or normalize_numeric(target.national_id) != national_id:
+                reject()
+            # A reviewer may clear a name-only false match after the target has
+            # its own confirmed national ID, without guessing another person.
+            if frappe.db.get_value(
+                PARTY, {"national_id": national_id, "name": ["!=", target.name]}, "name", for_update=True,
+            ):
+                reject()
+            link = allocate(organization)
+            target.flags.asoud_identity_review = link
+            target.save()
+        identity = frappe.get_doc(IDENTITY, link, for_update=True)
+        if identity.organization != organization:
+            reject()
+        conflicts = frappe.db.sql(
+            """select p.name from `tabASOUD Party Profile` p
+               join `tabASOUD Person Identity` i on i.name = p.person_identity
+               where p.national_id = %s and i.organization = %s and i.name != %s
+                 and i.verification_status = 'Verified' limit 1 for update""",
+            (national_id, organization, identity.name),
+        )
+        if conflicts:
+            reject()
+        if identity.verification_status != "Verified":
+            identity.verification_status = "Verified"
+            identity.flags.asoud_identity_verification = True
+            identity.save(ignore_permissions=True)
+    return {"shared_person_code": identity.person_code, "verification_status": identity.verification_status}

@@ -1,8 +1,50 @@
+import frappe
 from frappe.model.document import Document
 
+from asoud_erp.services.party_validation import normalize_numeric
 from asoud_erp.services.personnel_contract import validate_financial
+
+
+def on_doctype_update():
+    frappe.db.add_unique("ASOUD Party Profile", ["company", "person_identity"], "unique_party_office_identity")
 
 
 class ASOUDPartyProfile(Document):
     def validate(self):
+        previous = self.get_doc_before_save()
+        issued = self.flags.asoud_identity_creation if not previous else None
+        if issued:
+            # Frappe strips higher-permlevel fields before validate. Restore
+            # only the values issued internally after Party/office authorization.
+            self.update(issued)
+        reviewed = self.flags.asoud_identity_review if previous and not previous.person_identity else None
+        initial_office = (self.flags.asoud_first_office_binding if previous and not previous.company
+                          and not previous.person_identity and previous.user == self.user and self.company else None)
+        if initial_office:
+            self.update(initial_office)
+        if reviewed:
+            self.person_identity = reviewed
+            self.identity_review_required = 0
+            self.identity_review_national_id = None
+        for field in ("person_identity", "identity_review_required", "identity_request_key", "identity_request_hash",
+                      "identity_review_national_id"):
+            initial = previous.get(field) if previous else None
+            if (self.get(field) or None) != (initial or None) and not (
+                issued and field in issued and self.get(field) == issued[field]
+            ) and not (reviewed and field in {"person_identity", "identity_review_required", "identity_review_national_id"}
+                       ) and not (initial_office and field in initial_office):
+                frappe.throw("اطلاعات هویت مشترک از این مسیر قابل تغییر نیست.", frappe.PermissionError)
+        if self.get("person_identity") and (
+            self.party_type != "Individual" or (previous and previous.company != self.company and not initial_office)
+        ):
+            frappe.throw("تغییر نوع یا دفتر پروندهٔ متصل به هویت مشترک مجاز نیست.", frappe.PermissionError)
+        if (previous and previous.person_identity
+                and normalize_numeric(previous.national_id) != normalize_numeric(self.national_id)
+                and frappe.db.get_value("ASOUD Person Identity", previous.person_identity,
+                                        "verification_status", for_update=True) == "Verified"):
+            frappe.throw("کد ملی هویت تأییدشده از فرم پرونده قابل تغییر نیست.", frappe.PermissionError)
         validate_financial(self.as_dict())
+
+    def on_trash(self):
+        if self.get("identity_request_key"):
+            frappe.throw("پروندهٔ دارای سابقهٔ تخصیص هویت را غیرفعال کنید؛ حذف آن مجاز نیست.", frappe.PermissionError)

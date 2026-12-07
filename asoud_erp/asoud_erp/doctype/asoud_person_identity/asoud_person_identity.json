@@ -1,0 +1,16 @@
+{
+  "doctype": "DocType",
+  "name": "ASOUD Person Identity",
+  "module": "ASOUD ERP",
+  "autoname": "field:person_code",
+  "track_changes": 1,
+  "field_order": ["organization", "person_code", "verification_status"],
+  "fields": [
+    {"fieldname": "organization", "fieldtype": "Link", "label": "Organization", "options": "Company", "reqd": 1, "read_only": 1},
+    {"fieldname": "person_code", "fieldtype": "Data", "label": "Person Code", "reqd": 1, "unique": 1, "read_only": 1},
+    {"fieldname": "verification_status", "fieldtype": "Select", "label": "Verification Status", "options": "Pending\nVerified", "default": "Pending", "reqd": 1, "read_only": 1}
+  ],
+  "permissions": [],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}

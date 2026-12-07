@@ -153,15 +153,27 @@ def save_chart(payload):
 
 
 @frappe.whitelist()
+def list_designations(company):
+    _access(company)
+    return success({"designations": frappe.get_list(
+        "Designation", fields=["name", "designation_name"], order_by="designation_name",
+        limit_page_length=0,
+    )})
+
+
+@frappe.whitelist()
 def list_employees(company):
+    from asoud_erp.services.person_identity import MISSING_CODE, employee_codes
+
     _access(company)
     employees = frappe.get_list(
         "Employee", filters={"company": company, "status": "Active"},
         fields=["name", "employee_name", "employee_number"], order_by="employee_name", limit_page_length=0,
     )
+    codes = employee_codes(company, [row.name for row in employees])
     return success({"employees": [
         {"id": "employee:" + row.name, "display_name": row.employee_name or row.name,
-         "personnel_code": row.employee_number or row.name}
+         "personnel_code": codes.get(row.name) or MISSING_CODE}
         for row in employees
     ]})
 

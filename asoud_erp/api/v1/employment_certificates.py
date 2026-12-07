@@ -23,6 +23,7 @@ from asoud_erp.services.employment_certificates import (
 )
 from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.jalali import gregorian_to_jalali
+from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
 from asoud_erp.services.request_access import require_company
 
 TEMPLATE_DESIGNERS = ("System Manager", "HR Manager")
@@ -316,6 +317,9 @@ def get_employee_options(company: str) -> dict:
         fields=["name", "employee_name", "department", "designation", "date_of_joining"],
         order_by="employee_name asc",
     )
+    codes = employee_codes(company, [row.name for row in employees])
+    for row in employees:
+        row["employee_number"] = codes.get(row.name) or MISSING_CODE
     return success(employees)
 
 
@@ -497,7 +501,8 @@ def save_draft(
     if len(str(notes or "")) > 10000 or len(str(purpose or "")) > 10000 or len(str(addressee_name or "")) > 1000:
         frappe.throw(_("طول متن ورودی فراتر از حد مجاز است."))
 
-    national_id = frappe.db.get_value("ASOUD Party Profile", {"employee": employee}, "national_id") or ""
+    shared_code = employee_code(company, employee) or MISSING_CODE
+    national_id = frappe.db.get_value("ASOUD Party Profile", {"employee": employee, "company": company}, "national_id") or ""
 
     # Idempotency check on request_key:
     existing_key_entries = frappe.get_all(
@@ -547,7 +552,7 @@ def save_draft(
     values = {
         "employee": {
             "employee_name": emp.employee_name or "",
-            "employee_number": emp.name or "",
+            "employee_number": shared_code,
             "national_id": national_id or "",
             "department": emp.department or "",
             "designation": emp.designation or "",
@@ -606,7 +611,7 @@ def save_draft(
         "company": company,
         "employee": employee,
         "employee_name": emp.employee_name or "",
-        "employee_number": emp.name,
+        "employee_number": shared_code,
         "number": "—",
         "addressee_type": addressee_type.strip(),
         "addressee_name": addressee_name.strip(),

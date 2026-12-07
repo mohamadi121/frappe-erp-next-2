@@ -12,25 +12,28 @@ def register_personnel(company: str, first_name: str, last_name: str, mobile: st
                        birth_date: str | None = None, date_of_joining: str | None = None,
                        job_title: str | None = None, department: str | None = None,
                        roles: str | list | None = None, activation: str = "invite",
-                       detail_groups: str | list | None = None, request_id: str | None = None) -> dict:
+                       detail_groups: str | list | None = None, request_id: str | None = None,
+                       identity_request_id: str | None = None) -> dict:
     """HR Manager / System Manager: person (reused when known) -> personnel file -> account -> roles -> activation."""
     return success(service.register(
         company, first_name, last_name, mobile, email, national_id=national_id, gender=gender,
         birth_date=birth_date, date_of_joining=date_of_joining, job_title=job_title, department=department,
-        roles=_list(roles), activation=activation, detail_groups=_list(detail_groups), request_id=request_id))
+        roles=_list(roles), activation=activation, detail_groups=_list(detail_groups), request_id=request_id,
+        identity_request_id=identity_request_id))
 
 
 @frappe.whitelist(methods=["POST"])
 def bootstrap_hr_lead(company: str, first_name: str, last_name: str, mobile: str, email: str,
                       national_id: str | None = None, activation: str = "invite",
                       gender: str | None = None, birth_date: str | None = None,
-                      date_of_joining: str | None = None, request_id: str | None = None) -> dict:
+                      date_of_joining: str | None = None, request_id: str | None = None,
+                      identity_request_id: str | None = None) -> dict:
     """System administrator only: introduce the first HR lead without any prior HR account.
     The person gets the ``HR Manager`` role and the same secure activation as any personnel."""
     return success(service.register(
         company, first_name, last_name, mobile, email, national_id=national_id, activation=activation,
         gender=gender, birth_date=birth_date, date_of_joining=date_of_joining,
-        hr_lead=True, request_id=request_id))
+        hr_lead=True, request_id=request_id, identity_request_id=identity_request_id))
 
 
 @frappe.whitelist(methods=["POST"])

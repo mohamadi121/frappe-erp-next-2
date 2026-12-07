@@ -6,6 +6,7 @@ from decimal import Decimal
 PERSONAL_FIELDS = {
     "display_name", "first_name", "last_name", "national_id", "birth_date", "employee_gender", "father_name",
     "alias_name", "birth_certificate_number", "birth_certificate_issue_place",
+    "nationality", "birth_place", "residence_country",
     "mobile", "phone", "email", "province", "city", "address_line", "postal_code",
     "date_of_joining", "job_title", "department", "employment_type",
     # Stored on Employee (see personnel_employee.EMPLOYEE_FIELDS).
@@ -81,16 +82,21 @@ def validate_profile_update(data, previous):
     """Validate changed inputs; do not invalidate historic records on unrelated edits."""
     from asoud_erp.services.party_validation import is_valid_iranian_national_code
 
+    country = str(data.get("residence_country", previous.get("residence_country")) or "").strip()
+    iranian_address = country in ("", "Iran")
     for key, pattern, message in (
         ("mobile", r"09[0-9]{9}", "موبایل باید ۱۱ رقم و با ۰۹ شروع شود."),
         ("phone", r"0[1-8][0-9]{9}", "تلفن ثابت باید ۱۱ رقم و با پیش‌شمارهٔ ۰ وارد شود."),
         ("emergency_phone", r"0[1-9][0-9]{9}", "شمارهٔ تماس اضطراری باید ۱۱ رقم و با ۰ شروع شود."),
-        ("postal_code", r"[0-9]{10}", "کد پستی باید ۱۰ رقم باشد."),
         ("notice_number_of_days", r"[0-9]{1,5}", "مهلت اعلام باید تعداد روز معتبر و غیرمنفی باشد."),
         ("national_id", r"[0-9]{10}", "کد ملی معتبر نیست."),
         ("birth_certificate_number", r"[0-9]{1,20}", "شماره شناسنامه باید عددی و حداکثر ۲۰ رقم باشد."),
     ):
         value = str(data.get(key) if data.get(key) is not None else "").strip()
+        if not iranian_address and key in {"mobile", "phone", "emergency_phone"}:
+            if re.fullmatch(r"\+[1-9][0-9]{6,14}", value):
+                continue
+            message = "شماره معتبر محلی یا بین‌المللی با پیش‌شمارهٔ + وارد کنید."
         if value and value != str(previous.get(key) or "") and (
             not re.fullmatch(pattern, value) or key == "national_id" and not is_valid_iranian_national_code(value)
         ):
@@ -101,9 +107,32 @@ def validate_profile_update(data, previous):
         value = str(data[key] or "").strip()
         if (not value and key in {"first_name", "last_name"}) or len(value) > 140 or re.search(r"\d", value):
             raise ValueError("نام، نام خانوادگی و مشخصات تماس اضطراری را به‌صورت متن معتبر وارد کنید.")
-    if "birth_date" in data and data["birth_date"]:
-        if date.fromisoformat(data["birth_date"]) > date.today():
+    emergency_fields = ("emergency_contact_name", "emergency_phone", "emergency_relation")
+    if any(key in data and str(data[key] or "") != str(previous.get(key) or "")
+           for key in emergency_fields):
+        name, phone, relation = (str(data.get(key, previous.get(key)) or "").strip() for key in emergency_fields)
+        if (name or phone or relation) and not (name and phone):
+            raise ValueError("برای تماس اضطراری، نام شخص و شماره تماس را با هم وارد کنید.")
+    if "birth_date" in data and data["birth_date"] and data["birth_date"] != previous.get("birth_date"):
+        try:
+            birth = date.fromisoformat(data["birth_date"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("تاریخ تولد معتبر را از تقویم انتخاب کنید.") from exc
+        if birth > date.today():
             raise ValueError("تاریخ تولد نمی‌تواند در آینده باشد.")
+    for key in ("email", "company_email"):
+        value = str(data.get(key) or "").strip()
+        if value and value != str(previous.get(key) or "") and (
+            len(value) > 140 or not re.fullmatch(r"[^@\s,;]+@[^@\s,;.]+(?:\.[^@\s,;.]+)+", value)
+        ):
+            raise ValueError("نشانی ایمیل شخصی یا سازمانی معتبر نیست.")
+    postal = str(data.get("postal_code", previous.get("postal_code")) or "").strip()
+    if postal and any(key in data and str(data[key] or "") != str(previous.get(key) or "")
+                      for key in ("residence_country", "postal_code")):
+        if iranian_address and not re.fullmatch(r"[0-9]{10}", postal):
+            raise ValueError("کد پستی ایران باید ۱۰ رقم باشد.")
+        if not iranian_address and len(postal) > 140:
+            raise ValueError("کد پستی بیش از حد طولانی است.")
     for field in ("date_of_joining", "final_confirmation_date", "contract_end_date"):
         if data.get(field):
             try:

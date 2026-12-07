@@ -30,6 +30,13 @@ def test_read_only_screens_stay_read_only_in_every_level():
     assert levels_for("User") == {"simple": ["read"], "medium": ["read"], "advanced": ["read"]}
 
 
+def test_official_hr_records_do_not_offer_delete():
+    for doctype in ('Employee', 'ASOUD Personnel Record', 'Attendance', 'Salary Slip', 'Full and Final Statement'):
+        assert levels_for(doctype, True)['medium'] == ['read', 'create', 'write']
+        assert 'delete' not in levels_for(doctype, True)['advanced']
+    assert 'delete' in levels_for('Journal Entry', True)['medium']
+
+
 def test_hr_module_lists_the_complete_set_of_operations():
     hr = dict(MODULES["منابع انسانی"])
     for doctype in ("Employee", "Leave Application", "Attendance", "Salary Slip", "Payroll Entry",

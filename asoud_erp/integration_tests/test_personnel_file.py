@@ -5,7 +5,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, nowdate
 
-from asoud_erp.api.v1 import personnel, personnel_file
+from asoud_erp.api.v1 import organization, personnel, personnel_file
 from asoud_erp.asoud_erp.doctype.asoud_personnel_record import test_asoud_personnel_record as fixtures
 
 
@@ -53,6 +53,147 @@ class TestPersonnelFile(FrappeTestCase):
                                            "level": "Graduate", "year_of_passing": 2012})
         self.employee.save()
 
+    def test_chart_reporting_changes_reuse_personnel_change_form(self):
+        from asoud_erp.api.v1 import organization
+
+        chart = organization.get_chart(self.company)["data"]
+        prefix = frappe.generate_hash(length=8)
+        organization.save_chart({"company": self.company, "revision": chart["revision"], "rows": [
+            *chart["rows"],
+            {"code": prefix + "M", "title": "مدیر جایگاه", "occupants": ["employee:" + self.manager.name]},
+            {"code": prefix + "A", "title": "جایگاه الف", "parent": prefix + "M",
+             "occupants": ["employee:" + self.employee.name]},
+            {"code": prefix + "B", "title": "جایگاه ب", "designation_id": "سرپرست فروش", "occupants": []},
+        ]})
+        draft = personnel_file.add_promotion(
+            self.person.name, add_days(nowdate(), 2), position_code=prefix + "B",
+            manager_mode="automatic", remarks="پیش‌نویس انتقال",
+        )["data"]
+        self.assertEqual(draft["docstatus"], 0)
+        current = personnel.get_personnel(self.person.name)["data"]["profile"]
+        self.assertEqual(current["position_id"], prefix + "A")
+        self.assertEqual(frappe.db.get_value("Employee", self.employee.name, "reports_to"), self.manager.name)
+        result = personnel_file.add_promotion(
+            self.person.name, nowdate(), position_code=prefix + "B",
+            manager_mode="automatic", remarks="انتقال مصوب",
+        )["data"]
+        self.assertEqual(result["docstatus"], 1)
+        current = personnel.get_personnel(self.person.name)["data"]["profile"]
+        self.assertEqual(current["position_id"], prefix + "B")
+        self.assertEqual(current["job_title"], "سرپرست فروش")
+        self.assertFalse(frappe.db.get_value("Employee", self.employee.name, "reports_to"))
+
+    def test_open_request_count_uses_only_linked_pending_requests_in_the_office(self):
+        from asoud_erp.services.daily_work import _pending_requests
+
+        self.assertEqual(personnel_file.get_personnel_file(self.person.name)["data"]["open_requests"],
+                         {"count": 0, "state": "ready"})
+        for office, status, employee in ((self.company, "submitted", self.employee.name),
+                (self.company, "approved", self.employee.name), (self.company, "submitted", self.manager.name),
+                (self.company, "submitted", None), ("other-org-fixture", "in_review", self.employee.name)):
+            row = frappe.get_doc({"doctype": "ASOUD Workflow Request", "name": frappe.generate_hash(length=16),
+                            "company": office, "owner": self.user, "requester_employee": employee,
+                            "subject": "آزمون شمارنده", "status_key": status})
+            row.db_insert()
+            # db_insert sets the test runner as creator, while a production request uses its submitter.
+            frappe.db.set_value("ASOUD Workflow Request", row.name, "owner", self.user, update_modified=False)
+        self.assertEqual(_pending_requests(self.company, self.user, self.employee.name), 1)
+        frappe.set_user(self.user)
+        data = personnel_file.get_personnel_file(self.person.name)["data"]
+        self.assertEqual(data["open_requests"], {"count": 1, "state": "ready"})
+        self.assertEqual(data["document_followup_count"], 0)
+
+    def test_managed_account_cannot_use_global_hr_role_as_an_office_write_grant(self):
+        from asoud_erp.api.v1 import employment_contracts
+
+        contract = frappe.get_doc({"doctype": "Contract", "party_type": "Employee", "party_name": self.manager.name,
+                                   "start_date": nowdate(), "contract_terms": "آزمون مجوز"}).insert()
+        frappe.get_doc("User", self.user).add_roles("HR Manager")
+        role = frappe.get_doc({"doctype": "Role", "role_name": "Personnel fixture " + frappe.generate_hash(length=8)}).insert()
+        frappe.get_doc({"doctype": "ASOUD Access Assignment", "name": frappe.generate_hash(length=12),
+                        "user": self.user, "employee": self.employee.name, "company": self.company,
+                        "native_role": role.name}).db_insert()
+        frappe.set_user(self.user)
+        data = personnel_file.get_personnel_file(self.person.name)["data"]
+        self.assertFalse(data["can_edit"])
+        self.assertEqual(data["profile_id"], self.person.name)
+        with self.assertRaises(frappe.PermissionError):
+            personnel.update_personnel(self.person.name, {"alias_name": "نباید ذخیره شود"}, data["revision"], "managed-denial")
+        with self.assertRaises(frappe.PermissionError):
+            employment_contracts.get_contract(contract.name)
+
+    def test_direct_manager_needs_separate_record_permission(self):
+        from asoud_erp.services import office_permission_profiles as access
+
+        doc = {'kind': 'document', 'title': 'مدرک با مجوز مستقل', 'date': nowdate(), 'file': PDF}
+        record = personnel.add_record(self.person.name, doc, frappe.generate_hash(length=24))['data']['id']
+        attachment = frappe.get_doc('File', frappe.db.get_value('ASOUD Personnel Record', record, 'native_name'))
+        operator = access.create_account(self.company, self.manager.name,
+            'personnel.scope.' + frappe.generate_hash(length=10) + '@example.com')
+        frappe.get_doc('User', operator['user']).add_roles('HR Manager')
+        profile_grants = {'ASOUD Party Profile': ['read', 'write']}
+        saved = access.save_account_access(self.company, self.manager.name, profile_grants, operator['token'])
+        frappe.set_user(operator['user'])
+        self.assertNotIn(record, [row['name'] for row in personnel.get_personnel(self.person.name)['data']['records']])
+        self.assertEqual(personnel_file.get_personnel_file(self.person.name)['data']['documents'], [])
+        self.assertFalse(attachment.is_downloadable())
+        self.assertFalse(frappe.get_list('File', filters={'name': attachment.name}, pluck='name'))
+        with self.assertRaises(frappe.PermissionError):
+            personnel.get_record(record)
+        with self.assertRaises(frappe.PermissionError):
+            personnel.add_record(self.person.name, doc, frappe.generate_hash(length=24))
+
+        frappe.set_user('Administrator')
+        access.save_account_access(self.company, self.manager.name,
+            {**profile_grants, 'ASOUD Personnel Record': ['read']}, saved['token'])
+        frappe.set_user(operator['user'])
+        detail = personnel.get_record(record)['data']
+        self.assertEqual(detail['title'], doc['title'])
+        self.assertFalse(detail['_can_edit'])
+        with self.assertRaises(frappe.PermissionError):
+            personnel.update_record(self.person.name, record, doc, detail['_revision'], frappe.generate_hash(length=24))
+
+        frappe.set_user(self.user)
+        self.assertEqual(personnel.get_record(record)['data']['title'], doc['title'])
+
+    def test_settlement_draft_is_visible_separately_and_never_reported_as_paid(self):
+        scheduled = add_days(nowdate(), 8)
+        frappe.db.set_value("Employee", self.employee.name, "relieving_date", scheduled)
+        frappe.get_doc({"doctype": "Full and Final Statement", "name": frappe.generate_hash(length=14),
+                        "employee": self.employee.name, "company": self.company,
+                        "relieving_date": scheduled, "status": "Paid", "docstatus": 0}).db_insert()
+        data = personnel_file.get_personnel_file(self.person.name)["data"]
+        self.assertEqual((data["employment"]["status"], data["employment"]["settlement"]["state"]), ("Active", "draft"))
+        self.assertTrue(any(event["kind"] == "planned_exit" for event in data["history"]))
+        self.assertFalse(any(event["kind"] == "relieving" for event in data["history"]))
+
+    def test_future_native_contract_does_not_replace_current_contract_end(self):
+        end = add_days(nowdate(), 8)
+        personnel_file.save_contract(self.person.name, add_days(nowdate(), -2), "دورهٔ جاری",
+                                     end_date=end, is_signed=1, submit=1)
+        rows = personnel_file.save_contract(self.person.name, add_days(nowdate(), 9), "دورهٔ آتی",
+                                             end_date=add_days(nowdate(), 20), is_signed=1, submit=1)["data"]
+        self.assertIn("upcoming", [row["state"] for row in rows])
+        self.assertEqual(str(frappe.db.get_value("Employee", self.employee.name, "contract_end_date")), str(end))
+
+    def test_employment_type_change_uses_native_promotion_and_keeps_future_as_draft(self):
+        names = ["HR type " + frappe.generate_hash(length=8) for _ in range(3)]
+        for name in names:
+            ensure("Employment Type", name, {"employee_type_name": name})
+        frappe.db.set_value("Employee", self.employee.name, "employment_type", names[0])
+        before = frappe.db.get_value("Employee", self.employee.name, ["company", "user_id", "ctc"])
+        future = add_days(nowdate(), 2)
+        pending = personnel_file.add_promotion(self.person.name, future, employment_type=names[1], remarks="توافق آینده")["data"]
+        retry = personnel_file.add_promotion(self.person.name, future, employment_type=names[1], remarks="توافق آینده")["data"]
+        self.assertEqual((pending["name"], pending["docstatus"]), (retry["name"], 0))
+        self.assertEqual(frappe.db.get_value("Employee", self.employee.name, "employment_type"), names[0])
+        result = personnel_file.add_promotion(self.person.name, nowdate(), employment_type=names[2], remarks="توافق جدید")["data"]
+        saved = frappe.get_doc("Employee Promotion", result["name"]).promotion_details[0]
+        self.assertEqual((saved.fieldname, saved.property, saved.current, saved.new),
+                         ("employment_type", "Employment Type", names[0], names[2]))
+        self.assertEqual(frappe.db.get_value("Employee", self.employee.name, "employment_type"), names[2])
+        self.assertEqual(frappe.db.get_value("Employee", self.employee.name, ["company", "user_id", "ctc"]), before)
+
     def test_hr_sees_a_complete_file(self):
         doc = personnel.add_record(self.person.name, {
             "kind": "document", "title": "کارت ملی", "date": "2015-05-01", "file": PDF, "filename": "id.pdf",
@@ -95,6 +236,49 @@ class TestPersonnelFile(FrappeTestCase):
         attachment = personnel_file.get_contract_file(contracts[0]["name"])["data"]
         self.assertEqual(base64.b64decode(attachment["content_base64"])[:5], b"%PDF-")
 
+    def test_profile_links_use_current_titles_and_reject_disabled_assignments(self):
+        frappe.db.set_value("Department", self.department, "department_name", "فروش منطقه‌ای")
+        file = personnel_file.get_personnel_file(self.person.name)["data"]
+        self.assertEqual(file["header"]["department_name"], "فروش منطقه‌ای")
+        profile = personnel.get_personnel(self.person.name)["data"]["profile"]
+        self.assertEqual(profile["reports_to_label"], self.manager.employee_name)
+        disabled = frappe.get_doc({"doctype": "Department", "department_name": "واحد بایگانی",
+                                   "company": self.company, "disabled": 1}).insert().name
+        choices = personnel.get_profile_options(self.person.name)["data"]
+        self.assertNotIn(disabled, [row["name"] for row in choices["department"]])
+        revision = personnel.get_personnel(self.person.name)["data"]["revision"]
+        with self.assertRaises(frappe.ValidationError):
+            personnel.update_personnel(self.person.name, {"department": disabled},
+                                       revision, "file-disabled-dept")
+        self.assertEqual(frappe.db.get_value("Employee", self.employee.name, "department"), self.department)
+
+    def test_organization_assignment_source_and_manager_cycle(self):
+        office = personnel.get_personnel(self.person.name)["data"]
+        self.assertTrue(office["profile"]["office_label"])
+        self.assertNotIn("assignment_date", office["profile"])
+        organization.save_chart({
+            "company": self.company,
+            "revision": 0,
+            "rows": [{
+                "code": "personnel-position", "title": "متصدی چارت", "department_id": self.department,
+                "occupants": [f"employee:{self.employee.name}"],
+            }],
+        })
+        data = personnel.get_personnel(self.person.name)["data"]
+        self.assertEqual(data["profile"]["position_label"], "متصدی چارت")
+        self.assertEqual(data["profile"]["assignment_date"], nowdate())
+        self.assertEqual(data["profile"]["reports_to_label"], self.manager.employee_name)
+        with self.assertRaisesRegex(frappe.ValidationError, "مدیریت انتساب"):
+            personnel.update_personnel(self.person.name, {"job_title": "سرپرست فروش"},
+                                       data["revision"], "chart-managed-position")
+        frappe.db.set_value("Employee", self.employee.name, "reports_to", None)
+        frappe.db.set_value("Employee", self.manager.name, "reports_to", self.employee.name)
+        data = personnel.get_personnel(self.person.name)["data"]
+        with self.assertRaisesRegex(frappe.ValidationError, "مدیریت انتساب"):
+            personnel.update_personnel(self.person.name, {"reports_to": self.manager.name},
+                                       data["revision"], "personnel-manager-cycle")
+        self.assertFalse(frappe.db.get_value("Employee", self.employee.name, "reports_to"))
+
     def test_new_employee_fields_are_edited_on_employee(self):
         detail = personnel.get_personnel(self.person.name)["data"]
         personnel.update_personnel(self.person.name, {"blood_group": "O+", "emergency_phone": "09121111111",
@@ -107,14 +291,13 @@ class TestPersonnelFile(FrappeTestCase):
         with self.assertRaises(frappe.ValidationError):
             personnel.update_personnel(self.person.name, {"iban": "IR1"}, detail["revision"], "file-update-2")
 
-    def test_profile_edit_round_trips_names_organization_and_calculated_net(self):
+    def test_profile_edit_round_trips_names_and_preserves_read_only_legacy_pay(self):
+        frappe.db.set_value("ASOUD Party Profile", self.person.name, {"base_salary": 10000, "net_salary": 11000})
         detail = personnel.get_personnel(self.person.name)["data"]
         result = personnel.update_personnel(self.person.name, {
             "first_name": "صبا", "last_name": "آزمایشی", "reports_to": self.manager.name,
             "final_confirmation_date": "2025-06-01", "contract_end_date": "2027-01-01",
             "notice_number_of_days": "۰", "emergency_phone": "۰۹۱۲۱۲۳۴۵۶۷",
-            "base_salary": "10000", "housing_allowance": "1000", "transport_allowance": "200",
-            "other_allowances": "100", "deductions": "300", "net_salary": "1",
         }, detail["revision"], "file-editor-roundtrip")["data"]
         profile = result["profile"]
         self.assertEqual((profile["first_name"], profile["last_name"]), ("صبا", "آزمایشی"))
@@ -124,6 +307,9 @@ class TestPersonnelFile(FrappeTestCase):
         self.assertEqual(profile["notice_number_of_days"], "0")
         self.assertEqual(profile["emergency_phone"], "09121234567")
         self.assertEqual(float(profile["net_salary"]), 11000)
+        with self.assertRaisesRegex(frappe.ValidationError, "فقط خواندنی"):
+            personnel.update_personnel(self.person.name, {"base_salary": "12000"}, result["revision"], "file-financial")
+        self.assertEqual(float(frappe.db.get_value("ASOUD Party Profile", self.person.name, "base_salary")), 10000)
         with self.assertRaises(frappe.ValidationError):
             personnel.update_personnel(self.person.name, {"emergency_phone": "123"}, result["revision"], "file-invalid-phone")
 
@@ -223,9 +409,11 @@ class TestPersonnelFile(FrappeTestCase):
         frappe.get_doc({"doctype": "User Permission", "user": hr_user, "allow": "Company",
                         "for_value": foreign, "apply_to_all_doctypes": 1}).insert()
         frappe.set_user(hr_user)
+        from asoud_erp.services.request_access import company_access
+
+        self.assertFalse(company_access(self.company, hr_user))
         with self.assertRaises(frappe.PermissionError) as hr_denied:
             personnel_file.get_contract_file(own)
-        self.assertIn("Company access denied", str(hr_denied.exception))
         self.assertNotIn(base64.b64decode(secret), str(hr_denied.exception).encode())
         self.assertNotIn("mine.pdf", str(hr_denied.exception))
 
@@ -263,6 +451,18 @@ class TestPersonnelFile(FrappeTestCase):
         self.assertTrue(frappe.has_permission("File", "read", own_file))
         self.assertTrue(own_file.is_downloadable())
 
+    def test_promotion_effective_dates_preserve_employee_until_submission(self):
+        joining = frappe.db.get_value("Employee", self.employee.name, "date_of_joining")
+        previous = frappe.db.get_value("Employee", self.employee.name, "designation")
+        with self.assertRaisesRegex(frappe.ValidationError, "پیش از شروع"):
+            personnel_file.add_promotion(self.person.name, str(add_days(joining, -1)), designation="سرپرست فروش")
+        with self.assertRaisesRegex(frappe.ValidationError, "دلیل تغییر"):
+            personnel_file.add_promotion(self.person.name, nowdate(), designation="سرپرست فروش")
+        draft = personnel_file.add_promotion(self.person.name, str(add_days(nowdate(), 2)),
+                                             designation="سرپرست فروش", remarks="تغییر برنامه‌ریزی‌شده")["data"]
+        self.assertEqual(draft["docstatus"], 0)
+        self.assertEqual(frappe.db.get_value("Employee", self.employee.name, "designation"), previous)
+
     def test_contract_rules(self):
         with self.assertRaises(frappe.ValidationError):
             personnel_file.save_contract(self.person.name, "2026-01-01", "   ")
@@ -285,3 +485,41 @@ class TestPersonnelFile(FrappeTestCase):
         self.assertTrue(profile["needs_employee_details"])
         with self.assertRaisesRegex(frappe.ValidationError, "پرونده پرسنلی را تکمیل کنید"):
             personnel_file.save_contract(self.person.name, "2026-01-01", "terms")
+
+    def test_daily_work_uses_selected_office_and_personal_sources(self):
+        for owner, status in ((self.user, "draft"), (self.user, "in_review"),
+                              (self.user, "approved"), ("Administrator", "in_review")):
+            row = frappe.get_doc({"doctype": "ASOUD Workflow Request",
+                "company": self.company, "owner": owner, "status_key": status,
+                "subject": "Daily work count fixture", "request_type": "Daily work test",
+                "workflow_definition": "test placeholder"})
+            row.name = "daily-count-" + frappe.generate_hash(length=12)
+            row.set_user_and_timestamp()
+            row.owner = owner
+            row.db_insert()
+            frappe.db.set_value("ASOUD Workflow Request", row.name,
+                                {"owner": owner, "status_key": status}, update_modified=False)
+        frappe.set_user(self.user)
+        try:
+            data = personnel_file.get_my_home(self.company)["data"]
+            self.assertEqual(data["employee"], self.employee.name)
+            self.assertEqual(data["employment_link"], "linked")
+            self.assertEqual(data["company"], self.company)
+            self.assertEqual(data["pending_requests"], 1)
+            self.assertEqual(data["work_report_today"], "none")
+            self.assertEqual(data["notifications"], {"items": [], "unread": 0})
+            self.assertFalse(data["section_errors"], data)
+            self.assertIn(data["attendance_today"]["status"], {"unknown", "holiday", "no_checkin"})
+            with self.assertRaises(frappe.PermissionError):
+                personnel_file.get_my_home("invalid-daily-work-office")
+        finally:
+            frappe.set_user("Administrator")
+
+    def test_daily_work_night_window_keeps_next_morning(self):
+        from datetime import date, datetime
+
+        from asoud_erp.services.daily_work import _window
+
+        start, end = _window(date(2026, 12, 4), {"start_time": "22:00:00", "end_time": "06:00:00"})
+        self.assertEqual(start, datetime(2026, 12, 4, 22))
+        self.assertEqual(end, datetime(2026, 12, 5, 6))

@@ -8,7 +8,7 @@ from frappe.utils import getdate, nowdate
 
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services.hr_contract import normalize_communication_payload, normalize_report_payload
-from asoud_erp.services.request_access import require_company
+from asoud_erp.services.request_access import company_access, require_company
 
 
 def _payload(value):
@@ -119,12 +119,6 @@ def organization_tree(company: str):
     return success(frappe.get_all("Department", filters={"company": company, "disabled": 0}, fields=["name", "department_name", "parent_department", "is_group"], order_by="lft asc", limit_page_length=500))
 
 
-def _active_employee(user: str | None = None):
-    user = user or frappe.session.user
-    name = frappe.db.get_value("Employee", {"user_id": user, "status": "Active"}, "name")
-    return frappe.get_doc("Employee", name) if name else None
-
-
 def _report_actor(company_hint: str | None = None):
     """(employee or None, company) of the session user.
 
@@ -133,12 +127,22 @@ def _report_actor(company_hint: str | None = None):
     have an active Employee, exactly as before."""
     from asoud_erp.services.system_admin import is_system_admin
 
-    employee = _active_employee()
-    if employee:
+    company = company_hint or frappe.defaults.get_user_default("company")
+    user = frappe.session.user
+    if company_hint:
+        require_company(company_hint)
+    filters = {"user_id": user, "status": "Active"}
+    if company:
+        rows = frappe.get_all("Employee", filters={**filters, "company": company}, pluck="name", limit_page_length=2)
+    else:
+        rows = frappe.get_all("Employee", filters=filters, pluck="name", limit_page_length=2)
+    if len(rows) > 1:
+        frappe.throw("پروندهٔ فعال گزارش کار یکتا نیست؛ دفتر و انتساب پرسنل را بررسی کنید.")
+    if rows:
+        employee = frappe.get_doc("Employee", rows[0])
         return employee, employee.company
     if not is_system_admin():
         frappe.throw(_("No active Employee is linked to this user"))
-    company = company_hint or frappe.defaults.get_user_default("company")
     if not company:
         company = frappe.db.get_value("ASOUD Company Setup", {"office_saved": 1}, "company",
                                       order_by="creation asc")
@@ -154,19 +158,30 @@ def _report_owner_is_me(doc, user: str) -> bool:
     return bool(doc.employee) and frappe.db.get_value("Employee", doc.employee, "user_id") == user
 
 
-def _review_route(employee) -> dict:
-    superior = frappe.db.get_value("Employee", employee.reports_to, ["name", "employee_name", "user_id"],
-                                   as_dict=True) if employee and employee.reports_to else None
+def _report_superior(employee, company):
+    if not employee or employee.company != company or employee.status != "Active" or not employee.reports_to:
+        return None
+    superior = frappe.db.get_value("Employee", {"name": employee.reports_to, "company": company, "status": "Active"},
+                                   ["name", "employee_name", "user_id"], as_dict=True)
+    if (superior and superior.name != employee.name and superior.user_id and superior.user_id != employee.user_id
+            and frappe.db.get_value("User", superior.user_id, "enabled") and company_access(company, superior.user_id)):
+        return superior
+    return None
+
+
+def _review_route(employee, company) -> dict:
+    superior = _report_superior(employee, company)
     if superior:
         return {"route": "direct_manager", "superior": superior.name, "superior_name": superior.employee_name}
     return {"route": "managers_pool", "superior": None, "superior_name": None,
-            "note": "مافوق مستقیمی تعریف نشده؛ گزارش را مدیر کل سیستم یا مدیر منابع انسانی بررسی می‌کند."}
+            "note": "مدیر مستقیم معتبر در این دفتر مشخص نیست؛ گزارش از مسیر مدیر کل سیستم یا مدیر منابع انسانی قابل بررسی است."}
 
 
 @frappe.whitelist()
 def list_reports(status: str | None = None, limit_start: int = 0, limit_page_length: int = 30):
-    employee, _company = _report_actor()
-    filters = {}
+    employee, company = _report_actor()
+    require_company(company)
+    filters = {"company": company}
     if status:
         filters["status"] = status
     or_filters = {"reporter": frappe.session.user}
@@ -179,11 +194,14 @@ def list_reports(status: str | None = None, limit_start: int = 0, limit_page_len
 def save_report(payload):
     data = normalize_report_payload(_payload(payload))
     employee, company = _report_actor(data.get("company"))
+    require_company(company)
     name = data.get("name")
     doc = frappe.get_doc("ASOUD Work Report", name) if name else frappe.new_doc("ASOUD Work Report")
-    if name and not _report_owner_is_me(doc, frappe.session.user):
+    if name and (doc.company != company or not _report_owner_is_me(doc, frappe.session.user)):
         frappe.throw(_("Not permitted"), frappe.PermissionError)
-    if name and doc.status in ("Approved", "Archived"):
+    if name:
+        doc = frappe.get_doc("ASOUD Work Report", name, for_update=True)
+    if name and doc.status in ("Under Review", "Approved", "Archived"):
         frappe.throw(_("A reviewed report cannot be edited"), frappe.PermissionError)
     doc.company, doc.reporter = company, frappe.session.user
     doc.employee = employee.name if employee else None
@@ -197,27 +215,44 @@ def save_report(payload):
     doc.total_minutes = total
     doc.save()
     return success({"name": doc.name, "status": doc.status, "report_date": str(doc.report_date),
-                    "total_minutes": total, "review": _review_route(employee)})
+                    "total_minutes": total, "review": _review_route(employee, company)})
 
 
 @frappe.whitelist(methods=["POST"])
 def review_report(report: str, action: str, comment: str | None = None):
-    reviewer = _active_employee()
     doc = frappe.get_doc("ASOUD Work Report", report)
     if _report_owner_is_me(doc, frappe.session.user):
         frappe.throw(_("You cannot review your own report"), frappe.PermissionError)
     owner = frappe.get_doc("Employee", doc.employee) if doc.employee else None
     roles = set(frappe.get_roles(frappe.session.user))
     require_company(doc.company)
-    direct = bool(owner and reviewer and owner.reports_to == reviewer.name)
+    superior = _report_superior(owner, doc.company)
+    direct = bool(superior and superior.user_id == frappe.session.user)
     if not direct and not roles.intersection({"System Manager", "HR Manager"}):
         frappe.throw(_("Not permitted"), frappe.PermissionError)
     states = {"approve": "Approved", "return": "Returned", "review": "Under Review"}
     if action not in states:
         frappe.throw(_("Review action is invalid"))
+    scoped_company = doc.company
+    if direct and owner:
+        # Organization changes lock the Employee before changing reports_to.
+        owner = frappe.get_doc("Employee", owner.name, for_update=True)
+        superior = _report_superior(owner, scoped_company)
+        if not (superior and superior.user_id == frappe.session.user) and not roles.intersection({"System Manager", "HR Manager"}):
+            frappe.throw(_("Not permitted"), frappe.PermissionError)
+    doc = frappe.get_doc("ASOUD Work Report", report, for_update=True)
+    if doc.company != scoped_company:
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    if doc.status not in ("Submitted", "Under Review"):
+        frappe.throw(_("فقط گزارش ارسال‌شده یا در حال بررسی قابل رسیدگی است."))
     doc.status = states[action]
     doc.manager_comment = str(comment or "").strip()
-    doc.save()
+    previous = getattr(frappe.flags, "asoud_review_work_report", None)
+    try:
+        frappe.flags.asoud_review_work_report = doc.name
+        doc.save()
+    finally:
+        frappe.flags.asoud_review_work_report = previous
     return success({"name": doc.name, "status": doc.status, "manager_comment": doc.manager_comment})
 
 

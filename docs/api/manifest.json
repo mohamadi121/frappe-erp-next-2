@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 427,
+  "method_count": 431,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -78,6 +78,12 @@
           "required": true,
           "type": null
         },
+        "grants": {
+          "default": null,
+          "name": "grants",
+          "required": false,
+          "type": null
+        },
         "invite": {
           "default": 0,
           "name": "invite",
@@ -87,6 +93,18 @@
         "method": {
           "default": "email",
           "name": "method",
+          "required": false,
+          "type": null
+        },
+        "profile": {
+          "default": null,
+          "name": "profile",
+          "required": false,
+          "type": null
+        },
+        "profile_revision": {
+          "default": null,
+          "name": "profile_revision",
           "required": false,
           "type": null
         },
@@ -2828,6 +2846,12 @@
           "required": true,
           "type": "str"
         },
+        "start_date": {
+          "default": null,
+          "name": "start_date",
+          "required": false,
+          "type": "str | None"
+        },
         "template_version": {
           "default": null,
           "name": "template_version",
@@ -2884,6 +2908,12 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.employment_contracts.save_contract_draft",
       "parameters": {
+        "addendum": {
+          "default": null,
+          "name": "addendum",
+          "required": false,
+          "type": "dict | str | None"
+        },
         "client_id": {
           "default": null,
           "name": "client_id",
@@ -2923,6 +2953,12 @@
         "notes": {
           "default": null,
           "name": "notes",
+          "required": false,
+          "type": "str | None"
+        },
+        "renewed_from": {
+          "default": null,
+          "name": "renewed_from",
           "required": false,
           "type": "str | None"
         },
@@ -4505,6 +4541,12 @@
           "required": false,
           "type": "str | None"
         },
+        "identity_request_id": {
+          "default": null,
+          "name": "identity_request_id",
+          "required": false,
+          "type": "str | None"
+        },
         "last_name": {
           "default": null,
           "name": "last_name",
@@ -4610,6 +4652,12 @@
         "gender": {
           "default": null,
           "name": "gender",
+          "required": false,
+          "type": "str | None"
+        },
+        "identity_request_id": {
+          "default": null,
+          "name": "identity_request_id",
           "required": false,
           "type": "str | None"
         },
@@ -5466,6 +5514,12 @@
           "required": true,
           "type": "str"
         },
+        "identity_request_id": {
+          "default": null,
+          "name": "identity_request_id",
+          "required": false,
+          "type": "str | None"
+        },
         "last_name": {
           "default": null,
           "name": "last_name",
@@ -5587,6 +5641,25 @@
       ],
       "kind": "read",
       "name": "asoud_erp.api.v1.organization.get_chart",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.organization.list_designations": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.organization.list_designations",
       "parameters": {
         "company": {
           "default": null,
@@ -5825,6 +5898,30 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.party.get_identity_review_options": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.party.get_identity_review_options",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "profile": {
+          "default": null,
+          "name": "profile",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.party.list_parties": {
       "description": null,
       "effectful": false,
@@ -5850,6 +5947,30 @@
         "search": {
           "default": null,
           "name": "search",
+          "required": false,
+          "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.party.review_person_identity": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.party.review_person_identity",
+      "parameters": {
+        "profile": {
+          "default": null,
+          "name": "profile",
+          "required": true,
+          "type": "str"
+        },
+        "source_profile": {
+          "default": null,
+          "name": "source_profile",
           "required": false,
           "type": "str | None"
         }
@@ -6024,6 +6145,12 @@
         "iban": {
           "default": null,
           "name": "iban",
+          "required": false,
+          "type": "str | None"
+        },
+        "identity_request_id": {
+          "default": null,
+          "name": "identity_request_id",
           "required": false,
           "type": "str | None"
         },
@@ -6904,11 +7031,35 @@
           "required": false,
           "type": "str | None"
         },
+        "employment_type": {
+          "default": null,
+          "name": "employment_type",
+          "required": false,
+          "type": "str | None"
+        },
+        "manager": {
+          "default": null,
+          "name": "manager",
+          "required": false,
+          "type": "str | None"
+        },
+        "manager_mode": {
+          "default": null,
+          "name": "manager_mode",
+          "required": false,
+          "type": "str | None"
+        },
         "name": {
           "default": null,
           "name": "name",
           "required": true,
           "type": "str"
+        },
+        "position_code": {
+          "default": null,
+          "name": "position_code",
+          "required": false,
+          "type": "str | None"
         },
         "promotion_date": {
           "default": null,
@@ -6983,7 +7134,14 @@
       ],
       "kind": "read",
       "name": "asoud_erp.api.v1.personnel_file.get_my_home",
-      "parameters": {},
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        }
+      },
       "pilot": false
     },
     "asoud_erp.api.v1.personnel_file.get_my_personnel_file": {
@@ -10852,6 +11010,18 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.setup.get_office_organization_options": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.setup.get_office_organization_options",
+      "parameters": {},
+      "pilot": false
+    },
     "asoud_erp.api.v1.setup.get_settings": {
       "description": null,
       "effectful": false,
@@ -11016,6 +11186,12 @@
         "owner_full_name": {
           "default": null,
           "name": "owner_full_name",
+          "required": false,
+          "type": "str | None"
+        },
+        "parent_company": {
+          "default": null,
+          "name": "parent_company",
           "required": false,
           "type": "str | None"
         },
@@ -13471,6 +13647,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.workflow_runtime.list_my_workflow_notifications",
       "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
         "unread_only": {
           "default": 0,
           "name": "unread_only",

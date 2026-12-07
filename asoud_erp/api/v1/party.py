@@ -5,6 +5,7 @@ from frappe import _
 from frappe.utils import getdate, nowdate
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import person_identity
 from asoud_erp.services.detail_code_service import next_detail_code
 from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.party_validation import (
@@ -256,6 +257,8 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
     if search:
         term = f"%{search}%"
         or_filters = {"display_name": ["like", term], "national_id": ["like", term], "mobile": ["like", term]}
+        if search.startswith(person_identity.SERIES):
+            or_filters["person_identity"] = ["like", term]
     may_read_bank = _may_read_bank_details()
     rows = frappe.get_all(
         "ASOUD Party Profile",
@@ -305,6 +308,9 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
             "customer",
             "supplier",
             "employee",
+            "person_identity",
+            "identity_review_required",
+            "identity_request_key",
             "disabled",
             *(BANK_FIELDS if may_read_bank else ()),
         ],
@@ -313,7 +319,20 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
     )
     from asoud_erp.services.personnel_employee import shared_values
 
+    identities = person_identity.profile_identities(company, rows)
+    codes = {name: value[0] for name, value in identities.items()}
+    can_review = person_identity.eligible_review(company, rows, identities)
+    if search and search.startswith(person_identity.SERIES):
+        rows = [row for row in rows if search.casefold() in codes.get(row.name, "").casefold()
+                or any(search.casefold() in str(row.get(field) or "").casefold()
+                       for field in ("display_name", "national_id", "mobile"))]
     for row in rows:
+        row["shared_person_code"] = codes.get(row.name)
+        row["identity_verification_status"] = identities.get(row.name, (None, None))[1]
+        row["can_review_identity"] = row.name in can_review
+        row["identity_review_required"] = bool(row.identity_review_required)
+        row.pop("person_identity", None)
+        row.pop("identity_request_key", None)
         row.update(shared_values(row))
         row["roles"] = json.loads(row.pop("roles_text") or "[]")
         if not may_read_bank:
@@ -389,7 +408,9 @@ def save_party(
     latitude: str | float | None = None,
     longitude: str | float | None = None,
     employee_roles: str | list[str] | None = None,
+    identity_request_id: str | None = None,
 ) -> dict:
+    creation_payload = {key: value for key, value in locals().items() if key != "identity_request_id"}
     require_roles(("System Manager", "Accounts Manager", "Accounts User"))
     if party_type not in {"Individual", "Organization"}:
         frappe.throw(_("Party type must be Individual or Organization"))
@@ -422,9 +443,6 @@ def save_party(
             if party_type != 'Individual':
                 frappe.throw('پرونده متصل به پرسنل نمی‌تواند به شخص حقوقی تبدیل شود.')
     else:
-        duplicate = frappe.db.exists("ASOUD Party Profile", {"national_id": national_id}) if national_id else None
-        if duplicate:
-            frappe.throw(_("A party with this national ID already exists"))
         doc = frappe.new_doc("ASOUD Party Profile")
 
     # The company the profile belongs to: the argument, or the one it already has.
@@ -443,6 +461,24 @@ def save_party(
         frappe.throw(_("Iranian legal entity ID must contain 11 valid digits"))
     if mobile and not is_valid_iranian_mobile(mobile):
         frappe.throw(_("Iranian mobile number is not valid"))
+
+    prepared = None
+    if not name and party_type == "Individual" and identity_request_id is not None and target_company:
+        prepared = person_identity.prepare_creation(
+            target_company, identity_request_id, creation_payload, display_name.strip(), national_id,
+        )
+        existing, _organization, review, _key, _digest, review_national_id = prepared
+        if existing:
+            replay = frappe.get_doc("ASOUD Party Profile", existing, for_update=True)
+            replay.check_permission("read")
+            return _saved_party_response(replay, selected_groups, replay=True)
+        # Preserve the existing unique national_id index. A candidate ID is
+        # review evidence, not a second authoritative national-ID registration.
+        if review_national_id:
+            national_id = None
+        doc.identity_review_required = int(review)
+    elif not name and national_id and frappe.db.exists("ASOUD Party Profile", {"national_id": national_id}):
+        frappe.throw(_("A party with this national ID already exists"))
 
     if normalize_optional(website) != normalize_optional(doc.get("website")):
         from asoud_erp.services.office_validation import website as validate_website
@@ -557,9 +593,9 @@ def save_party(
         json.loads(employee_roles) if isinstance(employee_roles, str) else (employee_roles or [])
     )
     doc.roles_text = json.dumps(selected_roles)
-    if "Customer" in selected_roles and not doc.customer:
+    if "Customer" in selected_roles and not doc.customer and not doc.get("identity_review_required"):
         doc.customer = _ensure_customer(title, party_type, national_id)
-    if "Supplier" in selected_roles and not doc.supplier:
+    if "Supplier" in selected_roles and not doc.supplier and not doc.get("identity_review_required"):
         doc.supplier = _ensure_supplier(title, party_type, national_id)
     if "Employee" in selected_roles:
         if party_type != "Individual":
@@ -600,6 +636,8 @@ def save_party(
         write_shared(doc, values)
         for key, value in shared_values(doc).items():
             doc.set(key, value or None)
+    if prepared:
+        person_identity.prepare_new_profile(doc, prepared)
     doc.save() if name else doc.insert()
     _sync_floating_details(
         doc.name,
@@ -610,7 +648,17 @@ def save_party(
         detail_groups=selected_groups,
     )
 
+    return _saved_party_response(doc, selected_groups)
+
+
+def _saved_party_response(doc, selected_groups, replay=False):
     result = doc.as_dict()
+    identities = person_identity.profile_identities(doc.company, [result], current=replay)
+    result["shared_person_code"], result["identity_verification_status"] = identities.get(doc.name, (None, None))
+    result["can_review_identity"] = doc.name in person_identity.eligible_review(doc.company, [result], identities)
+    result["identity_review_required"] = bool(result.get("identity_review_required"))
+    for field in ("person_identity", "identity_request_key", "identity_request_hash", "identity_review_national_id"):
+        result.pop(field, None)
     if not {"System Manager", "HR Manager"}.intersection(frappe.get_roles()):
         from asoud_erp.services.personnel_contract import FINANCIAL_FIELDS
 
@@ -619,10 +667,48 @@ def save_party(
     if not _may_read_bank_details():
         for field in BANK_FIELDS:
             result.pop(field, None)
-    result["roles"] = selected_roles
+    result["roles"] = json.loads(doc.roles_text or "[]")
     result["detail_groups"] = selected_groups
     result.pop("roles_text", None)
     return success(result)
+
+
+def replay_person_registration(values, result):
+    """Reauthorize receipt reads without invoking the creation path."""
+    company = values.get("company")
+    request_id = values.get("identity_request_id")
+    name = result.get("name") if isinstance(result, dict) else None
+    if not name or not company or not request_id:
+        return None
+    require_roles(("System Manager", "Accounts Manager", "Accounts User"))
+    require_company(company)
+    if not frappe.db.exists("ASOUD Party Profile", {
+        "name": name, "company": company,
+        "identity_request_key": person_identity.request_key(frappe.session.user, request_id),
+    }):
+        return None
+    doc = frappe.get_doc("ASOUD Party Profile", name)
+    doc.check_permission("read")
+    if "Employee" in json.loads(doc.roles_text or "[]"):
+        _require_personnel_master()
+    return _saved_party_response(doc, _parse_detail_groups(values.get("detail_groups")))
+
+
+@frappe.whitelist(methods=["POST"])
+def review_person_identity(profile: str, source_profile: str | None = None) -> dict:
+    require_roles(("System Manager",))
+    if not isinstance(profile, str) or not profile.strip() or (
+        source_profile is not None and (not isinstance(source_profile, str) or not source_profile.strip())
+    ):
+        frappe.throw("پروندهٔ شخص برای بررسی معتبر نیست.")
+    return success(person_identity.review_identity(profile.strip(), source_profile and source_profile.strip()))
+
+
+@frappe.whitelist(methods=["POST"])
+def get_identity_review_options(company: str, profile: str) -> dict:
+    require_roles(("System Manager",))
+    require_company(company)
+    return success(person_identity.review_options(company, profile))
 
 
 @frappe.whitelist(methods=["POST"])

@@ -3,7 +3,7 @@ from frappe.core.doctype.file.file import File
 
 from asoud_erp.services.communication_access import COMMUNICATION, file_access, guard_file
 from asoud_erp.services.directive_access import file_permission as directive_file_permission
-from asoud_erp.services.request_access import file_permission, guarded_file_denied
+from asoud_erp.services.request_access import file_permission, guarded_file_denied, hr_file_denied
 
 
 class ASOUDPrivateFile(File):
@@ -12,7 +12,8 @@ class ASOUDPrivateFile(File):
     def has_permission(self, permtype="read", *, debug=False, user=None):
         if permtype in ("read", "select") and not self.flags.ignore_permissions:
             if (file_access(self, user, permtype) is False
-                    or directive_file_permission(self, user, permtype) is False):
+                    or directive_file_permission(self, user, permtype) is False
+                    or hr_file_denied(self, user)):
                 return False
         return super().has_permission(permtype, debug=debug, user=user)
 
@@ -22,7 +23,7 @@ class ASOUDPrivateFile(File):
         return super().before_insert()
 
     def is_downloadable(self):
-        if guarded_file_denied(self):
+        if guarded_file_denied(self) or hr_file_denied(self):
             return False
         if self.is_private and self.file_url:
             rows = frappe.get_all("File", filters={

@@ -1,6 +1,8 @@
 """Additional denial-only office boundary over native Frappe DocPerms (no new ACL engine)."""
 import frappe
 
+from asoud_erp.services.permission_catalog import PROTECTED_HR_DOCTYPES
+
 
 def managed(user):
     return frappe.db.table_exists('ASOUD Access Assignment') and bool(frappe.db.exists(
@@ -8,8 +10,18 @@ def managed(user):
 
 
 def native_roles(user, company):
-    return frappe.get_all('ASOUD Access Assignment', filters={'user': user, 'company': company},
-        pluck='native_role', limit_page_length=0)
+    # An employee-bound grant is valid only for the current employment link.
+    # Preserve independent grants and the underlying account/assignment history.
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    rows = frappe.db.sql(
+        "select a.native_role, a.employee from `tabASOUD Access Assignment` a "
+        "left join `tabEmployee` e on e.name=a.employee "
+        "where a.user=%s and a.company=%s and (coalesce(a.employee, '')='' "
+        "or (e.company=a.company and e.user_id=a.user and e.status='Active'))",
+        (user, company))
+    ended = ended_employees(company, (employee for _, employee in rows))
+    return [role for role, employee in rows if employee not in ended]
 
 
 def has_grant(user, company, doctype, action, level=0):
@@ -21,14 +33,47 @@ def has_grant(user, company, doctype, action, level=0):
         return False
     # Existing delegated managers keep native rights inside their explicit
     # office. New managed accounts use only their account/office grant role.
-    roles = set(native_roles(user, company) if managed(user) else frappe.get_roles(user))
+    scoped = managed(user)
+    if scoped and action == 'delete' and doctype in PROTECTED_HR_DOCTYPES:
+        return False
+    roles = set(native_roles(user, company) if scoped else frappe.get_roles(user))
     return any(p.role in roles and int(p.permlevel or 0) == level and p.get(action)
                for p in frappe.get_meta(doctype).permissions)
+
+
+def hr_subject_access(company, employee, doctype, action='read', user=None):
+    """Additional restriction for managed accounts; never grants an office or a record."""
+    user = user or frappe.session.user
+    if user == 'Administrator' or not managed(user):
+        return True
+    from asoud_erp.services.form_execution.exit import ended_employees
+    from asoud_erp.services.request_access import company_access
+
+    if not company_access(company, user):
+        return False
+    own = action == 'read' and employee and frappe.db.exists('Employee', {
+        'name': employee, 'company': company, 'user_id': user, 'status': 'Active',
+    }) and not ended_employees(company, [employee])
+    return bool(own or has_grant(user, company, doctype, action))
+
+
+def hr_subject_clause(user, doctype):
+    """SQL membership (Employee names) for the same read boundary as hr_subject_access."""
+    from asoud_erp.services.form_execution.exit import ended_employees
+    from asoud_erp.services.request_access import company_access
+
+    offices = [c for c in frappe.get_all('Company', pluck='name') if has_grant(user, c, doctype, 'read')]
+    own = [row.name for row in frappe.get_all('Employee', filters={'user_id': user, 'status': 'Active'},
+        fields=['name', 'company']) if company_access(row.company, user) and not ended_employees(row.company, [row.name])]
+    office_sql = ','.join(frappe.db.escape(office) for office in offices) or 'NULL'
+    own_sql = ','.join(frappe.db.escape(employee) for employee in own) or 'NULL'
+    return f"SELECT name FROM `tabEmployee` WHERE company IN ({office_sql}) OR name IN ({own_sql})"
 
 
 def action_assignment(user, company, *, lock=False):
     """Return only the unique, live account assignment. Ignore profile links."""
     from asoud_erp.services import action_permissions
+    from asoud_erp.services.form_execution.exit import ended_employees
     from asoud_erp.services.office_permission_profiles import account_role
 
     if not user or not company or user in {'Guest', 'Administrator'} or not action_permissions.field_ready():
@@ -51,7 +96,8 @@ def action_assignment(user, company, *, lock=False):
     row = rows[0]
     if (row.native_role != account_role(user, company) or not row.role_exists or row.role_disabled
             or not row.enabled or row.user_type != 'System User' or not row.office_saved
-            or row.employee_company != company or row.user_id != user or row.status != 'Active'):
+            or row.employee_company != company or row.user_id != user or row.status != 'Active'
+            or ended_employees(company, [row.employee])):
         return None
     return row
 
@@ -123,6 +169,8 @@ def document_company(doc):
         return None  # legacy technical assignment, awaiting explicit review
     if doc.doctype == 'Company':
         return doc.name
+    if doc.doctype == 'Contract' and doc.get('party_type') == 'Employee':
+        return frappe.db.get_value('Employee', doc.get('party_name'), 'company') if doc.get('party_name') else None
     if doc.meta.has_field('company'):
         return doc.get('company')
     if doc.meta.has_field('employee') and doc.get('employee'):
@@ -156,11 +204,23 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
         stored_company = document_company(before)
         if stored_company and not company_access(stored_company, user):
             return False
+        if (doc.doctype == 'Contract' and managed(user)
+                and 'Employee' in {before.get('party_type'), doc.get('party_type')}
+                and (before.get('party_type'), before.get('party_name'))
+                != (doc.get('party_type'), doc.get('party_name'))):
+            return False
     company = document_company(doc)
+    if (doc.doctype == 'Contract' and doc.get('party_type') == 'Employee'
+            and action in {'read', 'select'} and managed(user)):
+        if not company or not hr_subject_access(company, doc.get('party_name'), 'Contract', user=user):
+            frappe.throw('مجوز مشاهدهٔ قرارداد پرسنلی در این دفتر وجود ندارد.', frappe.PermissionError)
+        return None
     if company and not company_access(company, user):
         return False
     if not managed(user) or not company:
         return None
+    if action == 'delete' and doc.doctype in PROTECTED_HR_DOCTYPES:
+        return False
     if action == 'select':
         action = 'read'
     if doc.doctype == 'Company' and action == 'read':
@@ -183,6 +243,13 @@ def query(user=None, doctype=None):
     if user in {'Administrator', 'Guest'} or not doctype:
         return ''
     meta = frappe.get_meta(doctype)
+    if doctype == 'Contract' and managed(user):
+        from asoud_erp.services.request_access import _deny_shared_protected_list
+
+        denied = (f"(COALESCE(`tabContract`.`party_type`,'') = 'Employee' AND "
+                  f"COALESCE(`tabContract`.`party_name`,'') NOT IN ({hr_subject_clause(user, doctype)}))")
+        _deny_shared_protected_list(doctype, user, denied)
+        return f'NOT {denied}'
     linked_employee = doctype != 'Employee' and meta.has_field('employee')
     if doctype != 'Company' and not meta.has_field('company') and not linked_employee:
         return ''
@@ -217,11 +284,14 @@ def guard_write(doc, method=None):
         return
     if doc.doctype in {'ASOUD Access Assignment', 'ASOUD Role Definition', 'ASOUD Security Audit'}:
         return
-    if not document_company(doc):
-        return
     before = doc.get_doc_before_save()
-    if before and document_company(before) != document_company(doc):
+    company = document_company(doc)
+    if not company and doc.doctype != 'Contract':
+        return
+    if before and document_company(before) != company:
         frappe.throw('تغییر دفتر سند از مسیر ویرایش مجاز نیست.', frappe.PermissionError)
+    if not company:
+        return
     action = 'delete' if method == 'on_trash' else 'create' if doc.is_new() else 'write'
     if method == 'before_submit':
         action = 'submit'

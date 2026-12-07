@@ -27,10 +27,13 @@ MY_LIST_LIMIT = 50
 
 
 def _me():
-    name = frappe.db.get_value("Employee", {"user_id": frappe.session.user, "status": "Active"}, "name")
-    if not name:
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user, "status": "Active"},
+                                   ["name", "company"], as_dict=True)
+    if not employee or ended_employees(employee.company, [employee.name]):
         frappe.throw(_("No active Employee is linked to this user"), frappe.PermissionError)
-    return frappe.get_cached_doc("Employee", name)
+    return frappe.get_cached_doc("Employee", employee.name)
 
 
 def _validated(call):

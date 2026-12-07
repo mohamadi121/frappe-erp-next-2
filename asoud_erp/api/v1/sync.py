@@ -9,11 +9,17 @@ from .responses import failure, success
 
 _ALLOWED_PREFIX = "asoud_erp.api.v1."
 _DIRECTIVES_PREFIX = _ALLOWED_PREFIX + "directives."
+_PARTY_SAVE = _ALLOWED_PREFIX + "party.save_party"
 _REGISTER_ONLINE_ONLY = {
     "asoud_erp.api.v1.secretariat_registers.create_secretariat_register",
     "asoud_erp.api.v1.secretariat_registers.update_secretariat_register",
     "asoud_erp.api.v1.secretariat_registers.save_secretariat_numbering_settings",
 }
+
+
+def _keyed_person_registration(method, values):
+    return (method == _PARTY_SAVE and not values.get("name") and values.get("company")
+            and values.get("party_type") == "Individual" and values.get("identity_request_id") is not None)
 
 
 def _completed_response(method, values, receipt):
@@ -22,6 +28,12 @@ def _completed_response(method, values, receipt):
     if protected and not getattr(receipt, "payload_hash", None):
         return denied
     envelope = _stored_response(receipt.response_json)
+    if _keyed_person_registration(method, values):
+        if not getattr(receipt, "payload_hash", None) or not envelope["ok"]:
+            return denied
+        from .party import replay_person_registration
+
+        return replay_person_registration(values, envelope.get("data")) or denied
     if not protected:
         return envelope
     # Ordinary correspondence has no approved historical response projection.
@@ -87,6 +99,15 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
             frappe.throw("این عملیات امنیتی در حالت نمایندگی مجاز نیست.", frappe.PermissionError)
 
     values = _payload(payload)
+    if method == _ALLOWED_PREFIX + "personnel_file.add_promotion" and (
+        values.get("position_code") or values.get("manager_mode") or values.get("employment_type")
+    ):
+        return failure("METHOD_NOT_ALLOWED", "تغییر نوع همکاری، انتساب یا مدیر مستقیم فقط برخط ثبت می‌شود.")
+    if method == _ALLOWED_PREFIX + "organization.save_chart":
+        chart = _payload(values.get("payload"))
+        rows = chart.get("rows")
+        if isinstance(rows, list) and any(isinstance(row, dict) and row.get("reporting_changes") for row in rows):
+            return failure("METHOD_NOT_ALLOWED", "تغییر صریح مدیر مستقیم فقط برخط ثبت می‌شود.")
     if (key.lower().startswith('action-permissions-')
             or (method in {'asoud_erp.api.v1.access_profiles.save_profile',
                            'asoud_erp.api.v1.access_profiles.save_account_access'}
@@ -149,7 +170,10 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
     if not isinstance(result, dict) or "ok" not in result:
         result = failure("INVALID_RESPONSE", "پاسخ عملیات قابل پردازش نیست.")
     request_doc.status = "Completed"
-    request_doc.response_json = json.dumps(result, ensure_ascii=False, default=str)
+    stored = result
+    if (_keyed_person_registration(method, values) and result["ok"] and isinstance(result.get("data"), dict)):
+        stored = success({"name": result["data"].get("name")})
+    request_doc.response_json = json.dumps(stored, ensure_ascii=False, default=str)
     request_doc.save(ignore_permissions=True)
     return result
 
