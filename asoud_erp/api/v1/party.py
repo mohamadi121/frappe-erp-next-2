@@ -467,7 +467,7 @@ def save_party(
         prepared = person_identity.prepare_creation(
             target_company, identity_request_id, creation_payload, display_name.strip(), national_id,
         )
-        existing, _, review, _, _, review_national_id = prepared
+        existing, _organization, review, _key, _digest, review_national_id = prepared
         if existing:
             replay = frappe.get_doc("ASOUD Party Profile", existing, for_update=True)
             replay.check_permission("read")
