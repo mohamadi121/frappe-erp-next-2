@@ -194,3 +194,29 @@ save, rolls back the new units and the chart write.
 Returns the same envelope as a chart save, with `data` set to `{"rows": [...], "revision": <int>, "warnings": [...]}`.
 Unit names created by the import must equal the names shown in the preview; otherwise
 the import stops with `نام‌گذاری سفارشی واحد با پیش‌نمایش متفاوت است؛ ورود متوقف شد.`
+# Reporting managers and stable position links
+
+The existing chart row `code` is the position identity. Optional
+`designation_id` is a native Designation ID (list it with
+`organization.list_designations(company)`); `title` is the position's
+display title and may be the same on several rows. Legacy titles without a
+Designation link are not matched automatically.
+
+On chart save, optional row `reporting_changes` contains
+`employee`, `mode` (automatic/manual), `manager` for manual, `reason`,
+and ISO `effective_date`. The server validates current office, active
+Employee, role/access, assignment, cycle and date. Server-owned
+`assignment_history` records policy and before/after events. Automatic mode
+uses the one active occupant of the immediately superior position; an empty
+or ambiguous parent resolves to no manager. A pre-existing native manager of
+unknown provenance is not assumed to be automatic. Future changes are
+recorded as plans only and do not apply on the effective date automatically.
+Explicit manager changes use the online transport and are not replayed by
+the generic offline queue; ordinary chart drafts are unaffected. No roles,
+workflow instances or snapshots are rewritten. A verified, untouched open
+direct-manager task is transferred on the same row, with the old/new
+assignee in the existing activity log. The transfer requires a valid same-
+office account and the existing source/result-form permissions. Legacy
+instances without verifiable history, manager rules based on form-selected
+employees, shared/protected stages and tasks with drafts or prior routing
+remain blocked for managerial resolution rather than being reassigned by guess.

@@ -32,6 +32,7 @@ test_setup_reset
 test_report_company_scope
 test_party_company_scope
 test_party_employee_sod
+test_person_identity
 test_purchase_request_company_scope
 test_company_scope_enforced
 test_projects_timesheet

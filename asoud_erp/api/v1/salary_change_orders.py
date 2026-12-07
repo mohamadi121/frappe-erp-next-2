@@ -10,6 +10,7 @@ from frappe.utils import getdate, now_datetime, nowdate
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services import erp_documents
 from asoud_erp.services.jalali import gregorian_to_jalali
+from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
 from asoud_erp.services.request_access import require_company
 from asoud_erp.services.salary_change_orders import (
     MISSING_MESSAGE,
@@ -197,18 +198,14 @@ def list_salary_change_order_people(
         fields=["name", "employee_name", "employee_number", "department", "designation"],
         order_by="employee_name asc",
     )
+    codes = employee_codes(company, [row.name for row in rows])
     needle = normalize_search(search)
     if needle:
         rows = [
             row
             for row in rows
             if needle
-            in normalize_search(
-                " ".join(
-                    str(row.get(key) or "")
-                    for key in ("name", "employee_name", "employee_number")
-                )
-            )
+            in normalize_search(f"{row.employee_name or ''} {codes.get(row.name, '')}")
         ]
     page = rows[start : start + length]
     return success(
@@ -216,7 +213,7 @@ def list_salary_change_order_people(
             {
                 "name": row.name,
                 "display_name": row.employee_name or "پرسنل منتسب",
-                "employee_number": row.employee_number or "",
+                "employee_number": codes.get(row.name) or MISSING_CODE,
                 "department": row.department or "",
                 "designation": row.designation or "",
             }
@@ -662,7 +659,7 @@ def save_salary_change_order(
         or company,
         "employee": emp.name,
         "employee_name": emp.employee_name or "پرسنل منتسب",
-        "employee_number": emp.employee_number or "",
+        "employee_number": employee_code(company, emp.name) or MISSING_CODE,
         "status": status,
         "status_label": status_labels.get(status, status),
         "application_status": app_status,
@@ -803,6 +800,10 @@ def apply_salary_change_order_to_payroll(name: str, operation_id: str) -> dict:
 
     # Permission check: MUST have payroll executor role
     erp_documents.require_roles(PAYROLL_ROLES, entry.company)
+    company = entry.company
+    entry = frappe.get_doc("ASOUD Form Entry", name, for_update=True)
+    if entry.company != company or entry.reference_doctype != "ASOUD Salary Change Order":
+        frappe.throw(_("سند در این دفتر حکم معتبر تغییر حقوق نیست."), frappe.PermissionError)
 
     data = json.loads(entry.values_json or "{}")
 
@@ -812,69 +813,53 @@ def apply_salary_change_order_to_payroll(name: str, operation_id: str) -> dict:
             _("اعمال بر سیستم حقوق و دستمزد تنها پس از تأیید نهایی حکم مجاز است.")
         )
 
-    # Idempotency check: if already applied with this operation_id, return immediately
-    if (
-        data.get("application_status") == "applied"
-        and data.get("applied_operation_id") == operation_id
-    ):
+    # One posted assignment per order, even when a client retries with a new operation ID.
+    if data.get("application_status") == "applied":
         return get_salary_change_order(entry.name)
 
     emp_id = data.get("employee")
-    effective_str = data.get("effective_date") or nowdate()
-    effective_dt = getdate(effective_str)
+    if not emp_id or not frappe.db.get_value("Employee", {"name": emp_id, "company": company}, "name", for_update=True):
+        frappe.throw(_("پرسنل حکم متعلق به این دفتر نیست."), frappe.PermissionError)
+    if not data.get("effective_date"):
+        frappe.throw(_("تاریخ اثر حکم حقوق ثبت نشده است."))
+    effective_dt = getdate(data["effective_date"])
 
-    new_base = 0
-    new_var = 0
+    new_base = None
+    new_var = None
     comp_table = data.get("comparison_table") or {}
     for r in comp_table.get("rows", []):
         row_id = r.get("id") or ""
         old_ref = r.get("old_ref") or ""
         if row_id == "base_salary" or "base" in old_ref:
-            new_base = r.get("new_amount") or 0
+            new_base = r.get("new_amount")
         elif row_id in ("variable", "bonus") or "variable" in old_ref:
-            new_var = r.get("new_amount") or 0
+            new_var = r.get("new_amount")
 
     # Retrieve existing assignment for structural configuration (salary_structure & payable account)
     existing_assignments = frappe.get_all(
         "Salary Structure Assignment",
-        filters={"employee": emp_id, "company": entry.company, "docstatus": 1},
-        fields=["name", "salary_structure", "payroll_payable_account", "currency"],
-        order_by="from_date desc",
+        filters={"employee": emp_id, "company": entry.company, "docstatus": 1, "from_date": ["<=", effective_dt]},
+        fields=["name", "salary_structure", "payroll_payable_account", "currency", "base", "variable"],
+        order_by="from_date desc, creation desc",
         limit_page_length=1,
     )
-    if existing_assignments:
-        struct_name = existing_assignments[0].salary_structure
-        payable_acc = existing_assignments[0].payroll_payable_account
-        curr = existing_assignments[0].currency
-    else:
-        struct_name = frappe.db.get_value(
-            "Salary Structure", {"company": entry.company, "docstatus": 1}, "name"
-        )
-        payable_acc = frappe.get_cached_value(
-            "Company", entry.company, "default_payroll_payable_account"
-        )
-        curr = (
-            frappe.db.get_value("Company", entry.company, "default_currency") or "IRR"
-        )
-
-    if struct_name:
-        new_assign = frappe.get_doc({
-            "doctype": "Salary Structure Assignment",
-            "employee": emp_id,
-            "company": entry.company,
-            "salary_structure": struct_name,
-            "from_date": effective_dt,
-            "base": new_base,
-            "variable": new_var,
-            "currency": curr,
-            "payroll_payable_account": payable_acc,
-        })
-        new_assign.flags.ignore_permissions = True
-        erp_documents.insert(new_assign, submit_now=True)
+    if not existing_assignments or not existing_assignments[0].salary_structure:
+        frappe.throw(_("در تاریخ اثر حکم، ساختار حقوق معتبر برای این پرسنل ثبت نشده است."))
+    previous = existing_assignments[0]
+    new_assign = frappe.get_doc({
+        "doctype": "Salary Structure Assignment", "employee": emp_id, "company": entry.company,
+        "salary_structure": previous.salary_structure, "from_date": effective_dt,
+        "base": previous.base if new_base is None else new_base,
+        "variable": previous.variable if new_var is None else new_var,
+        "currency": previous.currency, "payroll_payable_account": previous.payroll_payable_account,
+    })
+    new_assign.flags.ignore_permissions = True
+    erp_documents.insert(new_assign, submit_now=True)
 
     data["application_status"] = "applied"
     data["application_status_label"] = "اعمال‌شده بر حقوق"
     data["applied_operation_id"] = operation_id
+    data["applied_salary_assignment"] = new_assign.name
     data["applied_by"] = frappe.session.user
     data["applied_on"] = str(now_datetime())
     data["revision"] = data.get("revision", 1) + 1

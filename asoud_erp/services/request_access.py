@@ -45,7 +45,11 @@ def company_access(company, user=None):
         return True
     # A manager (e.g. an HR Manager, who has no Company read right in a standard install) who is
     # an active employee of this very office belongs to it, exactly like any other employee.
-    return bool(frappe.db.exists("Employee", {"user_id": user, "company": company, "status": "Active"}))
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    employees = set(frappe.get_all('Employee', filters={'user_id': user, 'company': company, 'status': 'Active'},
+        pluck='name'))
+    return bool(employees - ended_employees(company, employees))
 
 
 def require_company(company):
@@ -215,9 +219,37 @@ def guarded_file_denied(doc, user=None, permission_type='read'):
 def file_document_permission(doc, user=None, permission_type=None, ptype=None):
     # A Boolean denial alone lets native Frappe try DocShare again.
     action = permission_type or ptype
-    if action in (None, 'read', 'select') and guarded_file_denied(doc, user, action):
+    if action in (None, 'read', 'select') and (guarded_file_denied(doc, user, action) or hr_file_denied(doc, user)):
         frappe.throw(DENIED, frappe.PermissionError)
     return file_permission(doc, user, permission_type, ptype=ptype)
+
+
+def hr_file_denied(doc, user=None):
+    from asoud_erp.services.office_permission_scope import hr_subject_access, managed
+
+    user = user or frappe.session.user
+    if user == 'Administrator' or not managed(user):
+        return False
+    parents = {(doc.attached_to_doctype, doc.attached_to_name, doc.get('attached_to_field'))}
+    if doc.is_private and doc.file_url:
+        parents.update((row.attached_to_doctype, row.attached_to_name, row.attached_to_field) for row in frappe.get_all(
+            'File', filters={'file_url': doc.file_url, 'is_private': 1,
+                            'attached_to_doctype': ['in', ['Employee', 'Contract']]},
+            fields=['attached_to_doctype', 'attached_to_name', 'attached_to_field'], limit_page_length=0))
+    for kind, name, field in parents:
+        if kind == 'Employee' and field != 'image':
+            employee, resource = name, 'ASOUD Personnel Record'
+        elif kind == 'Contract' and name:
+            party = frappe.db.get_value('Contract', name, ['party_type', 'party_name'], as_dict=True)
+            if not party or party.party_type != 'Employee':
+                continue
+            employee, resource = party.party_name, 'Contract'
+        else:
+            continue
+        company = frappe.db.get_value('Employee', employee, 'company') if employee else None
+        if not company or not hr_subject_access(company, employee, resource, user=user):
+            return True
+    return False
 
 
 def file_permission(doc, user=None, permission_type=None, ptype=None):
@@ -281,6 +313,9 @@ def file_query(user=None):
     user = user or frappe.session.user
     protected = _guarded_file_sql('`tabFile`')
     _deny_shared_protected_list('File', user, protected)
+    hr_denied = _hr_file_sql(user)
+    if hr_denied:
+        _deny_shared_protected_list('File', user, hr_denied)
     manager = bool(certificate_access.MANAGER_ROLES & set(frappe.get_roles(user)))
     certificate = "" if manager else (
         " AND (COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Workflow Request'"
@@ -291,7 +326,28 @@ def file_query(user=None):
             " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
             + request_query(user) + ")) AND (" + file_clause(user) + ")" + certificate
             + " AND " + ordinary_file_query(user)
-            + " AND NOT " + protected)
+            + " AND NOT " + protected + (" AND NOT " + hr_denied if hr_denied else ""))
+
+
+def _hr_file_sql(user):
+    from asoud_erp.services.office_permission_scope import hr_subject_clause, managed
+
+    if user in ('Administrator', 'Guest') or not managed(user):
+        return ''
+    staff = hr_subject_clause(user, 'ASOUD Personnel Record')
+    contracts = hr_subject_clause(user, 'Contract')
+
+    def denied(alias):
+        return (f"((COALESCE({alias}.attached_to_doctype,'')='Employee'"
+                f" AND COALESCE({alias}.attached_to_field,'')<>'image'"
+                f" AND COALESCE({alias}.attached_to_name,'') NOT IN ({staff}))"
+                f" OR (COALESCE({alias}.attached_to_doctype,'')='Contract' AND EXISTS ("
+                f"SELECT 1 FROM `tabContract` c WHERE c.name={alias}.attached_to_name AND c.party_type='Employee'"
+                f" AND COALESCE(c.party_name,'') NOT IN ({contracts}))))")
+
+    return (f"({denied('`tabFile`')} OR (COALESCE(`tabFile`.is_private,0)=1"
+            f" AND COALESCE(`tabFile`.file_url,'') IN (SELECT f.file_url FROM `tabFile` f"
+            f" WHERE f.is_private=1 AND COALESCE(f.file_url,'')<>'' AND {denied('f')})))")
 
 
 def _guarded_task_sql(table):

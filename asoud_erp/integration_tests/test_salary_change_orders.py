@@ -4,7 +4,7 @@ import json
 from uuid import uuid4
 
 import frappe
-from frappe.utils import nowdate
+from frappe.utils import add_days, nowdate
 
 from asoud_erp.api.v1 import salary_change_orders as api
 from asoud_erp.integration_tests.fixtures import APITestCase, company
@@ -85,7 +85,7 @@ class TestSalaryChangeOrders(APITestCase):
         api.publish_salary_change_order_template(company=comp, revision=0)
         people = api.list_salary_change_order_people(company=comp)
         self.assertTrue(len(people["data"]) > 0)
-        emp_id = people["data"][0]["name"]
+        emp_id = employee_a()
 
         # Initial assignments count for this employee
         initial_assignments = frappe.get_all(
@@ -99,7 +99,7 @@ class TestSalaryChangeOrders(APITestCase):
             company=comp,
             request_id=req_id,
             employee=emp_id,
-            effective_date=nowdate(),
+            effective_date=add_days(nowdate(), 2),
             reason="annual",
             description="افزایش سنواتی آزمایشی",
             comparison_rows=[
@@ -169,17 +169,34 @@ class TestSalaryChangeOrders(APITestCase):
         # Authorized payroll user applies change
         frappe.set_user(MANAGER_USER)
         op_id = f"op-{uuid4().hex[:8]}"
+        with self.assertRaisesRegex(frappe.ValidationError, "ساختار حقوق معتبر"):
+            api.apply_salary_change_order_to_payroll(name=order_name, operation_id=op_id)
+        self.assertEqual(api.get_salary_change_order(order_name)["data"]["application_status"], "not_applied")
+        frappe.set_user("Administrator")
+        struct = frappe.get_doc({"doctype": "Salary Structure", "name": f"Test-Apply-{uuid4().hex[:8]}",
+            "company": comp, "payroll_frequency": "Monthly", "is_active": "Yes", "docstatus": 1}).insert()
+        frappe.get_doc({"doctype": "Salary Structure Assignment", "employee": emp_id, "company": comp,
+            "salary_structure": struct.name, "from_date": nowdate(), "base": 200000000,
+            "variable": 75000, "docstatus": 1}).insert()
+        frappe.set_user(MANAGER_USER)
         applied = api.apply_salary_change_order_to_payroll(
             name=order_name, operation_id=op_id
         )
         self.assertEqual(applied["data"]["application_status"], "applied")
         self.assertEqual(applied["data"]["applied_operation_id"], op_id)
+        assignment = frappe.db.get_value("Salary Structure Assignment", {"employee": emp_id,
+            "company": comp, "from_date": add_days(nowdate(), 2), "docstatus": 1}, ["base", "variable"])
+        self.assertEqual(assignment, (240000000, 75000))
 
         # Idempotency test: repeating with same operation_id does not fail and returns applied state
         applied_again = api.apply_salary_change_order_to_payroll(
             name=order_name, operation_id=op_id
         )
         self.assertEqual(applied_again["data"]["application_status"], "applied")
+        after = frappe.db.count("Salary Structure Assignment")
+        retry = api.apply_salary_change_order_to_payroll(name=order_name, operation_id=uuid4().hex)
+        self.assertEqual(retry["data"]["applied_operation_id"], op_id)
+        self.assertEqual(frappe.db.count("Salary Structure Assignment"), after)
 
     def test_employee_access_denied(self):
         comp = company()

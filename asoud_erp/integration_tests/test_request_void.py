@@ -111,11 +111,50 @@ class TestRequestVoid(APITestCase):
              'execution_key': 'shift_type'},
         ], {'mode': 'self_change', 'day': '2030-01-01', 'proposed': shift.name})
 
-    def exit(self):
+    def exit(self, last='2030-02-01'):
         return self.approve_form('exit', [
             {'key': 'last', 'label': 'آخرین روز', 'type': 'Date', 'execution_key': 'last_working_day'},
             {'key': 'why', 'label': 'علت', 'type': 'Text', 'execution_key': 'reason'},
-        ], {'last': '2030-02-01', 'why': 'استعفا'})
+        ], {'last': last, 'why': 'استعفا'})
+
+    def test_approved_exit_cuts_off_employment_access_after_last_working_day(self):
+        from unittest.mock import patch
+
+        from asoud_erp.api.v1 import hr_self_service
+        from asoud_erp.services.office_permission_profiles import account_role
+        from asoud_erp.services.office_permission_scope import native_roles
+        from asoud_erp.services.request_access import company_access
+
+        day = nowdate()
+        request = self.exit(day)
+        role = account_role(self.user, self.company)
+        frappe.get_doc({'doctype': 'Role', 'role_name': role}).insert()
+        frappe.get_doc({'doctype': 'ASOUD Access Assignment', 'user': self.user, 'company': self.company,
+                        'employee': self.employee, 'native_role': role}).insert()
+        self.assertTrue(company_access(self.company, self.user))
+        self.assertIn(role, native_roles(self.user, self.company))
+        self.assertEqual(workflow_request._employee_of(self.company, self.user).name, self.employee)
+        with patch('frappe.utils.nowdate', return_value=add_days(day, 1)):
+            self.assertFalse(company_access(self.company, self.user))
+            self.assertFalse(company_access(self.company, self.user))  # repeated decision has no side effects
+            self.assertEqual(frappe.db.get_value('Employee', self.employee, 'status'), 'Active')
+            self.assertEqual(frappe.db.get_value('User', self.user, 'enabled'), 1)
+            independent = {'user': self.user, 'allow': 'Company', 'for_value': self.company,
+                           'apply_to_all_doctypes': 1}
+            permission = frappe.get_doc({'doctype': 'User Permission', **independent}).insert()
+            self.assertTrue(company_access(self.company, self.user))
+            self.assertNotIn(role, native_roles(self.user, self.company))
+            self.assertIsNone(workflow_request._employee_of(self.company, self.user))
+            frappe.set_user(self.user)
+            try:
+                with self.assertRaises(frappe.PermissionError):
+                    hr_self_service.list_my_employee_advances()
+            finally:
+                frappe.set_user('Administrator')
+            permission.delete()
+            self.void(request)
+            self.assertTrue(company_access(self.company, self.user))
+            self.assertIn(role, native_roles(self.user, self.company))
 
     def training(self):
         from asoud_erp.integration_tests.test_form_execution_training import make_event

@@ -2,6 +2,8 @@
 
 Office cards and selection: [shared authorised scope and contact validation](offices.md).
 
+Person registration and personnel code: [shared person identity](person_identity.md).
+
 Organisation settings: [secretariat directory](secretariats.md).
 For directives, completed mutation receipts return a minimal acknowledgement only
 after verifying the account, selected office and current directive access.

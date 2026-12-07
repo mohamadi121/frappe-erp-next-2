@@ -17,6 +17,7 @@ from asoud_erp.services.hiring_orders import (
     validate_template,
 )
 from asoud_erp.services.jalali import gregorian_to_jalali
+from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
 from asoud_erp.services.request_access import require_company
 from asoud_erp.services.transaction_lines import paging
 
@@ -201,13 +202,14 @@ def list_hiring_order_people(company: str, search: str = "", limit_start: int = 
     rows = frappe.get_all("Employee", filters={"company": company, "status": "Active"},
                           fields=["name", "employee_name", "employee_number", "department", "designation"],
                           order_by="employee_name asc")
+    codes = employee_codes(company, [row.name for row in rows])
     needle = normalize_search(search)
     if needle:
-        rows = [row for row in rows if needle in normalize_search(" ".join(str(row.get(key) or "") for key in
-                                                                         ("name", "employee_name", "employee_number")))]
+        rows = [row for row in rows if needle in normalize_search(
+            f"{row.employee_name or ''} {codes.get(row.name, '')}")]
     page = rows[start:start + length]
     return success([{"name": row.name, "display_name": row.employee_name or "پرسنل منتسب",
-                     "employee_number": row.employee_number or "", "department": row.department or "",
+                     "employee_number": codes.get(row.name) or MISSING_CODE, "department": row.department or "",
                      "designation": row.designation or ""} for row in page],
                    meta={"limit_start": start, "limit_page_length": length, "count": len(page), "total": len(rows)})
 
@@ -494,7 +496,7 @@ def save_hiring_order(
         "company_name": frappe.db.get_value("Company", company, "company_name") or company,
         "employee": emp.name,
         "employee_name": emp.employee_name or "پرسنل منتسب",
-        "employee_number": emp.employee_number or "",
+        "employee_number": employee_code(company, emp.name) or MISSING_CODE,
         "status": status,
         "status_label": status_labels.get(status, status),
         "number": number,

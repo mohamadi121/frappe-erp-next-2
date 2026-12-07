@@ -348,6 +348,31 @@ def main() -> None:
         result = ensure()
     elif action == "status":
         result = state()
+    elif action in {"person-identity-http-prepare", "person-identity-http-cleanup"}:
+        from asoud_erp.services.person_identity import IDENTITY, PARTY
+
+        assert frappe.conf.allow_tests
+        selected = options["company"]
+        assert selected == company()
+        existing = frappe.db.exists("ASOUD Company Setup", selected)
+        if action == "person-identity-http-prepare":
+            if not existing:
+                frappe.get_doc({"doctype": "ASOUD Company Setup", "company": selected,
+                                "office_type": "Legal"}).insert()
+            result = {"setup_created": not bool(existing)}
+        else:
+            title = options["title"]
+            assert title.startswith("E2E- person-identity ")
+            people = frappe.get_all(PARTY, filters={"company": selected, "display_name": title},
+                                    fields=["name", "person_identity"])
+            for record in people:
+                frappe.db.delete(PARTY, {"name": record.name})
+                if record.person_identity and not frappe.db.exists(PARTY, {"person_identity": record.person_identity}):
+                    frappe.db.delete(IDENTITY, {"name": record.person_identity, "organization": selected})
+            if options["setup_created"] == "1":
+                frappe.delete_doc("ASOUD Company Setup", selected, ignore_permissions=True)
+            result = {"cleaned": len(people)}
+        frappe.db.commit()
     elif action == "replay-pilot-snapshot":
         require_replay_test_site()
         key, kind, source = options["key"], options["kind"], options["source"]

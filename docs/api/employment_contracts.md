@@ -191,6 +191,7 @@ Pre-populates contract data for an employee, rendering clauses and resolving sal
   - `company` (str, required)
   - `employee` (str, required): Employee ID (e.g. `HR-EMP-00001`).
   - `template_version` (int, optional): Specific published version (defaults to latest active revision).
+  - `start_date` (ISO date, optional): use the salary assignment effective on the contract's start date. Defaults to today for existing callers.
 - **Behavior**:
   - Missing salary values are explicitly flagged: `has_value: false`, `formatted_amount: "اطلاعات موجود نیست"`. Never silently 0.
   - Calculates total monthly gross from available items.
@@ -251,6 +252,32 @@ Retrieves a single contract by ID with complete rendered snapshot and print payl
   - `contract_id` (str, required): Document name / ID.
 
 ### 4.4 `save_contract_draft`
+
+An addendum uses `addendum: {"parent": "<Contract id>", "reason": "...",
+"changes": {"work_hours": "35", "payroll.base_salary": "..."}}` and
+`start_date` as the effective date. It cannot change the end date, choose
+another workflow, or be combined with a renewal. The base must be an issued
+contract for the same Employee and recorded office. `client_id` is required
+when creating an addendum. The server captures the old value at finalization,
+serializes issuance against the same parent and rejects conflicts for the same
+condition and date before issuing a number. The same template and approval flow
+are used. No Employee or payroll assignment is rewritten.
+
+Contract detail returns `related_addenda` and the authorized `addendum_fields`
+as of `effective_terms_on`. Only finalized conditions effective by that date
+overlay the original snapshot; financial terms use the existing payroll gate.
+The persisted native Contract markup contains no addendum salary figures; the
+authorized print endpoint renders them from the protected snapshot.
+
+Optional `renewed_from` identifies a finalized, signed, dated native Contract
+with an existing Form Entry in the same office and the same Employee. The new
+period must start after the previous contract ends. Renewals reuse the normal
+document template and approval flow and have a separate Contract and Form
+Entry; the parent is not edited. Creation requires `client_id`. The existing
+unique Form Entry `request_key` handles retries independently of the workflow
+fingerprint, and the parent lock serializes competing creation requests. A
+future renewal is not used as the current contract and does not immediately
+change the Employee end-date mirror. No scheduler or backfill is added.
 Creates or updates a contract draft.
 
 - **Method**: `POST`

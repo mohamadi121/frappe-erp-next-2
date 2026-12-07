@@ -11,7 +11,20 @@ import frappe
 
 from asoud_erp.services import access_catalog_layout, account_state, security_audit
 from asoud_erp.services import action_permissions as actions
-from asoud_erp.services.permission_catalog import MEDIUM_ACTIONS, catalog_rows, validate_grant
+from asoud_erp.services.permission_catalog import (
+    MEDIUM_ACTIONS,
+    PROTECTED_HR_DOCTYPES,
+    catalog_rows,
+    validate_grant,
+)
+
+# Native operations, not approvals in the ASOUD workflow runtime. Only publish
+# these where the existing office-bound document hooks enforce submit/cancel.
+OFFICE_HR_NATIVE_ACTIONS = {
+    'Attendance': ('submit', 'cancel'),
+    'Full and Final Statement': ('submit', 'cancel'),
+}
+ACCOUNT_ACTIONS = (*MEDIUM_ACTIONS, 'submit', 'cancel')
 
 
 def gate(company):
@@ -40,10 +53,12 @@ def catalog():
     for row in rows:
         meta = frappe.get_meta(row['doctype'])
         # Shared native masters without an office owner cannot safely be made office-specific.
-        if not meta.has_field('company'):
+        employee_link = meta.get_field('employee')
+        if not meta.has_field('company') and not (row['doctype'] == 'Employee Checkin'
+                and employee_link and employee_link.options == 'Employee'):
             continue
-        supported = [a for a in MEDIUM_ACTIONS if a in row['actions']
-                     and any(not p.get('permlevel') and p.get(a) for p in meta.permissions)]
+        candidates = [*row['actions'], *(OFFICE_HR_NATIVE_ACTIONS.get(row['doctype'], ()) if meta.is_submittable else ())]
+        supported = [a for a in candidates if any(not p.get('permlevel') and p.get(a) for p in meta.permissions)]
         if not supported:
             continue
         finance = financial_group(row['doctype'])
@@ -91,7 +106,7 @@ def profile_row(doc):
     native, specialized = actions.template(doc.get('template_permissions'))
     return {'name': doc.name, 'title': doc.title, 'description': doc.description or '',
             'company': doc.get('company'), 'modified': str(doc.modified),
-            'readonly': not bool(doc.get('company')),
+            'readonly': not bool(doc.get('company')), 'enabled': bool(doc.get('enabled')),
             'grants': native, 'action_permissions': specialized}
 
 
@@ -242,15 +257,18 @@ def assignment(company, employee):
 
 
 def get_account(company, employee):
+    from asoud_erp.services.person_identity import MISSING_CODE, employee_code
+
     doc = person(company, employee)
     row = frappe.db.get_value('ASOUD Access Assignment', {'company': company, 'employee': employee},
         ['name', 'user', 'native_role', 'managed_role', 'modified'], as_dict=True)
     grants = {}
     if row:
         for p in frappe.get_all('Custom DocPerm', filters={'role': row.native_role},
-                fields=['parent', 'permlevel', *MEDIUM_ACTIONS], limit_page_length=0):
+                fields=['parent', 'permlevel', *ACCOUNT_ACTIONS], limit_page_length=0):
             key = p.parent + (f'::{p.permlevel}' if p.permlevel else '')
-            grants[key] = [a for a in MEDIUM_ACTIONS if p.get(a)]
+            allowed = (*MEDIUM_ACTIONS, *OFFICE_HR_NATIVE_ACTIONS.get(p.parent, ()))
+            grants[key] = [a for a in allowed if p.get(a) and not (a == 'delete' and p.parent in PROTECTED_HR_DOCTYPES)]
     raw_login = doc.user_id or ''
     suffix = '@users.asoud.invalid'
     mobile_login = raw_login.endswith(suffix) and raw_login.removesuffix(suffix).isdigit()
@@ -282,7 +300,7 @@ def get_account(company, employee):
     }, fields=['occurred_on', 'actor', 'action', 'result'], limit_page_length=15) if row and row.user == doc.user_id else []
     return {'employee': employee, 'title': doc.employee_name, 'designation': doc.designation or '',
         'company': company, 'department': doc.department or '',
-        'personnel_code': doc.employee_number or employee,
+        'personnel_code': employee_code(company, employee) or MISSING_CODE,
         'mobile': registered_contact(doc, 'mobile'), 'email': registered_contact(doc, 'email'),
         'created_on': user.creation if user else None, 'last_login': user.last_login if user else None,
         'account_modified_on': user.modified if user else None, 'account_history': history,
@@ -458,7 +476,7 @@ def registered_contact(doc, method):
 
 
 def create_account(company, employee, contact=None, method='email', invite=False, delivery=None,
-                   *, username=None, channels=None):
+                   *, username=None, channels=None, profile=None, grants=None, profile_revision=None):
     from asoud_erp.services.credential_policy import normalize_email, normalize_mobile
 
     doc = person(company, employee)
@@ -501,6 +519,24 @@ def create_account(company, employee, contact=None, method='email', invite=False
         frappe.throw('این شناسه حساب دارد؛ اتصال آن باید جداگانه توسط مدیر بررسی شود.')
     frappe.db.savepoint('office_account_create')
     try:
+        if channel_flow and (profile is not None or grants is not None or profile_revision is not None):
+            frappe.db.get_value('Company', company, 'name', for_update=True)
+            if profile:
+                template = frappe.db.get_value('ASOUD Role Definition',
+                    {'name': profile, 'company': company, 'enabled': 1},
+                    ['template_key', 'modified'], as_dict=True, for_update=True)
+                if not template or not template.template_key or str(template.modified) != profile_revision:
+                    frappe.throw('پروفایل این دفتر تغییر کرده یا معتبر نیست؛ دوباره انتخاب کنید.',
+                                 frappe.TimestampMismatchError)
+            elif profile_revision is not None:
+                frappe.throw('نسخهٔ پروفایل بدون انتخاب پروفایل معتبر نیست.')
+            if not isinstance(grants, dict):
+                frappe.throw('جدول مجوزهای حساب معتبر نیست.')
+            grants = normalize(grants)
+            for key, chosen in grants.items():
+                parent, separator, _ = key.partition('::')
+                if separator and not set(chosen).issubset(grants.get(parent, [])):
+                    frappe.throw('برای مجوز جزئیات باید مجوز متناظر سند هم انتخاب شود.')
         # Native Employee linking never creates a new Employee or a personnel profile.
         live_employee = frappe.db.get_value('Employee', employee,
             ['user_id', 'company', 'status', 'cell_number', 'personal_email', 'company_email'],
@@ -536,6 +572,8 @@ def create_account(company, employee, contact=None, method='email', invite=False
         state.activation_pending = 1
         state.save(ignore_permissions=True)
         result = get_account(company, employee)
+        if channel_flow and (profile is not None or grants is not None):
+            result = save_account_access(company, employee, grants, result['token'], profile)
         if invite and not channel_flow:
             result['activation'] = invite_account(company, employee, registered=use_registered_contact,
                                                   delivery=delivery)

@@ -16,6 +16,7 @@ from frappe.utils import getdate
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.jalali import gregorian_to_jalali
+from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
 from asoud_erp.services.personnel_introduction_letter_workflow import validate_workflow, workflow_options
 from asoud_erp.services.personnel_introduction_letters import (
     DEFAULT_TEMPLATE,
@@ -362,8 +363,9 @@ def get_employee_options(company: str) -> dict:
         order_by="employee_name asc",
         limit_page_length=200,
     )
+    codes = employee_codes(company, [emp["employee"] for emp in employees])
     for emp in employees:
-        emp["employee_number"] = emp.get("employee_number") or ""
+        emp["employee_number"] = codes.get(emp["employee"]) or MISSING_CODE
         emp["date_of_joining"] = _format_jalali(emp.get("date_of_joining"))
         nat_id, loc = _get_employee_extra(emp["employee"])
         emp["national_id"] = nat_id
@@ -580,7 +582,7 @@ def save_draft(
     values = {
         "employee": {
             "employee_name": emp.employee_name or "",
-            "employee_number": emp.employee_number or "",
+            "employee_number": employee_code(company, emp.name) or MISSING_CODE,
             "national_id": national_id or "",
             "department": emp.department or "",
             "designation": emp.designation or "",
@@ -643,7 +645,7 @@ def save_draft(
         "company": company,
         "employee": employee,
         "employee_name": emp.employee_name or "",
-        "employee_number": emp.employee_number or "",
+        "employee_number": employee_code(company, emp.name) or MISSING_CODE,
         "recipient_type": rec_type,
         "recipient_name": rec_clean,
         "bank_name": bank_clean,

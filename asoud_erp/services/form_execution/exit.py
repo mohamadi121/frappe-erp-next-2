@@ -45,6 +45,46 @@ def check(params: dict) -> dict:
             'notes': _optional_text(params.get('notes'), 'توضیحات تسویه حساب باید متن باشد.')}
 
 
+def ended_employees(company, employees):
+    """Office-local cutoff from completed exit executions; never mutate HRMS or User."""
+    import frappe
+    from frappe.utils import nowdate
+
+    from asoud_erp.services.request_void_actions import EFFECTS, _change
+
+    employees = tuple({employee for employee in employees if employee})
+    if not employees or not frappe.db.table_exists('Exit Interview'):
+        return set()
+    rows = frappe.db.sql(
+        """select r.requester_employee, r.workflow_instance, a.change_json
+           from `tabASOUD Workflow Request` r
+           join `tabASOUD Workflow Instance` i on i.name = r.workflow_instance
+                and i.reference_doctype = 'ASOUD Workflow Request' and i.reference_name = r.name
+           join `tabExit Interview` x on x.name = r.native_name and x.employee = r.requester_employee
+                and x.company = r.company and x.docstatus < 2
+           join `tabASOUD Workflow Activity` a on a.workflow_instance = i.name and a.action = %s
+                and a.owner = 'Administrator' and a.actor = 'Administrator'
+           where r.company = %s and r.requester_employee in %s and i.status = 'Completed'
+                and r.native_status = 'Created' and r.native_doctype = 'Exit Interview'
+           order by a.created_on desc, a.creation desc, a.name desc""", (EFFECTS, company, employees), as_dict=True)
+    today = nowdate()
+    seen, ended = set(), set()
+    for row in rows:
+        if row.workflow_instance in seen:
+            continue  # after reissue, only the latest execution can be authoritative
+        seen.add(row.workflow_instance)
+        after = _change(row).get('after')
+        if not isinstance(after, dict):
+            continue
+        try:
+            last_day = _day(after.get('relieving_date'))
+        except ValueError:
+            continue
+        if last_day < today:  # the approved last working day is inclusive
+            ended.add(row.requester_employee)
+    return ended
+
+
 def build(params: dict, ctx: dict) -> dict:
     if not isinstance(ctx, dict):
         raise ValueError('اطلاعات تسویه حساب معتبر نیست.')

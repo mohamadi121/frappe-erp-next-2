@@ -19,6 +19,13 @@ def validate_rows(rows):
                for key in ("code", "title", "parent", "department", "employee")}
         if "department_id" in source:
             row["department_id"] = str(source.get("department_id") or "").strip()
+        if "designation_id" in source:
+            row["designation_id"] = str(source.get("designation_id") or "").strip()
+        if "reporting_changes" in source:
+            changes = source["reporting_changes"]
+            if not isinstance(changes, list) or len(changes) > 50 or any(not isinstance(value, dict) for value in changes):
+                raise ValueError("درخواست تغییر مدیر معتبر نیست.")
+            row["reporting_changes"] = changes
         if "occupants" in source:
             occupants = source["occupants"]
             if not isinstance(occupants, list) or any(not isinstance(x, str) or not x.strip() for x in occupants):

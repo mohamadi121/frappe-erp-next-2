@@ -66,12 +66,35 @@ def _build_response(contract, data):
 
 
 def _finalize(contract, entry, data):
-    from asoud_erp.api.v1.employment_contracts import _format_jalali, _letterhead
-    from asoud_erp.services.employment_contract import generate_contract_print_data
+    from asoud_erp.api.v1.employment_contracts import (
+        _addendum_base,
+        _addendum_changes,
+        _contract_addenda,
+        _format_jalali,
+        _letterhead,
+        _renewal_parent,
+    )
+    from asoud_erp.services.employment_contract import addendum_clauses, generate_contract_print_data
 
     today = nowdate()
-    official_number = make_autoname(number_pattern("CNT", getdate(today)))
     emp_company = getattr(contract, "company", None) or frappe.db.get_value("Employee", contract.party_name, "company")
+    if data.get("renewed_from"):
+        if not entry or emp_company != entry.company:
+            frappe.throw(_("دفتر ثبت و دفتر فعلی پرسنل یکسان نیستند."))
+        _renewal_parent(emp_company, contract.party_name, data["renewed_from"], contract.start_date)
+    addendum = data.get("addendum")
+    if addendum:
+        current_office = frappe.db.get_value("Employee", contract.party_name, "company")
+        if (not entry or emp_company != entry.company or current_office != entry.company
+                or str(contract.start_date) != addendum["effective_date"]):
+            frappe.throw(_("دفتر یا تاریخ اثر الحاقیه معتبر نیست."))
+        base, parent_end = _addendum_base(emp_company, contract.party_name, addendum["parent"], getdate(contract.start_date))
+        if str(contract.end_date or "") != str(parent_end or ""):
+            frappe.throw(_("الحاقیه نمی‌تواند مدت قرارداد مبنا را تغییر دهد."))
+        siblings = _contract_addenda(emp_company, contract.party_name, addendum["parent"], lock=True)
+        addendum["changes"] = _addendum_changes(base, siblings, addendum["effective_date"],
+            {key: change["new"] for key, change in addendum["changes"].items()}, final=True, exclude=contract.name)
+    official_number = make_autoname(number_pattern("CNT", getdate(today)))
 
     data.update(
         contract_number=official_number,
@@ -92,11 +115,13 @@ def _finalize(contract, entry, data):
         contract_number=official_number,
         issue_date=_format_jalali(today),
         employee_name=contract.party_full_name,
-        rendered_clauses=data.get("rendered_clauses", []),
+        rendered_clauses=addendum_clauses(addendum, False) if addendum else data.get("rendered_clauses", []),
         salary_table=data.get("salary_table", []),
         total_monthly_formatted=data.get("formatted_total_monthly", ""),
         letterhead_html=letterhead_html,
         company_name=emp_company,
+        renewal_parent_number=data.get("renewal_parent_number"),
+        addendum_info=addendum,
     )
 
     contract.contract_terms = final_print["html"]
@@ -106,23 +131,39 @@ def _finalize(contract, entry, data):
     contract.status = "Active"
     contract.flags.ignore_permissions = True
     contract.submit()
-    if contract.end_date:
+    if not addendum and contract.end_date and (not data.get("renewed_from") or getdate(contract.start_date) <= getdate(today)):
         frappe.db.set_value("Employee", contract.party_name, "contract_end_date", contract.end_date)
 
 
-def submit(contract_id: str, revision: int | None = None, request_id: str | None = None) -> dict:
-    from asoud_erp.api.v1.workflow_request import create_request
+def _lock_addendum_parent(entry_name):
+    if not entry_name:
+        return
+    raw = frappe.db.get_value("ASOUD Form Entry", entry_name, "values_json")
+    addendum = json.loads(raw or "{}").get("addendum")
+    if addendum:
+        frappe.db.get_value("Contract", addendum["parent"], "name", for_update=True)
 
-    contract = frappe.get_doc("Contract", contract_id, for_update=True)
-    emp_company = frappe.db.get_value("Employee", contract.party_name, "company")
+
+def submit(contract_id: str, revision: int | None = None, request_id: str | None = None) -> dict:
+    from asoud_erp.api.v1.employment_contracts import _has_payroll_permission
+    from asoud_erp.api.v1.workflow_request import create_request
 
     entry_name = frappe.db.get_value(
         "ASOUD Form Entry",
-        {"reference_doctype": "Contract", "reference_name": contract.name},
+        {"reference_doctype": "Contract", "reference_name": contract_id},
         "name",
     )
+    _lock_addendum_parent(entry_name)
+    contract = frappe.get_doc("Contract", contract_id, for_update=True)
+    emp_company = frappe.db.get_value("Employee", contract.party_name, "company")
     entry = frappe.get_doc("ASOUD Form Entry", entry_name, for_update=True) if entry_name else None
     data = json.loads(entry.values_json or "{}") if entry else {}
+    addendum = data.get("addendum")
+    if addendum:
+        if entry.company != emp_company:
+            frappe.throw(_("دفتر الحاقیه با دفتر پرسنل یکسان نیست."), frappe.PermissionError)
+        if any(key.startswith("payroll.") for key in addendum["changes"]) and not _has_payroll_permission(emp_company):
+            frappe.throw(_("مجوز ارسال الحاقیهٔ مالی برای تأیید را ندارید."), frappe.PermissionError)
 
     # Request-key replay
     if request_id and data.get("send_request_id") == request_id:
@@ -217,6 +258,7 @@ def on_instance_update(instance, method=None):
     status = frappe.db.get_value("ASOUD Workflow Instance", instance.name, "status")
     if status not in {"Completed", "Rejected", "Cancelled", "Failed"}:
         return
+    _lock_addendum_parent(entry_name)
     entry = frappe.get_doc("ASOUD Form Entry", entry_name, for_update=True)
     data = json.loads(entry.values_json or "{}")
     if data.get("status") != "pending" or data.get("workflow_instance") != instance.name:

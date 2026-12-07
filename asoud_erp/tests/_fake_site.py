@@ -194,6 +194,9 @@ class FakeDB:
     def __init__(self, site):
         self.site = site
 
+    def table_exists(self, doctype):
+        return doctype in self.site.tables
+
     def has_column(self, doctype, fieldname):
         # This in-memory fixture represents only columns present in its rows.
         # Real schema/migration behavior is covered by native integration tests.

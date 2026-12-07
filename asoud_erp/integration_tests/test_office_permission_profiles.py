@@ -84,6 +84,22 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         self.assertNotIn(result['code'], audit)
         self.assertIn('failed', audit)
 
+    def test_create_account_validates_profile_revision_and_saves_native_grants(self):
+        employee = self.employee(self.company)
+        username = 'grants_' + frappe.generate_hash(length=12).lower()
+        profile = self.profile()
+        other = self.profile(self.second)
+        for selected, revision in ((profile, 'old'), (other, other['modified'])):
+            with self.assertRaises(frappe.TimestampMismatchError):
+                access.create_account(self.company, employee.name, username=username, channels=['manual'],
+                    profile=selected['name'], profile_revision=revision, grants={})
+        self.assertFalse(frappe.db.get_value('Employee', employee.name, 'user_id'))
+        saved = access.create_account(self.company, employee.name, username=username, channels=['manual'],
+            profile=profile['name'], profile_revision=profile['modified'], grants={'Journal Entry': ['read']})
+        self.assertEqual(saved['profile'], profile['name'])
+        self.assertEqual(saved['grants'], {'Journal Entry': ['read']})
+        self.assertEqual(access.get_profile(self.company, profile['name'])['grants'], profile['grants'])
+
     def test_account_lifecycle_preserves_employee_and_revokes_invitation(self):
         employee, account = self.account()
         user = account['user']
@@ -387,6 +403,22 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         with self.assertRaises(frappe.PermissionError):
             access.list_profiles(self.company)
 
+    def test_native_attendance_submission_is_not_implied_by_create(self):
+        employee, account = self.account()
+        wanted = {'Attendance': ['read', 'create']}
+        saved = access.save_account_access(self.company, employee.name, wanted, account['token'])
+        self.assertTrue(scope.has_grant(account['user'], self.company, 'Attendance', 'create'))
+        self.assertFalse(scope.has_grant(account['user'], self.company, 'Attendance', 'submit'))
+        saved = access.save_account_access(self.company, employee.name,
+            {'Attendance': ['read', 'create', 'submit']}, saved['token'])
+        self.assertIn('submit', saved['grants']['Attendance'])
+        self.assertTrue(scope.has_grant(account['user'], self.company, 'Attendance', 'submit'))
+        self.assertFalse(scope.has_grant(account['user'], self.second, 'Attendance', 'submit'))
+        self.assertFalse(scope.has_grant(account['user'], self.company, 'Attendance', 'cancel'))
+        with self.assertRaises(frappe.ValidationError):
+            access.save_account_access(self.company, employee.name,
+                {'Attendance': ['read', 'delete']}, saved['token'])
+
     def test_submitted_company_cannot_disguise_a_foreign_document(self):
         employee, account = self.account()
         access.save_account_access(self.company, employee.name,
@@ -396,6 +428,34 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         foreign.db_insert()  # isolated, unposted draft; no ledger side effects
         foreign.company = self.company
         self.assertFalse(scope.permission(foreign, account['user'], ptype='write'))
+
+    def test_terminated_employee_loses_profile_grant_without_losing_independent_office_access(self):
+        from asoud_erp.services.request_access import company_access
+
+        employee, account = self.account()
+        user = account['user']
+        access.save_account_access(self.company, employee.name, {'Journal Entry': ['read']}, account['token'])
+        independent = {'user': user, 'allow': 'Company', 'for_value': self.company, 'apply_to_all_doctypes': 1}
+        if not frappe.db.exists('User Permission', independent):
+            frappe.get_doc({'doctype': 'User Permission', **independent}).insert(ignore_permissions=True)
+        role = access.account_role(user, self.company)
+        self.assertIn(role, scope.native_roles(user, self.company))
+        self.assertTrue(scope.has_grant(user, self.company, 'Journal Entry', 'read'))
+
+        # A planned exit date on its own does not terminate employment.
+        frappe.db.set_value('Employee', employee.name, 'relieving_date', now_datetime().date())
+        self.assertTrue(scope.has_grant(user, self.company, 'Journal Entry', 'read'))
+
+        # Represent an authoritative HR status change, without submitting any financial document.
+        frappe.db.set_value('Employee', employee.name, 'status', 'Left')
+        self.assertTrue(company_access(self.company, user))
+        self.assertNotIn(role, scope.native_roles(user, self.company))
+        self.assertFalse(scope.has_grant(user, self.company, 'Journal Entry', 'read'))
+        own = frappe.get_doc({'doctype': 'Journal Entry', 'company': self.company})
+        self.assertFalse(frappe.has_permission('Journal Entry', 'read', doc=own, user=user))
+        self.assertEqual(scope.query(user, 'Journal Entry'), '1=0')
+        self.assertTrue(frappe.db.exists('ASOUD Access Assignment', {'user': user, 'employee': employee.name}))
+        self.assertEqual(frappe.db.get_value('Employee', employee.name, 'user_id'), user)
 
     def test_system_manager_is_not_global_office_owner(self):
         from asoud_erp.services.request_access import company_access

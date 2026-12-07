@@ -191,6 +191,10 @@ New temporary password (shown once), forces a change at the next sign-in; audite
 Employee, the whole company is the team, `ASOUD Work Report.reporter` records the sender when there is no Employee,
 and reports are routed to the manager pool when there is no direct manager. Nobody can review their own report.
 
+### Closed employment
+
+Registration does not reopen a non-active Employee or reuse an employment period after an approved exit cutoff. It rejects before saving the personnel profile, modifying its dates, or enabling the account. A new approved employment period must be recorded separately.
+
 ## Errors summary
 
 | Situation | Exception | Message (Persian) |

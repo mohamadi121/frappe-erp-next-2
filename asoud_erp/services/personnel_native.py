@@ -23,6 +23,24 @@ EXTERNAL_TYPES = {"Employee Checkin": "attendance", "Attendance": "attendance",
                   "Appraisal": "evaluation", "File": "document", "Comment": "history", "Version": "history"}
 
 
+def record_access(person, native_type=None, action='read', *, linked=True):
+    from asoud_erp.services.office_permission_scope import hr_subject_access
+
+    resource = 'ASOUD Personnel Record'
+    if (linked or native_type in {None, 'File', 'Comment', 'Version'}) and not hr_subject_access(
+        person.company, person.employee, resource, action
+    ):
+        return False
+    if native_type in {'Attendance', 'Employee Checkin', 'Appraisal'}:
+        return hr_subject_access(person.company, person.employee, native_type, action)
+    return True
+
+
+def require_record_access(person, native_type=None, action='read', *, linked=True):
+    if not record_access(person, native_type, action, linked=linked):
+        frappe.throw('برای این عملیات روی سابقهٔ پرسنلی در این دفتر مجوز ندارید.', frappe.PermissionError)
+
+
 def external_id(doctype, name):
     return f"native:{doctype}:{name}"
 
@@ -87,7 +105,7 @@ def external_records(person, linked):
     employee = employee_for(person)
     rows = []
     for doctype in EXTERNAL_TYPES:
-        if not frappe.db.exists("DocType", doctype):
+        if not frappe.db.exists("DocType", doctype) or not record_access(person, doctype, linked=False):
             continue
         if doctype == "File":
             filters = {"attached_to_doctype": "Employee", "attached_to_name": employee.name, "is_private": 1}

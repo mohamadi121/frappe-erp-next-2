@@ -85,6 +85,77 @@ PAYROLL_CATALOG_FIELDS = [
     {"id": "payroll.other_benefit", "label": "سایر مزایا", "type": "Money", "group": "مزایا"},
 ]
 
+ADDENDUM_FIELDS = {
+    "work_hours": {"label": "ساعات کار هفتگی", "type": "Hours"},
+    "work_location": {"label": "محل انجام کار", "type": "Text"},
+    "work_conditions": {"label": "شرایط کار", "type": "Text"},
+    "other_terms": {"label": "سایر شروط توافق‌شده", "type": "Text"},
+    **{row["id"]: {"label": row["label"], "type": row["type"]} for row in PAYROLL_CATALOG_FIELDS},
+}
+
+
+def normalize_addendum(value, can_payroll):
+    if not isinstance(value, dict) or set(value) != {"parent", "reason", "changes"}:
+        raise ValueError("اطلاعات الحاقیه معتبر نیست.")
+    parent, reason, changes = (value[key] for key in ("parent", "reason", "changes"))
+    if not isinstance(parent, str) or not parent.strip() or not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 2000:
+        raise ValueError("قرارداد مبنا و دلیل تغییر را مشخص کنید.")
+    if not isinstance(changes, dict) or not changes or not changes.keys() <= ADDENDUM_FIELDS.keys():
+        raise ValueError("حداقل یک شرط مجاز را انتخاب کنید؛ مدت، انتساب و پایان همکاری از این مسیر تغییر نمی‌کند.")
+    result = {}
+    for key, raw in changes.items():
+        kind = ADDENDUM_FIELDS[key]["type"]
+        if kind == "Money" and not can_payroll:
+            raise PermissionError("مجوز تغییر شروط مالی قرارداد را ندارید.")
+        if kind in {"Money", "Hours"}:
+            number = to_ascii_digits(str(raw)).strip()
+            pattern = r"[0-9]{1,15}" if kind == "Money" else r"[0-9]{1,3}(?:\.[0-9]{1,2})?"
+            if not re.fullmatch(pattern, number) or (kind == "Hours" and Decimal(number) > 168):
+                raise ValueError("مبلغ یا ساعات هفتگی واردشده معتبر نیست.")
+            result[key] = int(number) if kind == "Money" else float(number)
+        else:
+            if not isinstance(raw, str) or not 1 <= len(raw.strip()) <= 4000:
+                raise ValueError("مقدار جدید شرط متنی را وارد کنید.")
+            result[key] = raw.strip()
+    return {"parent": parent.strip(), "reason": reason.strip(), "changes": result}
+
+
+def contract_terms_at(base, addenda, as_of, *, before=False, exclude=None):
+    """Overlay only approved clauses; no scheduler or update to the base contract."""
+    values = {"work_location": base.get("work_location")}
+    for row in base.get("salary_table") or []:
+        key = row.get("fieldRef")
+        if key in ADDENDUM_FIELDS and row.get("has_value", True):
+            values[key] = row.get("amount")
+    applied = set()
+    for child in sorted(addenda, key=lambda row: row["effective_date"]):
+        effective = child["effective_date"]
+        if child["id"] == exclude or child["status"] != "final" or effective > as_of or (before and effective == as_of):
+            continue
+        for key, change in child["changes"].items():
+            if key in ADDENDUM_FIELDS:
+                if (effective, key) in applied:
+                    raise ValueError("برای یک شرط در تاریخ اثر یکسان، دو الحاقیهٔ معتبر وجود دارد.")
+                applied.add((effective, key))
+                values[key] = change["new"]
+    return values
+
+
+def visible_contract_terms(values, can_payroll):
+    return {key: value for key, value in values.items() if can_payroll or not key.startswith("payroll.")}
+
+
+def addendum_clauses(addendum, can_payroll):
+    def label(value):
+        return "ثبت نشده" if value is None else str(value)
+
+    return [
+        {"title": "دلیل تغییر", "body": addendum["reason"]},
+        *[{"title": ADDENDUM_FIELDS[key]["label"],
+           "body": f"مقدار پیشین: {label(change['old'])} | مقدار جدید: {label(change['new'])}"}
+          for key, change in visible_contract_terms(addendum["changes"], can_payroll).items()],
+    ]
+
 _PLACEHOLDER_REGEX = re.compile(r"\{\{([a-zA-Z0-9_\.]+)\}\}")
 # Wider matcher used only by render_contract_articles_with_findings: any {{...}}
 # span is a token candidate, so a malformed spelling (spaces, Persian digits,
@@ -322,7 +393,7 @@ def _format_jalali_date(value: Any) -> str:
         return str(value)
 
 
-def build_personnel_context(emp: dict[str, Any]) -> dict[str, Any]:
+def build_personnel_context(emp: dict[str, Any], shared_person_code: str | None = None) -> dict[str, Any]:
     """Builds the ``personnel`` render-context group from an Employee row.
 
     Pure: takes the Employee fields (as a dict) and returns the context group.
@@ -335,7 +406,7 @@ def build_personnel_context(emp: dict[str, Any]) -> dict[str, Any]:
         "last_name": emp.get("last_name") or "",
         "father_name": emp.get("father_name") or "",
         "national_id": emp.get("national_id") or "",
-        "employee_number": emp.get("name") or "",
+        "employee_number": shared_person_code or "ثبت نشده",
         "department": emp.get("department") or "",
         "job_title": emp.get("designation") or "",
         "date_of_joining": _format_jalali_date(emp.get("date_of_joining")),
@@ -424,7 +495,7 @@ def get_field_catalog(has_payroll_permission: bool = True) -> dict[str, Any]:
                 {"id": "personnel.last_name", "label": "نام خانوادگی", "type": "Text", "source": "Employee.last_name"},
                 {"id": "personnel.father_name", "label": "نام پدر", "type": "Text", "source": "Employee.father_name"},
                 {"id": "personnel.national_id", "label": "کد ملی", "type": "Text", "source": "Employee.national_id"},
-                {"id": "personnel.employee_number", "label": "کد پرسنلی", "type": "Text", "source": "Employee.name"},
+                {"id": "personnel.employee_number", "label": "کد پرسنلی", "type": "Text", "source": "ASOUD Person Identity.person_code"},
                 {"id": "personnel.department", "label": "واحد سازمانی", "type": "Text", "source": "Employee.department"},
                 {"id": "personnel.job_title", "label": "عنوان شغلی", "type": "Text", "source": "Employee.designation"},
                 {"id": "personnel.date_of_joining", "label": "تاریخ شروع همکاری", "type": "Date", "source": "Employee.date_of_joining"},
@@ -488,6 +559,8 @@ def generate_contract_print_data(
     total_monthly_formatted: str,
     letterhead_html: str | None = None,
     company_name: str | None = None,
+    renewal_parent_number: str | None = None,
+    addendum_info: dict | None = None,
 ) -> dict[str, Any]:
     """Builds the complete print payload for an employment contract.
 
@@ -499,6 +572,13 @@ def generate_contract_print_data(
     # Construct clean A4 RTL HTML
     header_content = letterhead_html or f"<div style='text-align:center;'><h2>{html.escape(company_name or '')}</h2></div>"
     banner_html = f"<div class='draft-banner'>{draft_banner}</div>" if draft_banner else ""
+    renewal_html = (f"<p>تمدید قرارداد شمارهٔ <bdi>{html.escape(renewal_parent_number)}</bdi></p>"
+                    if renewal_parent_number else "")
+    if addendum_info:
+        parent_number = html.escape(addendum_info.get("parent_number") or "ثبت نشده")
+        year, month, day = gregorian_to_jalali(date.fromisoformat(addendum_info["effective_date"]))
+        effective = to_persian_digits(f"{year:04d}/{month:02d}/{day:02d}")
+        renewal_html = f"<h2>الحاقیه قرارداد کار</h2><p>قرارداد مبنا: <bdi>{parent_number}</bdi> · تاریخ اثر: <bdi>{effective}</bdi></p>"
 
     clauses_html = "".join(
         f"<div class='clause'><h3>{html.escape(c.get('title', ''))}</h3><p>{html.escape(c.get('body', ''))}</p></div>"
@@ -510,7 +590,7 @@ def generate_contract_print_data(
         for r in salary_table
     )
 
-    salary_section_html = f"""
+    salary_section_html = "" if addendum_info else f"""
     <div class='salary-section'>
         <h3>جدول حقوق و مزایا</h3>
         <table class='salary-table'>
@@ -582,7 +662,7 @@ def generate_contract_print_data(
 </head>
 <body>
     <div class="header">{header_content}</div>
-    {banner_html}
+    {banner_html}{renewal_html}
     <div class="meta-bar">
         <span><strong>شماره قرارداد:</strong> <bdi>{html.escape(display_number)}</bdi></span>
         <span><strong>تاریخ تنظیم:</strong> {to_persian_digits(issue_date)}</span>

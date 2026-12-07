@@ -1023,7 +1023,9 @@ class TestFormRecordSources(APITestCase):
             self.submit(name, rev, {"rows": [{"n": "a"}, {"n": "a"}]}, "h" * 24)
         entry = self.submit(name, rev, {"boss": self.other, "old": "x", "new": "y", "rows": [{"n": "a"}, {"n": "b"}]}, "i" * 24)["data"]["name"]
         self.assertEqual(forms.get_entry(entry)["data"]["values"]["boss"], self.other)
-        self.assertTrue(forms.get_entry(entry)["data"]["values"]["num"])
+        # A legacy Employee without an identity link must not expose its
+        # internal docname as the new display code.
+        self.assertIsNone(forms.get_entry(entry)["data"]["values"]["num"])
 
 
 class TestContractStartDefault(APITestCase):

@@ -10,7 +10,8 @@ from asoud_erp.services.delegation import OFFICE_CREATOR_ROLE
 from asoud_erp.services.digits import normalize_numeric_text
 from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.jalali import jalali_fiscal_period
-from asoud_erp.services.request_access import require_company
+from asoud_erp.services.person_identity import _structure, organization_for
+from asoud_erp.services.request_access import company_access, require_company
 from asoud_erp.services.setup_service import (
     ALLOWED_CHART_TEMPLATES,
     ALLOWED_DISPLAY_CURRENCIES,
@@ -107,6 +108,15 @@ def list_offices() -> dict:
 
 
 @frappe.whitelist()
+def get_office_organization_options() -> dict:
+    require_roles(("System Manager", OFFICE_CREATOR_ROLE))
+    tree, offices = _structure()
+    return success([{"id": company, "label": company} for company in sorted(offices)
+                    if tree.get(company, (None, False))[1] and organization_for(company, tree, offices)
+                    and company_access(company) and frappe.has_permission("Company", "write", doc=company)])
+
+
+@frappe.whitelist()
 def get_setup_status(company: str | None = None) -> dict:
     require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     selected = company or frappe.defaults.get_user_default('company')
@@ -158,6 +168,7 @@ def save_office(
     fiscal_year: str | None = None,
     chart_template: str | None = None,
     description: str | None = None,
+    parent_company: str | None = None,
 ) -> dict:
     # «ایجاد دفتر» is an independent permission: System Manager or the dedicated
     # ``ASOUD Office Creator`` role may create; editing an existing office stays with the managers
@@ -177,6 +188,18 @@ def save_office(
                                   commit=True)
             frappe.throw(_("You do not have the permission to create an office"), frappe.PermissionError)
         creator_only = not frappe.has_permission("Company", ptype="create")
+    parent_company = (parent_company or "").strip()
+    if parent_company:
+        if company:
+            frappe.throw("تغییر سازمان دفتر موجود از این فرم مجاز نیست.")
+        if not frappe.db.exists("Company", parent_company):
+            frappe.throw("سازمان بالادستی معتبر نیست.")
+        require_company(parent_company)
+        if not frappe.has_permission("Company", "write", doc=parent_company):
+            frappe.throw("مجوز ایجاد دفتر زیرمجموعهٔ این سازمان را ندارید.", frappe.PermissionError)
+        tree, offices = _structure()
+        if not tree.get(parent_company, (None, False))[1] or not organization_for(parent_company, tree, offices):
+            frappe.throw("سازمان بالادستی از ساختار ثبت‌شده و معتبر انتخاب نشده است.")
     office_type = str(office_type or "").strip()
     title = str(company_name or "").strip()
     if office_type not in ALLOWED_OFFICE_TYPES:
@@ -208,6 +231,8 @@ def save_office(
                 )
                 if same_identity:
                     require_company(duplicate)
+                    if parent_company and frappe.db.get_value("Company", duplicate, "parent_company") != parent_company:
+                        frappe.throw("دفتر موجود به سازمان انتخاب‌شده تعلق ندارد.")
                     return success(_serialize_setup(existing))
             frappe.throw(_("A company with this name already exists"))
         try:
@@ -221,6 +246,7 @@ def save_office(
                 "abbr": abbreviation,
                 "default_currency": "IRR",
                 "country": "Iran",
+                "parent_company": parent_company or None,
             }
         )
         # The explicit gate above authorises the creator; Frappe's DocPerm for Company is not
@@ -247,7 +273,9 @@ def save_office(
     setup.registration_number = normalize_numeric_text(registration_number) or ""
     setup.activity_type = str(activity_type or "Commercial").strip()
     setup.company_type = str(company_type or "").strip()
-    setup.parent_office = str(parent_office or "").strip()
+    if parent_office is not None or not setup_exists:
+        legacy_parent = str(parent_office or "").strip()
+        setup.parent_office = "" if legacy_parent == "ندارد" else legacy_parent
     setup.phone = normalize_numeric_text(phone) or ""
     if landline is not None:
         setup.landline = landline

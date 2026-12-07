@@ -332,18 +332,31 @@ class TestPersonnelIntroductionLetters(APITestCase):
     def test_personnel_code_is_used_in_options_snapshot_and_search(self):
         comp = company()
         employee = frappe.db.get_value("Employee", {"user_id": EMPLOYEE_A_USER}, "name")
-        code = "975310"
-        frappe.db.set_value("Employee", employee, "employee_number", code)
+        from uuid import uuid4
+
+        from asoud_erp.api.v1.party import save_party
+        from asoud_erp.services.person_identity import MISSING_CODE
+
+        frappe.db.set_value("Employee", employee, "employee_number", "975310")
+        if not frappe.db.exists("ASOUD Company Setup", comp):
+            frappe.get_doc({"doctype": "ASOUD Company Setup", "company": comp, "office_type": "Legal"}).insert()
+        profile = save_party(company=comp, party_type="Individual", roles=["Employee"],
+                             display_name=f"پرسنل آزمایشی {uuid4().hex[:8]}",
+                             identity_request_id=str(uuid4()), employee_gender="Male",
+                             birth_date="1990-01-01", date_of_joining="2025-01-01")["data"]
+        code = profile["shared_person_code"]
+        assert code
         frappe.set_user(HR_MANAGER_USER)
         options = api.get_employee_options(company=comp)["data"]
-        assert next(row for row in options if row["employee"] == employee)["employee_number"] == code
+        assert next(row for row in options if row["employee"] == employee)["employee_number"] == MISSING_CODE
+        assert next(row for row in options if row["employee"] == profile["employee"])["employee_number"] == code
         draft = api.save_draft(
-            company=comp, employee=employee, bank_name="بانک ملت",
+            company=comp, employee=profile["employee"], bank_name="بانک ملت",
             purpose="افتتاح حساب", request_key="personnel-code-search",
         )["data"]
         assert draft["employee_number"] == code
         assert draft["values_snapshot"]["employee"]["employee_number"] == code
-        results = api.list_letters(company=comp, query="۹۷۵۳۱۰")["data"]["items"]
+        results = api.list_letters(company=comp, query=code)["data"]["items"]
         assert any(row["name"] == draft["name"] for row in results)
 
     def test_inactive_employee_cannot_be_issued_letter(self):

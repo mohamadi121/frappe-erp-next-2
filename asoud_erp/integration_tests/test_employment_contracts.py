@@ -1,8 +1,10 @@
 """Integration tests for Employment Contracts API (template builder and issuance)."""
 
+from unittest.mock import patch
+from uuid import uuid4
 
 import frappe
-from frappe.utils import nowdate
+from frappe.utils import add_days, nowdate
 
 from asoud_erp.api.v1 import employment_contracts as api
 from asoud_erp.integration_tests.fixtures import APITestCase, company
@@ -16,6 +18,122 @@ from asoud_erp.services.employment_contract import DEFAULT_CLAUSES, DEFAULT_SALA
 
 
 class TestEmploymentContracts(APITestCase):
+    def test_addendum_uses_effective_clause_overlay_and_rejects_same_day_conflict(self):
+        from frappe.utils import getdate
+
+        from asoud_erp.api.v1.personnel_file import _contracts
+        from asoud_erp.services.employment_contract import contract_terms_at
+
+        tenancy = setup_tenancy()
+        frappe.set_user("Administrator")
+        comp = company()
+        employee = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
+        start, end = add_days(nowdate(), -10), add_days(nowdate(), 30)
+        past, today, future = add_days(nowdate(), -2), nowdate(), add_days(nowdate(), 3)
+        parent = api.save_contract_draft(comp, employee, start, end, work_location="دفتر مبنا",
+                                         client_id=uuid4().hex)["data"]["contract_id"]
+        api.finalize_contract(parent)
+        original = api.get_contract_print(parent)["data"]["html"]
+
+        def draft(date, changes, key=None, **extra):
+            return api.save_contract_draft(comp, employee, date, client_id=key or uuid4().hex,
+                addendum={"parent": parent, "reason": "توافق آزمایشی", "changes": changes}, **extra)["data"]["contract_id"]
+
+        def values():
+            return {row["key"]: row["value"] for row in api.get_contract(parent)["data"]["addendum_fields"]}
+
+        with self.assertRaises(frappe.ValidationError):
+            draft(add_days(end, 1), {"work_hours": 35})
+        with self.assertRaises(frappe.ValidationError):
+            draft(today, {"work_hours": 35}, end_date=end)
+        with self.assertRaises(frappe.PermissionError):
+            api.save_contract_draft(tenancy["second"], tenancy["employee_b"], today, client_id=uuid4().hex,
+                addendum={"parent": parent, "reason": "آزمون جداسازی دفاتر", "changes": {"work_hours": 40}})
+        key = uuid4().hex
+        first = draft(past, {"work_location": "دفتر اول", "work_hours": "۳۵"}, key)
+        self.assertEqual(draft(past, {"work_location": "دفتر اول", "work_hours": 35}, key), first)
+        self.assertEqual(draft(past, {"work_location": "دفتر اول", "work_hours": 35}), first)
+        self.assertEqual(values()["work_location"], "دفتر مبنا")
+        api.finalize_contract(first)
+        self.assertEqual(values()["work_location"], "دفتر اول")
+        changes = api.get_contract(first)["data"]["addendum"]["changes"]
+        self.assertEqual(changes["work_location"], {"old": "دفتر مبنا", "new": "دفتر اول"})
+
+        second = draft(today, {"work_hours": 30, "payroll.base_salary": 86420975})
+        api.finalize_contract(second)
+        self.assertEqual(values()["work_hours"], 30)
+        self.assertEqual(values()["work_location"], "دفتر اول")
+        self.assertEqual(api.get_contract(second)["data"]["addendum"]["changes"]["work_hours"]["old"], 35)
+        same_day_other = draft(today, {"work_conditions": "دورکاری"})
+        api.finalize_contract(same_day_other)
+        clash = draft(today, {"work_hours": 22})
+        with self.assertRaisesRegex(frappe.ValidationError, "همین تاریخ اثر"):
+            api.finalize_contract(clash)
+        self.assertEqual(frappe.db.get_value("Contract", clash, "docstatus"), 0)
+        pending_future = draft(future, {"work_hours": 28})
+        api.finalize_contract(pending_future)
+        self.assertEqual(values()["work_hours"], 30)
+        effective = contract_terms_at({}, api._contract_addenda(comp, employee, parent), str(future))
+        self.assertEqual((effective["work_hours"], effective["work_location"]), (28, "دفتر اول"))
+        self.assertEqual(api.get_contract_print(parent)["data"]["html"], original)
+        self.assertEqual(str(frappe.db.get_value("Employee", employee, "contract_end_date")), str(end))
+        rows = {r["name"]: r for r in _contracts(frappe.get_doc("Employee", employee), getdate())}
+        self.assertEqual((rows[second]["state"], rows[second]["addendum_of"], rows[parent]["state"]),
+                         ("addendum", parent, "active"))
+        self.assertIn("86420975", api.get_contract_print(second)["data"]["html"])
+        financial_draft = draft(future, {"payroll.base_salary": 2000})
+        frappe.set_user(HR_MANAGER_USER)
+        self.assertNotIn("86420975", api.get_contract_print(second)["data"]["html"])
+        self.assertNotIn("payroll.base_salary", values())
+        with self.assertRaises(frappe.PermissionError):
+            draft(today, {"payroll.base_salary": 1000})
+        with self.assertRaises(frappe.PermissionError):
+            api.finalize_contract(financial_draft)
+
+    def test_renewal_uses_existing_issuance_without_rewriting_the_parent(self):
+        from uuid import uuid4
+
+        from frappe.utils import add_days, getdate
+
+        from asoud_erp.api.v1.personnel_file import _contracts
+
+        foreign = setup_tenancy()["employee_b"]
+        frappe.set_user("Administrator")
+        comp = company()
+        employee = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
+        start, end = add_days(nowdate(), -2), add_days(nowdate(), 10)
+        parent = api.save_contract_draft(comp, employee, start, end, client_id=uuid4().hex)["data"]["contract_id"]
+        with self.assertRaises(frappe.ValidationError):
+            api.save_contract_draft(comp, employee, add_days(end, 1), add_days(end, 10),
+                                    client_id=uuid4().hex, renewed_from=parent)
+        number = api.finalize_contract(parent)["data"]["contract_number"]
+        before = api.get_contract_print(parent)["data"]["html"]
+        options = dict(company=comp, employee=employee, renewed_from=parent, client_id=uuid4().hex,
+                       start_date=add_days(end, 1), end_date=add_days(end, 10))
+        with self.assertRaises(frappe.ValidationError):
+            api.save_contract_draft(**(options | {"start_date": end}))
+        child = api.save_contract_draft(**options)["data"]["contract_id"]
+        self.assertEqual(api.save_contract_draft(**options)["data"]["contract_id"], child)
+        with self.assertRaises(frappe.ValidationError):
+            api.save_contract_draft(**(options | {"client_id": uuid4().hex}))
+        with self.assertRaises(frappe.PermissionError):
+            api.save_contract_draft(**(options | {"employee": foreign}))
+        rows = {row["name"]: row for row in _contracts(frappe.get_doc("Employee", employee), getdate())}
+        self.assertEqual((rows[child]["renewed_from"], rows[child]["state"], rows[parent]["state"]),
+                         (parent, "draft", "active"))
+        issued = api.finalize_contract(child)["data"]["contract_number"]
+        self.assertIn(number, api.get_contract_print(child)["data"]["html"])
+        self.assertEqual(api.get_contract_print(parent)["data"]["html"], before)
+        rows = {row["name"]: row for row in _contracts(frappe.get_doc("Employee", employee), getdate())}
+        self.assertEqual((rows[child]["state"], rows[child]["number"]), ("upcoming", issued))
+        effective = {row["name"]: row for row in _contracts(
+            frappe.get_doc("Employee", employee), getdate(add_days(end, 1)))}
+        self.assertEqual((effective[parent]["state"], effective[child]["state"]), ("expired", "active"))
+        self.assertEqual(str(frappe.db.get_value("Employee", employee, "contract_end_date")), str(end))
+        next_draft = api.save_contract_draft(comp, employee, add_days(end, 11), add_days(end, 20),
+                                             client_id=uuid4().hex, renewed_from=child)["data"]
+        self.assertEqual(next_draft["renewed_from"], child)
+
     def test_final_print_preserves_letterhead_snapshot(self):
         from uuid import uuid4
 
@@ -80,6 +198,33 @@ class TestEmploymentContracts(APITestCase):
         self.assertNotIn("SECRET-SALARY", json.dumps(detail))
         self.assertNotIn("SECRET-SALARY", json.dumps(api.get_contract_print(draft["contract_id"])))
         self.assertNotIn("SECRET-SALARY", json.dumps(api.list_contracts(comp)))
+
+    def test_contract_identity_and_salary_preview_at_the_effective_date(self):
+        from uuid import uuid4
+
+        from asoud_erp.services.person_identity import MISSING_CODE, employee_code
+
+        frappe.set_user("Administrator")
+        comp = company()
+        employee = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
+        effective = "2040-01-03"
+        for starts, amount in (("2040-01-01", 1234567), ("2040-01-04", 7654321)):
+            # Synthetic historical projection: no payroll operation is performed.
+            frappe.get_doc({"doctype": "Salary Structure Assignment", "name": uuid4().hex,
+                            "employee": employee, "company": comp, "from_date": starts,
+                            "base": amount, "docstatus": 1}).db_insert()
+        preview = api.prepare_contract(comp, employee, start_date=effective)["data"]
+        saved = api.save_contract_draft(comp, employee, effective, client_id=uuid4().hex)["data"]
+        draft = api.get_contract(saved["contract_id"])["data"]
+        def amount(data):
+            return next(row["amount"] for row in data["salary_table"] if row["fieldRef"] == "payroll.base_salary")
+
+        self.assertEqual(amount(preview), 1234567)
+        self.assertEqual(amount(draft), 1234567)
+        expected = employee_code(comp, employee) or MISSING_CODE
+        self.assertEqual(draft["employee_code"], expected)
+        row = next(row for row in api.list_contracts(comp)["data"] if row["contract_id"] == draft["contract_id"])
+        self.assertEqual((row["employee"], row["employee_code"]), (employee, expected))
 
     def test_hr_manager_has_no_implicit_payroll_permission(self):
         frappe.set_user(HR_MANAGER_USER)
@@ -171,11 +316,11 @@ class TestEmploymentContracts(APITestCase):
         frappe.set_user(HR_MANAGER_USER)
         comp = company()
 
-        # Clean slate for template versioning isolation
-        tpl_name = api._template_name(comp)
-        frappe.db.delete("ASOUD Form Revision", {"form": tpl_name})
-        if frappe.db.exists("ASOUD Form", tpl_name):
-            frappe.delete_doc("ASOUD Form", tpl_name, ignore_permissions=True)
+        # Isolate the template's name, not the shared site's records; real versions,
+        # approvals and invoices use the normal Frappe/database paths below.
+        template_name = patch.object(api, "_template_name", return_value=uuid4().hex)
+        template_name.start()
+        self.addCleanup(template_name.stop)
 
         # 1. Designer saves template draft and publishes revision 1
         save_res = api.save_contract_template(comp, DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS)
@@ -394,6 +539,28 @@ class TestEmploymentContracts(APITestCase):
             else:
                 self.assertEqual(res["contract_number"], "پیش‌نویس")
                 self.assertEqual(res["docstatus"], 0)
+
+        # Send two related addenda through the real approval path before either
+        # is issued. Approval of the second must not issue its conflicting document.
+        parent = contract_id
+        pending_addenda = []
+        for hours in (36, 38):
+            frappe.set_user(HR_MANAGER_USER)
+            draft = api.save_contract_draft(comp, emp_name, nowdate(), client_id=uuid4().hex,
+                addendum={"parent": parent, "reason": "آزمون تأیید الحاقیه", "changes": {"work_hours": hours}})["data"]
+            pending = api.finalize_contract(draft["contract_id"], request_id=uuid4().hex)["data"]
+            self.assertEqual(pending["status"], "در جریان")
+            pending_addenda.append(pending)
+        self.assertIsNone(next(row["value"] for row in api.get_contract(parent)["data"]["addendum_fields"]
+                               if row["key"] == "work_hours"))
+        for pending, expected in zip(pending_addenda, ("نهایی", "ناموفق"), strict=True):
+            task = frappe.db.get_value("ASOUD Workflow Task",
+                {"workflow_instance": pending["workflow_instance"], "status": "Open"}, ["name", "assigned_to"], as_dict=True)
+            frappe.set_user(task.assigned_to or "Administrator")
+            complete_workflow_task(task.name, "Approve", comment="آزمون تأیید الحاقیه")
+            result = api.get_contract(pending["contract_id"])["data"]
+            self.assertEqual(result["status"], expected)
+            self.assertEqual(result["docstatus"], int(expected == "نهایی"))
 
         # Reset template back to no workflow for subsequent tests
         frappe.set_user(HR_MANAGER_USER)

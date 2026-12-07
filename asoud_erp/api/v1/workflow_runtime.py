@@ -233,9 +233,12 @@ def _users_for_stage(stage, instance) -> list[str]:
             else []
         )
     elif assignment_type == "Direct Manager":
-        manager = _initiator_employee(instance, "reports_to")
-        user = manager and frappe.db.get_value("Employee", {"name": manager, "status": "Active"}, "user_id")
-        users = [user] if user else []
+        from asoud_erp.services.workflow_user_action import filter_reference_users, reporting_user
+
+        company = workflow_company(instance.name)
+        manager = _initiator_employee(instance, "reports_to") if company else None
+        user = reporting_user(company, manager)
+        users = filter_reference_users(instance, config, [user]) if user else []
     elif assignment_type == "Employee":
         users = frappe.get_all(
             "Employee",
@@ -1248,8 +1251,19 @@ def get_workflow_instance_summaries(names) -> dict:
 
 
 @frappe.whitelist()
-def list_my_workflow_notifications(unread_only: int | str = 0) -> dict:
+def list_my_workflow_notifications(unread_only: int | str = 0, company: str | None = None) -> dict:
     _require_signed_in()
+    if company is not None:
+        from asoud_erp.services.daily_work import notifications
+        from asoud_erp.services.request_access import require_company
+
+        require_company(company)
+        result = notifications(company, frappe.session.user, limit=200,
+                               unread_only=str(unread_only).lower() in {"1", "true"})
+        rows = [{"name": row["id"], "subject": row["title"], "email_content": row["message"],
+                 "document_name": row["instance"], "read": int(row["read"]), "creation": row["creation"]}
+                for row in result["items"]]
+        return success(rows, meta={"total": len(rows), "unread": result["unread"]})
     filters = {
         "for_user": frappe.session.user,
         "document_type": "ASOUD Workflow Instance",

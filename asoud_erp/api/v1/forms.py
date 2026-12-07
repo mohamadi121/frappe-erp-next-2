@@ -541,14 +541,25 @@ def get_link_options(company, source, query='', form=None, filter_field=None, fi
         filters['name'] = ['!=', employee]
     title = meta.title_field or 'name'
     attributes = list(FETCH_ATTRIBUTES.get(source, ()))
-    database_attributes = [key for key in attributes if key != 'employee_count']
+    database_attributes = [key for key in attributes if key not in {'employee_count', 'employee_number'}]
     query = query[:100]
     getter = frappe.get_all if scoped else frappe.get_list
-    rows = getter(source, filters=filters, or_filters={title: ['like', f'%{query}%'], 'name': ['like', f'%{query}%']},
+    match = [[source, title, 'like', f'%{query}%'], [source, 'name', 'like', f'%{query}%']]
+    if source == 'Employee' and query:
+        from asoud_erp.services.person_identity import employees_matching_code
+
+        if matches := employees_matching_code(company, query):
+            match.append([source, 'name', 'in', matches])
+    rows = getter(source, filters=filters, or_filters=match,
                   fields=['name', f'{title} as label', *database_attributes], limit_page_length=30)
     if not attributes:
         return success(rows)
     employee_counts = {}
+    person_codes = {}
+    if source == 'Employee' and rows:
+        from asoud_erp.services.person_identity import employee_codes
+
+        person_codes = employee_codes(company, [row['name'] for row in rows])
     if source == 'Training Event' and rows:
         counts = frappe.get_all(
             'Training Event Employee', filters={'parent': ['in', [row['name'] for row in rows]],
@@ -557,6 +568,10 @@ def get_link_options(company, source, query='', form=None, filter_field=None, fi
         employee_counts = {row.parent: row.count for row in counts}
     for row in rows:
         extra = {key: fetch_value(row.pop(key, None)) for key in database_attributes}
+        if source == 'Employee':
+            extra['employee_number'] = person_codes.get(row['name'])
+            if extra['employee_number']:
+                row['label'] = f"{row['label']} · {extra['employee_number']}"
         if source == 'Training Event' and 'employee_count' in attributes:
             extra['employee_count'] = employee_counts.get(row['name'], 0)
         row['label'] = LABELS[source](row | extra) if source in LABELS else row['label']

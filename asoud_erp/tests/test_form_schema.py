@@ -687,18 +687,21 @@ def test_not_equal_and_unique_schema_rules(schema):
         schema.validate_schema(source_schema([{"key": "t", "label": "t", "type": "Text", "unique": True}]))
 
 
-def test_new_default_sources(schema):
+def test_new_default_sources(schema, monkeypatch):
+    from asoud_erp.services import person_identity
+
     schema.validate_schema(source_schema([{"key": "n", "label": "n", "type": "Text", "default_source": "employee_number"},
                                           {"key": "s", "label": "s", "type": "Text", "default_source": "default_shift"}]))
     with pytest.raises(ValueError, match="پیش‌فرض"):
         schema.validate_schema(source_schema([{"key": "n", "label": "n", "type": "Text", "default_source": "x"}]))
-    values = {"employee_number": "E-7", "default_shift": "صبح"}
+    values = {"name": "HR-EMP-1", "employee_number": "old-native-code", "default_shift": "صبح"}
+    codes = {("ACME", "HR-EMP-1"): "ASOUD-PERSON-00000007"}
     schema.frappe.db.get_value = lambda doctype, filters, field: values.get(field)
-    assert schema.default_value({"default_source": "employee_number"}, "ACME") == "E-7"
+    monkeypatch.setattr(person_identity, "employee_code", lambda office, employee: codes.get((office, employee)))
+    assert schema.default_value({"default_source": "employee_number"}, "ACME") == "ASOUD-PERSON-00000007"
     assert schema.default_value({"default_source": "default_shift"}, "ACME") == "صبح"
-    values.pop("employee_number")
-    values["name"] = "HR-EMP-1"
-    assert schema.default_value({"default_source": "employee_number"}, "ACME") == "HR-EMP-1"
+    codes.clear()
+    assert schema.default_value({"default_source": "employee_number"}, "ACME") is None
 
 
 def test_schedule_references_employee_and_dates(schema):

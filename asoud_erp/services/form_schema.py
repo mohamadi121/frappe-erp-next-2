@@ -99,9 +99,13 @@ def default_value(field, company):
             value = frappe.db.get_value('Employee', employee, 'date_of_joining')
         return value.isoformat() if value else None
     if source in {'employee', 'department', 'designation', 'joining_date', 'employee_number', 'default_shift'}:
+        if source == 'employee_number':
+            from asoud_erp.services.person_identity import employee_code
+
+            return employee_code(company, current_employee(company))
         employee_field = {
             'employee': 'name', 'department': 'department', 'designation': 'designation',
-            'joining_date': 'date_of_joining', 'employee_number': 'employee_number',
+            'joining_date': 'date_of_joining',
             'default_shift': 'default_shift',
         }[source]
         value = frappe.db.get_value(
@@ -109,9 +113,6 @@ def default_value(field, company):
             {'company': company, 'user_id': frappe.session.user, 'status': 'Active'},
             employee_field,
         )
-        if source == 'employee_number' and not value:
-            return frappe.db.get_value(
-                'Employee', {'company': company, 'user_id': frappe.session.user, 'status': 'Active'}, 'name')
         return value.isoformat() if source == 'joining_date' and value else value
     return field.get('default')
 
@@ -863,6 +864,10 @@ def validate_values(schema, raw, company, _file_budget=None):
             return None
         if link['source'] == 'Training Event' and attribute == 'employee_count':
             raw = frappe.db.count('Training Event Employee', {'parent': record, 'parenttype': 'Training Event'})
+        elif link['source'] == 'Employee' and attribute == 'employee_number':
+            from asoud_erp.services.person_identity import employee_code
+
+            raw = employee_code(company, record)
         else:
             raw = frappe.db.get_value(link['source'], record, attribute)
         return fetch_value(raw, field['type'] if field['type'] in {'Date', 'Time'} else None)

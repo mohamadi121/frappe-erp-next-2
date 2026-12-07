@@ -206,8 +206,11 @@ def company_settings(company):
 
 
 def _employee_of(company, user):
-    return frappe.db.get_value("Employee", {"user_id": user, "company": company, "status": "Active"},
-                               ["name", "employee_name", "department", "branch"], as_dict=True)
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    employee = frappe.db.get_value("Employee", {"user_id": user, "company": company, "status": "Active"},
+                                   ["name", "employee_name", "department", "branch"], as_dict=True)
+    return employee if employee and not ended_employees(company, [employee.name]) else None
 
 
 def effective_values(name):

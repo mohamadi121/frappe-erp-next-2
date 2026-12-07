@@ -13,6 +13,26 @@
 - Integration test guard: a module that grants a Company permission to a shared fixture user must clean it up, so CI shard order cannot change another module's result.
 - Manually started workflows follow the PA-055 confidential-data policy: a previous assignee reads masked values and only their own history, a holder whose task was cancelled without a decision and any unrelated user (including Accounts User/Manager and other offices) are denied, and raw REST reads of workflow tasks, instances and activities are FULL only. No migration.
 
+- Separate managed-office personnel records, attendance, and sensitive attachment reads from dossier access; enforce write operations independently and forbid granting deletion of official HR records. Expose explicit native submission and cancellation controls for attendance and settlement statements.
+
+- Prevent initial HR registration from rewriting a closed employment period or acting as an account reactivation flow. No schema change.
+
+- Stop employment-derived office grants and covered employee self-service on the day after the last working day recorded by a completed, non-voided exit execution. Evaluate the cutoff on access so a delayed scheduler cannot extend these grants. Preserve the User, independent permissions, and settlement data. No schema change.
+
+- Transfer verified, untouched direct-manager tasks in place during effective chart changes, with existing assignment history and destination checks. Preserve closed and explicit assignments. Enforce existing office-profile read boundaries for personnel contract/payroll data, distinguish draft settlement from payment, and avoid moving the current contract-end cache to a future contract. No schema change, migration or scheduler.
+
+- Use scoped request counts in personnel files, record dated employment-type changes in native Employee Promotion, and keep legacy personnel pay amounts read-only. Work report review preserves finalized records, and approved salary orders post at most once against the payroll assignment effective on the order date.
+
+- Issue contract addenda with the existing approval path, selected before/after conditions and effective dates. Prevent conflicting conditions on the same effective date and apply approved changes on read without mutating contracts or payroll records. No schema change.
+
+- Link renewals to their issued native Contract through the existing Form Entry and contract approval flow. Reject unrelated periods and duplicates, show the relationship in the personnel file, and keep future renewals from changing the current contract early. No schema change or legacy backfill.
+
+- Personnel details expose calculated tenure and scoped HRMS salary data; organizational changes require a reason. Contract screens use the shared personnel code separately from the Employee link, and the salary preview resolves the same effective date as draft issuance. No schema or historical document changes.
+
+- Extend keyed identity registration to HR and first-run administrator onboarding; expose scoped review options and allow an authorized native parent Company only during new-office creation. No additional schema or legacy-data changes.
+
+- New individual Party registrations can allocate an organization-scoped shared person code with an idempotency key. Sync the ASOUD Person Identity and ASOUD Party Profile DocType schemas together before release; there is no legacy-data migration or financial renumbering.
+
 - Office account details show HR identity and lifecycle history; the site Administrator can cancel a pending invitation, disable a login or enable it again without deleting personnel or access assignments.
 
 - Mission and overtime form entries show actual execution outcomes without treating a workflow approval as an attendance record or as payment.

@@ -80,12 +80,13 @@ def change_account_state(company, employee, action, reason):
 
 @frappe.whitelist(methods=['POST'])
 def create_account(company, employee, contact=None, method='email', invite=0, delivery=None,
-                   username=None, channels=None):
-    if username is None and channels is None:
+                   username=None, channels=None, profile=None, grants=None, profile_revision=None):
+    if all(value is None for value in (username, channels, profile, grants, profile_revision)):
         return success(service.create_account(company, employee, contact, method, bool(frappe.utils.cint(invite)), delivery))
-    _strict_request({'company', 'employee', 'username', 'channels'})
+    _strict_request({'company', 'employee', 'username', 'channels', 'profile', 'grants', 'profile_revision'})
     return success(service.create_account(
-        company, employee, username=username, channels=frappe.parse_json(channels)))
+        company, employee, username=username, channels=frappe.parse_json(channels),
+        profile=profile, grants=frappe.parse_json(grants), profile_revision=profile_revision))
 
 
 @frappe.whitelist(methods=['POST'])

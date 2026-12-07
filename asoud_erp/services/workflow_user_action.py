@@ -83,6 +83,18 @@ def validate_design(definition, config):
         frappe.throw('فیلد پرسنلی را از فرم اصلیِ متصل به شروع انتخاب کنید.')
 
 
+def reporting_user(company, manager):
+    from asoud_erp.services.request_access import company_access
+
+    if not company or not manager:
+        return None
+    user = frappe.db.get_value("Employee", {"name": manager, "company": company, "status": "Active"}, "user_id")
+    if (user and user not in {"Guest", "Administrator"} and company_access(company, user)
+            and frappe.db.exists("User", {"name": user, "enabled": 1, "user_type": "System User"})):
+        return user
+    return None
+
+
 def users_for(stage, instance):
     from asoud_erp.services.request_access import company_access
     from asoud_erp.services.workflow_secretariat_members import eligible_users, scope_for
@@ -116,8 +128,8 @@ def users_for(stage, instance):
         elif not employee:
             frappe.throw('برای شخص مبنا، پروندهٔ فعال پرسنلی در این دفتر پیدا نشد.')
         elif basis == 'Manager':
-            candidates = [frappe.db.get_value('Employee', {'name': employee.reports_to, 'company': company,
-                'status': 'Active'}, 'user_id')] if employee.reports_to else []
+            manager_user = reporting_user(company, employee.reports_to)
+            candidates = [manager_user] if manager_user else []
         else:
             department = employee.department
             if not department:

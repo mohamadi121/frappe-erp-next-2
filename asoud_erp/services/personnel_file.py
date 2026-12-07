@@ -4,7 +4,8 @@ from datetime import date
 
 EXPIRY_WARNING_DAYS = 30
 
-PROMOTION_FIELDS = {"designation": "Designation", "department": "Department", "branch": "Branch"}
+PROMOTION_FIELDS = {"designation": "Designation", "department": "Department", "branch": "Branch",
+                    "employment_type": "Employment Type"}
 
 HISTORY_TITLES = {
     "joining": "استخدام",
@@ -14,6 +15,7 @@ HISTORY_TITLES = {
     "contract": "قرارداد",
     "salary": "تعیین حقوق",
     "relieving": "پایان همکاری",
+    "planned_exit": "تاریخ ثبت‌شده برای پایان همکاری",
 }
 
 
@@ -79,7 +81,7 @@ def promotion_rows(employee_values: dict, changes: dict) -> list[dict]:
     """Employee Property History rows for the fields that actually change."""
     unknown = set(changes) - set(PROMOTION_FIELDS)
     if unknown:
-        raise ValueError("Only designation, department and branch can be changed by a promotion")
+        raise ValueError("این فیلد در سند تغییر سازمانی یا نوع همکاری قابل تغییر نیست.")
     rows = []
     for field, label in PROMOTION_FIELDS.items():
         new = str(changes.get(field) or "").strip()

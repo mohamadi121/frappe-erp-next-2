@@ -3,12 +3,124 @@ import json
 from unittest.mock import patch
 
 import frappe
+from frappe.utils import add_days, nowdate
 
 from asoud_erp.api.v1 import organization
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, APITestCase, _employee, _user
+from asoud_erp.integration_tests.tenancy import setup_tenancy
 
 
 class TestOrganization(APITestCase):
+    def test_reporting_policy_follows_codes_and_preserves_manual_history(self):
+        foreign = setup_tenancy()["employee_b"]
+        prefix = frappe.generate_hash(length=7)
+
+        def employee(title):
+            return frappe.get_doc({"doctype": "Employee", "first_name": title, "gender": "Male",
+                                   "date_of_birth": "1990-01-01", "date_of_joining": "2020-01-01",
+                                   "company": self.company}).insert().name
+
+        supervisor, substitute, worker = (employee(f"Org test {prefix} {i}") for i in range(3))
+        existing = organization.get_chart(self.company)["data"]
+        rows = [*existing["rows"],
+                {"code": prefix + "A", "title": "عنوان مشترک", "occupants": ["employee:" + supervisor]},
+                {"code": prefix + "B", "title": "عنوان مشترک", "occupants": ["employee:" + substitute]},
+                {"code": prefix + "W", "title": "متصدی", "parent": prefix + "A", "occupants": ["employee:" + worker]}]
+
+        def save(rows, revision):
+            return organization.save_chart({"company": self.company, "revision": revision, "rows": rows})["data"]
+
+        def reporting():
+            return frappe.db.get_value("Employee", worker, "reports_to")
+
+        saved = save(rows, existing["revision"])
+        self.assertEqual(reporting(), supervisor)
+        row = next(item for item in saved["rows"] if item["code"] == prefix + "W")
+        row["reporting_changes"] = [{"employee": "employee:" + worker, "mode": "manual",
+                                      "manager": foreign, "reason": "آزمون جداسازی دفاتر", "effective_date": nowdate()}]
+        with self.assertRaises(frappe.ValidationError):
+            save(saved["rows"], saved["revision"])
+        self.assertEqual(reporting(), supervisor)
+        row["reporting_changes"] = [{"employee": "employee:" + worker, "mode": "manual",
+                                      "manager": substitute, "reason": "پوشش موقت", "effective_date": nowdate()}]
+        saved = save(saved["rows"], saved["revision"])
+        self.assertEqual(reporting(), substitute)
+        row = next(item for item in saved["rows"] if item["code"] == prefix + "W")
+        row["title"] = "متصدی با نام تازه"
+        row["reporting_changes"] = [{"employee": "employee:" + worker, "mode": "automatic",
+                                      "effective_date": add_days(nowdate(), 3)}]
+        saved = save(saved["rows"], saved["revision"])
+        self.assertEqual(reporting(), substitute)
+        row = next(item for item in saved["rows"] if item["code"] == prefix + "W")
+        events = row["assignment_history"][0]["reporting_history"]
+        self.assertEqual(events[-1]["status"], "planned")
+        self.assertEqual(events[-2]["reason"], "پوشش موقت")
+        row["reporting_changes"] = [{"employee": "employee:" + worker, "mode": "automatic",
+                                      "effective_date": nowdate()}]
+        saved = save(saved["rows"], saved["revision"])
+        self.assertEqual(reporting(), supervisor)
+        requester = _user(f"org-{prefix}@example.com", [])
+        old_manager = _user(f"org-old-{prefix}@example.com", ["Employee"])
+        new_manager = _user(f"org-new-{prefix}@example.com", ["Employee"])
+        frappe.db.set_value("Employee", supervisor, "user_id", old_manager)
+        frappe.db.set_value("Employee", substitute, "user_id", new_manager)
+        frappe.db.set_value("Employee", worker, "user_id", requester)
+        definition = frappe.get_doc({"doctype": "ASOUD Workflow Definition", "workflow_code": prefix,
+                                    "workflow_title": prefix, "company": self.company,
+                                    "module_key": "HR", "target_doctype": "Employee"}).insert()
+        instance = frappe.get_doc({"doctype": "ASOUD Workflow Instance", "workflow_definition": definition.name,
+                                   "subject": prefix, "started_by": requester}).insert()
+        stage = frappe.get_doc({"doctype": "ASOUD Workflow Stage", "workflow_definition": definition.name,
+                               "stage_key": prefix + "direct", "stage_title": "مدیر مستقیم",
+                               "stage_type": "Approval", "sequence_no": 1}).insert()
+        explicit = frappe.get_doc({"doctype": "ASOUD Workflow Stage", "workflow_definition": definition.name,
+                                   "stage_key": prefix + "explicit", "stage_title": "ارجاع صریح",
+                                   "stage_type": "Approval", "sequence_no": 2}).insert()
+        snapshot = json.dumps({"stages": [
+            {"name": stage.name, "stage_type": "Approval", "config_json": '{"assignment_type":"Direct Manager"}'},
+            {"name": explicit.name, "stage_type": "Approval", "config_json": '{"assignment_type":"Employee"}'},
+        ], "transitions": []})
+        frappe.db.set_value(instance.doctype, instance.name, "graph_snapshot_json", snapshot)
+        task = frappe.get_doc({"doctype": "ASOUD Workflow Task", "workflow_instance": instance.name,
+                               "workflow_stage": stage.name, "task_title": "مدیر مستقیم", "assigned_to": old_manager}).insert()
+        completed = frappe.get_doc({"doctype": "ASOUD Workflow Task", "workflow_instance": instance.name,
+                                    "workflow_stage": stage.name, "task_title": "سابقه", "assigned_to": old_manager,
+                                    "status": "Completed", "response_json": '{"answer":1}'}).insert()
+        named = frappe.get_doc({"doctype": "ASOUD Workflow Task", "workflow_instance": instance.name,
+                                "workflow_stage": explicit.name, "task_title": "ارجاع صریح", "assigned_to": old_manager}).insert()
+        frappe.db.set_value("User", new_manager, "enabled", 0)
+        worker_row = next(item for item in saved["rows"] if item["code"] == prefix + "W")
+        worker_row["parent"] = prefix + "B"
+        with self.assertRaises(frappe.ValidationError):
+            save(saved["rows"], saved["revision"])
+        self.assertEqual(reporting(), supervisor)
+        self.assertEqual(frappe.db.get_value(instance.doctype, instance.name, "graph_snapshot_json"), snapshot)
+        self.assertEqual(frappe.db.get_value(task.doctype, task.name, "assigned_to"), old_manager)
+        frappe.db.set_value("User", new_manager, "enabled", 1)
+        saved = save(saved["rows"], saved["revision"])
+        self.assertEqual(reporting(), substitute)
+        self.assertEqual(frappe.db.get_value(task.doctype, task.name, ["assigned_to", "status"]), (new_manager, "Open"))
+        self.assertEqual(frappe.db.get_value(completed.doctype, completed.name, ["assigned_to", "status", "response_json"]),
+                         (old_manager, "Completed", '{"answer":1}'))
+        self.assertEqual(frappe.db.get_value(named.doctype, named.name, ["assigned_to", "status"]), (old_manager, "Open"))
+        history = frappe.db.get_value("ASOUD Workflow Activity", {"workflow_task": task.name}, "change_json")
+        self.assertEqual(json.loads(history)["source"], "direct_manager")
+        self.assertEqual(frappe.db.get_value(instance.doctype, instance.name, "graph_snapshot_json"), snapshot)
+        frappe.db.set_value(instance.doctype, instance.name, "status", "Completed")
+        worker_row = next(item for item in saved["rows"] if item["code"] == prefix + "W")
+        worker_row["parent"] = prefix + "A"
+        saved = save(saved["rows"], saved["revision"])
+        self.assertEqual(reporting(), supervisor)
+        row = next(item for item in saved["rows"] if item["code"] == prefix + "A")
+        row["reporting_changes"] = [{"employee": "employee:" + supervisor, "mode": "manual",
+                                      "manager": worker, "reason": "آزمون حلقه", "effective_date": nowdate()}]
+        with self.assertRaises(frappe.ValidationError):
+            save(saved["rows"], saved["revision"])
+        row.pop("reporting_changes")
+        row["occupants"] = []
+        save(saved["rows"], saved["revision"])
+        self.assertFalse(reporting())
+
     def test_explicit_reset_keeps_native_people_units_and_version(self):
         current = organization.get_chart(self.company)["data"]
         name = organization.save_unit(self.company, dict(
