@@ -290,11 +290,19 @@ def list_my_employee_advances(limit_start: int = 0, limit_page_length: int = 20)
 @frappe.whitelist(methods=["POST"])
 def create_expense_claim(expenses, remark: str | None = None) -> dict:
     """A draft expense claim; the expense approver approves and submits it in HRMS."""
+    from asoud_erp.services.request_access import company_access
+
     rows = _validated(lambda: normalize_expenses(expenses))
     me = _me()
+    approver = me.get("expense_approver")
+    if (not approver or approver == frappe.session.user
+            or not frappe.db.get_value("User", approver, "enabled")
+            or "Expense Approver" not in frappe.get_roles(approver)
+            or not company_access(me.company, approver)):
+        approver = None
     doc = frappe.new_doc("Expense Claim")
     doc.update({"employee": me.name, "company": me.company, "posting_date": nowdate(),
-                "remark": (remark or "").strip()})
+                "expense_approver": approver, "remark": (remark or "").strip()})
     for row in rows:
         doc.append("expenses", {**row, "sanctioned_amount": row["amount"]})
     doc.insert()

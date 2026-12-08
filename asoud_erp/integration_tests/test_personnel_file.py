@@ -210,6 +210,9 @@ class TestPersonnelFile(FrappeTestCase):
 
         data = personnel_file.get_personnel_file(self.person.name)["data"]
         header = data["header"]
+        self.assertEqual(data["detail"], personnel.get_personnel(self.person.name)["data"])
+        self.assertEqual(data["detail"]["profile"]["id"], data["profile_id"])
+        self.assertEqual(data["detail"]["profile"]["photo_record"], header["photo_record"])
         self.assertEqual((header["employee_code"], header["designation"], header["department_name"]),
                          (self.employee.name, "سرپرست فروش", "فروش"))
         self.assertEqual(header["service_length"]["years"] >= 6, True)

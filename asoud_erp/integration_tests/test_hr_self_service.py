@@ -66,6 +66,7 @@ class TestHRSelfService(APITestCase):
         claim = hr.create_expense_claim([{"expense_type": EXPENSE_TYPE, "amount": 120_000,
                                           "expense_date": str(get_first_day(nowdate()))}])["data"]
         self.assertEqual((claim["total_claimed_amount"], claim["docstatus"]), (120_000, 0))
+        self.assertEqual(frappe.db.get_value("Expense Claim", claim["name"], "expense_approver"), APPROVER_USER)
 
     def test_user_without_employee_is_refused(self):
         frappe.set_user("Administrator")

@@ -180,14 +180,17 @@ def list_personnel(company):
 
 @frappe.whitelist()
 def get_personnel(name):
+    return success(personnel_detail(_person(name)))
+
+
+def personnel_detail(doc, profile=None):
     from asoud_erp.services.personnel_employee import profile_revision
     from asoud_erp.services.personnel_native import NATIVE_TYPES, external_records, read_record, record_access
 
-    doc = _person(name)
     records = []
     linked = set()
     visibility = {}
-    for record_name in frappe.get_all("ASOUD Personnel Record", filters={"party": name, "company": doc.company},
+    for record_name in frappe.get_all("ASOUD Personnel Record", filters={"party": doc.name, "company": doc.company},
                                       pluck="name", order_by="record_date desc, creation desc"):
         record = frappe.get_doc("ASOUD Personnel Record", record_name)
         if record.native_name:
@@ -204,7 +207,7 @@ def get_personnel(name):
                         "record_date": data["date"], "legacy": data.get("_legacy", False)})
     records.extend(external_records(doc, linked))
     records.sort(key=lambda row: str(row["record_date"]), reverse=True)
-    profile = _row(doc, include_financial=_financial_manager(doc.company))
+    profile = dict(profile) if profile is not None else _row(doc, include_financial=_financial_manager(doc.company))
     employee_user = frappe.db.get_value("Employee", doc.employee, "user_id") if doc.employee else None
     if not can_read_personnel_contract(doc.company, employee_user):
         profile.pop("contract_end_date", None)
@@ -240,8 +243,8 @@ def get_personnel(name):
         ) or "") if assignment.get("department") else ""
     if doc.get("latitude") or doc.get("longitude"):
         profile.update(latitude=doc.latitude, longitude=doc.longitude)
-    return success({"profile": profile, "records": records,
-                    "can_edit": _manager(doc.company), "revision": profile_revision(doc)})
+    return {"profile": profile, "records": records,
+            "can_edit": _manager(doc.company), "revision": profile_revision(doc)}
 
 
 @frappe.whitelist()

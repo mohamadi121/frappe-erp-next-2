@@ -15,6 +15,7 @@ from asoud_erp.api.v1 import (
     hr,
     hr_onboarding,
     onboarding,
+    party,
     personnel_file,
     role_access,
     role_management,
@@ -181,6 +182,28 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertEqual(after["header"]["company"], office)
         self.assertTrue(after["header"]["shared_person_code"].startswith("ASOUD-PERSON-"))
         self.assertFalse(after["header"]["linked"])
+        self.assertFalse(after["detail"]["can_complete_employment"])
+        self.assertFalse(frappe.has_permission("Employee", "create"))
+
+        self.login("Administrator")
+        completed = party.save_party(
+            name=profile, display_name="مریم راه‌اندازی", party_type="Individual",
+            company=office, roles=["Employee"], employee_gender="Female",
+            birth_date="1990-05-01", date_of_joining=nowdate(),
+        )["data"]
+        self.assertEqual(completed["name"], profile)
+        self.login(ADMIN)
+        current = personnel_file.get_my_personnel_file()["data"]
+        self.assertEqual(current["profile_id"], profile)
+        self.assertTrue(current["header"]["linked"])
+        self.assertEqual(current["header"]["shared_person_code"], after["header"]["shared_person_code"])
+        self.assertFalse(frappe.db.get_value("Employee", current["header"]["employee_code"], "user_id"))
+        self.login("Administrator")
+        contracts = personnel_file.save_contract(profile, nowdate(), "پیش‌نویس آزمایشی")["data"]
+        self.assertEqual(contracts[0]["state"], "draft")
+        self.login(ADMIN)
+        self.assertEqual(personnel_file.get_my_personnel_file()["data"]["contracts"][0]["name"],
+                         contracts[0]["name"])
 
     def test_keyed_first_admin_profile_keeps_one_shared_identity(self):
         if not frappe.db.exists("ASOUD Company Setup", self.company):
@@ -209,7 +232,11 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertEqual(home["name"], "مریم احمدی")
         self.assertEqual(home["profile_id"], profile)
         self.assertEqual(data["profile_id"], profile)
+        self.assertEqual(personnel_file.get_personnel_file(profile)["data"], data)
         self.assertTrue(data["admin_identity"])
+        self.assertEqual(data["detail"]["profile"]["id"], profile)
+        self.assertFalse(data["detail"]["can_complete_employment"])
+        self.assertEqual(data["header"]["status"], "")
         self.assertIsNone(data["header"]["employee_code"])
         self.assertFalse(data["header"]["linked"])
 
@@ -221,12 +248,15 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertEqual(file["profile_id"], profile)
         self.assertEqual(file["personal"]["father_name"], "علی")
         self.assertEqual(file["personal"]["postal_code"], "1234567890")
+        self.assertEqual(personnel_file.get_personnel_file(profile)["data"], file)
         with self.assertRaises(frappe.ValidationError):
             onboarding.save_admin_profile("مریم", "احمدی نیا", DIGITS_MOBILE,
                                           personal_details={"role": "System Manager"})
         frappe.set_user(PLAIN)
         with self.assertRaises(frappe.PermissionError):
             personnel_file.get_my_personnel_file()
+        with self.assertRaises(frappe.PermissionError):
+            personnel_file.get_personnel_file(profile)
 
     def test_non_admin_gets_no_office_message_never_first_office(self):
         self.login(PLAIN)

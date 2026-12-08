@@ -81,7 +81,7 @@ def _header(person, employee, row, today):
         "department": row.get("department") or "",
         "department_name": row.get("department_label") or "",
         "company": person.company,
-        "status": employee.status if employee else "Active",
+        "status": employee.status if employee else "",
         "photo_record": row.get("photo_record"),
         "employment_type": row.get("employment_type") or "",
         "date_of_joining": row.get("date_of_joining") or "",
@@ -176,7 +176,7 @@ def _employment(employee, row, today):
     data = {
         "employment_type": row.get("employment_type") or "",
         "date_of_joining": row.get("date_of_joining") or "",
-        "status": employee.status if employee else "Active",
+        "status": employee.status if employee else "",
         "service_length": service_length(row.get("date_of_joining"), today,
                                          employee.relieving_date if employee else None),
     }
@@ -422,9 +422,12 @@ def _leave(employee, today):
         return []
     from hrms.hr.doctype.leave_application.leave_application import get_leave_details
 
+    messages = list(frappe.local.message_log or [])
     try:
         details = get_leave_details(employee.name, today)
-    except frappe.ValidationError:
+    except (frappe.PermissionError, frappe.ValidationError):
+        # Native HRMS may deny the leave section even when the file is readable.
+        frappe.local.message_log = messages
         return []
     return [{"leave_type": leave_type, **values}
             for leave_type, values in (details.get("leave_allocation") or {}).items()]
@@ -481,9 +484,40 @@ def _activity(person, employee):
     return items[:ACTIVITY_LIMIT]
 
 
-def build_file(profile_name: str) -> dict:
+def _admin_identity_file(admin) -> dict:
+    from asoud_erp.services.request_access import company_access
+
+    if admin.employee:
+        # A stale or separately owned employment link does not belong in the
+        # account's identity-only view.
+        row = {"id": admin.name, "company": admin.company, "needs_employee_details": True,
+               **{key: admin.get(key) for key in personnel_api.PERSONAL_FIELDS}}
+    else:
+        row = personnel_api._row(admin)
+    revision = str(admin.modified)
+    return {
+        "profile_id": admin.name,
+        "can_edit": True,
+        "admin_identity": True,
+        "revision": revision,
+        "detail": {"profile": row, "records": [], "revision": revision, "can_edit": False,
+                   "can_complete_employment": bool(not admin.employee and admin.company
+                       and not admin.disabled and company_access(admin.company, frappe.session.user)
+                       and personnel_api._manager(admin.company)
+                       and frappe.has_permission("Employee", "create", ignore_share_permissions=True))},
+        "header": _header(admin, None, row, getdate()) | {"designation": "مدیر کل سیستم"},
+        "personal": _personal(None, row),
+        "contracts_visible": False,
+    }
+
+
+def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
     from asoud_erp.services.office_permission_scope import hr_subject_access
     from asoud_erp.services.personnel_native import NATIVE_TYPES, record_access
+
+    admin = own_admin_person(frappe.session.user)
+    if admin and admin.name == profile_name and not admin.employee:
+        return _admin_identity_file(admin)
 
     person = personnel_api._person(profile_name)
     manager = personnel_api._financial_manager(person.company)
@@ -503,6 +537,7 @@ def build_file(profile_name: str) -> dict:
     activity_visibility = {kind: record_access(person, resource) for kind, resource in NATIVE_TYPES.items()}
     return {
         "profile_id": person.name,
+        **({"detail": personnel_api.personnel_detail(person, row)} if include_detail else {}),
         "can_edit": personnel_api._manager(person.company),
         "revision": profile_revision(person),
         "header": _header(person, employee, row, today),
@@ -555,7 +590,7 @@ def _open_personnel_requests(employee):
 @frappe.whitelist()
 def get_personnel_file(name: str) -> dict:
     """The full personnel file of a profile (HR, or the employee themselves)."""
-    return success(build_file(name))
+    return success(build_file(name, include_detail=True))
 
 
 @frappe.whitelist()
@@ -564,25 +599,19 @@ def get_my_personnel_file() -> dict:
     user = frappe.session.user
     person = own_admin_person(user)
     if person:
-        company = person.company or frappe.defaults.get_user_default("company", user=user)
-        actual_employee = bool(person.employee and frappe.db.exists("Employee", {
-            "name": person.employee, "user_id": user, "status": "Active",
-        }))
-        if actual_employee and "Employee" in frappe.parse_json(person.roles_text or "[]"):
-            return success(build_file(person.name) | {"admin_identity": True})
-        # The initial profile is not an Employee. Do not invent a personnel
-        # number or include access to HR records on the basis of the role.
-        row = personnel_api._row(person)
-        return success({
-            "profile_id": person.name,
-            "can_edit": True,
-            "admin_identity": True,
-            "header": _header(person, None, row, getdate()) | {
-                "designation": "مدیر کل سیستم", "company": company,
-            },
-            "personal": _personal(None, row),
-        })
-    return success(build_file(_my_profile()))
+        from asoud_erp.services.form_execution.exit import ended_employees
+        from asoud_erp.services.request_access import company_access
+
+        if person.employee and person.company and company_access(person.company, user):
+            employee = frappe.db.get_value("Employee", {
+                "name": person.employee, "company": person.company, "status": "Active",
+            }, ["name", "user_id"], as_dict=True)
+            if (employee and employee.user_id in (None, "", user)
+                    and "Employee" in frappe.parse_json(person.roles_text or "[]")
+                    and not ended_employees(person.company, [employee.name])):
+                return success(build_file(person.name, include_detail=True) | {"admin_identity": True})
+        return success(_admin_identity_file(person))
+    return success(build_file(_my_profile(), include_detail=True))
 
 
 # ---------------------------------------------------------------- HR writes
