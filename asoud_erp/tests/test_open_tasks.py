@@ -39,6 +39,9 @@ def _install(monkeypatch):
 
     workflow_user_action = types.ModuleType("asoud_erp.services.workflow_user_action")
     workflow_user_action.users_for = users_for
+    transferred = users_for_map.setdefault("__transferred__", set())
+    workflow_user_action.holds_by_transfer = lambda task, stage, instance, config, user: (
+        (task.name, user) in transferred)
     monkeypatch.setitem(sys.modules, "asoud_erp.services.workflow_user_action", workflow_user_action)
 
     # A fresh import each test, bound to this test's fake frappe.
@@ -102,13 +105,30 @@ def test_actionable_rows_drops_a_task_the_user_lost_permission_for(monkeypatch):
     assert [row.name for row in kept] == ["T-1"]
 
 
+def test_actionable_rows_keeps_a_task_reassigned_outside_the_stage_rule(monkeypatch):
+    # A-1: the stage rule does not include the user, but the task was reassigned to them.
+    site, open_tasks, users_for_map = _install(monkeypatch)
+    site.add("ASOUD Workflow Stage", "STAGE-1", config_json=json.dumps({"assignment_rule": {"basis": "Subject"}}))
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1")
+    for name in ("T-1", "T-2"):
+        site.add("ASOUD Workflow Task", name, workflow_instance="WFI-1", workflow_stage="STAGE-1")
+    users_for_map["STAGE-1"] = ["initiator@example.com"]
+    users_for_map["__transferred__"].add(("T-1", "u@example.com"))
+    rows = [
+        fake.Dict(name="T-1", workflow_instance="WFI-1", workflow_stage="STAGE-1"),
+        fake.Dict(name="T-2", workflow_instance="WFI-1", workflow_stage="STAGE-1"),
+    ]
+    kept = open_tasks.actionable_rows(rows, "u@example.com")
+    assert [row.name for row in kept] == ["T-1"]
+
+
 def test_actionable_rows_keeps_a_task_without_a_stage(monkeypatch):
     site, open_tasks, users_for_map = _install(monkeypatch)
     # An instance-less task has no stage to resolve; the current rules apply.
     rows = [fake.Dict(name="T-1", workflow_instance=None, workflow_stage=None)]
     kept = open_tasks.actionable_rows(rows, "u@example.com")
     assert [row.name for row in kept] == ["T-1"]
-    assert users_for_map == {}  # users_for was never consulted
+    assert set(users_for_map) == {"__transferred__"}  # users_for was never consulted
 
 
 def test_actionable_rows_keeps_a_stage_without_an_assignment_rule(monkeypatch):
@@ -119,7 +139,7 @@ def test_actionable_rows_keeps_a_stage_without_an_assignment_rule(monkeypatch):
     rows = [fake.Dict(name="T-1", workflow_instance="WFI-1", workflow_stage="STAGE-DIR")]
     kept = open_tasks.actionable_rows(rows, "u@example.com")
     assert [row.name for row in kept] == ["T-1"]
-    assert users_for_map == {}  # users_for was never consulted
+    assert set(users_for_map) == {"__transferred__"}  # users_for was never consulted
 
 
 def test_actionable_rows_treats_a_broken_stage_as_not_actionable(monkeypatch):

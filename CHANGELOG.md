@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A task reassigned to a colleague outside the stage's assignment rule (allowed by the reassignment rule) now appears in the new holder's cartable, "needs my action" and home counter. The counter and the action guard share one transfer rule. Unauthorised reassignment is still refused, and the previous holder loses the task. No migration.
 - «کارهای من»، پروندهٔ شخصی و گزارش کار پس از تاریخ مؤثر خاتمه، به انتساب استخدامی پایان‌یافته دسترسی نمی‌دهند؛ مجوز مستقل کاربر حفظ می‌شود.
 
 - The run of a submitted form entry is no longer readable through raw REST by the Accounts Manager, HR Manager or System Manager role alone: its tasks hold the unmasked responses of every stage, including sensitive fields of later stages. The submitter and task holders keep reading; the masked inbox API keeps the manager roles. No migration.

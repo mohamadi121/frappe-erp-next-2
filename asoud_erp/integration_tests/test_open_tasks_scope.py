@@ -11,7 +11,7 @@ import frappe
 from frappe.utils import now_datetime
 
 from asoud_erp.api.v1 import dashboard, workflow, workflow_runtime
-from asoud_erp.integration_tests.fixtures import APPROVER_USER, EMPLOYEE_USER, APITestCase, _user
+from asoud_erp.integration_tests.fixtures import APPROVER_USER, EMPLOYEE_USER, APITestCase, _employee, _user
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.tenancy import EMPLOYEE_B_USER, SECOND_COMPANY, setup_tenancy
 
@@ -118,6 +118,51 @@ class TestOpenTasksScope(APITestCase):
         self.assertEqual(dashboard.get_home_summary(self.company)['data']['open_documents']['my_open_tasks'], 0)
         frappe.set_user(APPROVER_USER)
         self.assertEqual(dashboard.get_home_summary(self.company)['data']['open_documents']['my_open_tasks'], 1)
+
+    def test_task_reassigned_outside_the_stage_rule_reaches_the_new_holder(self):
+        # A-1: the stage is assigned to the initiator only; reassignment may pick a colleague
+        # of the initiator's unit, who is outside the stage rule. The new holder may act, so
+        # the task must also be in their cartable and counter.
+        department = frappe.get_doc({'doctype': 'Department', 'department_name': f'A1 {uuid4().hex[:8]}',
+            'company': self.company}).insert(ignore_permissions=True).name
+        token = uuid4().hex[:8]
+        holder = _user(f'asoud.a1-holder-{token}@example.com', ['Employee'])
+        colleague = _user(f'asoud.a1-colleague-{token}@example.com', ['Employee'])
+        for user in (holder, colleague):
+            _employee(user, user.split('@')[0], department=department)
+        definition, _ = self.make_action(self.company, simple_result_style='Report', allow_reassign=True)
+        _, task = self.start(definition, user=holder)
+
+        def counter(user, company=None):
+            frappe.set_user(user)
+            return dashboard.get_home_summary(company or self.company)['data']['open_documents']['my_open_tasks']
+
+        def cartable(user):
+            frappe.set_user(user)
+            return [row['name'] for row in workflow_runtime.list_my_workflow_tasks(
+                status='Open', company=self.company, paged=1)['data']['items']]
+
+        frappe.set_user(holder)
+        # An unauthorised target (another office) is still refused.
+        with self.assertRaises(frappe.PermissionError):
+            workflow_runtime.complete_workflow_task(task, 'Reassign', assignee=EMPLOYEE_B_USER)
+        workflow_runtime.complete_workflow_task(task, 'Reassign', assignee=colleague)
+
+        self.assertEqual(counter(colleague), 1)
+        self.assertIn(task, cartable(colleague))
+        # The office scope still applies: the task belongs to the first office only.
+        self.assertEqual(counter(colleague, SECOND_COMPANY) if frappe.db.exists('User Permission', {
+            'user': colleague, 'allow': 'Company', 'for_value': SECOND_COMPANY}) else 0, 0)
+        # The previous holder loses the task and the right to act on it.
+        self.assertEqual(counter(holder), 0)
+        self.assertNotIn(task, cartable(holder))
+        frappe.set_user(holder)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_runtime.complete_workflow_task(task, 'Complete', response={'action_note': 'مسئول قبلی'})
+        frappe.set_user(colleague)
+        workflow_runtime.complete_workflow_task(task, 'Complete', response={'action_note': 'مسئول جدید'})
+        self.assertEqual(frappe.db.get_value('ASOUD Workflow Task', task, 'status'), 'Completed')
+        self.assertEqual(counter(colleague), 0)
 
     def test_permission_lost_task_is_not_counted(self):
         # A task whose stage's authorised assignees no longer include the user is not
