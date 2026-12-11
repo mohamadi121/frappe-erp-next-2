@@ -305,15 +305,25 @@ def assert_writable(task, config, *, operation='Complete'):
             frappe.throw('این اقدام دیگر در مرحلهٔ جاری نیست.', frappe.PermissionError)
         return
     stage = frappe.get_doc('ASOUD Workflow Stage', task.workflow_stage)
+    if instance.status != 'Running' or instance.current_stage != stage.name or (
+            not holds_by_transfer(task, stage, instance, config, frappe.session.user)
+            and frappe.session.user not in users_for(stage, instance)):
+        frappe.throw('این اقدام یا دسترسی مسئول آن تغییر کرده است؛ صفحه را دوباره دریافت کنید.', frappe.PermissionError)
+
+
+def holds_by_transfer(task, stage, instance, config, user):
+    """Whether ``user`` holds ``task`` through an authorised escalation or reassignment.
+
+    Such a holder is outside the stage's assignment rule, so the action guard and the
+    cartable/counter both ask this before ``users_for``.
+    """
     escalated = bool(task.escalated_on and config.get('reassign_on_overdue') and
         frappe.db.exists('ASOUD Workflow Activity', {'workflow_task': task.name, 'action': 'Escalated'}) and
-        frappe.session.user in filter_reference_users(instance, config,
+        user in filter_reference_users(instance, config,
             escalation_users(config, company_for(instance.workflow_definition))))
-    delegated = bool(config.get('allow_reassign') and frappe.db.exists('ASOUD Workflow Activity', {
+    return escalated or bool(config.get('allow_reassign') and frappe.db.exists('ASOUD Workflow Activity', {
         'workflow_task': task.name, 'action': 'Reassigned', 'reference_doctype': 'User',
-        'reference_name': frappe.session.user}) and frappe.session.user in delegation_users(stage, instance))
-    if instance.status != 'Running' or instance.current_stage != stage.name or (not escalated and not delegated and frappe.session.user not in users_for(stage, instance)):
-        frappe.throw('این اقدام یا دسترسی مسئول آن تغییر کرده است؛ صفحه را دوباره دریافت کنید.', frappe.PermissionError)
+        'reference_name': user}) and user in delegation_users(stage, instance))
 
 
 def escalation_users(config, company):

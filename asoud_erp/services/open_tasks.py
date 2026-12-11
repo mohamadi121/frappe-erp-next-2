@@ -95,10 +95,34 @@ def _user_in_stage_assignees(instance_name, stage_name, user):
         return False
 
 
+def _held_by_transfer(task_name, user):
+    """Whether ``user`` holds the task through a reassignment or escalation (A-1).
+
+    The same rule the action guard uses, so a reassigned task the new holder may act on
+    is also in their cartable and counter.
+    """
+    from asoud_erp.services.workflow_user_action import holds_by_transfer
+
+    try:
+        task = frappe.get_doc("ASOUD Workflow Task", task_name)
+        stage = frappe.get_doc("ASOUD Workflow Stage", task.workflow_stage)
+        instance = frappe.get_doc("ASOUD Workflow Instance", task.workflow_instance)
+        return holds_by_transfer(task, stage, instance, json.loads(stage.config_json or "{}"), user)
+    except Exception as error:  # one bad task must not stop the counter
+        frappe.log_error(
+            title="Open task transfer check",
+            message=str(error),
+            reference_doctype="ASOUD Workflow Task",
+            reference_name=task_name,
+        )
+        return False
+
+
 def actionable_rows(rows, user):
-    """Filter task rows (each with ``workflow_instance``/``workflow_stage``) to the
-    ones ``user`` can still act on. The stage check is batched so each stage is
-    resolved once, not once per task."""
+    """Filter task rows (each with ``name``/``workflow_instance``/``workflow_stage``) to
+    the ones ``user`` can still act on. The stage check is batched so each stage is
+    resolved once, not once per task; only tasks outside the stage rule get the
+    per-task transfer check."""
     checked = {}
     result = []
     for row in rows:
@@ -110,7 +134,7 @@ def actionable_rows(rows, user):
         key = (row.workflow_instance, row.workflow_stage)
         if key not in checked:
             checked[key] = _user_in_stage_assignees(key[0], key[1], user)
-        if checked[key]:
+        if checked[key] or (row.get("name") and _held_by_transfer(row.name, user)):
             result.append(row)
     return result
 
