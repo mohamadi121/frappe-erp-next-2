@@ -96,3 +96,132 @@ def test_completed_form_task_by_another_user_is_acting(world):
                    assigned_to="approver@example.com", status="Completed", workflow_stage=FORM)
     world.site.user = "approver@example.com"
     assert world.access.request_level(_doc(world)) == "MASKED"
+
+
+# --- Direct ASOUD Form Entry reads: synthetic permission/serialization policy.
+
+def _entry(world, name="ENT-1", owner="sara@example.com", company="WP"):
+    world.site.add("ASOUD Form Entry", name, owner=owner, company=company)
+    return world.frappe.get_doc("ASOUD Form Entry", name)
+
+
+def test_form_entry_owner_read_delegates_to_native(world, monkeypatch):
+    # Allow returns None so Frappe's native grants still decide the owner.
+    monkeypatch.setattr(world.access, "company_access", lambda company, user=None: True)
+    assert world.access.form_entry_permission(_entry(world), user="sara@example.com",
+                                              permission_type="read") is None
+
+
+def test_form_entry_non_owner_read_is_a_hard_deny(world, monkeypatch):
+    # Company access alone is not a read grant: a guarded throw, not a boolean,
+    # so the native DocShare fallback cannot reopen it.
+    monkeypatch.setattr(world.access, "company_access", lambda company, user=None: True)
+    with pytest.raises(world.frappe.PermissionError):
+        world.access.form_entry_permission(_entry(world), user="manager@example.com",
+                                           permission_type="read")
+
+
+def test_form_entry_owner_without_company_access_is_denied(world, monkeypatch):
+    monkeypatch.setattr(world.access, "company_access", lambda company, user=None: False)
+    with pytest.raises(world.frappe.PermissionError):
+        world.access.form_entry_permission(_entry(world), user="sara@example.com",
+                                           permission_type="select")
+
+
+def test_form_entry_administrator_and_writes_are_untouched(world, monkeypatch):
+    monkeypatch.setattr(world.access, "company_access", lambda company, user=None: False)
+    entry = _entry(world)
+    assert world.access.form_entry_permission(entry, user="Administrator", permission_type="read") is None
+    # Non-read checks keep the earlier answer; writes are untouched.
+    assert world.access.form_entry_permission(entry, user="manager@example.com", permission_type="write") is None
+
+
+def test_form_entry_list_scope_denies_only_shares_outside_it(world, monkeypatch):
+    # The list filter is owner+office; the share guard must use the same scope, so a
+    # share of one's own allowed entry is not denied, but a foreign/other-office one is.
+    monkeypatch.setattr(world.access, "company_access", lambda company, user=None: company == "WP")
+    world.frappe.db.escape = lambda value: "'" + str(value) + "'"
+    calls = []
+
+    def fake_deny(doctype, user, protected):
+        calls.append((doctype, user, protected))
+
+    monkeypatch.setattr(world.access, "_deny_shared_protected_list", fake_deny)
+    world.site.add("Company", "WP", owner="other")
+    world.site.add("Company", "OTHER", owner="other")
+    clause = world.access.form_entry_query(user="sara@example.com")
+    assert "owner" in clause and "'WP'" in clause and "'OTHER'" not in clause
+    assert calls
+    denied = calls[0][2]
+    # The guard is the same escaped scope as the filter: a share of someone else's
+    # entry (owner inequality) or of another office (company NOT IN ('WP')) is denied.
+    assert "'sara@example.com'" in denied
+    assert "NOT IN ('WP')" in denied
+    assert "'OTHER'" not in denied
+    # Administrator sees everything without a share guard.
+    assert world.access.form_entry_query(user="Administrator") == ""
+    assert world.access.form_entry_query(user="Guest") == "1=0"
+
+
+def test_form_entry_task_deny_is_a_hard_throw(world, monkeypatch):
+    # A False decision on a task of a Form Entry run must throw, so the native
+    # DocShare fallback cannot reopen it. Other references keep the old behavior.
+    monkeypatch.setattr(world.access, "workflow_record_permission",
+                        lambda doc, user=None, permission_type=None, ptype=None: False)
+    world.site.add("ASOUD Workflow Instance", "WFI-2", reference_doctype="ASOUD Form Entry",
+                   reference_name="ENT-1")
+    world.site.add("ASOUD Workflow Task", "T-2", workflow_instance="WFI-2",
+                   assigned_to="approver@example.com")
+    task = world.frappe.get_doc("ASOUD Workflow Task", "T-2")
+    with pytest.raises(world.frappe.PermissionError):
+        world.access.task_document_permission(task, user="approver@example.com",
+                                              permission_type="read")
+    # An unlinked instance keeps returning False (no throw).
+    world.site.add("ASOUD Workflow Instance", "WFI-3", reference_doctype=None, reference_name=None)
+    world.site.add("ASOUD Workflow Task", "T-3", workflow_instance="WFI-3",
+                   assigned_to="approver@example.com")
+    assert world.access.task_document_permission(world.frappe.get_doc("ASOUD Workflow Task", "T-3"),
+                                                 user="approver@example.com", permission_type="read") is False
+
+
+def test_form_entry_instance_wrapper_hard_throws_only_for_linked_runs(world, monkeypatch):
+    # The wrapper keeps the predicate's answer for allow and other references, and
+    # throws only for a denied read/select of a Form Entry-linked run.
+    monkeypatch.setattr(world.access, "workflow_record_permission",
+                        lambda doc, user=None, permission_type=None, ptype=None: False)
+    world.site.add("ASOUD Workflow Instance", "WFI-4", reference_doctype="ASOUD Form Entry",
+                   reference_name="ENT-1")
+    instance = world.frappe.get_doc("ASOUD Workflow Instance", "WFI-4")
+    with pytest.raises(world.frappe.PermissionError):
+        world.access.workflow_document_permission(instance, user="manager@example.com",
+                                                  permission_type="read")
+    # A write check is not a read: the bare False passes through unchanged.
+    assert world.access.workflow_document_permission(instance, user="manager@example.com",
+                                                     permission_type="write") is False
+    # A Workflow Request-linked instance keeps the old behavior (False, no throw).
+    world.site.add("ASOUD Workflow Instance", "WFI-5", reference_doctype="ASOUD Workflow Request",
+                   reference_name="REQ-1")
+    other = world.frappe.get_doc("ASOUD Workflow Instance", "WFI-5")
+    assert world.access.workflow_document_permission(other, user="manager@example.com",
+                                                     permission_type="read") is False
+    # Allow (None/True) is never turned into a denial: no read rights are added.
+    monkeypatch.setattr(world.access, "workflow_record_permission",
+                        lambda doc, user=None, permission_type=None, ptype=None: None)
+    assert world.access.workflow_document_permission(instance, user="manager@example.com",
+                                                     permission_type="read") is None
+
+
+def test_form_entry_file_non_owner_needs_an_open_task(world, monkeypatch):
+    # A non-owner reads a private entry file only through their current Open task;
+    # a completed or cancelled task no longer grants it. The submitter is unchanged.
+    monkeypatch.setattr(world.access, "company_access", lambda company, user=None: True)
+    world.site.add("ASOUD Form Entry", "ENT-1", owner="sara@example.com", company="WP")
+    world.site.add("ASOUD Workflow Task", "T-9", workflow_instance="WFI-1",
+                   assigned_to="approver@example.com", status="Completed")
+    completed = world.frappe.get_doc("ASOUD Workflow Task", "T-9")
+    assert world.access.form_entry_file_permission("ENT-1", user="approver@example.com", task=completed) is False
+    world.site.table("ASOUD Workflow Task")["T-9"]["status"] = "Open"
+    open_task = world.frappe.get_doc("ASOUD Workflow Task", "T-9")
+    assert world.access.form_entry_file_permission("ENT-1", user="approver@example.com", task=open_task) is True
+    # The submitter keeps access without any task.
+    assert world.access.form_entry_file_permission("ENT-1", user="sara@example.com") is True

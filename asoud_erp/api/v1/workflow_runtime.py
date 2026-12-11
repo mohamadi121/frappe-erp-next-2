@@ -428,8 +428,26 @@ def _completed_task_rows(instance, exclude_task: str | None = None) -> list[dict
     return result
 
 
-def _previous_task_data(instance, exclude_task: str | None = None, masked: bool = False) -> list[dict]:
-    """Completed task responses; ``masked`` hides each legacy stage's sensitive values (PA-055)."""
+def _entry_request_values(sanitized, source_values, form_fields):
+    """Complete an omitted projected source table of a Form Entry run with empty
+    placeholder rows, so the client row-count check sees the row count."""
+    result = dict(sanitized or {})
+    for field in form_fields or []:
+        source_key = field.get('rows_from_request')
+        if (field.get('type') != 'Table' or not source_key or not isinstance(source_values, dict)
+                or not isinstance(source_values.get(source_key), list)):
+            continue
+        shown = len(result.get(source_key) or [])
+        missing = len(source_values[source_key]) - shown
+        if missing > 0:
+            result[source_key] = list(result.get(source_key) or []) + [{} for _ in range(missing)]
+    return result
+
+
+def _previous_task_data(instance, exclude_task: str | None = None, masked: bool = False,
+                        protected: dict | None = None) -> list[dict]:
+    """Completed task responses; ``masked`` hides each legacy stage's sensitive values and
+    ``protected`` strips the source columns each row copied under its own table key."""
     sections = []
     for row in reversed(_completed_task_rows(instance, exclude_task)):
         response = strip_supplementary(json.loads(row.get("response_json") or "{}"))
@@ -448,6 +466,10 @@ def _previous_task_data(instance, exclude_task: str | None = None, masked: bool 
                 from asoud_erp.services.request_serializer import masked_values
 
                 response = masked_values(response, fields)
+        if protected:
+            from asoud_erp.services.workflow_submission_source import strip_protected
+
+            response = strip_protected(response, fields, protected)
         labels = {
             field.get("key"): field.get("label") or field.get("key")
             for field in fields
@@ -1329,9 +1351,14 @@ def _request_of(instance):
 
 
 def _instance_level_of(instance, request=None):
-    """The signed-in user's PA-055 level for a request or manual instance, else None."""
+    """The signed-in user's PA-055 level for a request, a submitted Form Entry run or a
+    manual instance, else None."""
     from asoud_erp.services import request_access
 
+    if instance.reference_doctype == 'ASOUD Form Entry':
+        from asoud_erp.services.workflow_submission_source import submission_level
+
+        return submission_level(instance, frappe.session.user)
     request = request if request is not None else _request_of(instance)
     if request is not None:
         return request_access.request_level(request)
@@ -1532,14 +1559,33 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
         }
     draft = json.loads(doc.draft_json or "{}")
     from asoud_erp.services.workflow_step_validation import project_request_rows, request_values_for_instance
-    try:
-        if config.get('action_contract_version') != 1:
-            draft = project_request_rows(config.get("form_fields", []), request_values_for_instance(frappe, instance), draft)
-    except ValueError as error:
-        frappe.throw(_(str(error)))
-    # Approved policy (PA-055 close-out): the legacy draft projection seeds request-derived
-    # (read-only) rows from the request's values; a MASKED viewer must not read confidential
-    # values there, so the projected draft is masked exactly as `request_values` is.
+    entry_source = instance.reference_doctype == 'ASOUD Form Entry'
+    # The legacy draft projection seeds request-derived (read-only) rows from the original
+    # values. Only this path reads the source values; the projection itself always runs on
+    # the canonical raw values (server-side), so a redaction can never block a valid
+    # submission or persist a redaction marker.
+    source_values = request_values_for_instance(frappe, instance) if config.get('action_contract_version') != 1 else None
+    if source_values is not None:
+        try:
+            draft = project_request_rows(config.get("form_fields", []), source_values, draft)
+        except ValueError as error:
+            frappe.throw(_(str(error)))
+    # Outbound only: the draft, the viewer's own response and previous_data strip the
+    # protected source columns; the stored response stays canonical for conditions/actions.
+    protected = {}
+    if entry_source:
+        from asoud_erp.services.workflow_submission_source import (
+            entry_schema,
+            protected_columns,
+            strip_protected,
+        )
+
+        protected = protected_columns(entry_schema(instance.reference_name))
+        draft = strip_protected(draft, config.get('form_fields') or [], protected)
+    # Only empty placeholder rows complete an omitted projected source table.
+    if entry_source and source_form_values:
+        submitted_form = {**submitted_form, 'values': _entry_request_values(
+            submitted_form.get('values') or {}, source_values or {}, config.get('form_fields') or [])}
     if request is not None and draft:
         draft = workflow_request.mask_request_values(request.name, draft)
     request_row = frappe.db.get_value(
@@ -1551,7 +1597,8 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
 
         action_data = prepare(doc, config)
     previous_data = _previous_task_data(instance, exclude_task=doc.name,
-                                        masked=level == request_access_policy.MASKED)
+                                        masked=level == request_access_policy.MASKED,
+                                        protected=protected)
     supplementary_form = None
     binding = read_binding(config)
     if binding:
@@ -1577,15 +1624,22 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
             "stage_type": stage.stage_type,
             "config": config,
             "draft": draft,
-            "response": strip_supplementary(json.loads(doc.response_json or "{}")),
+            # The viewer's own stored response can carry the copied source columns; the
+            # stored row itself stays canonical for the runtime.
+            "response": (strip_protected(strip_supplementary(json.loads(doc.response_json or "{}")),
+                                         config.get("form_fields") or [], protected) if protected
+                         else strip_supplementary(json.loads(doc.response_json or "{}"))),
             "history": history,
-            # Each legacy stage masks its own sensitive fields; a request also masks its form fields.
+            # Each legacy stage masks its own sensitive fields; a request also masks its
+            # form fields. A Form Entry run strips its protected source columns.
             "previous_data": workflow_request.mask_previous_data(request.name, previous_data) if request
                 else previous_data,
             "document": document_context,
             "submitted_form": submitted_form,
+            # An entry run has no raw fallback: only the sanitized snapshot is returned.
             "request_values": _mask_request_values(
-                submitted_form['values'] if source_form_values else request_values_for_instance(frappe, instance))
+                (submitted_form or {}).get("values", {}) if entry_source or source_form_values
+                else request_values_for_instance(frappe, instance))
                 if original_access else {},
         }
     )

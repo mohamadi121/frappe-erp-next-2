@@ -451,6 +451,39 @@ Designer and lifecycle operations (`save_form`, `transition`, `get_history`, `ge
 active revision of an enabled, company-scoped form. Entries retain their revision and cannot be
 redirected to a draft or foreign revision.
 
+### Direct entry access (`get_entry`) and raw document reads
+
+`get_entry(name)` works independently of the workflow runtime:
+
+- The owner and `Administrator` are unchanged: full values, `hr_entry_metadata` with the
+  applicant identity, and the existing native-reference read.
+- A `System Manager` who is not the owner may read the entry only inside the same office
+  (`company_access` is checked first). Their response has the same shape, but the schema and
+  values pass through the existing masked serialization (`workflow_submission_source.sanitized`,
+  applied after the stored or native values are resolved): `sensitive`, `File`, `Image` and
+  `Signature` fields are dropped, as are field defaults. `applicant_name` is empty and no
+  owner-only derived view (mission/overtime outcome, equipment movement, training outcome,
+  settlement units/statement, shift comparison owner form) is computed for them. Non-sensitive
+  values are returned unchanged.
+- Any other caller gets a Persian `PermissionError`.
+
+The raw `ASOUD Form Entry` document/REST layer follows the same rule, without changing the
+DocType JSON or its permissions:
+
+- `has_permission` hook (`request_access.form_entry_permission`): read/select is granted to
+  the entry's owner inside an allowed office, and to `Administrator` only; every other read
+  is a hard denial (a `DocShare` cannot widen it). Non-read checks are untouched; an allowed
+  owner is delegated to the native grants (the hook returns `None` for allow).
+- `permission_query_conditions` hook (`request_access.form_entry_query`): a raw list is
+  limited to the user's own entries in the allowed companies. A `DocShare` on a row outside
+  that scope fails closed (`_deny_shared_protected_list`).
+- A workflow Instance, Task or Activity of a Form Entry run keeps the existing raw
+  permission predicate, but a denied read/select is a hard throw there too, and its raw list
+  denies a `DocShare` on a linked row outside the existing raw scope. Other references are
+  unchanged; no read rights are added.
+- A private file of a submitted entry stays readable by its submitter; a non-owner now needs
+  their current `Open` task in that run, matching the raw task rule.
+
 Document forms create an ERPNext draft with native permissions and controllers; employees without
 native permission on the target document type are refused by ERPNext. Request forms use the
 selected active ASOUD workflow. Neither path auto-submits a native document.

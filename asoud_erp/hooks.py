@@ -87,9 +87,10 @@ has_permission = {
     "ASOUD Workflow Request": "asoud_erp.services.request_access.request_rest_permission",
     "File": "asoud_erp.services.request_access.file_document_permission",
     "Notification Log": "asoud_erp.services.communication_access.notification_permission",
-    "ASOUD Workflow Instance": "asoud_erp.services.request_access.workflow_record_permission",
+    "ASOUD Workflow Instance": "asoud_erp.services.request_access.workflow_document_permission",
     "ASOUD Workflow Task": "asoud_erp.services.request_access.task_document_permission",
-    "ASOUD Workflow Activity": "asoud_erp.services.request_access.workflow_record_permission",
+    "ASOUD Workflow Activity": "asoud_erp.services.request_access.workflow_document_permission",
+    "ASOUD Form Entry": "asoud_erp.services.request_access.form_entry_permission",
 }
 permission_query_conditions = {
     "*": "asoud_erp.services.office_permission_scope.query",
@@ -104,9 +105,10 @@ permission_query_conditions = {
     "ASOUD Workflow Request": "asoud_erp.services.request_access.request_query",
     "File": "asoud_erp.services.request_access.file_query",
     "Notification Log": "asoud_erp.services.communication_access.notification_query",
-    "ASOUD Workflow Instance": "asoud_erp.services.request_access.instance_query",
+    "ASOUD Workflow Instance": "asoud_erp.services.request_access.workflow_instance_list_query",
     "ASOUD Workflow Task": "asoud_erp.services.request_access.task_query",
     "ASOUD Workflow Activity": "asoud_erp.services.request_access.activity_query",
+    "ASOUD Form Entry": "asoud_erp.services.request_access.form_entry_query",
 }
 
 override_doctype_class = {"File": "asoud_erp.services.private_file.ASOUDPrivateFile"}

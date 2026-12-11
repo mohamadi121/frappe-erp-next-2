@@ -463,6 +463,63 @@ def sanitized(schema, data):
     return schema, visible
 
 
+def entry_schema(entry_name):
+    """The migrated form-builder schema of a submitted entry's own revision."""
+    from asoud_erp.services.form_schema import migrate_schema
+
+    return migrate_schema(json.loads(frappe.db.get_value(
+        'ASOUD Form Revision', frappe.db.get_value('ASOUD Form Entry', entry_name, 'revision'),
+        'schema_json') or '{}'))
+
+
+def protected_columns(schema):
+    """Pure map of source table key -> the set of column keys a legacy stage may not return.
+
+    A whole sensitive source table protects every column; otherwise each read-only column
+    the stage can copy from it is protected when the source column is ``sensitive`` or a
+    private file type. Only the pure schema decides; no values are read.
+    """
+    from asoud_erp.services.form_schema import fields
+
+    result = {}
+    for field in fields(schema):
+        if field.get('type') != 'Table':
+            continue
+        columns = field.get('columns') or []
+        if field.get('sensitive') is True:
+            result[field['key']] = {column['key'] for column in columns if column.get('key')}
+            continue
+        protected = {column['key'] for column in columns
+                     if column.get('key') and (column.get('sensitive') is True or
+                         column.get('type') in {'File', 'Image', 'Signature'})}
+        if protected:
+            result[field['key']] = protected
+    return result
+
+
+def strip_protected(response, form_fields, protected):
+    """Pure removal of the protected source columns a legacy stage copied into its own
+    table key (``rows_from_request`` may differ from the source key). Only the stage's own
+    read-only columns are candidates: an editable stage column that happens to share a name
+    with a protected source column is a distinct response value and survives. Every stage
+    key and the row count is preserved; the editable stage values stay."""
+    result = copy.deepcopy(response or {})
+    for field in form_fields or []:
+        source_key = field.get('rows_from_request')
+        if (field.get('type') != 'Table' or not source_key or field.get('key') not in result
+                or not isinstance(result[field['key']], list)):
+            continue
+        keys = (protected.get(source_key) or set()) & {
+            column['key'] for column in field.get('columns') or []
+            if column.get('key') and column.get('readonly') is True}
+        if not keys:
+            continue
+        result[field['key']] = [
+            {key: value for key, value in row.items() if key not in keys}
+            if isinstance(row, dict) else row for row in result[field['key']]]
+    return result
+
+
 def hr_entry_metadata(entry, data, *, include_applicant=True):
     """Presentation metadata for the built-in form, after the caller's ACL."""
     from asoud_erp.services.hr_form_catalog import form_name
@@ -552,27 +609,57 @@ def task_snapshot(instance):
 MANAGER_ROLES = frozenset({'System Manager', 'HR Manager', 'Accounts Manager'})
 
 
-def instance_permission(instance, user=None, permission_type=None, raw=False):
-    """Read access to the run of a form entry.
+def submission_level(instance, user, *, raw=False):
+    """The PA-055 level (FULL/MASKED/NONE) of ``user`` for the run of a form entry.
 
-    ``raw`` is the REST/document layer: there a manager role alone is not enough, because the
-    raw task and activity rows hold the unmasked responses of every stage. The masked workflow
-    API (``raw=False``) keeps the manager roles for the inbox.
+    Same policy as ``request_level``/``instance_level``: the submitter (entry owner) keeps
+    FULL, so does the holder of a task still Open for them. A previous participant who made
+    a real decision is MASKED (they read their own history with confidential values masked);
+    a task Cancelled or reassigned away without acting is NONE. The manager roles keep the
+    masked inbox (``raw=False``): a role-only manager is MASKED, never raw. The raw REST
+    layer (``raw=True``) requires exactly FULL: owner or current Open holder.
     """
-    from asoud_erp.services.request_access import company_access
+    from asoud_erp.services import request_access_policy as policy
+    from asoud_erp.services.request_access import DECISION_ACTIONS, company_access
+
+    entry = entry_for_instance(instance)
+    if not entry or not company_access(entry.company, user):
+        return policy.NONE
+    tasks = [{"status": row.status, "acted": row.status == 'Completed'}
+             for row in frappe.get_all('ASOUD Workflow Task',
+                 filters={'workflow_instance': instance.name, 'assigned_to': user},
+                 fields=['status'], limit_page_length=0)]
+    acted = bool(frappe.db.exists('ASOUD Workflow Activity', {'workflow_instance': instance.name,
+        'actor': user, 'action': ['in', list(DECISION_ACTIONS)]}))
+    level = policy.classify(entry.owner == user, False, tasks, acted)
+    # A role-only manager has no run participation: they get the masked inbox level, never
+    # FULL and never raw. The raw layer stays owner-or-current-holder only.
+    if level == policy.NONE and not raw and MANAGER_ROLES & set(frappe.get_roles(user)):
+        return policy.MASKED
+    return level
+
+
+def instance_permission(instance, user=None, permission_type=None, raw=False):
+    """Read access to the run of a form entry, decided by ``submission_level``.
+
+    ``raw`` is the REST/document layer and requires exactly FULL, because the raw task and
+    activity rows hold the unmasked responses of every stage. The masked workflow API
+    (``raw=False``) keeps the manager inbox at FULL/MASKED; a MASKED previous participant
+    passes here and the whitelisted endpoints mask the output.
+    """
+    from asoud_erp.services import request_access_policy as policy
 
     user = user or frappe.session.user
     if permission_type not in (None, 'read', 'select') or user == 'Guest':
         return False
-    entry = entry_for_instance(instance)
-    if not entry or not company_access(entry.company, user):
+    level = submission_level(instance, user, raw=raw)
+    if level not in ((policy.FULL,) if raw else (policy.FULL, policy.MASKED)):
         return False
+    entry = entry_for_instance(instance)
     if entry.reference_doctype and entry.reference_name and not frappe.has_permission(
             entry.reference_doctype, 'read', entry.reference_name, user=user):
         return False
-    return bool(entry.owner == user or (not raw and MANAGER_ROLES & set(frappe.get_roles(user))) or
-        frappe.db.exists('ASOUD Workflow Task', {
-            'workflow_instance': instance.name, 'assigned_to': user}))
+    return True
 
 
 def instance_clause(user=None):
@@ -584,10 +671,11 @@ def instance_clause(user=None):
         return "COALESCE(`tabASOUD Workflow Instance`.`reference_doctype`, '') != 'ASOUD Form Entry'"
     scope = ','.join(frappe.db.escape(c) for c in companies)
     actor = frappe.db.escape(user)
-    # Only the raw REST list uses this clause; managers read through the masked API instead.
-    manager = False
-    people = '1=1' if manager else (f"e.owner={actor} OR EXISTS (SELECT name FROM `tabASOUD Workflow Task` t "
-        f"WHERE t.workflow_instance=`tabASOUD Workflow Instance`.name AND t.assigned_to={actor})")
+    # Raw REST list: owner or the holder of a task still Open for them (FULL only). Managers
+    # read through the masked API instead; a MASKED participant reads through the masked API.
+    people = (f"e.owner={actor} OR EXISTS (SELECT name FROM `tabASOUD Workflow Task` t "
+        f"WHERE t.workflow_instance=`tabASOUD Workflow Instance`.name AND t.assigned_to={actor} "
+        "AND t.status='Open')")
     return ("(COALESCE(`tabASOUD Workflow Instance`.`reference_doctype`, '') != 'ASOUD Form Entry' OR "
         "`tabASOUD Workflow Instance`.`reference_name` IN (SELECT e.name FROM `tabASOUD Form Entry` e "
         f"WHERE e.company IN ({scope}) AND ({people})))")

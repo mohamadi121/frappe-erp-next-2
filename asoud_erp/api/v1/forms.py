@@ -848,9 +848,12 @@ def list_my_entries(company):
 
 @frappe.whitelist()
 def get_entry(name):
+    from asoud_erp.services.workflow_submission_source import hr_entry_metadata, sanitized
+
     entry = frappe.get_doc('ASOUD Form Entry', name)
     require_company(entry.company)
-    if entry.owner != frappe.session.user and frappe.session.user != 'Administrator' and 'System Manager' not in frappe.get_roles():
+    owner = entry.owner == frappe.session.user or frappe.session.user == 'Administrator'
+    if not owner and 'System Manager' not in frappe.get_roles():
         frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
     rev = frappe.get_doc('ASOUD Form Revision', entry.revision)
     schema = json.loads(rev.schema_json)
@@ -873,9 +876,13 @@ def get_entry(name):
                     value = [{c['key']: row.get(c['native_key']) for c in field['columns'] if c.get('native_key')} for row in (value or [])]
                 native_values[field['key']] = value
             result['values'] = native_values
-    from asoud_erp.services.workflow_submission_source import hr_entry_metadata
-
-    hr_metadata = hr_entry_metadata(entry, result['values'])
+    if not owner:
+        # A non-owner manager gets the masked view only, sanitized after the stored or
+        # native values are resolved. The derived views that could re-fetch protected
+        # source values stay on the owner (unmasked) path below.
+        schema, values = sanitized(schema, result['values'])
+        result['schema'], result['values'] = schema, values
+    hr_metadata = hr_entry_metadata(entry, result['values'], include_applicant=owner)
     if hr_metadata:
         result.update(hr_metadata)
         if (hr_metadata['builtin_key'] in {'mission', 'overtime'} and entry.owner == frappe.session.user

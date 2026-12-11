@@ -295,7 +295,50 @@ def form_entry_file_permission(entry_name, user=None, permission_type=None, task
         return False
     if entry.owner == user:
         return True
-    return bool(task is not None and task.assigned_to == user and permission_type in (None, "read", "select"))
+    return bool(task is not None and task.assigned_to == user and task.status == "Open"
+                and permission_type in (None, "read", "select"))
+
+
+FORM_ENTRY = "ASOUD Form Entry"
+
+
+def form_entry_permission(doc, user=None, permission_type=None, ptype=None):
+    """Raw read of a submitted form entry: its own owner, inside an allowed office.
+
+    A denied read/select is a guarded hard deny (throw), so the native DocShare fallback
+    cannot widen it. Allow returns None so Frappe's native grants still decide the owner;
+    non-read checks and Administrator are untouched.
+    """
+    action = permission_type or ptype
+    if action not in READ_ACTIONS:
+        return None
+    user = user or frappe.session.user
+    if user == "Administrator":
+        return None
+    if doc.owner == user and company_access(doc.company, user):
+        return None
+    frappe.throw(DENIED, frappe.PermissionError)
+
+
+def form_entry_query(user=None):
+    """Raw list scope: the user's own entries inside the offices they may access."""
+    user = user or frappe.session.user
+    if user == "Administrator":
+        return ""
+    if user == "Guest":
+        return "1=0"
+    allowed = [company for company in frappe.get_all("Company", pluck="name") if company_access(company, user)]
+    actor = frappe.db.escape(user)
+    offices = ",".join(frappe.db.escape(company) for company in allowed) or "''"
+    # The share guard uses the same escaped scope as the filter: a share of one's own
+    # in-scope entry stays allowed, a share of a foreign row or another office fails closed.
+    _deny_shared_protected_list(FORM_ENTRY, user, (
+        f"(COALESCE(`tab{FORM_ENTRY}`.`owner`, '') <> {actor}"
+        f" OR COALESCE(`tab{FORM_ENTRY}`.`company`, '') NOT IN ({offices}))"))
+    if not allowed:
+        return "1=0"
+    return (f"`tab{FORM_ENTRY}`.`owner` = {actor}"
+            f" AND `tab{FORM_ENTRY}`.`company` IN ({offices})")
 
 
 def certificate_permission(request, user=None) -> bool:
@@ -518,14 +561,40 @@ def workflow_record_permission(doc, user=None, permission_type=None, ptype=None)
     return request_permission(request, user=user, permission_type=permission_type, raw=reading)
 
 
-def task_document_permission(doc, user=None, permission_type=None, ptype=None):
+def _form_entry_instance(doc):
+    """The instance behind a task/activity/instance doc, when it runs a Form Entry run."""
+    if doc.doctype == "ASOUD Workflow Instance":
+        instance = doc
+    else:
+        instance = frappe.db.get_value("ASOUD Workflow Instance", doc.get("workflow_instance"),
+                                       ["name", "reference_doctype", "reference_name"], as_dict=True)
+    return instance if instance and instance.reference_doctype == FORM_ENTRY else None
+
+
+def workflow_document_permission(doc, user=None, permission_type=None, ptype=None):
+    """``workflow_record_permission`` with a hard deny for a Form Entry-linked run.
+
+    A False decision on such a document must throw, because a bare False lets the native
+    Frappe fallback try DocShare again. It never adds read rights: allow stays whatever
+    the existing predicate answers.
+    """
+    action = permission_type or ptype
     allowed = workflow_record_permission(doc, user, permission_type, ptype=ptype)
-    if allowed is False and (permission_type or ptype) in (None, 'read', 'select') and _guarded_task(doc):
+    if allowed is False and action in READ_ACTIONS and _form_entry_instance(doc) is not None:
         frappe.throw(DENIED, frappe.PermissionError)
     return allowed
 
 
-def instance_query(user=None):
+def task_document_permission(doc, user=None, permission_type=None, ptype=None):
+    allowed = workflow_record_permission(doc, user, permission_type, ptype=ptype)
+    if (allowed is False and (permission_type or ptype) in (None, 'read', 'select')
+            and (_guarded_task(doc) or _form_entry_instance(doc) is not None)):
+        frappe.throw(DENIED, frappe.PermissionError)
+    return allowed
+
+
+def _instance_scope(user):
+    """The raw instance scope, shared with the share guard so the guard cannot recurse."""
     from asoud_erp.services.directive_access import instance_clause
     from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
     from asoud_erp.services.workflow_submission_source import instance_clause as submitted_clause
@@ -536,6 +605,40 @@ def instance_query(user=None):
         " OR (" + reference + " NOT IN ('ASOUD Workflow Request', 'ASOUD Form Entry', 'ASOUD Internal Communication')"
         " AND " + unlinked_instance_query(user) + ")) AND (" + instance_clause(user) + ") AND ("
         + submitted_clause(user) + ") AND (" + guarded_instance_clause() + ")")
+
+
+def _shared_form_entry_rows_outside_scope(user, doctype):
+    """DocShare on a Form Entry-linked Instance/Task/Activity row outside the raw scope.
+
+    Only rows whose instance runs a Form Entry are checked, against the same instance
+    scope the raw list uses, so a legitimate share of an in-scope row is never denied.
+    ``s`` is the ``tabDocShare`` alias, so the instance id comes from the joined document
+    table (``name`` for Instance, ``workflow_instance`` for Task/Activity).
+    """
+    instance_id = (f"`tab{doctype}`.`name`" if doctype == "ASOUD Workflow Instance"
+                   else f"`tab{doctype}`.`workflow_instance`")
+    linked = (f"{instance_id} IN (SELECT `name` FROM `tabASOUD Workflow Instance`"
+              f" WHERE `reference_doctype` = '{FORM_ENTRY}')")
+    outside = (f"{instance_id} NOT IN (SELECT `name` FROM `tabASOUD Workflow Instance`"
+               " WHERE " + _instance_scope(user) + ")")
+    return f"({linked} AND {outside})"
+
+
+def _deny_shared_form_entry_list(doctype, user):
+    _deny_shared_protected_list(doctype, user, _shared_form_entry_rows_outside_scope(user, doctype))
+
+
+def instance_query(user=None):
+    return _instance_scope(user)
+
+
+def workflow_instance_list_query(user=None):
+    """The raw Instance list scope, with the Form Entry share guard (hook entry point)."""
+    user = user or frappe.session.user
+    if user == "Administrator":
+        return ""
+    _deny_shared_form_entry_list("ASOUD Workflow Instance", user)
+    return _instance_scope(user)
 
 
 def unlinked_instance_query(user=None):
@@ -564,12 +667,15 @@ def unlinked_instance_query(user=None):
 
 def task_query(user=None):
     from asoud_erp.services.directive_access import task_clause
-    _deny_shared_protected_list(TASK, user or frappe.session.user, _guarded_task_sql(f'`tab{TASK}`'))
+    user = user or frappe.session.user
+    _deny_shared_protected_list(TASK, user, _guarded_task_sql(f'`tab{TASK}`'))
+    _deny_shared_form_entry_list(TASK, user)
     return "`tabASOUD Workflow Task`.`workflow_instance` IN (SELECT `name` FROM `tabASOUD Workflow Instance` WHERE " + instance_query(user) + ") AND (" + task_clause(user) + ")"
 
 
 def activity_query(user=None):
     user = user or frappe.session.user
+    _deny_shared_form_entry_list("ASOUD Workflow Activity", user)
     return ("`tabASOUD Workflow Activity`.`workflow_instance` IN (SELECT `name` FROM `tabASOUD Workflow Instance` WHERE " + instance_query(user) + ") AND ("
         "`tabASOUD Workflow Activity`.workflow_instance NOT IN (SELECT workflow_instance FROM `tabASOUD Internal Communication` WHERE communication_type='Directive' AND workflow_instance IS NOT NULL) OR "
         "`tabASOUD Workflow Activity`.actor=" + frappe.db.escape(user) + " OR "
