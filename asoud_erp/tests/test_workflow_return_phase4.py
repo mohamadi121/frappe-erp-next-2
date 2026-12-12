@@ -32,6 +32,7 @@ def loader(monkeypatch):
     forms.migrate_schema = lambda schema: schema
     forms.allowed = lambda schema, company: True
     monkeypatch.setitem(sys.modules, "asoud_erp.api.v1.forms", forms)
+    monkeypatch.setattr(importlib.import_module("asoud_erp.api.v1"), "forms", forms, raising=False)
     module = importlib.import_module("asoud_erp.services.workflow_user_action")
     monkeypatch.setattr(module, "company_for", lambda definition: "Test Company")
     return module, forms

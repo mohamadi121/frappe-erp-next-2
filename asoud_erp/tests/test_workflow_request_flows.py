@@ -68,6 +68,9 @@ class World:
 def world(monkeypatch):
     site = fake.Site()
     frappe, utils = fake.install(site)
+    monkeypatch.setattr(fake.FakeDoc, "has_permission",
+                        lambda doc, action: action == "read" and site.user in (doc.owner, "Administrator"),
+                        raising=False)
     runtime = types.ModuleType("asoud_erp.api.v1.workflow_runtime")
     # cancel_request cancels queued automatic actions; stub the runtime the same way the
     # fake site cannot import it (its module-level frappe.utils import is not available here).

@@ -170,6 +170,9 @@ class TestForms(APITestCase):
         user = _user(f"entry-history-{uuid4().hex}@example.com", ["Employee"])
         other = _user(f"entry-history-other-{uuid4().hex}@example.com", ["Employee"])
         frappe.permissions.add_user_permission("Company", self.company, user, ignore_permissions=True)
+        self.addCleanup(frappe.clear_cache, user=user)
+        self.addCleanup(frappe.db.delete, "User Permission",
+                        {"allow": "Company", "for_value": self.company, "user": user})
         document = forms.save_form(self.company, document_schema("قالب قدیمی"), client_id=uuid4().hex)["data"]
         doc_revision = forms.transition(document["name"], "publish", document["draft_version"])["data"]["active_revision"]
         request = forms.save_form(self.company, schema("درخواست آزمایشی"), client_id=uuid4().hex)["data"]
