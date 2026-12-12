@@ -115,7 +115,8 @@ class TestWorkflowSubmissionSource(APITestCase):
     def test_manager_roles_do_not_read_the_run_through_raw_rest(self):
         frappe.set_user(EMPLOYEE_USER)
         result = forms.submit_form(self.source['name'], self.source['revision'], 'ثبت اصلی',
-            {'note': 'اطلاعات'}, uuid4().hex)['data']
+            {'note': 'اطلاعات', 'secret': 'مقدار محرمانه'}, uuid4().hex)['data']
+        self.assertEqual(forms.get_entry(result['name'])['data']['values']['secret'], 'مقدار محرمانه')
         frappe.set_user('Administrator')
         instance = frappe.get_doc('ASOUD Workflow Instance', result['workflow_instance'])
         task = frappe.get_doc('ASOUD Workflow Task', frappe.db.get_value(
@@ -134,6 +135,14 @@ class TestWorkflowSubmissionSource(APITestCase):
         finally:
             frappe.set_user('Administrator')
         self.assertIn('e.owner=', clause)
+        frappe.set_user(SYSTEM_APPROVER_USER)
+        try:
+            entry = forms.get_entry(result['name'])['data']
+            self.assertEqual(entry['values']['note'], 'اطلاعات')
+            self.assertNotIn('secret', entry['values'])
+            self.assertNotIn('مقدار محرمانه', frappe.as_json(entry))
+        finally:
+            frappe.set_user('Administrator')
 
     def test_published_revision_change_requires_explicit_rebinding(self):
         current = forms.get_form(self.source['name'], manage=1)['data']

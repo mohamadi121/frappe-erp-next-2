@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 import frappe
 
-from asoud_erp.api.v1 import workflow_runtime
-from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, APPROVER_USER, APITestCase
+from asoud_erp.api.v1 import workflow_request, workflow_runtime
+from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, APPROVER_USER, EMPLOYEE_USER, APITestCase
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import create, open_task
 from asoud_erp.services.workflow_contract import START_ROUTE
@@ -105,6 +105,73 @@ class TestPhaseBCore(APITestCase):
             self.assertFalse(status == "Running" and open_tasks == 0, (out, status, open_tasks, approvals))
             if all(kind == "ok" for kind, _ in out):
                 self.assertEqual(status, "Completed", out)
+        finally:
+            self._purge(definition)
+
+    def test_cancellation_waits_for_the_final_approval(self):
+        definition, _ = self._definition("Any", [APPROVER_USER])
+        try:
+            request = create(self.company, definition=definition, values={"reason": "دلیل"})
+            instance = request["workflow_instance"]
+            task = open_task(instance, APPROVER_USER).name
+            frappe.db.commit()
+            site, sites_path = frappe.local.site, frappe.local.sites_path
+            instance_locked = threading.Event()
+            cancellation_at_lock = threading.Event()
+            results = {}
+            get_doc = frappe.get_doc
+
+            def observe_lock(*args, **kwargs):
+                # Coordinate at the real locking read without replacing the database operation.
+                if (args[:2] == ("ASOUD Workflow Instance", instance) and kwargs.get("for_update")
+                        and frappe.session.user == EMPLOYEE_USER):
+                    cancellation_at_lock.set()
+                return get_doc(*args, **kwargs)
+
+            def run(user, operation):
+                frappe.init(site=site, sites_path=sites_path)
+                frappe.connect()
+                try:
+                    frappe.set_user(user)
+                    results[user] = operation()
+                    frappe.db.commit()
+                except Exception as error:
+                    frappe.db.rollback()
+                    results[user] = error
+                finally:
+                    frappe.destroy()
+
+            def approve():
+                get_doc("ASOUD Workflow Instance", instance, for_update=True)
+                instance_locked.set()
+                if not cancellation_at_lock.wait(20):
+                    raise TimeoutError("Cancellation did not reach its instance lock")
+                return workflow_runtime.complete_workflow_task(task, "Approve")
+
+            def cancel():
+                if not instance_locked.wait(20):
+                    raise TimeoutError("Approval did not acquire its instance lock")
+                return workflow_request.cancel_request(request["name"])
+
+            with patch.object(frappe, "get_doc", side_effect=observe_lock), patch.object(workflow_runtime, "_notify_user"):
+                workers = [threading.Thread(target=run, args=(user, operation), daemon=True)
+                           for user, operation in ((APPROVER_USER, approve), (EMPLOYEE_USER, cancel))]
+                for worker in workers:
+                    worker.start()
+                for worker in workers:
+                    worker.join(timeout=45)
+                    self.assertFalse(worker.is_alive())
+            frappe.db.rollback()
+            self.assertIsInstance(results.get(APPROVER_USER), dict, results)
+            self.assertIsInstance(results.get(EMPLOYEE_USER), frappe.ValidationError, results)
+            self.assertIn("فقط درخواستی که در جریان است", str(results[EMPLOYEE_USER]))
+            self.assertEqual(frappe.db.get_value("ASOUD Workflow Instance", instance, "status"), "Completed")
+            self.assertEqual(frappe.db.get_value("ASOUD Workflow Task", task, "status"), "Completed")
+            self.assertFalse(frappe.db.exists("ASOUD Workflow Task", {"workflow_instance": instance, "status": "Open"}))
+            self.assertEqual(frappe.db.count("ASOUD Workflow Activity", {
+                "workflow_instance": instance, "action": "Approve"}), 1)
+            self.assertFalse(frappe.db.exists("ASOUD Workflow Activity", {
+                "workflow_instance": instance, "action": "Cancelled"}))
         finally:
             self._purge(definition)
 

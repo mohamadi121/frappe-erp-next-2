@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lock the workflow instance first when withdrawing a request, so a concurrent final approval and withdrawal cannot acquire the instance and task locks in opposite order. No migration.
+
 - In workflows started from a submitted form, previous participants who acted see masked values and their own history. Holders whose tasks closed before they acted lose access. Legacy steps omit confidential source columns from returned drafts and responses, and non-owner System Managers use the masked form-entry API. No migration.
 - A task reassigned to a colleague outside the stage's assignment rule (allowed by the reassignment rule) now appears in the new holder's cartable, "needs my action" and home counter. The counter and the action guard share one transfer rule. Unauthorised reassignment is still refused, and the previous holder loses the task. No migration.
 - «کارهای من»، پروندهٔ شخصی و گزارش کار پس از تاریخ مؤثر خاتمه، به انتساب استخدامی پایان‌یافته دسترسی نمی‌دهند؛ مجوز مستقل کاربر حفظ می‌شود.
