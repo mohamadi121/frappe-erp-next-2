@@ -189,3 +189,21 @@ class TestTrainingEnrollmentDispatch(APITestCase):
             'email_content': SUBMITTED_REVIEW}, pluck='for_user')
         self.assertIn(self.hr, logs)
         self.assertIn(self.user, logs)
+
+    def test_employee_submits_a_form_that_shows_their_own_department(self):
+        department = frappe.get_doc({'doctype': 'Department', 'company': self.company,
+            'department_name': 'واحد ' + frappe.generate_hash(length=8)}).insert().name
+        frappe.db.set_value('Employee', self.employee, 'department', department)
+        definition, _ = make_definition(self.company, fields=[])
+        schema = {'kind': 'Request', 'title': 'درخواست با واحد سازمانی', 'workflow': definition,
+                  'sections': [{'id': 'main', 'title': 'اصلی', 'fields': [
+                      {'key': 'unit', 'label': 'واحد سازمانی', 'type': 'Link', 'source': 'Department',
+                       'readonly': True, 'default_source': 'department'}]}]}
+        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+        revision = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']['active_revision']
+        frappe.set_user(self.user)
+        self.assertFalse(frappe.has_permission('Department', 'read', department))
+        entry = forms.submit_form(saved['name'], revision, 'ثبت', {'unit': 'another'},
+                                  frappe.generate_hash(length=24))['data']
+        request = workflow_request.get_request(entry['reference_name'])['data']
+        self.assertTrue(request['workflow_instance'])

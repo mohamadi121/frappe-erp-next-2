@@ -868,3 +868,21 @@ def test_execution_unknown_kind_is_rejected_by_form_validation(schema):
     payload['execution'] = {'kind': 'unregistered'}
     with pytest.raises(ValueError, match='نوع اجرا'):
         schema.validate_schema(payload)
+
+
+def test_server_filled_link_needs_no_read_permission_but_a_chosen_one_does(schema):
+    frappe = sys.modules["frappe"]
+    frappe.db.get_value = lambda *args: "منابع انسانی - A"
+    frappe.has_permission = lambda *args, **kwargs: False
+    frappe.get_doc = lambda *args: types.SimpleNamespace(
+        meta=types.SimpleNamespace(has_field=lambda name: True), get=lambda name: "ACME")
+    own = {"key": "unit", "label": "واحد سازمانی", "type": "Link", "source": "Department",
+           "readonly": True, "default_source": "department"}
+    chosen = {"key": "other", "label": "واحد دیگر", "type": "Link", "source": "Department"}
+    form = {"sections": [{"fields": [own, chosen]}], "rules": []}
+
+    values = schema.validate_values(form, {"unit": "واحد جعلی"}, "ACME")
+
+    assert values["unit"] == "منابع انسانی - A"
+    with pytest.raises(ValueError, match="در دسترس نیست"):
+        schema.validate_values(form, {"other": "واحد دیگر - A"}, "ACME")
