@@ -13,7 +13,7 @@ import frappe
 from asoud_erp.api.v1 import workflow_request, workflow_runtime
 from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, APPROVER_USER, EMPLOYEE_USER, APITestCase
 from asoud_erp.integration_tests.request_fixtures import make_definition
-from asoud_erp.integration_tests.request_helpers import create, open_task
+from asoud_erp.integration_tests.request_helpers import create, open_task, status_key
 from asoud_erp.services.workflow_contract import START_ROUTE
 
 
@@ -166,6 +166,7 @@ class TestPhaseBCore(APITestCase):
             self.assertIsInstance(results.get(EMPLOYEE_USER), frappe.ValidationError, results)
             self.assertIn("فقط درخواستی که در جریان است", str(results[EMPLOYEE_USER]))
             self.assertEqual(frappe.db.get_value("ASOUD Workflow Instance", instance, "status"), "Completed")
+            self.assertEqual(status_key(request["name"]), "approved")
             self.assertEqual(frappe.db.get_value("ASOUD Workflow Task", task, "status"), "Completed")
             self.assertFalse(frappe.db.exists("ASOUD Workflow Task", {"workflow_instance": instance, "status": "Open"}))
             self.assertEqual(frappe.db.count("ASOUD Workflow Activity", {
