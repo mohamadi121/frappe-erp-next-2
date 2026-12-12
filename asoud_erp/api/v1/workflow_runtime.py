@@ -1883,7 +1883,9 @@ def complete_workflow_task(
                 fields = [{**field, "required": True} for field in fields if isinstance(field, dict)]
             # A draft carries Auto values the server computed earlier; they are ignored here
             # and recomputed by the template validation below.
-            normalized_response = prepare(doc, config, values=raw_response) if versioned_action else normalize_form_response(fields, raw_response, allow_auto=True)
+            normalized_response = (prepare(doc, config, values=raw_response) if versioned_action
+                else normalize_form_response(fields, raw_response, allow_auto=True,
+                    projected_tables=instance.reference_doctype == "ASOUD Form Entry"))
             if versioned_action and config['result_mode'] == 'Simple' and config.get('simple_result_style') != 'Report' and normalized_response.get('action_result') != 'done':
                 frappe.throw('برای پیگیری یا ثبت مانع، از دکمهٔ ثبت وضعیت اقدام استفاده کنید.')
         except ValueError as error:
