@@ -109,6 +109,12 @@ class TestPhaseBCore(APITestCase):
             self._purge(definition)
 
     def test_cancellation_waits_for_the_final_approval(self):
+        self._assert_approval_cancellation_race(first_user=APPROVER_USER)
+
+    def test_final_approval_waits_for_cancellation(self):
+        self._assert_approval_cancellation_race(first_user=EMPLOYEE_USER)
+
+    def _assert_approval_cancellation_race(self, first_user):
         definition, _ = self._definition("Any", [APPROVER_USER])
         try:
             request = create(self.company, definition=definition, values={"reason": "دلیل"})
@@ -117,22 +123,31 @@ class TestPhaseBCore(APITestCase):
             frappe.db.commit()
             site, sites_path = frappe.local.site, frappe.local.sites_path
             instance_locked = threading.Event()
-            cancellation_at_lock = threading.Event()
+            second_at_lock = threading.Event()
             results = {}
             get_doc = frappe.get_doc
+            cancel_reason = "دیگر لازم نیست"
 
             def observe_lock(*args, **kwargs):
                 # Coordinate at the real locking read without replacing the database operation.
-                if (args[:2] == ("ASOUD Workflow Instance", instance) and kwargs.get("for_update")
-                        and frappe.session.user == EMPLOYEE_USER):
-                    cancellation_at_lock.set()
-                return get_doc(*args, **kwargs)
+                if args[:2] != ("ASOUD Workflow Instance", instance) or not kwargs.get("for_update"):
+                    return get_doc(*args, **kwargs)
+                if frappe.session.user != first_user:
+                    second_at_lock.set()
+                    return get_doc(*args, **kwargs)
+                locked = get_doc(*args, **kwargs)
+                instance_locked.set()
+                if not second_at_lock.wait(20):
+                    raise TimeoutError("The second transaction did not reach the instance lock")
+                return locked
 
             def run(user, operation):
                 frappe.init(site=site, sites_path=sites_path)
                 frappe.connect()
                 try:
                     frappe.set_user(user)
+                    if user != first_user and not instance_locked.wait(20):
+                        raise TimeoutError("The first transaction did not acquire the instance lock")
                     results[user] = operation()
                     frappe.db.commit()
                 except Exception as error:
@@ -141,27 +156,35 @@ class TestPhaseBCore(APITestCase):
                 finally:
                     frappe.destroy()
 
-            def approve():
-                get_doc("ASOUD Workflow Instance", instance, for_update=True)
-                instance_locked.set()
-                if not cancellation_at_lock.wait(20):
-                    raise TimeoutError("Cancellation did not reach its instance lock")
-                return workflow_runtime.complete_workflow_task(task, "Approve")
-
-            def cancel():
-                if not instance_locked.wait(20):
-                    raise TimeoutError("Approval did not acquire its instance lock")
-                return workflow_request.cancel_request(request["name"])
+            operations = {
+                APPROVER_USER: lambda: workflow_runtime.complete_workflow_task(task, "Approve"),
+                EMPLOYEE_USER: lambda: workflow_request.cancel_request(request["name"], cancel_reason),
+            }
 
             with patch.object(frappe, "get_doc", side_effect=observe_lock), patch.object(workflow_runtime, "_notify_user"):
                 workers = [threading.Thread(target=run, args=(user, operation), daemon=True)
-                           for user, operation in ((APPROVER_USER, approve), (EMPLOYEE_USER, cancel))]
+                           for user, operation in operations.items()]
                 for worker in workers:
                     worker.start()
                 for worker in workers:
                     worker.join(timeout=45)
                     self.assertFalse(worker.is_alive())
             frappe.db.rollback()
+            if first_user == EMPLOYEE_USER:
+                self.assertIsInstance(results.get(EMPLOYEE_USER), dict, results)
+                self.assertIsInstance(results.get(APPROVER_USER), frappe.ValidationError, results)
+                self.assertIn("این وظیفه دیگر در مرحلهٔ جاری یک فرایند فعال نیست", str(results[APPROVER_USER]))
+                self.assertEqual(status_key(request["name"]), "cancelled")
+                self.assertEqual(frappe.db.get_value("ASOUD Workflow Instance", instance, "status"), "Cancelled")
+                self.assertEqual(frappe.db.get_value("ASOUD Workflow Task", task, "status"), "Cancelled")
+                self.assertFalse(frappe.db.exists("ASOUD Workflow Task", {
+                    "workflow_instance": instance, "status": "Open"}))
+                self.assertFalse(frappe.db.exists("ASOUD Workflow Activity", {
+                    "workflow_instance": instance, "action": "Approve"}))
+                self.assertEqual(frappe.get_all("ASOUD Workflow Activity", filters={
+                    "workflow_instance": instance, "action": "Cancelled"}, fields=["actor", "comment"]),
+                    [{"actor": EMPLOYEE_USER, "comment": cancel_reason}])
+                return
             self.assertIsInstance(results.get(APPROVER_USER), dict, results)
             self.assertIsInstance(results.get(EMPLOYEE_USER), frappe.ValidationError, results)
             self.assertIn("فقط درخواستی که در جریان است", str(results[EMPLOYEE_USER]))
