@@ -46,6 +46,7 @@ def list_secretariats(company=None, status="all", search="", start=0):
         s.active, s.coverage, e.employee_name as primary_contact""" + base +
         " order by s.title, s.name limit %(limit)s offset %(start)s", values, as_dict=True)
     _add_unit_labels(items, use_branch)
+    _add_member_counts(items)
     return dict(company=company, can_create=bool(can_create),
                 counts={key: int(counts[key]) for key in ("all", "active", "inactive")}, total=total,
                 next_start=start + PAGE_SIZE if start + PAGE_SIZE < total else None, items=items)
@@ -81,7 +82,19 @@ def _details(doc):
                           company_name=frappe.db.get_value("Company", company, "company_name") or company,
                           can_edit=_can_edit(doc))
     _add_unit_labels([detail], branch_has_company(), separate_branches=True)
+    _add_member_counts([detail])
     return detail
+
+
+def _add_member_counts(items):
+    if not items:
+        return
+    counts = dict(frappe.db.sql("""
+        select secretariat, count(*) from `tabASOUD Secretariat Member`
+        where secretariat in %s and status='Active' group by secretariat
+    """, (tuple(item.id for item in items),)))
+    for item in items:
+        item["member_count"] = int(counts.get(item.id, 0))
 
 
 def _edit_doc(company, secretariat_id, *, lock=False):

@@ -64,6 +64,43 @@ class TestPersonIdentity(APITestCase):
         self.assertNotIn("identity_review_national_id", second)
         self.assertFalse(frappe.db.get_value(person_identity.PARTY, second["name"], "person_identity"))
 
+    def test_registration_without_identity_key_still_issues_a_code(self):
+        payload = {key: value for key, value in self.payload.items() if key != "identity_request_id"}
+        first = party.save_party(**payload)["data"]
+        second = party.save_party(**payload)["data"]
+        self.assertTrue(first["shared_person_code"].startswith(person_identity.SERIES))
+        self.assertTrue(second["identity_review_required"])
+        self.assertIsNone(second["shared_person_code"])
+
+    def test_legacy_personnel_requires_explicit_review_and_keeps_native_link(self):
+        employee = frappe.get_doc({
+            "doctype": "Employee", "company": self.company, "first_name": self.payload["display_name"],
+            "gender": "Male", "date_of_birth": "1990-01-01", "date_of_joining": "2025-01-01",
+        }).insert()
+        legacy = frappe.get_doc({
+            "doctype": person_identity.PARTY, "company": self.company, "party_type": "Individual",
+            "display_name": self.payload["display_name"], "roles_text": '["Employee"]',
+            "national_id": "1234567891", "employee": employee.name,
+        }).insert()
+        self.assertFalse(legacy.identity_request_key)
+        row = party.list_parties(self.company, search=legacy.display_name)["data"][0]
+        self.assertTrue(row["can_review_identity"])
+        self.assertIsNone(row["shared_person_code"])
+        self.assertTrue(party.get_identity_review_options(self.company, legacy.name)["data"]["can_confirm"])
+        approved = party.review_person_identity(legacy.name)["data"]
+        self.assertTrue(approved["shared_person_code"].startswith(person_identity.SERIES))
+        self.assertEqual(party.review_person_identity(legacy.name)["data"], approved)
+        legacy.reload()
+        self.assertEqual(legacy.national_id, "1234567891")
+        self.assertEqual(legacy.employee, employee.name)
+        self.assertFalse(legacy.identity_request_key)
+        self.assertEqual(person_identity.employee_code(self.company, employee.name), approved["shared_person_code"])
+        count = frappe.db.count(person_identity.IDENTITY, {"organization": self.company})
+        for employment_status in ("Left", "Active"):
+            frappe.db.set_value("Employee", employee.name, "status", employment_status)
+            self.assertEqual(personnel._row(legacy)["shared_person_code"], approved["shared_person_code"])
+        self.assertEqual(frappe.db.count(person_identity.IDENTITY, {"organization": self.company}), count)
+
     def test_explicit_review_can_clear_a_name_only_false_match(self):
         first = party.save_party(**self.payload)["data"]
         second = party.save_party(**{**self.payload, "identity_request_id": str(uuid4())})["data"]
@@ -175,6 +212,19 @@ class TestPersonIdentity(APITestCase):
         self.assertIsNone(party.replay_person_registration(
             {**self.payload, "identity_request_id": str(uuid4())}, {"name": first["name"]},
         ))
+
+    def test_keyless_offline_registration_has_one_code_and_minimal_receipt(self):
+        method = "asoud_erp.api.v1.party.save_party"
+        payload = {key: value for key, value in self.payload.items() if key != "identity_request_id"}
+        key = uuid4().hex
+        first = sync.execute_mutation(key, method, payload)["data"]
+        second = sync.execute_mutation(key, method, payload)["data"]
+        self.assertTrue(first["shared_person_code"].startswith(person_identity.SERIES))
+        self.assertEqual((second["name"], second["shared_person_code"]),
+                         (first["name"], first["shared_person_code"]))
+        stored = frappe.db.get_value("ASOUD API Request", key, "response_json")
+        self.assertNotIn(first["shared_person_code"], stored)
+        self.assertNotIn("national_id", stored)
 
     def test_new_office_uses_registered_group_link_not_text(self):
         root = frappe.get_doc({"doctype": "Company", "company_name": "ASOUD Identity Registered Group",

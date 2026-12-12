@@ -105,12 +105,19 @@ class TestWorkflowSubmissionSource(APITestCase):
         # The submitter and the task's assignee (the same user here) keep reading both files.
         self.assertTrue(can_read(EMPLOYEE_USER, entry_file))
         self.assertTrue(can_read(EMPLOYEE_USER, task_file))
+        frappe.set_user(EMPLOYEE_USER)
+        files = forms.get_entry(result['name'])['data']['request_attachments']
+        self.assertCountEqual([row['sources'] for row in files], [['form'], ['workflow']])
+        self.assertTrue(all(not row['download_name'] for row in files))
         # An Accounts Manager of the office who is not part of the run reads neither.
         self.assertFalse(can_read(MANAGER_USER, entry_file))
         self.assertFalse(can_read(MANAGER_USER, task_file))
         # Another office's employee reads neither.
         self.assertFalse(can_read(EMPLOYEE_B_USER, entry_file))
         self.assertFalse(can_read(EMPLOYEE_B_USER, task_file))
+        frappe.set_user(EMPLOYEE_B_USER)
+        with self.assertRaises(frappe.PermissionError):
+            forms.get_entry(result['name'])
 
     def test_projected_draft_can_be_submitted_without_the_confidential_source_column(self):
         source_schema = schema()
@@ -323,11 +330,21 @@ class TestWorkflowSubmissionSource(APITestCase):
         self.conditional_route()
         workflow.set_workflow_status(self.definition, 'Inactive')
         before = {dt: frappe.db.count(dt) for dt in
-            ('ASOUD Form Entry', 'ASOUD Workflow Instance', 'ASOUD Workflow Task')}
+            ('ASOUD Form Entry', 'ASOUD Workflow Request', 'ASOUD Workflow Instance', 'ASOUD Workflow Task')}
+        subject, values, key = 'انتخاب غیرفعال', {'note': 'ویژه'}, uuid4().hex
+
+        def preflight():
+            return forms.get_validation(self.company, form=self.source['name'], revision_name=self.source['revision'],
+                                        subject=subject, values=values, request_key=key)
+
+        frappe.set_user(EMPLOYEE_B_USER)
+        with self.assertRaises(frappe.PermissionError):
+            preflight()
         frappe.set_user(EMPLOYEE_USER)
         with self.assertRaisesRegex(frappe.ValidationError, 'فعال و آماده نیست'):
-            forms.submit_form(self.source['name'], self.source['revision'], 'انتخاب غیرفعال',
-                {'note': 'ویژه'}, uuid4().hex)
+            preflight()
+        with self.assertRaisesRegex(frappe.ValidationError, 'فعال و آماده نیست'):
+            forms.submit_form(self.source['name'], self.source['revision'], subject, values, key)
         for dt, count in before.items():
             self.assertEqual(frappe.db.count(dt), count)
 
@@ -362,6 +379,17 @@ class TestWorkflowSubmissionSource(APITestCase):
         self.assertFalse(entry.reference_doctype)
         self.assertFalse(entry.reference_name)
         self.assertIsNone(result['workflow_instance'])
+        from asoud_erp.api.v1 import workflow_request
+
+        detail = forms.get_entry(entry.name)['data']
+        row = next(item for item in workflow_request.list_my_requests(
+            self.company, workspace=1, search='فقط ثبت فرم')['data'] if item['name'] == entry.name)
+        for field in ('applicant_name', 'display_number', 'tracking_state', 'workspace_status', 'stage_title'):
+            self.assertEqual(detail[field], row[field])
+        self.assertTrue(detail['applicant_name'])
+        self.assertEqual(detail['display_number'], '')
+        self.assertEqual(detail['tracking_state'], 'recorded_only')
+        self.assertEqual(detail['request_attachments'], [])
         for dt, count in before.items():
             self.assertEqual(frappe.db.count(dt), count)
 

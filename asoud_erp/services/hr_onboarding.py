@@ -104,6 +104,9 @@ def register(company, first_name, last_name, mobile, email, *, national_id=None,
     _lock_definitions()
     title = f"{first} {last}"
     prepared = None
+    legacy_request = identity_request_id is None
+    if legacy_request:
+        identity_request_id = person_identity.legacy_registration_key(company)
     if identity_request_id is not None:
         payload = [title, mobile_n, mail, nid, gender, birth_date, date_of_joining, job_title,
                    department, roles, activation, detail_groups, hr_lead]
@@ -117,6 +120,13 @@ def register(company, first_name, last_name, mobile, email, *, national_id=None,
                                    ["party", "action"], as_dict=True)
         if done and done.action == "register_personnel":
             return replay(done.party, mail, company)
+
+    # Keep backwards-compatible refusal of a second login without attaching
+    # the caller by national ID alone. The organization lock precedes this read.
+    if legacy_request and nid:
+        owner = frappe.db.get_value("ASOUD Party Profile", {"national_id": nid}, "user", for_update=True)
+        if owner and owner != mail:
+            frappe.throw("اطلاعات هویتی با حساب ورود پروندهٔ موجود سازگار نیست.", frappe.ValidationError)
 
     existing_user = frappe.db.get_value("User", mail, ["name", "enabled"], as_dict=True)
     person = find_person(None if prepared else nid, None if prepared else mobile_n,
@@ -142,6 +152,10 @@ def register(company, first_name, last_name, mobile, email, *, national_id=None,
                 frappe.throw("این پرسنل قبلاً به حساب کاربری دیگری متصل است.", frappe.ValidationError)
     else:
         profile = frappe.new_doc("ASOUD Party Profile")
+
+    if not employee_name and existing_user and frappe.db.get_value(
+            "Employee", {"user_id": existing_user.name}, "name", for_update=True):
+        frappe.throw("این حساب رکورد پرسنلی موجود دارد؛ ابتدا پیوند پرونده را بررسی کنید.", frappe.ValidationError)
 
     profile.update({"party_type": "Individual", "display_name": title, "company": company, "mobile": mobile_n,
                     "email": mail, "national_id": nid or profile.get("national_id"),

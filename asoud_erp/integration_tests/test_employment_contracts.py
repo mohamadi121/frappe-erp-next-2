@@ -18,6 +18,54 @@ from asoud_erp.services.employment_contract import DEFAULT_CLAUSES, DEFAULT_SALA
 
 
 class TestEmploymentContracts(APITestCase):
+    def test_personal_documents_use_beneficiary_and_existing_contract_access(self):
+        from frappe.utils.file_manager import save_file
+
+        from asoud_erp.api.v1 import personnel_file, workflow_request
+
+        tenant = setup_tenancy()
+        office, employee = tenant["first"], tenant["employee_a"]
+        today = nowdate()
+
+        def personal(**kwargs):
+            return workflow_request.list_my_requests(company=office, workspace=2, **kwargs)
+
+        frappe.set_user(HR_MANAGER_USER)
+        contract = api.save_contract_draft(office, employee, today, add_days(today, 30),
+                                          client_id=uuid4().hex)["data"]["contract_id"]
+        draft = api.save_contract_draft(office, employee, add_days(today, 31), add_days(today, 90),
+                                       client_id=uuid4().hex)["data"]["contract_id"]
+        number = api.finalize_contract(contract)["data"]["contract_number"]
+        # The operational API still resolves the same record for its issuer.
+        self.assertEqual(api.get_contract(contract)["data"]["contract_number"], number)
+        private_file = save_file(f"{uuid4().hex}.txt", b"synthetic contract",
+                                 "Contract", contract, is_private=1)
+        self.addCleanup(private_file.delete, ignore_permissions=True)
+        doc_id = f"contract:{contract}"
+        self.assertNotIn(doc_id, {item["name"] for item in personal()["data"]})
+        with self.assertRaises(frappe.PermissionError):
+            personal(document_id=doc_id)
+
+        frappe.set_user(EMPLOYEE_A_USER)
+        matching = personal(search=number, type_key="contract", date_from=today, date_to=today,
+                            valid_on=today, limit_page_length=1)
+        self.assertEqual(matching["meta"]["total"], 1)
+        self.assertEqual(matching["data"][0]["name"], doc_id)
+        self.assertGreaterEqual(matching["meta"]["counts"]["resolved"], 1)
+        self.assertEqual(personal(search=number, limit_start=1, limit_page_length=1)["data"], [])
+        self.assertEqual(personal(document_id=doc_id)["data"][0]["filename"], private_file.file_name)
+        self.assertEqual(personnel_file.get_contract_file(contract)["data"]["filename"], private_file.file_name)
+        with self.assertRaises(frappe.PermissionError):
+            personal(document_id=f"contract:{draft}")
+        with self.assertRaises(frappe.PermissionError):
+            personnel_file.get_contract_file(draft)
+
+        frappe.set_user(EMPLOYEE_B_USER)
+        with self.assertRaises(frappe.PermissionError):
+            personal(document_id=doc_id)
+        with self.assertRaises(frappe.PermissionError):
+            personnel_file.get_contract_file(contract)
+
     def test_addendum_uses_effective_clause_overlay_and_rejects_same_day_conflict(self):
         from frappe.utils import getdate
 

@@ -210,6 +210,9 @@ class TestCertificateDispatch(CertificateCase):
         before = forms.get_entry(entry['name'])['data']
         self.assertEqual(before['builtin_key'], 'employment_certificate')
         self.assertNotIn('certificate', before)
+        document_id = f"certificate:{entry['reference_name']}"
+        self.assertNotIn(document_id, {row['name'] for row in
+            workflow_request.list_my_requests(company=self.company, workspace=2)['data']})
         task = open_task(before['workflow_instance'])
         frappe.set_user(task.assigned_to)
         workflow_runtime.complete_workflow_task(task.name, 'Approve')
@@ -221,9 +224,25 @@ class TestCertificateDispatch(CertificateCase):
         issued = forms.get_entry(entry['name'])['data']
         self.assertEqual(issued['certificate']['filename'], f"{issued['certificate']['number']}.pdf")
         self.assertTrue(workflow_request.get_certificate(entry['reference_name'])['data']['content_base64'])
+        self.assertIn(entry['name'], {row['name'] for row in forms.list_my_entries(self.company, 'Request')['data']})
+        self.assertNotIn(entry['name'], {row['name'] for row in forms.list_my_entries(self.company, 'Document')['data']})
+        personal = workflow_request.list_my_requests(company=self.company, workspace=1)['data']
+        self.assertEqual([row['name'] for row in personal if row.get('entry_name') == entry['name']],
+                         [entry['reference_name']])
+        documents = workflow_request.list_my_requests(company=self.company, workspace=2,
+            type_key='employment_certificate', search=issued['certificate']['number'])['data']
+        self.assertEqual([row['name'] for row in documents], [document_id])
+        detail = workflow_request.list_my_requests(company=self.company, workspace=2,
+                                                   document_id=document_id)['data'][0]
+        self.assertEqual(detail['display_number'], issued['certificate']['number'])
+        self.assertTrue(detail['stages'])
         frappe.set_user(self.other)
         with self.assertRaises(frappe.PermissionError):
             forms.get_entry(entry['name'])
+        with self.assertRaises(frappe.PermissionError):
+            workflow_request.list_my_requests(company=self.company, workspace=2, document_id=document_id)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_request.get_certificate(entry['reference_name'])
 
     def test_approval_attaches_certificate_and_redispatch_does_not_issue_twice(self):
         approved = self.approve({'rec': 'بانک ملی', 'pur': 'bank', 'cmp': 'no'})

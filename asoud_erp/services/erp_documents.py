@@ -7,22 +7,28 @@ from frappe.utils import getdate
 from asoud_erp.services.request_access import require_company
 
 
-def require_roles(roles, company=None) -> None:
-    """Like ``frappe.only_for``, but also enforced while tests run.
+def has_roles(roles, company=None) -> bool:
+    """Check global and, when specified, existing office-specific roles.
 
     With ``company`` the roles an account holds only in that office (per-office role
     assignments) count as well; without it only the global roles do.
     """
     roles = (roles,) if isinstance(roles, str) else tuple(roles)
     if frappe.session.user == "Administrator":
-        return
+        return True
     if set(roles) & set(frappe.get_roles()):
-        return
+        return True
     if company:
         from asoud_erp.services.office_access import office_roles
 
         if set(roles) & office_roles(frappe.session.user, company):
-            return
+            return True
+    return False
+
+
+def require_roles(roles, company=None) -> None:
+    if has_roles(roles, company):
+        return
     frappe.throw(_("نقش شما اجازهٔ انجام این عملیات را ندارد."), frappe.PermissionError, title="ROLE_REQUIRED")
 
 

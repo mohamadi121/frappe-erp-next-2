@@ -305,6 +305,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
             "longitude",
             "employee_roles",
             "roles_text",
+            "user",
             "customer",
             "supplier",
             "employee",
@@ -322,6 +323,8 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
     identities = person_identity.profile_identities(company, rows)
     codes = {name: value[0] for name, value in identities.items()}
     can_review = person_identity.eligible_review(company, rows, identities)
+    for row in rows:
+        row.pop("user", None)
     if search and search.startswith(person_identity.SERIES):
         rows = [row for row in rows if search.casefold() in codes.get(row.name, "").casefold()
                 or any(search.casefold() in str(row.get(field) or "").casefold()
@@ -463,6 +466,8 @@ def save_party(
         frappe.throw(_("Iranian mobile number is not valid"))
 
     prepared = None
+    if not name and party_type == "Individual" and "Employee" in selected_roles and identity_request_id is None:
+        identity_request_id = person_identity.legacy_registration_key(target_company)
     if not name and party_type == "Individual" and identity_request_id is not None and target_company:
         prepared = person_identity.prepare_creation(
             target_company, identity_request_id, creation_payload, display_name.strip(), national_id,

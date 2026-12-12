@@ -1,6 +1,6 @@
 """First-run flow: first office and the system administrator's essential profile."""
 
-import json
+from uuid import NAMESPACE_URL, uuid5
 
 import frappe
 from frappe.utils import now_datetime
@@ -12,9 +12,7 @@ from asoud_erp.services.credential_policy import (
     normalize_mobile,
     normalize_national_id,
 )
-from asoud_erp.services.digits import normalize_numeric_text
-from asoud_erp.services.login_state import first_office_exists
-from asoud_erp.services.personnel_contract import validate_profile_update
+from asoud_erp.services.login_state import admin_profile_complete, first_office_exists
 from asoud_erp.services.system_admin import is_system_admin
 
 NOT_ADMIN = "این مرحله فقط برای مدیر کل سیستم است."
@@ -26,8 +24,21 @@ def own_admin_person(user: str):
     """Use the first-login identity link, not an office, name or national-ID match."""
     if not is_system_admin(user):
         return None
-    name = frappe.db.get_value("ASOUD Party Profile", {"user": user}, "name")
-    return frappe.get_doc("ASOUD Party Profile", name) if name else None
+    names = frappe.get_all("ASOUD Party Profile", filters={"user": user, "party_type": "Individual"},
+                           pluck="name", limit_page_length=2)
+    return frappe.get_doc("ASOUD Party Profile", names[0]) if len(names) == 1 else None
+
+
+def is_admin_person(person) -> bool:
+    user = person.get("user")
+    if not user or person.get("party_type") != "Individual":
+        return False
+    profile = own_admin_person(user)
+    return bool(profile and profile.name == person.get("name") and is_registered_admin(user))
+
+
+def is_registered_admin(user: str) -> bool:
+    return bool(account_state.get(user).get("admin_profile_completed_on") or admin_profile_complete(user))
 
 
 def require_admin() -> str:
@@ -59,7 +70,7 @@ def mark_first_office(company: str, user: str) -> None:
     settings.save(ignore_permissions=True)
     frappe.db.set_value("ASOUD Company Setup", company, "office_admin", user, update_modified=False)
     frappe.defaults.set_user_default("company", company, user=user)
-    person_identity.assign_staged_first_office_admin(company, user)
+    person_identity.assign_staged_first_office_admin(company, user, allow_legacy=True)
 
 
 # --- admin profile -----------------------------------------------------------------------
@@ -106,6 +117,14 @@ def read_admin_profile(user: str) -> dict:
 def save_admin_profile(first_name, last_name, mobile, national_id=None, email=None, personal_details=None,
                        identity_request_id=None) -> dict:
     user = require_admin()
+    frappe.db.sql("select name from tabUser where name=%s for update", (user,))
+    if personal_details is not None:
+        frappe.throw("ویرایش اطلاعات فردی از پروندهٔ پرسنلی انجام می‌شود.", frappe.ValidationError)
+    if account_state.get(user).get("admin_profile_completed_on") or admin_profile_complete(user):
+        existing = own_admin_person(user)
+        if not existing:
+            frappe.throw("ارتباط پروندهٔ مدیر کل با حساب کاربری نیازمند بررسی است.")
+        return read_admin_profile(user) | {"person": existing.name}
     try:
         first = clean_name(first_name, "نام")
         last = clean_name(last_name, "نام خانوادگی")
@@ -117,34 +136,12 @@ def save_admin_profile(first_name, last_name, mobile, national_id=None, email=No
     except ValueError as exc:
         frappe.throw(str(exc), frappe.ValidationError)
 
-    frappe.db.sql("select name from tabUser where name=%s for update", (user,))
     clash = frappe.db.get_value("User", {"mobile_no": mobile_n, "name": ["!=", user]}, "name")
     if clash:
         frappe.throw("این شماره موبایل برای حساب دیگری ثبت شده است.", frappe.ValidationError)
-    person = person_for_user(user, None if identity_request_id else nid)
+    person = person_for_user(user, None)
     before_mobile = frappe.db.get_value("User", user, "mobile_no")
     before_mail = frappe.db.get_value("ASOUD Party Profile", person, "email") if person else None
-    extra = {}
-    if personal_details is not None:
-        if not person or frappe.db.get_value("ASOUD Party Profile", person, "user") != user:
-            frappe.throw("ابتدا مشخصات اولیه حساب خود را ثبت کنید.", frappe.PermissionError)
-        try:
-            raw = json.loads(personal_details) if isinstance(personal_details, str) else personal_details
-            if not isinstance(raw, dict) or set(raw) - ADMIN_PERSONAL_FIELDS.keys():
-                raise ValueError("فیلدهای تکمیلی پرونده معتبر نیستند.")
-            for key, value in raw.items():
-                if not isinstance(value, str):
-                    raise ValueError("اطلاعات تکمیلی باید به صورت متن وارد شود.")
-                value = value.strip()
-                if key in {"phone", "postal_code"}:
-                    value = normalize_numeric_text(value)
-                if len(value) > ADMIN_PERSONAL_FIELDS[key]:
-                    raise ValueError("طول یکی از فیلدهای تکمیلی بیش از حد مجاز است.")
-                extra[key] = value or None
-            previous = frappe.db.get_value("ASOUD Party Profile", person, list(ADMIN_PERSONAL_FIELDS), as_dict=True)
-            validate_profile_update(extra, previous or {})
-        except (ValueError, TypeError) as exc:
-            frappe.throw(str(exc), frappe.ValidationError)
     # The login id (User.name / User.email) is never rewritten here; the optional e-mail is a
     # contact detail of the person record.
     doc = frappe.get_doc("User", user)
@@ -152,7 +149,7 @@ def save_admin_profile(first_name, last_name, mobile, national_id=None, email=No
     doc.save(ignore_permissions=True)
 
     full = f"{first} {last}"
-    values = {"display_name": full, "mobile": mobile_n, "party_type": "Individual", "user": user, **extra}
+    values = {"display_name": full, "mobile": mobile_n, "party_type": "Individual", "user": user}
     if nid:
         values["national_id"] = nid
     if mail:
@@ -163,14 +160,15 @@ def save_admin_profile(first_name, last_name, mobile, national_id=None, email=No
         profile.save(ignore_permissions=True)
     else:
         office = first_office_record() if identity_request_id is None or first_office_exists() else None
-        if office and identity_request_id is not None:
+        if office:
             from asoud_erp.services.request_access import company_access
 
             if not company_access(office["company"], user):
                 office = None
         profile = frappe.get_doc({"doctype": "ASOUD Party Profile", "roles_text": "[]",
                                   "company": office["company"] if office else None, **values})
-        if identity_request_id is not None and profile.company:
+        identity_request_id = identity_request_id or str(uuid5(NAMESPACE_URL, f"asoud:initial-admin:{user}"))
+        if profile.company:
             from asoud_erp.services.request_access import require_company
 
             require_company(profile.company)
@@ -180,7 +178,7 @@ def save_admin_profile(first_name, last_name, mobile, national_id=None, email=No
             if prepared[0]:
                 frappe.throw("درخواست قبلی باید از پروندهٔ مرتبط با همین حساب بازخوانی شود.")
             person_identity.prepare_new_profile(profile, prepared)
-        elif identity_request_id is not None:
+        else:
             person_identity.stage_first_office_admin(profile, user, identity_request_id)
         profile.insert(ignore_permissions=True)
 
@@ -193,7 +191,7 @@ def save_admin_profile(first_name, last_name, mobile, national_id=None, email=No
     state.save(ignore_permissions=True)
     security_audit.record("admin.profile_complete", target_type="User", target=user,
                           details={"fields": ["first_name", "last_name", "mobile"]
-                                   + (["national_id"] if nid else []) + (["email"] if mail else []) + list(extra)})
+                                   + (["national_id"] if nid else []) + (["email"] if mail else [])})
     return read_admin_profile(user) | {"person": profile.name}
 
 

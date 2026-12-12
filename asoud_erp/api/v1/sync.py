@@ -1,6 +1,7 @@
 import json
 from hashlib import sha256
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 import frappe
 
@@ -20,6 +21,21 @@ _REGISTER_ONLINE_ONLY = {
 def _keyed_person_registration(method, values):
     return (method == _PARTY_SAVE and not values.get("name") and values.get("company")
             and values.get("party_type") == "Individual" and values.get("identity_request_id") is not None)
+
+
+def _person_registration_values(method, values, key):
+    if (method != _PARTY_SAVE or values.get("name") or not values.get("company")
+            or values.get("party_type") != "Individual" or values.get("identity_request_id") is not None):
+        return values
+    roles = values.get("roles")
+    if isinstance(roles, str):
+        try:
+            roles = json.loads(roles)
+        except ValueError:
+            return values
+    if isinstance(roles, list) and any(isinstance(role, str) and role.strip() == "Employee" for role in roles):
+        return {**values, "identity_request_id": str(uuid5(NAMESPACE_URL, "asoud:offline-party:" + key))}
+    return values
 
 
 def _completed_response(method, values, receipt):
@@ -122,6 +138,9 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
         if instance and marked_instance(frappe.get_doc(INSTANCE, instance)):
             return failure('METHOD_NOT_ALLOWED', 'اقدام دبیرخانه فقط در حالت برخط قابل بررسی است.')
     fingerprint = _fingerprint(method, values)
+    if policy is None:
+        # Retain the original client fingerprint for existing receipts.
+        values = _person_registration_values(method, values, key)
 
     existing = frappe.db.get_value(
         "ASOUD API Request",

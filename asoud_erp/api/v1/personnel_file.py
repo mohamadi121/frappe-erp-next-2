@@ -234,19 +234,28 @@ def _contract_file(contract: str) -> dict | None:
     return {"id": row.name, "filename": row.file_name} if row else None
 
 
-def _contracts(employee, today):
+def _contract_offices(contract):
+    return {row.company for row in frappe.get_all("ASOUD Form Entry",
+        filters={"reference_doctype": "Contract", "reference_name": contract},
+        fields=["company"], limit_page_length=0)}
+
+
+def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
     if not employee:
         return []
-    rows = frappe.get_all("Contract", filters={"party_type": "Employee", "party_name": employee.name,
-                                               "docstatus": ["<", 2]},
+    filters = {"party_type": "Employee", "party_name": employee.name, "docstatus": ["<=", 2 if include_cancelled else 1]}
+    if detail_name:
+        filters["name"] = detail_name
+    rows = frappe.get_all("Contract", filters=filters,
                           fields=["name", "start_date", "end_date", "status", "is_signed", "signed_on",
-                                  "docstatus", "contract_terms"],
+                                  "docstatus", "contract_terms", "creation"],
                           order_by="start_date desc, creation desc")
     snapshots = {}
     if rows:
         for entry in frappe.get_all("ASOUD Form Entry", filters={"company": employee.company,
             "reference_doctype": "Contract", "reference_name": ["in", [row.name for row in rows]]},
-            fields=["reference_name", "values_json", "creation"]):
+            fields=["reference_name", "values_json", "creation"],
+            order_by="creation asc, name asc", limit_page_length=0):
             try:
                 data = json.loads(entry.values_json or "{}")
             except (TypeError, ValueError):
@@ -258,8 +267,15 @@ def _contracts(employee, today):
         "name": row.name, "start_date": str(row.start_date or ""), "end_date": str(row.end_date or ""),
         "status": row.status, "is_signed": cint(row.is_signed), "signed_on": str(row.signed_on or ""),
         "docstatus": row.docstatus,
-        "number": snapshots.get(row.name, {}).get("contract_number") if row.docstatus == 1 else None,
+        "number": snapshots.get(row.name, {}).get("contract_number") if row.docstatus in (1, 2) else None,
         "registered_on": snapshots.get(row.name, {}).get("registered_on"),
+        "creation": str(row.creation),
+        "issued_on": snapshots.get(row.name, {}).get("finalized_on") if row.docstatus in (1, 2) else None,
+        "issuance_state": snapshots.get(row.name, {}).get("status"),
+        **({"workflow_request": snapshots.get(row.name, {}).get("workflow_request")} if detail_name else {}),
+        "renewal": bool(snapshots.get(row.name, {}).get("renewed_from")),
+        "amendment": bool(snapshots.get(row.name, {}).get("addendum")),
+        "contract_type": snapshots.get(row.name, {}).get("contract_type"),
         "addendum_of": parent if (parent := (snapshots.get(row.name, {}).get("addendum") or {}).get("parent")) in snapshots else None,
         "renewed_from": snapshots.get(row.name, {}).get("renewed_from") if snapshots.get(row.name, {}).get("renewed_from") in snapshots else None,
         "renewal_status": snapshots.get(row.name, {}).get("status_label"),
@@ -417,17 +433,21 @@ def _attendance(employee, today):
     }
 
 
-def _leave(employee, today):
+def _leave(employee, today, section_states=None):
     if not employee or not _has("Leave Application"):
+        if section_states is not None:
+            section_states["leave"] = "unavailable"
         return []
     from hrms.hr.doctype.leave_application.leave_application import get_leave_details
 
     messages = list(frappe.local.message_log or [])
     try:
         details = get_leave_details(employee.name, today)
-    except (frappe.PermissionError, frappe.ValidationError):
+    except (frappe.PermissionError, frappe.ValidationError) as error:
         # Native HRMS may deny the leave section even when the file is readable.
         frappe.local.message_log = messages
+        if section_states is not None:
+            section_states["leave"] = "forbidden" if isinstance(error, frappe.PermissionError) else "error"
         return []
     return [{"leave_type": leave_type, **values}
             for leave_type, values in (details.get("leave_allocation") or {}).items()]
@@ -484,40 +504,9 @@ def _activity(person, employee):
     return items[:ACTIVITY_LIMIT]
 
 
-def _admin_identity_file(admin) -> dict:
-    from asoud_erp.services.request_access import company_access
-
-    if admin.employee:
-        # A stale or separately owned employment link does not belong in the
-        # account's identity-only view.
-        row = {"id": admin.name, "company": admin.company, "needs_employee_details": True,
-               **{key: admin.get(key) for key in personnel_api.PERSONAL_FIELDS}}
-    else:
-        row = personnel_api._row(admin)
-    revision = str(admin.modified)
-    return {
-        "profile_id": admin.name,
-        "can_edit": True,
-        "admin_identity": True,
-        "revision": revision,
-        "detail": {"profile": row, "records": [], "revision": revision, "can_edit": False,
-                   "can_complete_employment": bool(not admin.employee and admin.company
-                       and not admin.disabled and company_access(admin.company, frappe.session.user)
-                       and personnel_api._manager(admin.company)
-                       and frappe.has_permission("Employee", "create", ignore_share_permissions=True))},
-        "header": _header(admin, None, row, getdate()) | {"designation": "مدیر کل سیستم"},
-        "personal": _personal(None, row),
-        "contracts_visible": False,
-    }
-
-
 def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
     from asoud_erp.services.office_permission_scope import hr_subject_access
     from asoud_erp.services.personnel_native import NATIVE_TYPES, record_access
-
-    admin = own_admin_person(frappe.session.user)
-    if admin and admin.name == profile_name and not admin.employee:
-        return _admin_identity_file(admin)
 
     person = personnel_api._person(profile_name)
     manager = personnel_api._financial_manager(person.company)
@@ -527,7 +516,16 @@ def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
     def can_read(doctype):
         return hr_subject_access(person.company, person.employee, doctype)
 
-    documents = _documents(person, employee, today) if can_read('ASOUD Personnel Record') else []
+    documents_read = can_read('ASOUD Personnel Record')
+    attendance_read = can_read('Attendance') and can_read('Employee Checkin')
+    leave_read = can_read('Leave Application')
+    section_states = {
+        "documents": "ready" if documents_read else "forbidden",
+        "attendance": "unavailable" if not employee else "ready" if attendance_read else "forbidden",
+        "leave": "unavailable" if not employee else "ready" if leave_read else "forbidden",
+    }
+    documents = _documents(person, employee, today) if documents_read else []
+    leave = _leave(employee, today, section_states) if leave_read else []
     salary = _salary(employee, row, manager, today)
     contracts_visible = personnel_api.can_read_personnel_contract(person.company, employee.user_id if employee else None)
     employment = _employment(employee, row, today)
@@ -548,12 +546,13 @@ def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
         "contracts_visible": contracts_visible,
         "salary": salary,
         "documents": documents,
+        "section_states": section_states,
         "document_followup_count": sum(item["status"] in {"expiring", "expired"} for item in documents),
         "open_requests": _open_personnel_requests(employee) if can_read('ASOUD Workflow Request') else {"state": "forbidden"},
         "history": [event for event in history
                     if (contracts_visible or event["kind"] != "contract") and (salary["visible"] or event["kind"] != "salary")],
-        "attendance": _attendance(employee, today) if can_read('Attendance') and can_read('Employee Checkin') else None,
-        "leave": _leave(employee, today) if can_read('Leave Application') else [],
+        "attendance": _attendance(employee, today) if attendance_read else None,
+        "leave": leave,
         "activity": [event for event in _activity(person, employee)
                      if (contracts_visible or event['kind'] != 'contract')
                      and activity_visibility.get(event['kind'], True)],
@@ -594,23 +593,37 @@ def get_personnel_file(name: str) -> dict:
 
 
 @frappe.whitelist()
-def get_my_personnel_file() -> dict:
+def get_my_personnel_file(complete_first_office: bool = False) -> dict:
     """The session user's own personnel file («اطلاعات من»)."""
     user = frappe.session.user
     person = own_admin_person(user)
     if person:
-        from asoud_erp.services.form_execution.exit import ended_employees
         from asoud_erp.services.request_access import company_access
 
-        if person.employee and person.company and company_access(person.company, user):
+        if (not person.get("person_identity") and complete_first_office and frappe.request
+                and frappe.request.method == "POST"
+                and frappe.db.get_single_value("ASOUD Settings", "first_office_created_by") == user):
+            from asoud_erp.services.person_identity import assign_staged_first_office_admin
+
+            company = frappe.db.get_single_value("ASOUD Settings", "first_office_company")
+            if company and company_access(company, user):
+                assign_staged_first_office_admin(company, user, allow_legacy=True)
+                person.reload()
+        if not person.company:
+            frappe.throw("دفتر این پرونده هنوز مشخص نشده است.", frappe.ValidationError)
+        if not company_access(person.company, user):
+            frappe.throw("به دفتر این پرونده دسترسی ندارید.", frappe.PermissionError)
+        if person.employee:
+            from asoud_erp.services.form_execution.exit import ended_employees
+
             employee = frappe.db.get_value("Employee", {
-                "name": person.employee, "company": person.company, "status": "Active",
+                "name": person.employee, "company": person.company,
             }, ["name", "user_id"], as_dict=True)
-            if (employee and employee.user_id in (None, "", user)
-                    and "Employee" in frappe.parse_json(person.roles_text or "[]")
-                    and not ended_employees(person.company, [employee.name])):
-                return success(build_file(person.name, include_detail=True) | {"admin_identity": True})
-        return success(_admin_identity_file(person))
+            if not employee or employee.user_id not in (None, "", user):
+                frappe.throw("ارتباط پرونده با رکورد پرسنلی معتبر نیست.", frappe.PermissionError)
+            if ended_employees(person.company, [employee.name]) and not personnel_api._manager(person.company, "read"):
+                frappe.throw("به این پرونده دسترسی ندارید.", frappe.PermissionError)
+        return success(build_file(person.name, include_detail=True) | {"admin_identity": True})
     return success(build_file(_my_profile(), include_detail=True))
 
 
@@ -715,11 +728,13 @@ def get_contract_file(contract: str) -> dict:
     if not profile:
         frappe.throw(_("Employee has no personnel file"), frappe.PermissionError)
     personnel_api._person(profile)
-    office = frappe.db.get_value("ASOUD Form Entry", {"reference_doctype": "Contract", "reference_name": doc.name}, "company")
-    if office and office != employee.company:
+    offices = _contract_offices(doc.name)
+    if offices and offices != {employee.company}:
         frappe.throw("دفتر قرارداد و دفتر پرسنل یکسان نیستند.", frappe.PermissionError)
     if not personnel_api.can_read_personnel_contract(employee.company, employee.user_id):
         frappe.throw("مجوز مشاهدهٔ قرارداد پرسنلی در این دفتر وجود ندارد.", frappe.PermissionError)
+    if doc.docstatus == 0 and not personnel_api._manager(employee.company, "read"):
+        doc.check_permission("read")
     row = _contract_file(doc.name)
     if not row:
         frappe.throw(_("This contract has no attachment"), frappe.DoesNotExistError)

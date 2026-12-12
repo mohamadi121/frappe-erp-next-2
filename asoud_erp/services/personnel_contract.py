@@ -18,6 +18,7 @@ PERSONAL_FIELDS = {
 # Bank details stay on the ERPNext Employee form; this API neither edits nor returns them.
 
 DOCUMENT_CATEGORIES = {"Identity", "Education", "Employment", "Medical", "Financial", "Other"}
+PARTY_PORTRAIT_FIELD = "asoud_personnel_portrait"
 
 FINANCIAL_FIELDS = {
     "base_salary", "housing_allowance", "transport_allowance", "other_allowances",

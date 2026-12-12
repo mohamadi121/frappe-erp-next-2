@@ -489,6 +489,50 @@ class TestPersonnelFile(FrappeTestCase):
         with self.assertRaisesRegex(frappe.ValidationError, "پرونده پرسنلی را تکمیل کنید"):
             personnel_file.save_contract(self.person.name, "2026-01-01", "terms")
 
+    def test_incomplete_profile_uses_the_same_private_portrait_pipeline(self):
+        from PIL import Image
+
+        from asoud_erp.services.request_access import hr_file_denied
+
+        frappe.db.set_value("ASOUD Party Profile", self.person.name, "employee", None)
+        buffer = BytesIO()
+        Image.new("RGB", (4, 4), (13, 51, 101)).save(buffer, format="PNG")
+        png = base64.b64encode(buffer.getvalue()).decode()
+        data = {"kind": "photo", "title": "تصویر پرسنل", "date": nowdate(),
+                "filename": "portrait.png", "file": png}
+        record = personnel.add_record(self.person.name, data, "pending-portrait-test")["data"]["id"]
+        self.assertEqual(personnel.add_record(self.person.name, data, "pending-portrait-test")["data"]["id"], record)
+        detail = personnel_file.get_personnel_file(self.person.name)["data"]
+        self.assertEqual(detail["header"]["photo_record"], record)
+        self.assertTrue(detail["detail"]["can_add_portrait"])
+        self.assertIn("employee_link", detail["detail"]["profile"]["completion_missing"])
+        photo = personnel.get_record(record)["data"]
+        self.assertEqual(photo["file"], png)
+        try:
+            frappe.set_user(self.user)
+            with self.assertRaises(frappe.PermissionError):
+                personnel.get_record(record)
+            with self.assertRaises(frappe.PermissionError):
+                personnel.add_record(self.person.name, data, "pending-portrait-denied")
+        finally:
+            frappe.set_user("Administrator")
+        file = frappe.get_doc("File", photo["_native_name"])
+        self.assertTrue(file.is_private)
+        self.assertEqual(file.attached_to_name, self.person.name)
+        self.assertTrue(hr_file_denied(file, user=self.user))
+        replacement = BytesIO()
+        Image.new("RGB", (4, 4), (90, 51, 101)).save(replacement, format="PNG")
+        next_png = base64.b64encode(replacement.getvalue()).decode()
+        next_record = personnel.add_record(
+            self.person.name, {**data, "file": next_png}, "pending-portrait-replacement")["data"]["id"]
+        self.assertEqual(personnel.photo_record(self.person.name), next_record)
+        frappe.db.set_value("ASOUD Party Profile", self.person.name, "employee", self.employee.name)
+        self.assertEqual(personnel.get_record(record)["data"]["file"], png)
+        self.assertEqual(personnel.get_record(next_record)["data"]["file"], next_png)
+        personnel.remove_personnel_portrait(self.person.name, next_record, "pending-portrait-clear")
+        self.assertIsNone(personnel.photo_record(self.person.name))
+        self.assertTrue(frappe.db.exists("File", file.name))
+
     def test_daily_work_uses_selected_office_and_personal_sources(self):
         for owner, status in ((self.user, "draft"), (self.user, "in_review"),
                               (self.user, "approved"), ("Administrator", "in_review")):

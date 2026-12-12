@@ -31,11 +31,22 @@ For employment-derived office access, an approved exit applies after its recorde
 | `get_my_home()` | GET | the employee home screen (below) |
 | `list_announcements()` | GET | public, unexpired announcements, newest first |
 
-Document files keep using `personnel.get_record(id)` (it returns `file` as base64).
+Document and portrait files keep using `personnel.get_record(id)` (it returns `file` as base64).
+Portrait uploads use the existing `personnel.add_record` call with `kind: "photo"`.
+Until an Employee is linked, the private File belongs to the existing Party Profile
+and is referenced by the same Personnel Record. Its bytes are only served by the
+authorized personnel record API. Linking an Employee does not delete prior portraits.
+Detail advertises `can_add_portrait` and `can_remove_portrait` independently of
+employment status. `profile.completion_missing` lists missing prerequisites
+(`office`, `gender`, `birth_date`, `joining_date`, `employee_link`);
+`employee_status` remains the native collaboration status.
+The optional `section_states` map reports `forbidden`, `unavailable`, `error`, or
+`ready` for documents, attendance and leave. A zero in a ready section is
+not the same as a missing or unauthorized section.
 
 `POST asoud_erp.api.v1.personnel.remove_personnel_portrait` takes `name`,
 `expected_photo` (the last visible `header.photo_record`) and `request_id`. It
-requires HR write access for the profile's company and a linked Employee.
+requires HR write access for the profile's company and write access to its Personnel Record.
 It returns `{removed: true, profile_id: ...}` and refuses to clear a different
 portrait if the photo has changed. Only the current attachment is detached;
 the private File and personnel history remain. This action is online-only.

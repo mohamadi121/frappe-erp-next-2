@@ -41,6 +41,172 @@ def document_schema(title="سند آزمایشی"):
 
 
 class TestForms(APITestCase):
+    def _assert_personal_form_request(self, entry, form, builtin):
+        from asoud_erp.api.v1 import workflow_request
+
+        rows = workflow_request.list_my_requests(company=self.company, workspace=1, type_key=form)["data"]
+        row, = [item for item in rows if item["entry_name"] == entry]
+        self.assertEqual(row["builtin_key"], builtin)
+
+    def test_registration_catalog_checks_native_create_and_rejects_direct_access(self):
+        from uuid import uuid4
+
+        from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER
+
+        frappe.set_user("Administrator")
+        document = forms.save_form(self.company, document_schema(), client_id=str(uuid4()))["data"]
+        doc_revision = forms.transition(document["name"], "publish", document["draft_version"])["data"]["active_revision"]
+        gated_schema = {**schema("فرم مدیر منابع انسانی"), "access": {"mode": "roles", "roles": ["HR Manager"]}}
+        request = forms.save_form(self.company, gated_schema, client_id=str(uuid4()))["data"]
+        req_revision = forms.transition(request["name"], "publish", request["draft_version"])["data"]["active_revision"]
+        pending = forms.save_form(self.company, document_schema("سند منتشرنشده"), client_id=str(uuid4()))["data"]
+        listed = forms.list_forms(self.company, "Document")
+        self.assertTrue(listed["meta"]["registration_allowed"])
+        self.assertIn(document["name"], {item["name"] for item in listed["data"]})
+        self.assertNotIn(pending["name"], {item["name"] for item in listed["data"]})
+        self.assertEqual(forms.get_form(document["name"])["data"]["revision"], doc_revision)
+
+        frappe.set_user(EMPLOYEE_USER)
+        listed = forms.list_forms(self.company, "Request")
+        self.assertTrue(listed["meta"]["registration_allowed"])
+        self.assertNotIn(request["name"], {item["name"] for item in listed["data"]})
+        docs = forms.list_forms(self.company, "Document")
+        self.assertFalse(docs["meta"]["registration_allowed"])
+        self.assertEqual(docs["data"], [])
+        for item, rev in ((document, doc_revision), (request, req_revision)):
+            with self.assertRaises(frappe.PermissionError):
+                forms.get_form(item["name"], revision_name=rev)
+            with self.assertRaises(frappe.PermissionError):
+                forms.submit_form(item["name"], rev, "عنوان آزمایشی", {}, str(uuid4()))
+
+        frappe.set_user("Administrator")
+        forms.transition(document["name"], "disable", forms.get_form(document["name"], manage=1)["data"]["draft_version"])
+        self.assertNotIn(document["name"], {row["name"] for row in forms.list_forms(self.company, "Document")["data"]})
+        with self.assertRaises(frappe.PermissionError):
+            forms.get_form(document["name"], revision_name=doc_revision)
+
+    def test_registration_catalog_exposes_published_specialty_only_by_existing_issuer_role(self):
+        from asoud_erp.api.v1 import employment_certificates
+        from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER
+
+        frappe.set_user("Administrator")
+        template = employment_certificates.get_template(self.company)["data"]
+        employment_certificates.publish_template(self.company, revision=template["revision"])
+        published = next(row for row in forms.list_forms(self.company, "Document")["data"]
+                         if row.get("specialized") == "certificate")
+        detail = forms.get_form(published["name"], revision_name=published["revision"])["data"]
+        self.assertEqual(detail["specialized"], "certificate")
+        self.assertNotIn("schema", detail)
+        frappe.set_user(EMPLOYEE_USER)
+        self.assertFalse(any(row.get("specialized") for row in forms.list_forms(self.company, "Document")["data"]))
+        with self.assertRaises(frappe.PermissionError):
+            forms.get_form(published["name"], revision_name=published["revision"])
+
+    def test_registration_contract_draft_and_finalization_require_their_own_office_grants(self):
+        from frappe.utils import nowdate
+
+        from asoud_erp.api.v1 import employment_contracts
+        from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER
+
+        employee = self.records["employee"]
+        draft = frappe.get_doc({"doctype": "Contract", "party_type": "Employee", "party_name": employee,
+                               "start_date": nowdate(), "contract_terms": "داده آزمایشی"}).insert()
+        frappe.get_doc("User", EMPLOYEE_USER).add_roles("HR Manager")
+        role = frappe.get_doc({"doctype": "Role", "role_name": "Form picker fixture " + frappe.generate_hash(length=8)}).insert()
+        frappe.get_doc({"doctype": "ASOUD Access Assignment", "name": frappe.generate_hash(length=12),
+                        "user": EMPLOYEE_USER, "employee": employee, "company": self.company,
+                        "native_role": role.name}).db_insert()
+        frappe.set_user(EMPLOYEE_USER)
+        with self.assertRaises(frappe.PermissionError):
+            employment_contracts.save_contract_draft(self.company, employee, nowdate())
+        with self.assertRaises(frappe.PermissionError):
+            employment_contracts.finalize_contract(draft.name)
+        self.assertEqual(frappe.db.get_value("Contract", draft.name, "docstatus"), 0)
+
+    def test_registration_catalog_document_posts_only_an_idempotent_native_draft(self):
+        from uuid import uuid4
+
+        from frappe.utils import nowdate
+
+        from asoud_erp.api.v1 import workflow_request
+        from asoud_erp.integration_tests.tenancy import _fiscal_year, ledger
+
+        _fiscal_year(self.company)
+        layout = document_schema()
+        layout["sections"][0]["fields"][1]["columns"].extend([
+            {"key": "account", "label": "حساب", "type": "Link", "source": "Account", "native_key": "account"},
+            {"key": "credit", "label": "بستانکار", "type": "Money", "native_key": "credit_in_account_currency"},
+            {"key": "unit", "label": "مرکز هزینه", "type": "Link", "source": "Cost Center", "native_key": "cost_center"},
+        ])
+        layout["sections"][0]["fields"].append(
+            {"key": "voucher", "label": "نوع سند", "type": "Text", "native_key": "voucher_type"})
+        form = forms.save_form(self.company, layout, client_id=str(uuid4()))["data"]
+        forms.transition(form["name"], "publish", form["draft_version"])
+        revision = forms.get_form(form["name"])["data"]["revision"]
+        unit = frappe.db.get_value("Company", self.company, "cost_center")
+        key = str(uuid4())
+        payload = {"voucher": "Journal Entry", "posting_date": nowdate(), "accounts": [
+            {"account": ledger(self.company, "Expense"), "debit": 105, "credit": 0, "unit": unit},
+            {"account": ledger(self.company, "Equity"), "debit": 0, "credit": 105, "unit": unit},
+        ]}
+        submitted = forms.submit_form(form["name"], revision, "پیش‌نویس سند آزمایشی", payload, key)["data"]
+        self.assertEqual(submitted["reference_doctype"], "Journal Entry")
+        self.assertEqual(frappe.db.get_value("Journal Entry", submitted["reference_name"], "docstatus"), 0)
+        self.assertEqual(forms.submit_form(
+            form["name"], revision, "پیش‌نویس سند آزمایشی", payload, key,
+        )["data"]["name"], submitted["name"])
+        self.assertIn(submitted["name"], {item["name"] for item in forms.list_my_entries(self.company)["data"]})
+        self.assertIn(submitted["name"], {item["name"] for item in forms.list_my_entries(self.company, "Document")["data"]})
+        self.assertNotIn(submitted["name"], {item["name"] for item in forms.list_my_entries(self.company, "Request")["data"]})
+        self.assertTrue(forms.get_entry(submitted["name"])["data"]["current_native_values"])
+        personal = workflow_request.list_my_requests(company=self.company, workspace=1)
+        self.assertNotIn(submitted["name"], {item["name"] for item in personal["data"]})
+
+    def test_entry_history_paginates_past_two_hundred_by_revision_kind_and_owner(self):
+        from uuid import uuid4
+
+        from asoud_erp.integration_tests.fixtures import _user
+
+        user = _user(f"entry-history-{uuid4().hex}@example.com", ["Employee"])
+        other = _user(f"entry-history-other-{uuid4().hex}@example.com", ["Employee"])
+        frappe.permissions.add_user_permission("Company", self.company, user, ignore_permissions=True)
+        document = forms.save_form(self.company, document_schema("قالب قدیمی"), client_id=uuid4().hex)["data"]
+        doc_revision = forms.transition(document["name"], "publish", document["draft_version"])["data"]["active_revision"]
+        request = forms.save_form(self.company, schema("درخواست آزمایشی"), client_id=uuid4().hex)["data"]
+        req_revision = forms.transition(request["name"], "publish", request["draft_version"])["data"]["active_revision"]
+        expected = [uuid4().hex for _ in range(205)]
+        date = "2023-01-01 09:00:00"
+        request_entries = [uuid4().hex for _ in range(2)]
+        records = [
+            (name, user, self.company, document["name"], doc_revision, "سند قدیمی", date, "", "", uuid4().hex)
+            for name in expected
+        ] + [
+            (name, user, self.company, request["name"], req_revision, "درخواست متصل", date,
+             "ASOUD Workflow Request", "test-canonical-" + user, uuid4().hex)
+            for name in request_entries
+        ] + [
+            (uuid4().hex, other, self.company, document["name"], doc_revision, "سند شخص دیگر", date,
+             "", "", uuid4().hex),
+        ]
+        frappe.db.bulk_insert("ASOUD Form Entry",
+            fields=("name", "owner", "company", "form", "revision", "subject", "creation",
+                    "reference_doctype", "reference_name", "request_key"), values=records)
+        # A current template classification must not replace the submitted revision's kind.
+        frappe.db.set_value("ASOUD Form", document["name"], "kind", "Request")
+        frappe.set_user(user)
+        pages = [forms.list_my_entries(self.company, "Document", offset, 100) for offset in (0, 100, 200)]
+        self.assertEqual([len(page["data"]) for page in pages], [100, 100, 5])
+        self.assertEqual({page["meta"]["total"] for page in pages}, {205})
+        self.assertEqual({page["meta"]["kind"] for page in pages}, {"Document"})
+        self.assertEqual([row["name"] for page in pages for row in page["data"]], sorted(expected, reverse=True))
+        requests = forms.list_my_entries(self.company, "Request")
+        self.assertEqual(requests["meta"]["total"], 1)
+        self.assertEqual([row["name"] for row in requests["data"]], [max(request_entries)])
+        with self.assertRaises(frappe.ValidationError):
+            forms.list_my_entries(self.company, "Stage")
+        with self.assertRaises(frappe.ValidationError):
+            forms.list_my_entries(self.company, "Document", -1)
+
     def test_training_tracks_enrollment_without_confusing_approval_and_budget(self):
         from asoud_erp.api.v1 import workflow_runtime
         from asoud_erp.integration_tests.fixtures import APPROVER_USER, EMPLOYEE_USER
@@ -68,6 +234,7 @@ class TestForms(APITestCase):
         )["data"]
         detail = forms.get_entry(entry["name"])["data"]
         self.assertEqual(detail["builtin_key"], "training")
+        self._assert_personal_form_request(entry["name"], source["name"], "training")
         self.assertEqual(detail["training_outcome"], {})
         task = frappe.db.get_value("ASOUD Workflow Task", {
             "workflow_instance": detail["workflow_instance"], "status": "Open",
@@ -115,6 +282,7 @@ class TestForms(APITestCase):
         )["data"]
         detail = forms.get_entry(entry["name"])["data"]
         self.assertEqual(detail["builtin_key"], "settlement")
+        self._assert_personal_form_request(entry["name"], source["name"], "settlement")
         self.assertEqual(detail["settlement_units"], [{"name": department.department_name, "status": "Open"}])
         self.assertIsNone(detail["settlement_statement"])
         self.assertEqual(frappe.db.get_value("Employee", self.records["employee"], "relieving_date"), initial_end)
@@ -265,6 +433,7 @@ class TestForms(APITestCase):
         )["data"]
         registered = forms.get_entry(entry["name"])["data"]
         self.assertEqual(registered["builtin_key"], "salary_advance")
+        self._assert_personal_form_request(entry["name"], source["name"], "salary_advance")
         self.assertEqual(registered["currency"], source["currency"])
         self.assertNotIn("stage_approved_amount", registered)
         instance = registered["workflow_instance"]
@@ -291,8 +460,10 @@ class TestForms(APITestCase):
         self.assertNotIn("paid_amount", approved)
 
     def test_traffic_entry_read_keeps_scope_and_identifies_the_builtin(self):
+        from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER
+
         source = forms.open_builtin(self.company, "traffic_correction")["data"]
-        frappe.set_user(MANAGER_USER)
+        frappe.set_user(EMPLOYEE_USER)
         entry = forms.submit_form(
             name=source["name"], revision_name=source["revision"],
             subject="درخواست اصلاح تردد", request_key="traffic-details-test-key",
@@ -313,7 +484,8 @@ class TestForms(APITestCase):
             forms.get_entry(entry["name"])
 
     def test_traffic_entry_reopens_the_real_workflow_and_task_snapshot(self):
-        from asoud_erp.api.v1 import workflow, workflow_runtime
+        from asoud_erp.api.v1 import workflow, workflow_request, workflow_runtime
+        from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER
         from asoud_erp.integration_tests.request_fixtures import make_definition
 
         source = forms.open_builtin(self.company, "traffic_correction")["data"]
@@ -326,19 +498,34 @@ class TestForms(APITestCase):
             "submission_source": {"form": source["name"], "revision": source["revision"]},
         })
         frappe.db.set_value("ASOUD Workflow Definition", definition, "status", "Active")
-        frappe.set_user(MANAGER_USER)
-        entry = forms.submit_form(
-            name=source["name"], revision_name=source["revision"],
-            subject="درخواست اصلاح تردد", request_key="traffic-tracking-test-key",
-            values={"correction_type": "missing_check_in", "attendance_date": "2026-01-01",
-                    "proposed_check_in_time": "08:14", "correction_reason": "ثبت نشده است."},
-        )["data"]
+        frappe.set_user(EMPLOYEE_USER)
+        values = {"correction_type": "missing_check_in", "attendance_date": "2026-01-01",
+                  "proposed_check_in_time": "08:14", "correction_reason": "ثبت نشده است."}
+        subject, key = "درخواست اصلاح تردد", "traffic-tracking-test-key"
+        def preflight(request_key):
+            return forms.get_validation(self.company, form=source["name"], revision_name=source["revision"],
+                                        subject=subject, values=values, request_key=request_key)["data"]
+        ready = preflight(key)
+        self.assertTrue(ready["valid"])
+        applicant = frappe.db.get_value("Employee", self.records["employee"], "employee_name")
+        self.assertEqual(ready["applicant"]["employee_name"], applicant)
+        entry = forms.submit_form(source["name"], source["revision"], subject, values, key)["data"]
+        self.assertEqual(preflight(key), {"confirmed": entry["name"]})
+        with self.assertRaisesRegex(frappe.ValidationError, "درخواست باز"):
+            preflight(key + "-other")
+        with self.assertRaisesRegex(frappe.ValidationError, "درخواست باز"):
+            forms.submit_form(source["name"], source["revision"], subject, values, key + "-other")
         detail = forms.get_entry(entry["name"])["data"]
         self.assertTrue(detail["workflow_instance"])
         self.assertEqual(detail["workflow_instance"], entry["workflow_instance"])
         tracking = workflow_runtime.get_workflow_instance(detail["workflow_instance"])["data"]
         self.assertEqual(tracking["reference_name"], entry["name"])
         self.assertEqual(tracking["status"], "Running")
+        workspace = workflow_request.list_my_requests(company=self.company, workspace=1, search="اصلاح تردد")
+        row = next(item for item in workspace["data"] if item["name"] == entry["name"])
+        self.assertEqual(row["workflow_instance"], detail["workflow_instance"])
+        self.assertEqual(row["workspace_group"], "processing")
+        self.assertEqual(row["stage_title"], "بررسی ثبت تردد")
         task = frappe.db.get_value(
             "ASOUD Workflow Task", {"workflow_instance": tracking["name"]}, "name",
         )
@@ -346,6 +533,40 @@ class TestForms(APITestCase):
         self.assertEqual(snapshot["builtin_key"], "traffic_correction")
         self.assertEqual(snapshot["values"]["proposed_check_in_time"], "08:14")
         self.assertEqual(snapshot["applicant_name"], "")
+
+    def test_traffic_review_uses_real_punch_and_overnight_shift(self):
+        from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER
+
+        source = forms.open_builtin(self.company, "traffic_correction")["data"]
+        employee = self.records["employee"]
+        night = frappe.get_doc({"doctype": "Shift Type", "name": "Review night " + frappe.generate_hash(length=8),
+                                "start_time": "22:00:00", "end_time": "06:00:00"}).insert()
+        frappe.db.set_value("Employee", employee, "default_shift", night.name)
+        day = "2026-01-03"
+
+        def context():
+            return forms.get_validation(self.company, form=source["name"], revision_name=source["revision"],
+                                        attendance_date=day)["data"]["attendance"]
+
+        def preflight(values):
+            return forms.get_validation(self.company, form=source["name"], revision_name=source["revision"],
+                                        subject="اصلاح تردد شب", request_key="test-night-traffic-review",
+                                        values={"attendance_date": day, "correction_reason": "آزمایشی", **values})["data"]
+
+        frappe.set_user(EMPLOYEE_USER)
+        self.assertFalse(context()["has_records"])
+        frappe.set_user("Administrator")
+        frappe.get_doc({"doctype": "Employee Checkin", "employee": employee, "log_type": "IN",
+                        "time": day + " 22:30:00", "skip_auto_attendance": 1}).insert()
+        frappe.set_user(EMPLOYEE_USER)
+        self.assertTrue(context()["has_records"])
+        self.assertEqual(context()["in_time"][:5], "۲۲:۳۰")
+        with self.assertRaisesRegex(frappe.ValidationError, "قبلاً ثبت"):
+            preflight({"correction_type": "missing_check_in", "proposed_check_in_time": "22:45"})
+        values = {"correction_type": "missing_check_out", "proposed_check_out_time": "05:00"}
+        with self.assertRaisesRegex(frappe.ValidationError, "بازه"):
+            preflight(values)
+        self.assertTrue(preflight({**values, "proposed_check_out_time__next_day": True})["valid"])
 
     def test_document_sections_can_move_existing_fields_without_changing_keys(self):
         original = document_schema()
@@ -533,12 +754,15 @@ class TestForms(APITestCase):
         # 4. As an Employee-only user:
         frappe.set_user(emp_user)
 
-        # a) CAN list published forms
+        # a) CAN list published requests, but the catalog does not offer a
+        # document for which this user lacks the native create permission.
         published_req_names = [f["name"] for f in forms.list_forms(company=self.company, kind="Request")["data"]]
         self.assertIn(req_form["name"], published_req_names)
 
         published_doc_names = [f["name"] for f in forms.list_forms(company=self.company, kind="Document")["data"]]
-        self.assertIn(doc_form["name"], published_doc_names)
+        self.assertNotIn(doc_form["name"], published_doc_names)
+        with self.assertRaises(frappe.PermissionError):
+            forms.get_form(doc_form["name"])
 
         # b) CAN submit a Request form and read own entries
         entry = forms.submit_form(
@@ -738,6 +962,27 @@ class TestForms(APITestCase):
         self.assertEqual(attached[0]['file_name'], 'madrak.pdf')
         self.assertEqual(frappe.get_doc('File', attached[0]['name']).get_content(), pdf)
         self.assertNotEqual(attached[0]['name'], file.name)
+        frappe.set_user(EMPLOYEE_USER)
+        detail = forms.get_entry(entry['name'])['data']
+        self.assertEqual(detail['request_attachments'], [{
+            'filename': 'madrak.pdf', 'type': 'application/pdf', 'sources': ['form', 'request'],
+            'download_name': attached[0]['name'],
+        }])
+        from asoud_erp.api.v1 import workflow_request
+
+        classic = workflow_request.get_request(request.name)['data']
+        self.assertEqual(classic['request_attachments'], detail['request_attachments'])
+        self.assertEqual(detail['display_number'], classic['display_number'])
+        self.assertNotEqual(detail['display_number'], entry['name'])
+        self.assertEqual(detail['applicant_name'], classic['applicant_name'])
+        self.assertTrue(classic['applicant_name'])
+        self.assertEqual(workflow_request.get_attachment(attached[0]['name'])['data']['content_type'], 'application/pdf')
+        frappe.set_user('Administrator')
+        frappe.db.delete('File', {'name': file.name})
+        frappe.set_user(EMPLOYEE_USER)
+        incomplete = forms.get_entry(entry['name'])['data']
+        self.assertTrue(incomplete['attachments_incomplete'])
+        self.assertEqual(incomplete['request_attachments'][0]['sources'], ['request'])
 
 
 

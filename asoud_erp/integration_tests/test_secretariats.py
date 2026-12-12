@@ -489,6 +489,8 @@ class TestSecretariats(APITestCase):
         self.assertEqual(frappe.db.count(kind, {"secretariat": first.name}), 0)
         self.assertEqual(membership.add_members(**a, employees=[contact])["data"]["added"], 1)
         self.assertEqual(membership.add_members(**b, employees=[contact])["data"]["added"], 1)
+        self.assertEqual(api.get_secretariat(**a)["data"]["member_count"], 1)
+        self.assertEqual(api.get_secretariat(**b)["data"]["member_count"], 1)
         with self.assertRaises(frappe.ValidationError):
             membership.add_members(**a, employees=[contact])
         page = membership.list_members(**a)["data"]
@@ -499,6 +501,10 @@ class TestSecretariats(APITestCase):
         with self.assertRaises(frappe.ValidationError):
             membership.get_history(**b, member_id=row["id"])
         membership.end_membership(**args, modified=row["modified"])
+        self.assertEqual(api.get_secretariat(**a)["data"]["member_count"], 0)
+        listed = list_secretariats(self.company, search="MEMBERS-")["data"]["items"]
+        self.assertEqual({item["id"]: item["member_count"] for item in listed},
+                         {first.name: 0, second.name: 1})
         self.assertFalse(membership.list_candidates(**a, search=contact)["data"]["items"])
         ended = membership.get_member(**args)["data"]["member"]
         self.assertEqual(ended["status"], "Ended")

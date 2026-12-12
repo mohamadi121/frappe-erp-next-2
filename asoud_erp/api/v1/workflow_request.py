@@ -377,7 +377,7 @@ def _instance_row(instance_name):
     if not instance_name:
         return None
     return frappe.db.get_value("ASOUD Workflow Instance", instance_name,
-                               ["name", "status", "current_stage", "started_by"], as_dict=True)
+                               ["name", "status", "current_stage", "started_by", "workflow_definition", "graph_snapshot_json"], as_dict=True)
 
 
 def _status_fields(doc, instance_status, end_outcome=None) -> dict:
@@ -449,7 +449,7 @@ def _stage_rows(definition, instance_name) -> list:
     return request_timeline.build_stages(stages, tasks, names)
 
 
-def _detail(doc) -> dict:
+def _detail(doc, *, include_related_files=True) -> dict:
     instance = _instance_row(doc.workflow_instance)
     instance_status = instance.status if instance else None
     end_outcome = _end_outcomes([doc.workflow_instance]).get(doc.workflow_instance) if doc.workflow_instance else None
@@ -492,8 +492,37 @@ def _detail(doc) -> dict:
     else:
         rejection_reason = _rejection_reason(doc.workflow_instance)
         return_reason = _return_reason(doc.workflow_instance) if returned else ""
+    applicant = (doc.owner, doc.requester_employee or "")
+    presentation = _request_presentation(doc, instance, end_outcome)
+    linked_entry, layout, submitted = None, {}, {}
+    if owner and can_view:
+        from asoud_erp.services.hr_form_catalog import builtin_key
+        from asoud_erp.services.workflow_submission_source import values as entry_values
+
+        link = frappe.db.get_value("ASOUD Form Entry", {"company": doc.company, "owner": doc.owner,
+            "reference_doctype": REQUEST_DOCTYPE, "reference_name": doc.name}, "name",
+            order_by="creation desc, name desc")
+        if link:
+            linked_entry = frappe.get_doc("ASOUD Form Entry", link)
+            layout, submitted = entry_values(linked_entry)
+            if layout.get("kind") != "Request":
+                linked_entry, layout, submitted = None, {}, {}
+            else:
+                module = layout.get("module") or frappe.db.get_value("ASOUD Form", linked_entry.form, "module_key") or ""
+                module = "Sales" if module == "Selling" else module
+                presentation["module_label"] = _PERSONAL_MODULE_LABELS.get(module, module)
+                if builtin_key(doc.company, linked_entry.form):
+                    applicant = _applicant_key(doc.owner, submitted, doc.requester_employee)
+    related = {}
+    if include_related_files and owner and can_view:
+        from asoud_erp.api.v1.forms import _entry_attachments
+
+        metadata, incomplete = _entry_attachments(linked_entry, layout, submitted, doc, instance, request_files=entries)
+        related = {"request_attachments": metadata, "attachments_incomplete": incomplete}
     return {
         "name": doc.name, "number": doc.name, "company": doc.company, "template_key": doc.template_key or "",
+        **presentation,
+        "applicant_name": _applicant_names(doc.company, {applicant}).get(applicant, "") if can_view else "",
         "template_version": doc.template_version or 0, "workflow_definition": doc.workflow_definition,
         "request_type": doc.request_type, "subject": doc.subject, "priority": doc.priority,
         "required_by": str(doc.required_by or ""), "project": doc.project or "", "department": doc.department or "",
@@ -507,7 +536,9 @@ def _detail(doc) -> dict:
         "item_count": request_serializer.item_count(visible_values), "attachment_count": len(entries),
         "comment_count": request_comments.count_comments(doc.name, level=level),
         "values": request_serializer.with_attachment_refs(visible_values, by_url),
-        "attachments": entries, "fields": fields, "stages": stages,
+        "attachments": [{**file, "content_type": file.get("content_type") or files.content_type(file["filename"])}
+                        for file in entries], "fields": fields, "stages": stages,
+        **related,
         "native": {"doctype": doc.native_doctype or "", "name": doc.native_name or "",
                    "status": doc.native_status or "", "error": (doc.native_error or "") if privileged else ""},
         "execution": _execution(doc, instance_status, privileged, end_outcome),
@@ -629,6 +660,10 @@ def request_options(company: str | None = None):
     require_company(company)
     filters = {"status": "Active", "readiness_status": "Ready", "target_doctype": REQUEST_DOCTYPE,
                "allow_user_submission": 1}
+    if frappe.get_meta("ASOUD Workflow Definition").has_field("source_form"):
+        # A definition pinned to a published Form Entry cannot be started
+        # through the independent request screen.
+        filters["source_form"] = ["is", "not set"]
     if company:
         filters["company"] = ["in", [company, ""]]
     rows = frappe.get_all("ASOUD Workflow Definition", filters=filters,
@@ -1007,12 +1042,22 @@ def _list_item(row, instance_status, owner_names, labels, reasons, end_outcome=N
 @frappe.whitelist()
 def list_my_requests(company: str | None = None, template_key: str | None = None, status_group: str = "all",
                      search: str = "", priority: str | None = None, date_from: str | None = None,
-                     date_to: str | None = None, limit_start: int = 0, limit_page_length: int = 50):
+                     date_to: str | None = None, limit_start: int = 0, limit_page_length: int = 50,
+                     workspace: int = 0, module_key: str = "", type_key: str = "",
+                     exact_status: str = "", sort_order: str = "newest",
+                     valid_on: str | None = None, document_id: str | None = None):
     """The caller's own requests, newest first, filtered and paginated in SQL.
 
     `date_from`/`date_to` bound the request date (creation). `meta.counts` ignores `status_group`.
     """
     require_company(company)
+    if workspace == 2:
+        return _my_document_workspace(company, status_group, search, module_key, type_key,
+                                      exact_status, sort_order, limit_start, limit_page_length,
+                                      date_from, date_to, valid_on, document_id)
+    if workspace == 1:
+        return _my_request_workspace(company, status_group, search, module_key, type_key,
+                                     exact_status, sort_order, limit_start, limit_page_length)
     if status_group not in ("all", *GROUP_NAMES):
         frappe.throw(_("گروه وضعیت نامعتبر است."))
     if priority and priority not in PRIORITY_LABELS:
@@ -1069,6 +1114,395 @@ def list_my_requests(company: str | None = None, template_key: str | None = None
             for row in rows]
     return success(data, meta={"total": counts[status_group], "limit_start": start,
                                "limit_page_length": length, "counts": counts})
+
+
+_PERSONAL_MODULE_LABELS = {
+    "HR": "منابع انسانی", "Finance": "مالی", "Purchase": "خرید", "Sales": "فروش",
+    "Stock": "انبار", "Admin": "اداری", "IT": "فناوری اطلاعات", "General": "عمومی",
+    "Manufacturing": "تولید", "Projects": "پروژه‌ها",
+}
+
+
+def _workspace_search(value):
+    from asoud_erp.services.digits import to_ascii_digits
+
+    return to_ascii_digits(str(value or "")).translate(str.maketrans({
+        "ي": "ی", "ى": "ی", "ك": "ک", "\u200c": " ", "\u0640": "",
+    })).casefold()
+
+
+_DOCUMENT_STATUSES = {
+    "draft": "پیش‌نویس", "issuing": "در حال صدور", "issued": "صادر شده", "rejected": "رد شده",
+    "expired": "منقضی", "voided": "باطل شده",
+}
+
+
+def _document_workflow_stages(request_name, company):
+    if not request_name:
+        return []
+    try:
+        request = _readable_request(request_name)
+        if request.company == company and request.workflow_instance:
+            return [{key: stage[key] for key in ("title", "status", "assignee_names", "completed_on")}
+                    for stage in _stage_rows(request.workflow_definition, request.workflow_instance)]
+    except (frappe.DoesNotExistError, frappe.PermissionError):
+        pass
+    return []
+
+
+def _personal_document_rows(company, document_id=None):
+    """Project existing self-service sources; authorship alone is never a grant."""
+    from asoud_erp.api.v1 import personnel, personnel_file
+    from asoud_erp.services.form_execution.exit import live_employee_links
+    from asoud_erp.services.person_identity import employee_code
+
+    if not company:
+        frappe.throw(_("انتخاب دفتر کار الزامی است."), frappe.PermissionError)
+    user = frappe.session.user
+    links = live_employee_links(user, company)
+    if len(links) != 1:
+        return
+    employee = links[0]
+    today = getdate()
+    common = {"module_key": "HR", "module_label": "منابع انسانی",
+              "beneficiary": employee.employee_name,
+              "personnel_code": employee_code(company, employee.name) or "", "needs_action": False}
+    profile = frappe.db.get_value("ASOUD Party Profile", {"employee": employee.name, "company": company}, "name")
+    can_read_contracts = False
+    if profile and (not document_id or document_id.startswith("contract:")):
+        try:
+            personnel._person(profile)
+            can_read_contracts = personnel.can_read_personnel_contract(company, user)
+        except frappe.PermissionError:
+            pass
+    if can_read_contracts:
+        contract_id = document_id.removeprefix("contract:") if document_id else None
+        for item in personnel_file._contracts(employee, today, include_cancelled=True, detail_name=contract_id):
+            name = item["name"]
+            key = f"contract:{name}"
+            if document_id and document_id != key:
+                continue
+            offices = personnel_file._contract_offices(name)
+            if offices and offices != {company}:
+                continue
+            issued = item["docstatus"] == 1 and (item["issuance_state"] == "final" or item["is_signed"])
+            # The personal-file contract policy is used only for issued records
+            # with unambiguous office provenance. Drafts and legacy/void records
+            # require actual native read permission in addition.
+            if (not offices or not issued) and not frappe.has_permission("Contract", "read", doc=name):
+                continue
+            state = ("voided" if item["docstatus"] == 2
+                     else "expired" if issued and item["end_date"] and getdate(item["end_date"]) < today
+                     else "issued" if issued
+                     else "issuing" if item["docstatus"] == 1 or item["issuance_state"] in {"pending", "in_progress"}
+                     else "rejected" if item["issuance_state"] == "rejected" else "draft")
+            type_key, title = (("addendum", "الحاقیه قرارداد کار") if item["amendment"]
+                else ("renewal", "تمدید قرارداد کار") if item["renewal"] else ("contract", "قرارداد کار"))
+            yield {**common, "name": key, "subject": title, "request_type": title, "type_key": type_key,
+                   "status_key": state, "status_label": _DOCUMENT_STATUSES[state],
+                   "display_number": item["number"] or "", "creation": item["registered_on"] or item["creation"],
+                   "issued_on": item["issued_on"],
+                   "signed_on": item["signed_on"], "valid_from": item["start_date"], "valid_to": item["end_date"],
+                   "native_name": name, "source": "contract", "contract_type": item["contract_type"],
+                   "filename": item["file"]["filename"] if item["file"] else "",
+                   **({"terms": item["terms"], "stages": _document_workflow_stages(item["workflow_request"], company)}
+                      if document_id else {})}
+    if not document_id or document_id.startswith("certificate:"):
+        # A versioned form may not have a classic template_key. The actual
+        # result and the canonical private attachment identify the issued PDF.
+        filters = {"company": company, "requester_employee": employee.name,
+                   "native_doctype": "File", "native_status": "Created"}
+        if document_id:
+            filters["name"] = document_id.removeprefix("certificate:")
+        for row in frappe.get_all(REQUEST_DOCTYPE, filters=filters,
+                fields=["name", "owner", "company", "creation", "native_name"], limit_page_length=0):
+            if not certificate_permission(row):
+                continue
+            file = _certificate_file(row.name)
+            if (not file or file.name != row.native_name or not (file.file_name or "").endswith(".pdf")
+                    or not frappe.db.get_value("File", file.name, "is_private")):
+                continue
+            title = "گواهی اشتغال به کار"
+            yield {**common, "name": f"certificate:{row.name}", "subject": title, "request_type": title,
+                   "type_key": "employment_certificate", "status_key": "issued",
+                   "status_label": _DOCUMENT_STATUSES["issued"], "display_number": number_of(file.file_name),
+                   "creation": str(row.creation), "issued_on": str(file.creation),
+                   "native_name": row.name, "source": "certificate", "filename": file.file_name,
+                   **({"stages": _document_workflow_stages(row.name, company)} if document_id else {})}
+
+
+def _my_document_workspace(company, group, search, module, type_key, exact, order, offset, length,
+                           date_from, date_to, valid_on, document_id):
+    if (group not in {"all", "processing", "correction", "resolved"} or order not in {"newest", "oldest"}
+            or exact not in {"", *_DOCUMENT_STATUSES}):
+        frappe.throw(_("فیلتر سند نامعتبر است."))
+    rows = list(_personal_document_rows(company, document_id))
+    if document_id:
+        if not rows:
+            frappe.throw(_("سند در دسترس نیست."), frappe.PermissionError)
+        return success(rows, meta={"workspace": 2})
+    offset, length = max(0, int(offset)), max(1, min(int(length), LIST_MAX_PAGE_LENGTH))
+    start, end, valid = [getdate(day) if day else None for day in (date_from, date_to, valid_on)]
+    terms = _workspace_search(search).split()
+    counts = dict.fromkeys(("all", "processing", "correction", "resolved"), 0)
+    options, visible = {}, []
+    for row in rows:
+        status = row["status_key"]
+        groups = {"all"}
+        if status in {"draft", "issuing"}:
+            groups.add("processing")
+        if status == "issued":
+            groups.add("resolved")
+        if row["needs_action"]:
+            groups.add("correction")
+        for key in groups:
+            counts[key] += 1
+        options[(row["module_key"], row["type_key"])] = {
+            key: row[key] for key in ("module_key", "module_label", "type_key", "request_type")}
+        if (group not in groups or (module and row["module_key"] != module)
+                or (type_key and row["type_key"] != type_key) or (exact and status != exact)):
+            continue
+        issued = getdate(row["issued_on"][:10]) if row.get("issued_on") else None
+        if (start and (not issued or issued < start)) or (end and (not issued or issued > end)):
+            continue
+        if valid and (not (row.get("valid_from") or row.get("valid_to"))
+                or (row.get("valid_from") and getdate(row["valid_from"]) > valid)
+                or (row.get("valid_to") and getdate(row["valid_to"]) < valid)):
+            continue
+        haystack = _workspace_search(" ".join(row[k] or "" for k in (
+            "subject", "request_type", "display_number", "module_key", "module_label")))
+        if all(term in haystack for term in terms):
+            visible.append(row)
+    visible.sort(key=lambda row: (row.get("issued_on") or row["creation"], row["name"]), reverse=order == "newest")
+    return success(visible[offset:offset + length], meta={
+        "total": len(visible), "counts": counts, "filter_options": list(options.values()),
+        "status_options": _DOCUMENT_STATUSES, "workspace": 2,
+        "limit_start": offset, "limit_page_length": length})
+
+
+def _applicant_key(owner, values, employee=None):
+    subject = values.get("applicant_employee")
+    return owner, (subject if isinstance(subject, str) and subject else employee or "")
+
+
+def _applicant_names(company, subjects):
+    ids = {employee for _, employee in subjects if employee}
+    owners = {owner for owner, employee in subjects if owner and not employee}
+    named = {row.name: row.employee_name for row in frappe.get_all(
+        "Employee", filters={"company": company, "name": ["in", sorted(ids)]},
+        fields=["name", "employee_name"], limit_page_length=0)} if ids else {}
+    by_user = {}
+    if owners:
+        for row in frappe.get_all("Employee", filters={"company": company, "user_id": ["in", sorted(owners)]},
+                                  fields=["user_id", "employee_name"], limit_page_length=0):
+            by_user.setdefault(row.user_id, []).append(row.employee_name)
+    # Never substitute the recorder for a missing or foreign explicit reference.
+    return {(owner, employee): ((named.get(employee) or "") if employee else
+            ((by_user[owner][0] or "") if len(by_user.get(owner, ())) == 1 else ""))
+            for owner, employee in subjects}
+
+
+def _display_tracking_number(name):
+    import re
+
+    match = re.fullmatch(r"([A-Z][A-Z0-9-]*)-(\d{4})-(\d{4,})", name or "")
+    if match:
+        prefix, year, serial = match.groups()
+        return f"{year}/{serial} · {prefix}"
+    return name if re.fullmatch(r"REQ-\d{5,}", name or "") else ""
+
+
+def _request_presentation(doc, instance, end_outcome):
+    from asoud_erp.services.workflow_graph_snapshot import stage_for
+
+    state = instance.status if instance else doc.status
+    status = doc.status_key or compute_status_key(state if instance else None, doc.status)
+    spec = templates.get(doc.template_key) if doc.template_key else None
+    execution = request_execution.build_execution(state, doc.native_status, has_execution=bool(spec))
+    key, lane = _workspace_status(status, state, execution=execution["state"], stopped=end_outcome == "Stopped")
+    module = frappe.db.get_value("ASOUD Workflow Definition", doc.workflow_definition, "module_key") or ""
+    module = "Sales" if module == "Selling" else module
+    stage = stage_for(instance, instance.current_stage) if instance and instance.current_stage else None
+    return {"display_number": _display_tracking_number(doc.name), "module_label": _PERSONAL_MODULE_LABELS.get(module, module),
+            "workspace_status": key, "workspace_group": lane, "stage_title": stage.stage_title if stage else "",
+            "execution_label": execution["label"] if key == "approved" and lane == "processing" else "",
+            "tracking_state": "available" if instance else ("not_started" if key == "draft" else "unavailable")}
+
+
+def _workspace_status(key, state, *, execution="", stopped=False, recorded_only=False):
+    if key == "draft":
+        return "draft", ""
+    if key == "returned" and state not in {"Completed", "Rejected", "Cancelled", "Failed"}:
+        return "returned", "correction"
+    if state == "Rejected" or key == "rejected":
+        return "rejected", "resolved"
+    if state == "Cancelled" or key == "cancelled":
+        return "cancelled", "resolved"
+    if stopped:
+        return "failed", "resolved"
+    if state == "Running":
+        return ("submitted" if key == "submitted" else "in_review"), "processing"
+    if state == "Failed" or key == "failed":
+        return "failed", "processing"
+    if execution == "succeeded":
+        return "done", "resolved"
+    if state == "Completed" or key == "approved":
+        return "approved", "processing" if execution in {"pending", "not_started", "failed", "needs_review"} else "resolved"
+    return "submitted", "resolved" if recorded_only else ""
+
+
+def _my_request_workspace(company, group, search, module, type_key, exact, order, offset, length):
+    """Same personal endpoint; merge only authorized metadata, never entry values."""
+    from asoud_erp.services.hr_form_catalog import builtin_key
+    from asoud_erp.services.workflow_graph_snapshot import load as snapshot_graph
+
+    if (group not in {"all", "processing", "correction", "resolved"}
+            or order not in {"newest", "oldest"}
+            or exact not in {"", "draft", "submitted", "in_review", "returned", "approved", "done",
+                             "rejected", "cancelled", "failed"}):
+        frappe.throw(_("فیلتر درخواست نامعتبر است."))
+    offset = max(0, int(offset))
+    length = max(1, min(int(length), LIST_MAX_PAGE_LENGTH))
+    owner = frappe.session.user
+    requests = frappe.get_all(REQUEST_DOCTYPE, filters={"company": company, "owner": owner},
+        fields=["name", "subject", "request_type", "workflow_definition", "workflow_instance", "template_key", "requester_employee",
+                "status", "status_key", "display_status", "native_status", "creation"], limit_page_length=0)
+    entries = frappe.db.sql("""
+        select e.name, e.form, e.subject, e.creation, e.reference_doctype, e.reference_name,
+               f.title, coalesce(nullif(json_value(r.schema_json, '$.module'), ''), f.module_key) as module_key,
+               json_value(r.schema_json, '$.workflow_mode') as workflow_mode,
+               json_value(r.schema_json, '$.workflow') as configured_workflow,
+               json_value(e.values_json, '$.applicant_employee') as applicant_employee
+        from `tabASOUD Form Entry` e
+        inner join `tabASOUD Form` f on f.name=e.form and f.company=e.company
+        inner join `tabASOUD Form Revision` r on r.name=e.revision and r.form=e.form
+        where e.company=%s and e.owner=%s
+          and json_value(r.schema_json, '$.kind')='Request'
+    """, (company, owner), as_dict=True)
+    entries.sort(key=lambda row: (row.creation, row.name), reverse=True)
+    own_requests = {row.name for row in requests}
+    linked, standalone, orphan_references = {}, [], set()
+    for entry in entries:
+        if entry.reference_doctype == REQUEST_DOCTYPE and entry.reference_name in own_requests:
+            linked.setdefault(entry.reference_name, entry)
+        else:
+            # A request revision may point to a native output or have a legacy
+            # reference with no visible primary request. Keep its own metadata.
+            if entry.reference_doctype == REQUEST_DOCTYPE and entry.reference_name:
+                if entry.reference_name in orphan_references:
+                    continue
+                orphan_references.add(entry.reference_name)
+            standalone.append(entry)
+    stored = frappe.get_all("ASOUD Workflow Instance", filters={"reference_doctype": "ASOUD Form Entry",
+        "reference_name": ["in", [r.name for r in standalone] or [""]], "started_by": owner},
+        fields=["name", "reference_name"], order_by="creation desc, name desc", limit_page_length=0) if standalone else []
+    entry_instances = {}
+    for row in stored:
+        entry_instances.setdefault(row.reference_name, row.name)
+    ids = {row.workflow_instance for row in requests if row.workflow_instance} | set(entry_instances.values())
+    instances = {row.name: row for row in frappe.get_all("ASOUD Workflow Instance",
+        filters={"name": ["in", sorted(ids)]}, fields=["name", "status", "current_stage", "workflow_definition",
+        "graph_snapshot_json"], limit_page_length=0)} if ids else {}
+    stages = _names("ASOUD Workflow Stage", [row.current_stage for row in instances.values()], "stage_title")
+    stage_types = _names("ASOUD Workflow Stage", [row.current_stage for row in instances.values()], "stage_type")
+    outcomes = _end_outcomes(sorted(ids))
+    definitions = _names("ASOUD Workflow Definition", [row.workflow_definition for row in requests], "module_key")
+    active_entries = {name for name in entry_instances.values() if name in instances and instances[name].status == "Running"}
+    last_decision = {}
+    owned_tasks = set()
+    if active_entries:
+        for task in frappe.get_all("ASOUD Workflow Task", filters={
+            "workflow_instance": ["in", sorted(active_entries)], "action": ["in", ["Approve", "Reject", "Return", "Complete"]]},
+            fields=["workflow_instance", "action"], order_by="completed_on desc, name desc", limit_page_length=0):
+            last_decision.setdefault(task.workflow_instance, task.action)
+        returns = [name for name, action in last_decision.items() if action == "Return"]
+        if returns:
+            owned_tasks = {(task.workflow_instance, task.workflow_stage) for task in frappe.get_all("ASOUD Workflow Task",
+                filters={"workflow_instance": ["in", returns], "assigned_to": owner, "status": "Open"},
+                fields=["workflow_instance", "workflow_stage"], limit_page_length=0)}
+    def applicant_key(row, entry=None):
+        explicit = entry.applicant_employee if entry and builtin_key(company, entry.form) else None
+        return owner, explicit or row.get("requester_employee") or ""
+
+    applicants = _applicant_names(company, {applicant_key(row, linked.get(row.name)) for row in requests}
+                                 | {applicant_key(row, row) for row in standalone})
+    rows = []
+
+    def add(row, instance, entry=None):
+        state = instance.status if instance else (row.get("status") or "")
+        stage = ""
+        stage_type = ""
+        if instance and instance.current_stage:
+            graph = snapshot_graph(instance)
+            stage_meta = next((item for item in (graph or {}).get("stages", [])
+                               if item.get("name") == instance.current_stage), {})
+            stage = stage_meta.get("stage_title") or stages.get(instance.current_stage, "")
+            stage_type = stage_meta.get("stage_type") or stage_types.get(instance.current_stage, "")
+        key = row.get("status_key") or compute_status_key(state if instance else None, row.get("status"))
+        if instance and instance.name in active_entries:
+            key = "returned" if stage_type == "User Task" and (instance.name, instance.current_stage) in owned_tasks else "in_review"
+        spec = templates.get(row.get("template_key")) if row.get("template_key") else None
+        execution = request_execution.build_execution(state, row.get("native_status"), has_execution=bool(spec))
+        end = outcomes.get(instance.name) if instance else None
+        registered_only = bool(entry and row.name == entry.name and not instance
+            and (entry.workflow_mode == "RecordOnly"
+                 or not (entry.workflow_mode or entry.configured_workflow or entry.reference_name)))
+        status, lane = _workspace_status(key, state, execution=execution["state"], stopped=end == "Stopped",
+                                         recorded_only=registered_only)
+        mod = (entry.module_key if entry else definitions.get(row.get("workflow_definition"))) or ""
+        mod = "Sales" if mod == "Selling" else mod
+        name = row.name
+        title = row.get("request_type") or (entry.title if entry else "") or row.subject
+        number = "" if name == (entry.name if entry else None) else name
+        display_number = _display_tracking_number(number)
+        builtin = builtin_key(company, entry.form) if entry else None
+        source = "entry" if entry and (name == entry.name or builtin) else "request"
+        rows.append({
+            "name": name, "number": number, "display_number": display_number, "subject": row.subject, "request_type": title,
+            "applicant_name": applicants.get(applicant_key(row, entry), ""),
+            "template_key": row.get("template_key") or "", "creation": str(row.creation),
+            "type_key": entry.form if entry else (row.get("workflow_definition") or row.get("template_key") or ""),
+            "module_key": mod, "module_label": _PERSONAL_MODULE_LABELS.get(mod, mod),
+            "workflow_instance": instance.name if instance else "", "stage_title": stage,
+            "status": state, "status_key": key, "status_label": status_label(key, row.get("display_status"), state),
+            "end_outcome": end or "", "workspace_status": status, "workspace_group": lane,
+            "tracking_state": "available" if instance else (
+                "recorded_only" if registered_only and entry.workflow_mode == "RecordOnly"
+                else "not_started" if status == "draft" else "unavailable"),
+            "execution_label": execution["label"] if status == "approved" and lane == "processing" else "",
+            "source": source, "entry_name": entry.name if source == "entry" else "",
+            "builtin_key": builtin or "" if source == "entry" else "",
+        })
+
+    for row in requests:
+        add(row, instances.get(row.workflow_instance), linked.get(row.name))
+    for entry in standalone:
+        inst = instances.get(entry_instances.get(entry.name))
+        add(entry, inst, entry)
+    counts = dict.fromkeys(("all", "processing", "correction", "resolved"), 0)
+    counts["all"] = len(rows)
+    options = {}
+    for row in rows:
+        if row["workspace_group"]:
+            counts[row["workspace_group"]] += 1
+        if row["type_key"]:
+            options[(row["module_key"], row["type_key"])] = {
+                key: row[key] for key in ("module_key", "module_label", "type_key", "request_type")}
+    terms = _workspace_search(search).split()
+    visible = []
+    for row in rows:
+        if ((module and row["module_key"] != module) or (type_key and row["type_key"] != type_key)
+                or (exact and row["workspace_status"] != exact)
+                or (group != "all" and row["workspace_group"] != group)):
+            continue
+        haystack = _workspace_search(" ".join(row[k] or "" for k in (
+            "subject", "request_type", "number", "display_number", "module_key", "module_label", "stage_title")))
+        if all(term in haystack for term in terms):
+            visible.append(row)
+    visible.sort(key=lambda row: (row["creation"], row["name"]), reverse=order == "newest")
+    return success(visible[offset:offset + length], meta={
+        "total": len(visible), "counts": counts, "filter_options": list(options.values()), "workspace": 1,
+        "limit_start": offset, "limit_page_length": length})
 
 
 @frappe.whitelist()

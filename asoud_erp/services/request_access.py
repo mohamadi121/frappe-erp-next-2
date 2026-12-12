@@ -228,6 +228,18 @@ def hr_file_denied(doc, user=None):
     from asoud_erp.services.office_permission_scope import hr_subject_access, managed
 
     user = user or frappe.session.user
+    # Party Profile has accounting readers who are not authorized personnel
+    # readers. Serve these portraits only through personnel.get_record.
+    if user != 'Administrator':
+        from asoud_erp.services.personnel_contract import PARTY_PORTRAIT_FIELD
+
+        if (doc.attached_to_doctype == 'ASOUD Party Profile'
+                and doc.get('attached_to_field') == PARTY_PORTRAIT_FIELD):
+            return True
+        if doc.is_private and doc.file_url and frappe.db.exists('File', {
+                'file_url': doc.file_url, 'is_private': 1, 'attached_to_doctype': 'ASOUD Party Profile',
+                'attached_to_field': PARTY_PORTRAIT_FIELD}):
+            return True
     if user == 'Administrator' or not managed(user):
         return False
     parents = {(doc.attached_to_doctype, doc.attached_to_name, doc.get('attached_to_field'))}
@@ -374,14 +386,20 @@ def file_query(user=None):
 
 def _hr_file_sql(user):
     from asoud_erp.services.office_permission_scope import hr_subject_clause, managed
+    from asoud_erp.services.personnel_contract import PARTY_PORTRAIT_FIELD
 
-    if user in ('Administrator', 'Guest') or not managed(user):
+    if user == 'Administrator':
         return ''
-    staff = hr_subject_clause(user, 'ASOUD Personnel Record')
-    contracts = hr_subject_clause(user, 'Contract')
+    scoped = user != 'Guest' and managed(user)
+    staff = hr_subject_clause(user, 'ASOUD Personnel Record') if scoped else None
+    contracts = hr_subject_clause(user, 'Contract') if scoped else None
 
     def denied(alias):
-        return (f"((COALESCE({alias}.attached_to_doctype,'')='Employee'"
+        portrait = (f"(COALESCE({alias}.attached_to_doctype,'')='ASOUD Party Profile'"
+                    f" AND COALESCE({alias}.attached_to_field,'')='{PARTY_PORTRAIT_FIELD}')")
+        if not scoped:
+            return portrait
+        return (f"({portrait} OR (COALESCE({alias}.attached_to_doctype,'')='Employee'"
                 f" AND COALESCE({alias}.attached_to_field,'')<>'image'"
                 f" AND COALESCE({alias}.attached_to_name,'') NOT IN ({staff}))"
                 f" OR (COALESCE({alias}.attached_to_doctype,'')='Contract' AND EXISTS ("

@@ -1,6 +1,7 @@
 """Login, first-run onboarding, system administrator, roles, audit and HR onboarding on a real site."""
 
 import json
+from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
@@ -16,6 +17,7 @@ from asoud_erp.api.v1 import (
     hr_onboarding,
     onboarding,
     party,
+    personnel,
     personnel_file,
     role_access,
     role_management,
@@ -163,7 +165,8 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         row = frappe.get_doc("ASOUD Party Profile", profile)
         self.assertFalse(row.company)
         self.assertEqual(row.identity_request_hash, person_identity._first_office_marker(ADMIN))
-        self.assertIsNone(personnel_file.get_my_personnel_file()["data"]["header"]["shared_person_code"])
+        with self.assertRaises(frappe.ValidationError):
+            personnel_file.get_my_personnel_file()
         # Exercise the actual post-create hook with an isolated, existing
         # Company fixture: native company insertion may commit mid-test.
         office = self.company
@@ -221,31 +224,68 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertTrue(code.startswith("ASOUD-PERSON-"))
         self.assertFalse(frappe.db.exists("Employee", {"user_id": ADMIN}))
 
-    def test_admin_own_file_uses_bootstrap_identity_without_employee(self):
+    def test_admin_own_file_uses_standard_personnel_without_employee(self):
         frappe.set_user(ADMIN)
         identity = onboarding.save_admin_profile("مریم", "احمدی", DIGITS_MOBILE)["data"]
         profile = identity["person"]
         self.assertTrue(session.login_state()["data"]["admin_profile_complete"])
         self.assertFalse(frappe.db.exists("Employee", {"user_id": ADMIN}))
         home = personnel_file.get_my_home()["data"]
-        data = personnel_file.get_my_personnel_file()["data"]
         self.assertEqual(home["name"], "مریم احمدی")
         self.assertEqual(home["profile_id"], profile)
-        self.assertEqual(data["profile_id"], profile)
-        self.assertEqual(personnel_file.get_personnel_file(profile)["data"], data)
-        self.assertTrue(data["admin_identity"])
+        frappe.set_user("Administrator")
+        if not frappe.db.exists("ASOUD Company Setup", self.company):
+            frappe.get_doc({"doctype": "ASOUD Company Setup", "company": self.company,
+                            "office_type": "Legal"}).insert()
+        frappe.db.set_value("ASOUD Company Setup", self.company, {"office_saved": 1, "parent_office": "ندارد"})
+        # Emulate a deployed first office and an older Party without an identity marker.
+        frappe.db.set_value("ASOUD Party Profile", profile, {
+            "identity_request_key": None, "identity_request_hash": None, "company": self.company,
+            "identity_review_required": 0, "identity_review_national_id": None,
+        })
+        frappe.db.set_single_value("ASOUD Settings", "first_office_company", self.company)
+        frappe.db.set_single_value("ASOUD Settings", "first_office_created_by", ADMIN)
+        frappe.db.set_value("ASOUD Company Setup", self.company, "office_admin", ADMIN)
+        self.login(ADMIN)
+        with mock.patch.object(frappe, "request", SimpleNamespace(method="GET")):
+            data = personnel_file.get_my_personnel_file(complete_first_office=True)["data"]
+            self.assertIsNone(data["header"]["shared_person_code"])
+        with mock.patch.object(frappe, "request", SimpleNamespace(method="POST")):
+            data = personnel_file.get_my_personnel_file(complete_first_office=True)["data"]
+            self.assertTrue(data["header"]["shared_person_code"].startswith("ASOUD-PERSON-"))
+            self.assertEqual(
+                personnel_file.get_my_personnel_file(complete_first_office=True)["data"]["header"]["shared_person_code"],
+                data["header"]["shared_person_code"],
+            )
+        self.assertEqual(frappe.db.count("ASOUD Party Profile", {"user": ADMIN}), 1)
+        self.login("Administrator")
+        before = frappe.db.get_value("User", ADMIN, ["first_name", "last_name", "enabled", "user_type"])
+        roles = frappe.get_roles(ADMIN)
+        # The administrator can manage the same record from the HR list.
+        data = personnel_file.get_personnel_file(profile)["data"]
+        match = [row for row in personnel.list_personnel(self.company)["data"]["rows"] if row["id"] == profile]
+        self.assertEqual(len(match), 1)
+        code = match[0]["shared_person_code"]
+        self.assertTrue(code.startswith("ASOUD-PERSON-"))
         self.assertEqual(data["detail"]["profile"]["id"], profile)
-        self.assertFalse(data["detail"]["can_complete_employment"])
+        self.assertTrue(data["detail"]["can_add_portrait"])
         self.assertEqual(data["header"]["status"], "")
         self.assertIsNone(data["header"]["employee_code"])
         self.assertFalse(data["header"]["linked"])
 
-        onboarding.save_admin_profile("مریم", "احمدی نیا", DIGITS_MOBILE, personal_details={
-            "father_name": "علی", "address_line": "تهران", "postal_code": "۱۲۳۴۵۶۷۸۹۰",
-        })
+        personnel.update_personnel(profile, {
+            "display_name": "مریم احمدی نیا", "father_name": "علی", "address_line": "تهران",
+            "postal_code": "۱۲۳۴۵۶۷۸۹۰",
+        }, data["revision"], request_id=str(uuid4()))
+        self.assertEqual(frappe.db.get_value("User", ADMIN, ["first_name", "last_name", "enabled", "user_type"]), before)
+        self.assertEqual(frappe.get_roles(ADMIN), roles)
+        self.login(ADMIN)
+        self.assertTrue(session.login_state()["data"]["is_system_admin"])
         self.assertEqual(personnel_file.get_my_home()["data"]["name"], "مریم احمدی نیا")
         file = personnel_file.get_my_personnel_file()["data"]
         self.assertEqual(file["profile_id"], profile)
+        self.assertTrue(file.pop("admin_identity"))
+        self.assertEqual(file["header"]["shared_person_code"], code)
         self.assertEqual(file["personal"]["father_name"], "علی")
         self.assertEqual(file["personal"]["postal_code"], "1234567890")
         self.assertEqual(personnel_file.get_personnel_file(profile)["data"], file)
@@ -359,13 +399,14 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertEqual(session.login_state()["data"]["next"], {
             "route": "home", "office": company, "message": None})
 
-    def test_mobile_unverified_again_when_changed(self):
+    def test_completed_onboarding_cannot_change_account_mobile(self):
         self.login(ADMIN)
         onboarding.create_first_office(office_type="Legal", company_name="ASOUD Verify Office LO")
         onboarding.save_admin_profile(first_name="مریم", last_name="احمدی", mobile="09123456789")
         frappe.db.set_value("ASOUD Account State", ADMIN, "mobile_verified", 1)
         onboarding.save_admin_profile(first_name="مریم", last_name="احمدی", mobile="09351112233")
-        self.assertFalse(account_state.get(ADMIN)["mobile_verified"])
+        self.assertTrue(account_state.get(ADMIN)["mobile_verified"])
+        self.assertEqual(frappe.db.get_value("User", ADMIN, "mobile_no"), "09123456789")
 
     def test_duplicate_mobile_of_another_account_is_refused(self):
         frappe.db.set_value("User", PLAIN, "mobile_no", "09121110000")
@@ -965,6 +1006,18 @@ class TestHrOnboarding(LoginOnboardingBase):
         with self.assertRaises(frappe.ValidationError):
             self.register(email="asoud.lo-new2@example.com", national_id="0013542419")
         self.assertFalse(frappe.db.exists("User", "asoud.lo-new2@example.com"))
+
+    def test_registration_does_not_create_identity_for_unmapped_native_employee(self):
+        account = "asoud.lo-existing-native@example.com"
+        fresh_user(account, ["Sales User"])
+        employee = _employee(account, "Native Legacy")
+        before = frappe.db.count("ASOUD Person Identity")
+        self.login(HR_USER)
+        with self.assertRaisesRegex(frappe.ValidationError, "پیوند پرونده"):
+            self.register(email=account, identity_request_id=str(uuid4()))
+        self.assertEqual(frappe.db.count("Employee", {"user_id": account}), 1)
+        self.assertEqual(frappe.db.get_value("Employee", {"user_id": account}, "name"), employee)
+        self.assertEqual(frappe.db.count("ASOUD Person Identity"), before)
 
     def test_registration_does_not_replace_a_closed_employment_period(self):
         self.login(HR_USER)

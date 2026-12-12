@@ -70,7 +70,12 @@ def _person(name, write=False):
     doc = frappe.get_doc("ASOUD Party Profile", name, for_update=write)
     _company(doc.company)
     if "Employee" not in json.loads(doc.roles_text or "[]"):
-        frappe.throw("Not a personnel profile")
+        from asoud_erp.services.onboarding import is_admin_person
+        from asoud_erp.services.request_access import require_company
+
+        if not is_admin_person(doc):
+            frappe.throw("Not a personnel profile")
+        require_company(doc.company)
     if not _manager(doc.company, "write" if write else "read"):
         from asoud_erp.services.office_permission_scope import hr_subject_access
 
@@ -145,6 +150,11 @@ def _row(doc, include_financial=False, codes=None):
     from asoud_erp.services.personnel_employee import LINK_FIELDS, shared_values
 
     row.update(shared_values(doc))
+    row["completion_missing"] = [
+        key for key, value in (("office", doc.company), ("gender", row.get("employee_gender")),
+                               ("birth_date", row.get("birth_date")), ("joining_date", row.get("date_of_joining")),
+                               ("employee_link", doc.employee)) if not value
+    ]
     for key in PERSON_IDENTITY_EXTENSIONS:
         if not doc.meta.has_field(key):
             row.pop(key, None)
@@ -173,6 +183,18 @@ def list_personnel(company):
             return success({"rows": [], "can_edit": False})
         filters["employee"] = employee
     names = frappe.get_all("ASOUD Party Profile", filters=filters, pluck="name", limit_page_length=0)
+    if "employee" not in filters:
+        from asoud_erp.services.onboarding import is_registered_admin, own_admin_person
+        from asoud_erp.services.request_access import company_access
+        from asoud_erp.services.system_admin import active_named_admins
+
+        if company_access(company):
+            for user in ["Administrator", *active_named_admins()]:
+                if not is_registered_admin(user):
+                    continue
+                admin = own_admin_person(user)
+                if admin and admin.company == company and admin.name not in names:
+                    names.append(admin.name)
     documents = [frappe.get_doc("ASOUD Party Profile", name) for name in names]
     codes = profile_codes(company, [doc.as_dict() for doc in documents])
     return success({"rows": [_row(doc, codes=codes) for doc in documents], "can_edit": _manager(company)})
@@ -243,8 +265,13 @@ def personnel_detail(doc, profile=None):
         ) or "") if assignment.get("department") else ""
     if doc.get("latitude") or doc.get("longitude"):
         profile.update(latitude=doc.latitude, longitude=doc.longitude)
-    return {"profile": profile, "records": records,
-            "can_edit": _manager(doc.company), "revision": profile_revision(doc)}
+    writable = _manager(doc.company)
+    return {"profile": profile, "records": records, "can_edit": writable,
+            "can_complete_employment": bool(writable and not doc.employee and not doc.disabled
+                and frappe.has_permission("Employee", "create", ignore_share_permissions=True)),
+            "can_add_portrait": writable and record_access(doc, "File", "create"),
+            "can_remove_portrait": writable and record_access(doc, "File", "write"),
+            "revision": profile_revision(doc)}
 
 
 @frappe.whitelist()
@@ -313,24 +340,25 @@ def _save_receipt(person, request_id, action, digest):
 def remove_personnel_portrait(name, expected_photo, request_id):
     """Detach the visible portrait, without deleting File or personnel history."""
     from asoud_erp.services.personnel_employee import employee_for
-    from asoud_erp.services.personnel_native import fingerprint
+    from asoud_erp.services.personnel_native import fingerprint, require_record_access
 
     _person(name, write=True)
     _request(request_id)
     if not isinstance(expected_photo, str) or not expected_photo or len(expected_photo) > 160:
         frappe.throw("شناسه عکس پرسنل معتبر نیست.")
     person = _lock_person(name)
-    employee = employee_for(person, lock=True)
+    require_record_access(person, "File", "write")
+    employee = employee_for(person, lock=True) if person.employee else None
     digest = fingerprint({"expected_photo": expected_photo})
     if _receipt(person, request_id, "portrait_clear", digest):
         return success({"removed": True, "profile_id": person.name})
     if frappe.db.exists("ASOUD Personnel Record", {"request_id": request_id}):
         frappe.throw("این شناسه برای عملیات دیگری ثبت شده است.")
-    current = photo_record(person.name, employee.name)
+    current = photo_record(person.name, employee.name if employee else None)
     if current and current != expected_photo:
         frappe.throw("عکس پرسنل تغییر کرده است. پرونده را تازه کنید.")
     if current:
-        if native_photo(employee.name) == current:
+        if employee and native_photo(employee.name) == current:
             employee.image = None
             employee.save(ignore_permissions=True)
         _save_receipt(person, request_id, "portrait_clear", digest)

@@ -47,6 +47,17 @@ def accessible_offices(user: str, admin: bool) -> list[dict]:
     return offices
 
 
+def preferred_office(user: str, allowed: list[str]) -> str | None:
+    if not allowed:
+        return None
+    # The native Company default reader also filters by User Permission. An
+    # explicit selection may instead be authorised by the existing ASOUD scope
+    # (e.g. active employment). Treat the stored value only as a preference.
+    saved = frappe.defaults.get_defaults_for(user).get("company")
+    candidate = saved if saved else frappe.defaults.get_user_default("company", user=user)
+    return candidate if isinstance(candidate, str) and candidate in allowed else None
+
+
 def build(user: str | None = None) -> dict:
     user = user or frappe.session.user
     row = frappe.db.get_value("User", user, ["enabled", "user_type", "full_name", "first_name", "last_name",
@@ -58,13 +69,14 @@ def build(user: str | None = None) -> dict:
     expired = account_state.temp_password_expired(user)
     must_change = bool(state.get("must_change_password"))
     offices = accessible_offices(user, admin) if active else []
-    selected = frappe.defaults.get_user_default("company", user=user) if active else None
+    office_ids = [office["id"] for office in offices]
+    selected = preferred_office(user, office_ids)
     exists = first_office_exists()
     complete = admin_profile_complete(user) if admin else True
     nxt = post_login.resolve_next_route(
         active=active, must_change_password=must_change or expired, is_system_admin=admin,
         first_office_exists=exists, admin_profile_complete=complete,
-        office_ids=[o["id"] for o in offices], selected_office=selected)
+        office_ids=office_ids, selected_office=selected)
     held = set(roles)
     return {
         "user": {"id": user, "full_name": (row and row.full_name) or "", "first_name": (row and row.first_name) or "",
@@ -83,7 +95,7 @@ def build(user: str | None = None) -> dict:
             "register_personnel": admin or bool(held & {"HR Manager", "HR User"}),
         },
         "offices": offices,
-        "selected_office": nxt["office"] or (selected if selected in {o["id"] for o in offices} else None),
+        "selected_office": nxt["office"] or selected,
         "first_office_exists": exists,
         "admin_profile_complete": complete,
         "verification": {"mobile_verified": bool(state.get("mobile_verified")),

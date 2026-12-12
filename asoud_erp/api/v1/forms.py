@@ -8,7 +8,7 @@ import frappe
 from frappe.utils import now_datetime
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services.erp_documents import has_roles, require_roles
 from asoud_erp.services.form_schema import (
     FETCH_ATTRIBUTES,
     LINK_FILTERS,
@@ -78,6 +78,72 @@ def matches_access(schema, user_roles, department):
     return {'all': True, 'roles': roles, 'departments': unit, 'and': roles and unit, 'or': roles or unit}.get(mode, False)
 
 
+def _native_create(target, company):
+    if target not in NATIVE:
+        return False
+    from asoud_erp.services.office_permission_scope import has_grant, managed
+
+    user = frappe.session.user
+    return (not managed(user) or has_grant(user, company, target, 'create')) and frappe.has_permission(
+        target, 'create', doc=frappe.get_doc({'doctype': target, 'company': company}))
+
+
+def _special_documents(company):
+    """Existing HR issuers and their real template identities; no draft creation on read."""
+    from asoud_erp.api.v1 import (
+        employment_certificates as certificates,
+    )
+    from asoud_erp.api.v1 import (
+        employment_contracts as contracts,
+    )
+    from asoud_erp.api.v1 import (
+        hiring_orders as hiring,
+    )
+    from asoud_erp.api.v1 import (
+        personnel_introduction_letters as letters,
+    )
+    from asoud_erp.api.v1 import (
+        salary_change_orders as salary,
+    )
+    from asoud_erp.services.office_permission_scope import hr_subject_access
+
+    return [
+        (contracts._template_name(company), 'contract', 'صدور قرارداد کار', 'HR',
+         has_roles(contracts.HR_OPERATIONAL_ROLES, company) and hr_subject_access(company, None, 'Contract', 'create')),
+        (certificates._template_name(company), 'certificate', 'صدور گواهی اشتغال به کار', 'HR',
+         has_roles(certificates.HR_OPERATIONAL_ROLES, company)),
+        (letters._template_name(company), 'introduction', 'صدور معرفی‌نامه', 'HR',
+         has_roles(letters.HR_OPERATIONAL_ROLES, company)),
+        (hiring._template_form_name(company), 'hiring', 'صدور حکم استخدام', 'HR',
+         has_roles(hiring.HR_OPERATIONAL_ROLES, company)),
+        (salary._template_form_name(company), 'salary', 'صدور حکم تغییر حقوق و مزایا', 'HR',
+         has_roles(salary.HR_ROLES, company)),
+    ]
+
+
+def _register_allowed(doc, schema, *, explain_unavailable=False):
+    if schema.get('kind') != doc.kind or not allowed(schema, doc.company):
+        return False
+    if doc.kind == 'Document':
+        return _native_create(schema.get('target'), doc.company)
+    if doc.kind == 'Request' and schema.get('workflow') and schema.get('workflow_mode') not in {'Conditional', 'RecordOnly'}:
+        from asoud_erp.api.v1.workflow_request import _may_submit
+        from asoud_erp.services.workflow_submission_source import fixed_start_error
+
+        workflow = frappe.db.get_value('ASOUD Workflow Definition', schema['workflow'],
+            ['name', 'company', 'target_doctype', 'status', 'readiness_status', 'allow_user_submission',
+             'source_form', 'source_revision'], as_dict=True)
+        if (not workflow or workflow.company != doc.company or workflow.target_doctype != 'ASOUD Workflow Request'
+                or fixed_start_error(workflow, doc)
+                or not (workflow.source_form or _may_submit(workflow.name, frappe.get_roles()))):
+            return False
+        if workflow.status != 'Active' or workflow.readiness_status != 'Ready':
+            if explain_unavailable and schema.get('workflow_mode') == 'Fixed':
+                fail('گردش‌کار انتخاب‌شده فعال و آماده نیست؛ ارسال فرم انجام نشد.')
+            return False
+    return True
+
+
 def _builtin_key(company, name):
     from asoud_erp.services.hr_form_catalog import builtin_key as hr_key
     from asoud_erp.services.stage_form_catalog import builtin_key as stage_key
@@ -109,7 +175,13 @@ def list_forms(company, kind='Request', manage=0):
         require_roles(DESIGNERS)
     result = []
     defaults = []
+    special_routes = _special_documents(company) if kind == 'Document' and not manage else []
+    special = {item[0]: item[1:] for item in special_routes if item[0]}
     names = frappe.get_all('ASOUD Form', filters={'company': company, 'kind': kind}, pluck='name', order_by='modified desc', limit_page_length=500)
+    if special:
+        existing_special = frappe.get_all('ASOUD Form',
+            filters={'company': company, 'kind': kind, 'name': ['in', list(special)]}, pluck='name')
+        names = list(dict.fromkeys([*names, *existing_special]))
     if kind in {'Request', 'Stage'}:
         # Include all catalog identities even if outside the ordinary list limit:
         # disabled tombstones must not reappear as virtual defaults.
@@ -123,6 +195,8 @@ def list_forms(company, kind='Request', manage=0):
         identities = [form_name(company, key) for key in catalog()]
         existing = frappe.get_all('ASOUD Form', filters={'company': company, 'name': ['in', identities]}, pluck='name')
         defaults = catalog_rows(company, existing)
+        if not manage:
+            defaults = [item for item in defaults if allowed(item['schema'], company)]
         names = list(dict.fromkeys([*names, *existing]))
     for name in names:
         doc = load(name)
@@ -134,13 +208,31 @@ def list_forms(company, kind='Request', manage=0):
         elif not doc.disabled and doc.active_revision:
             rev = revision(doc)
             schema = migrate_schema(json.loads(rev.schema_json))
-            if allowed(schema, company):
+            route = special.get(name)
+            if route:
+                target, title, module, granted = route
+                if granted and allowed(schema, company):
+                    data = {'name': name, 'title': title, 'company': company, 'kind': kind,
+                            'module_key': module, 'specialized': target, 'version': rev.version,
+                            'revision': rev.name}
+                    result.append(data)
+                    if target == 'contract':
+                        result.extend({**data, 'title': label, 'contract_action': action} for action, label in (
+                            ('renewal', 'تمدید قرارداد کار'), ('addendum', 'ثبت الحاقیه قرارداد')))
+            elif _register_allowed(doc, schema):
                 item = {'name': doc.name, 'title': schema['title'], 'company': company, 'kind': schema['kind'], 'module_key': schema.get('module'), 'category': schema.get('category', ''), 'status': 'Published', 'version': rev.version, **({'builtin_key': key} if key else {})}
+                item.update(description=schema.get('description', ''), icon=schema.get('icon', ''))
                 if schema['kind'] == 'Stage':
                     item.update(usage=schema.get('usage', ''), description=schema.get('description', ''),
                                 color=schema.get('color', ''), icon=schema.get('icon', ''))
                 result.append(item)
-    return success([*result, *defaults])
+    if manage or kind == 'Stage':
+        return success([*result, *defaults])
+    can_register = bool(result or defaults)
+    if kind == 'Document':
+        can_register = can_register or any(_native_create(target, company) for target in NATIVE) or any(
+            item[-1] for item in special_routes)
+    return success([*result, *defaults], meta={'registration_allowed': can_register})
 
 
 @frappe.whitelist(methods=['POST'])
@@ -149,7 +241,12 @@ def open_builtin(company, key, manage=0):
     if int(manage):
         require_roles(DESIGNERS)
     from asoud_erp.services import stage_form_catalog
+    from asoud_erp.services.hr_form_catalog import catalog as hr_catalog
     from asoud_erp.services.hr_form_catalog import ensure_builtin as hr_ensure
+    from asoud_erp.services.hr_form_catalog import form_name as hr_form_name
+    if not int(manage) and key in hr_catalog() and not frappe.db.exists('ASOUD Form', hr_form_name(company, key)):
+        if not allowed(hr_catalog()[key], company):
+            frappe.throw('این فرم در دسترس نیست.', frappe.PermissionError)
     doc = stage_form_catalog.ensure_builtin(company, key) if key in stage_form_catalog.catalog() else hr_ensure(company, key)
     if doc.disabled:
         frappe.throw('این قالب از فهرست شرکت حذف شده است.', frappe.PermissionError)
@@ -204,15 +301,22 @@ def get_form(name, manage=0, revision_name=None):
         return success(row(doc, schema=True))
     rev = revision(doc, revision_name)
     schema = migrate_schema(json.loads(rev.schema_json))
-    if not int(manage) and (doc.disabled or rev.name != doc.active_revision or not allowed(schema, doc.company)):
-        frappe.throw('این فرم در دسترس نیست.', frappe.PermissionError)
+    if not int(manage):
+        if doc.disabled or rev.name != doc.active_revision:
+            frappe.throw('این فرم در دسترس نیست.', frappe.PermissionError)
+        if doc.kind == 'Document':
+            for name, target, _, _, granted in _special_documents(doc.company):
+                if name == doc.name and granted and allowed(schema, doc.company):
+                    return success({'name': doc.name, 'company': doc.company, 'kind': 'Document',
+                                    'specialized': target, 'revision': rev.name})
+        if not _register_allowed(doc, schema):
+            frappe.throw('این فرم در دسترس نیست.', frappe.PermissionError)
     for field in fields(schema):
         if field.get('default_source'):
             field['default'] = default_value(field, doc.company)
-    from asoud_erp.services.hr_form_catalog import form_name
-
     currency = ({'currency': frappe.db.get_value('Company', doc.company, 'default_currency') or ''}
-                if doc.name in (form_name(doc.company, 'salary_advance'), form_name(doc.company, 'training')) else {})
+                if any(item['type'] == 'Money' for field in fields(schema)
+                       for item in [field, *field.get('columns', [])]) else {})
     return success({'name': doc.name, 'company': doc.company, 'schema': schema, 'revision': rev.name, 'version': rev.version,
         'active_revision': doc.active_revision, 'disabled': bool(doc.disabled),
         **currency,
@@ -434,8 +538,11 @@ def get_history(name):
 
 
 @frappe.whitelist()
-def get_validation(company, schema, values=None, form=None):
+def get_validation(company, schema=None, values=None, form=None, revision_name=None,
+                   subject=None, request_key=None, attendance_date=None):
     require_company(company)
+    if revision_name is not None:
+        return _validate_published_request(company, form, revision_name, subject, values, request_key, attendance_date)
     require_roles(DESIGNERS)
     form_doc = load(form, edit=True) if form else None
     if form_doc and form_doc.company != company:
@@ -449,6 +556,77 @@ def get_validation(company, schema, values=None, form=None):
     if values is not None:
         result['values'] = validate_values(normalized, values, company)
     return success(result)
+
+
+def _validate_published_request(company, form, revision_name, subject, values, request_key, attendance_date):
+    from asoud_erp.services.form_execution import attendance_correction
+    from asoud_erp.services.hr_form_catalog import form_name
+    from asoud_erp.services.record_labels import clock
+
+    doc = load(form)
+    if doc.company != company or doc.kind != 'Request':
+        frappe.throw('فرم درخواست در این دفتر قابل استفاده نیست.', frappe.PermissionError)
+    rev = revision(doc, revision_name)
+    schema = migrate_schema(json.loads(rev.schema_json))
+    if not _register_allowed(doc, schema, explain_unavailable=True):
+        frappe.throw('ثبت این فرم مجاز نیست.', frappe.PermissionError)
+    traffic = doc.name == form_name(company, "traffic_correction")
+    employee = current_employee(company)
+    if attendance_date is not None:
+        if not traffic or doc.disabled or rev.name != doc.active_revision:
+            frappe.throw('دریافت اطلاعات تردد از این فرم مجاز نیست.', frappe.PermissionError)
+        try:
+            _, shift, window, events = attendance_correction.form_context(company, employee, attendance_date)
+        except ValueError as error:
+            fail(str(error))
+        return success({'attendance': {'shift': shift or '', 'in_time': clock(events.get('IN')),
+            'out_time': clock(events.get('OUT')), 'has_records': bool(events),
+            'shift_window_available': bool(window)}})
+    raw = parse(values)
+    _, fingerprint, receipt = _submission_receipt(doc, rev.name, subject, raw, request_key)
+    if receipt and receipt.fingerprint == fingerprint:
+        return success({'confirmed': receipt.name})
+    if doc.disabled or rev.name != doc.active_revision:
+        fail('نسخه فرم تغییر کرده یا غیرفعال شده است؛ فرم جدید را دریافت کنید.')
+    checked = _check_submission_values(doc, schema, raw)
+    from asoud_erp.services.workflow_submission_source import route
+
+    route(doc, rev, checked)
+    applicant = frappe.db.get_value('Employee', employee,
+        ['employee_name', 'department', 'designation'], as_dict=True) if employee else None
+    if not applicant:
+        applicant = {'employee_name': '' if schema.get('module') == 'HR'
+                     else frappe.db.get_value('User', frappe.session.user, 'full_name')}
+    elif applicant.department:
+        applicant.department = frappe.db.get_value('Department', applicant.department, 'department_name') or applicant.department
+    labels = {}
+    attachments = {}
+
+    def collect(definitions, values):
+        for field in definitions:
+            value = values.get(field['key'])
+            if not value:
+                continue
+            kind = field['type']
+            if kind in {'File', 'Image', 'Signature'}:
+                for name in value if isinstance(value, list) else [value]:
+                    attachments[name] = frappe.db.get_value('File', name, 'file_name') or 'پیوست خصوصی'
+            elif kind == 'Table':
+                for row_values in value:
+                    collect(field['columns'], row_values)
+            elif kind == 'Link':
+                source = field['source']
+                if labeler := LABELS.get(source):
+                    label = labeler(frappe.get_doc(source, value).as_dict())
+                else:
+                    title = frappe.get_meta(source).title_field
+                    label = frappe.db.get_value(source, value, title) if title else None
+                if label:
+                    labels.setdefault(source, {})[value] = label
+
+    collect(fields(schema), checked)
+    return success({'valid': True, 'values': checked, 'applicant': applicant,
+                    'attachments': attachments, 'labels': labels})
 
 
 @frappe.whitelist()
@@ -689,7 +867,7 @@ def _validate_shift_request(schema, values, company):
 def upload_file(form, filename, content):
     from frappe.utils.file_manager import save_file
     doc = load(form)
-    if doc.disabled or not allowed(json.loads(revision(doc).schema_json), doc.company):
+    if doc.disabled or not _register_allowed(doc, migrate_schema(json.loads(revision(doc).schema_json))):
         frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
     if not isinstance(content, str) or not isinstance(filename, str) or len(content) > 14 * 1024 * 1024:
         fail('فایل بیش از حد بزرگ است یا معتبر نیست.')
@@ -724,6 +902,35 @@ def _validate_execution_submit(schema, values, company):
         fail(str(error))
 
 
+def _check_submission_values(doc, schema, raw):
+    checked = validate_values(schema, raw, doc.company)
+    _validate_shift_request(schema, checked, doc.company)
+    _validate_execution_submit(schema, checked, doc.company)
+    if doc.kind == 'Request':
+        from asoud_erp.services.form_execution.attendance_correction import validate_form
+        from asoud_erp.services.hr_form_catalog import form_name
+
+        if doc.name == form_name(doc.company, 'traffic_correction'):
+            try:
+                validate_form(doc.company, current_employee(doc.company), doc.name, checked)
+            except ValueError as error:
+                fail(str(error))
+    return checked
+
+
+def _submission_receipt(doc, revision_name, subject, raw, request_key):
+    if (not isinstance(request_key, str) or not isinstance(subject, str)
+            or not 8 <= len(request_key) <= 100 or not 3 <= len(subject.strip()) <= 140):
+        fail('عنوان یا شناسه ثبت معتبر نیست.')
+    fingerprint = hashlib.sha256(json.dumps([doc.name, revision_name, subject, raw], sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha256(f'{frappe.session.user}:{doc.company}:{request_key}'.encode()).hexdigest()
+    existing = frappe.db.get_value('ASOUD Form Entry', {'request_key': key},
+        ['name', 'fingerprint', 'owner'], as_dict=True)
+    if existing and (existing.owner != frappe.session.user or existing.fingerprint != fingerprint):
+        fail('شناسه ثبت قبلاً با اطلاعات دیگری استفاده شده است.')
+    return key, fingerprint, existing
+
+
 @frappe.whitelist(methods=['POST'])
 def submit_form(name, revision_name, subject, values, request_key):
     frappe.db.savepoint('submitted_form_primary_route')
@@ -738,26 +945,20 @@ def _submit_form(name, revision_name, subject, values, request_key):
     doc = load(name, lock=True)
     if doc.kind == 'Stage':
         fail('فرم مرحله گردش کار به‌صورت درخواست مستقل ثبت نمی‌شود.')
-    if not 8 <= len(request_key) <= 100 or not 3 <= len(subject.strip()) <= 140:
-        fail('عنوان یا شناسه ثبت معتبر نیست.')
     raw = parse(values)
-    fingerprint = hashlib.sha256(json.dumps([name, revision_name, subject, raw], sort_keys=True).encode()).hexdigest()
-    key = hashlib.sha256(f'{frappe.session.user}:{doc.company}:{request_key}'.encode()).hexdigest()
-    existing = frappe.db.get_value('ASOUD Form Entry', {'request_key': key}, ['name', 'fingerprint', 'owner'], as_dict=True)
+    key, fingerprint, existing = _submission_receipt(doc, revision_name, subject, raw, request_key)
     if existing:
-        if existing.owner != frappe.session.user or existing.fingerprint != fingerprint:
-            fail('شناسه ثبت قبلاً با اطلاعات دیگری استفاده شده است.')
+        if not _register_allowed(doc, migrate_schema(json.loads(revision(doc, revision_name).schema_json))):
+            frappe.throw('ثبت این فرم مجاز نیست.', frappe.PermissionError)
         return success({'name': existing.name})
     rev = revision(doc, revision_name)
     # Open, incomplete forms are never silently migrated to the new version.
     if doc.disabled or rev.name != doc.active_revision:
         fail('نسخه فرم تغییر کرده یا غیرفعال شده است؛ فرم جدید را دریافت کنید.')
     schema = migrate_schema(json.loads(rev.schema_json))
-    if not allowed(schema, doc.company):
+    if not _register_allowed(doc, schema, explain_unavailable=True):
         frappe.throw('ثبت این فرم مجاز نیست.', frappe.PermissionError)
-    checked = validate_values(schema, raw, doc.company)
-    _validate_shift_request(schema, checked, doc.company)
-    _validate_execution_submit(schema, checked, doc.company)
+    checked = _check_submission_values(doc, schema, raw)
     from asoud_erp.services.workflow_submission_source import route, start
 
     source_workflow = route(doc, rev, checked) if schema['kind'] == 'Request' else None
@@ -841,9 +1042,51 @@ def _submit_form(name, revision_name, subject, values, request_key):
 
 
 @frappe.whitelist()
-def list_my_entries(company):
+def list_my_entries(company, kind=None, limit_start=0, limit_page_length=None):
     require_company(company)
-    return success(frappe.get_all('ASOUD Form Entry', filters={'company': company, 'owner': frappe.session.user}, fields=['name', 'form', 'revision', 'subject', 'creation', 'reference_doctype', 'reference_name'], order_by='creation desc', limit_page_length=200))
+    owner = frappe.session.user
+    try:
+        offset = int(limit_start)
+        length = int(limit_page_length) if limit_page_length is not None else (200 if kind is None else 20)
+        if offset < 0 or length < 1:
+            raise ValueError
+    except (ValueError, TypeError, OverflowError):
+        fail('شمارهٔ صفحه یا تعداد ثبت‌ها نامعتبر است.')
+    names = ['name', 'form', 'revision', 'subject', 'creation', 'reference_doctype', 'reference_name']
+    if kind is None:
+        # Older clients omit the kind. Keep their response shape; current
+        # request and document screens always send a kind.
+        filters = {'company': company, 'owner': owner}
+        length = min(length, 200)
+        rows = frappe.get_all('ASOUD Form Entry', filters=filters, fields=names,
+            order_by='creation desc, name desc', limit_start=offset, limit_page_length=length)
+        return success(rows, {'total': frappe.db.count('ASOUD Form Entry', filters),
+                              'limit_start': offset, 'limit_page_length': length})
+    if kind not in ('Request', 'Document'):
+        fail('نوع ثبت باید درخواست یا سند باشد.')
+    length = min(length, 100)
+    # The immutable submitted revision decides the type, not the current
+    # title or the kind of document produced by a workflow.
+    ranked = """
+        select e.name, e.form, e.revision, e.subject, e.creation, e.reference_doctype, e.reference_name,
+               row_number() over (
+                   partition by case when %(kind)s='Request' and e.reference_doctype='ASOUD Workflow Request'
+                                          and coalesce(e.reference_name,'')<>''
+                                     then concat('request:', e.reference_name) else concat('entry:', e.name) end
+                   order by e.creation desc, e.name desc
+               ) as rank_no
+        from `tabASOUD Form Entry` e
+        inner join `tabASOUD Form` f on f.name=e.form and f.company=e.company
+        inner join `tabASOUD Form Revision` r on r.name=e.revision and r.form=e.form
+        where e.company=%(company)s and e.owner=%(owner)s and json_value(r.schema_json, '$.kind')=%(kind)s
+    """
+    filters = {'company': company, 'owner': owner, 'kind': kind, 'start': offset, 'length': length}
+    total = frappe.db.sql(f"select count(*) from ({ranked}) entries where rank_no=1", filters)[0][0]
+    rows = frappe.db.sql(f"""
+        select {', '.join(names)} from ({ranked}) entries where rank_no=1
+        order by creation desc, name desc limit %(length)s offset %(start)s
+    """, filters, as_dict=True)
+    return success(rows, {'kind': kind, 'total': total, 'limit_start': offset, 'limit_page_length': length})
 
 
 @frappe.whitelist()
@@ -883,6 +1126,19 @@ def get_entry(name):
         schema, values = sanitized(schema, result['values'])
         result['schema'], result['values'] = schema, values
     hr_metadata = hr_entry_metadata(entry, result['values'], include_applicant=owner)
+    if not hr_metadata and result['schema'].get('kind') == 'Request':
+        from asoud_erp.api.v1.workflow_runtime import _assert_instance_access
+
+        instance = native.workflow_instance if entry.reference_doctype == 'ASOUD Workflow Request' and entry.reference_name else frappe.db.get_value('ASOUD Workflow Instance', {
+            'reference_doctype': 'ASOUD Form Entry', 'reference_name': entry.name,
+        }, 'name', order_by='creation desc, name desc')
+        if instance:
+            try:
+                _assert_instance_access(frappe.get_doc('ASOUD Workflow Instance', instance))
+            except (frappe.PermissionError, frappe.DoesNotExistError):
+                result['workflow_tracking_unavailable'] = True
+            else:
+                result['workflow_instance'] = instance
     if hr_metadata:
         result.update(hr_metadata)
         if (hr_metadata['builtin_key'] in {'mission', 'overtime'} and entry.owner == frappe.session.user
@@ -958,7 +1214,121 @@ def get_entry(name):
                     amount = salary_advance_stage_amount(workflow_instance)
                     if amount is not None:
                         result['stage_approved_amount'] = amount
+    if result['schema'].get('kind') == 'Request':
+        request = native if entry.reference_doctype == 'ASOUD Workflow Request' and entry.reference_name else None
+        _describe_request_entry(entry, result, request, owner)
     return success(result)
+
+
+def _describe_request_entry(entry, result, request, owner):
+    from asoud_erp.api.v1 import workflow_request as requests
+    from asoud_erp.services.workflow_graph_snapshot import stage_for
+
+    schema = result['schema']
+    if owner:
+        identity = requests._applicant_key(entry.owner, result['values'] if result.get('builtin_key') else {},
+                                           request.requester_employee if request else None)
+        result['applicant_name'] = requests._applicant_names(entry.company, {identity})[identity]
+    instance = frappe.get_doc('ASOUD Workflow Instance', result['workflow_instance']) if result.get('workflow_instance') else None
+    stage = stage_for(instance, instance.current_stage) if instance and instance.current_stage else None
+    end = requests._end_outcomes([instance.name]).get(instance.name) if instance else None
+    if request:
+        result.update(requests._request_presentation(request, instance, end))
+        if not instance and request.workflow_instance:
+            result['tracking_state'] = 'unavailable'
+    else:
+        only_recorded = not instance and not result.get('workflow_tracking_unavailable') and (
+            schema.get('workflow_mode') == 'RecordOnly' or not (schema.get('workflow_mode') or schema.get('workflow')))
+        state = instance.status if instance else ''
+        key = ''
+        if instance and state == 'Running' and stage and stage.stage_type == 'User Task':
+            decision = frappe.db.get_value('ASOUD Workflow Task', {'workflow_instance': instance.name,
+                'action': ['in', ['Approve', 'Reject', 'Return', 'Complete']]},
+                'action', order_by='completed_on desc, name desc')
+            if decision == 'Return' and frappe.db.exists('ASOUD Workflow Task', {
+                    'workflow_instance': instance.name, 'workflow_stage': instance.current_stage,
+                    'assigned_to': entry.owner, 'status': 'Open'}):
+                key = 'returned'
+        status, lane = requests._workspace_status(key, state, stopped=end == 'Stopped', recorded_only=only_recorded)
+        result.update(display_number='', workspace_status=status, workspace_group=lane,
+                      tracking_state='available' if instance else (
+                          'recorded_only' if only_recorded and schema.get('workflow_mode') == 'RecordOnly' else 'unavailable'))
+    module = schema.get('module') or ''
+    module = 'Sales' if module == 'Selling' else module
+    result.update(creation=str(request.creation if request else entry.creation),
+                  subject=request.subject if request else entry.subject,
+                  module_label=requests._PERSONAL_MODULE_LABELS.get(module, module),
+                  stage_title=stage.stage_title if stage else result.get('stage_title', ''),
+                  end_outcome=end or '')
+    if instance and instance.current_stage and owner:
+        users = set()
+        for task in frappe.get_all('ASOUD Workflow Task', filters={'workflow_instance': instance.name,
+                'workflow_stage': instance.current_stage, 'status': 'Open'}, fields=['name', 'assigned_to']):
+            if task.assigned_to and frappe.get_doc('ASOUD Workflow Task', task.name).has_permission('read'):
+                users.add(task.assigned_to)
+        if users:
+            result['stage_assignees'] = sorted(set(frappe.get_all('User',
+                filters={'name': ['in', sorted(users)]}, pluck='full_name')) - {None, ''})
+    # Keep the legacy response key for task clients; details render display_number.
+    result['request_attachments'], result['attachments_incomplete'] = (
+        _entry_attachments(entry, schema, result['values'], request, instance) if owner else (None, False))
+
+
+def _entry_attachments(entry, schema, values, request, instance, *, request_files=None):
+    from asoud_erp.api.v1 import workflow_request as requests
+
+    names = {}
+
+    def collect(definitions, row):
+        for field in definitions:
+            value = row.get(field['key'])
+            if field['type'] == 'Table' and isinstance(value, list):
+                for child in value:
+                    if isinstance(child, dict):
+                        collect(field['columns'], child)
+            if field['type'] in {'File', 'Image', 'Signature'} and value:
+                for name in value if isinstance(value, list) else [value]:
+                    if isinstance(name, str):
+                        names.setdefault(name, set()).add('form')
+
+    if entry:
+        collect(fields(schema), values)
+        for name in frappe.get_all('File', filters={'attached_to_doctype': 'ASOUD Form Entry',
+                'attached_to_name': entry.name, 'is_private': 1}, pluck='name'):
+            names.setdefault(name, set()).add('form')
+    if instance:
+        tasks = frappe.get_all('ASOUD Workflow Task', filters={'workflow_instance': instance.name}, pluck='name')
+        for name in frappe.get_all('File', filters={'attached_to_doctype': 'ASOUD Workflow Task',
+                'attached_to_name': ['in', tasks], 'is_private': 1}, pluck='name') if tasks else ():
+            names.setdefault(name, set()).add('workflow')
+    if request:
+        for file in request_files if request_files is not None else requests._detail(
+                request, include_related_files=False)['attachments']:
+            names.setdefault(file['name'], set()).add('request')
+    result = {}
+    incomplete = False
+    for name, sources in names.items():
+        try:
+            file = frappe.get_doc('File', name)
+        except frappe.DoesNotExistError:
+            incomplete = True
+            continue
+        if not file.is_private or not file.has_permission('read'):
+            continue
+        if 'form' in sources and not (
+            (not file.attached_to_doctype and not file.attached_to_name and file.owner == entry.owner)
+            or (file.attached_to_doctype == 'ASOUD Form Entry' and file.attached_to_name == entry.name)
+        ):
+            sources.remove('form')
+        if not sources:
+            continue
+        identity = (file.content_hash, file.file_name) if file.content_hash else (file.name,)
+        row = result.setdefault(identity, {'filename': file.file_name, 'type': requests.files.content_type(file.file_name or ''),
+                                           'sources': [], 'download_name': ''})
+        row['sources'] = sorted(set(row['sources']) | sources)
+        if 'request' in sources and file.attached_to_doctype == 'ASOUD Workflow Request' and file.attached_to_name == request.name:
+            row['download_name'] = file.name
+    return list(result.values()), incomplete
 
 
 @frappe.whitelist()

@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 
 IDENTITY = "ASOUD Person Identity"
 PARTY = "ASOUD Party Profile"
@@ -47,6 +47,11 @@ def _structure():
         {row.company: row.parent_office for row in frappe.get_all(
             "ASOUD Company Setup", fields=["company", "parent_office"])},
     )
+
+
+def legacy_registration_key(company):
+    """Only enable keyless clients where the office already has a trusted scope."""
+    return str(uuid4()) if organization_for(company, *_structure()) else None
 
 
 def prepare_creation(company, request_id, payload, title, national_id):
@@ -179,10 +184,11 @@ def stage_first_office_admin(profile, actor, request_id):
     profile.flags.asoud_identity_creation["company"] = None
 
 
-def assign_staged_first_office_admin(company, actor):
-    """Only completes a new, actor-bound first-run registration; never backfills."""
+def assign_staged_first_office_admin(company, actor, *, allow_legacy=False):
+    """Bind the same onboarding Party, never by name or by current office."""
     import frappe
 
+    from asoud_erp.services.onboarding import own_admin_person
     from asoud_erp.services.request_access import require_company
 
     require_company(company)
@@ -190,27 +196,60 @@ def assign_staged_first_office_admin(company, actor):
     organization = organization_for(company, *structure)
     frappe.db.get_value("Company", organization or company, "name", for_update=True)
     _lock_series(SERIES)
-    name = frappe.db.get_value(
-        PARTY, {"user": actor, "company": ["is", "not set"], "employee": ["is", "not set"],
-                "identity_request_hash": _first_office_marker(actor)}, "name", for_update=True,
-    )
-    if not name:
+    existing = own_admin_person(actor)
+    if not existing:
         return
-    profile = frappe.get_doc(PARTY, name, for_update=True)
-    if not profile.identity_request_key or profile.person_identity or profile.disabled:
+    profile = frappe.get_doc(PARTY, existing.name, for_update=True)
+    if (profile.user != actor or profile.person_identity or profile.disabled or not profile.display_name
+            or profile.company not in (None, "", company)):
+        return
+    staged = (not profile.company and not profile.employee and profile.identity_request_key
+              and profile.identity_request_hash == _first_office_marker(actor))
+    legacy = (allow_legacy and not profile.identity_request_key and not profile.identity_request_hash
+              and frappe.db.get_single_value("ASOUD Settings", "first_office_company") == company
+              and frappe.db.get_single_value("ASOUD Settings", "first_office_created_by") == actor
+              and frappe.db.exists("ASOUD Company Setup", {"name": company, "office_saved": 1, "office_admin": actor}))
+    if not staged and not legacy:
+        return
+    if profile.employee and not frappe.db.exists(
+        "Employee", {"name": profile.employee, "company": company, "user_id": actor}
+    ):
         return
     offices = [office for office in structure[1] if organization_for(office, *structure) == organization]
     same_name = organization and frappe.db.get_value(
-        PARTY, {"company": ["in", offices], "party_type": "Individual", "display_name": profile.display_name},
+        PARTY, {"name": ["!=", profile.name], "company": ["in", offices],
+                "party_type": "Individual", "display_name": profile.display_name},
         "name", for_update=True,
     )
-    needs_review = bool(not organization or same_name or profile.identity_review_national_id)
+    national_id_match = profile.national_id and frappe.db.get_value(
+        PARTY, {"name": ["!=", profile.name], "national_id": profile.national_id}, "name", for_update=True,
+    )
+    needs_review = bool(not organization or same_name or profile.identity_review_national_id or national_id_match)
+    if profile.company:
+        # A previously bound first-office owner can receive a Pending code
+        # only when the same duplicate checks pass. Conflicts stay in review.
+        if not needs_review and not profile.identity_review_required:
+            profile.flags.asoud_identity_review = allocate(organization)
+            profile.save(ignore_permissions=True)
+        return
     profile.company = company
     profile.flags.asoud_first_office_binding = {
         "identity_review_required": int(needs_review),
         "person_identity": None if needs_review else allocate(organization),
     }
     profile.save(ignore_permissions=True)
+
+
+def _legacy_personnel(row):
+    if row.get("identity_request_key") or row.get("party_type") != "Individual":
+        return False
+    try:
+        roles = json.loads(row.get("roles_text") or "[]")
+    except (ValueError, TypeError):
+        return False
+    from asoud_erp.services.onboarding import is_admin_person
+
+    return (isinstance(roles, list) and "Employee" in roles) or is_admin_person(row)
 
 
 def eligible_review(company, rows, identities):
@@ -221,9 +260,12 @@ def eligible_review(company, rows, identities):
     if not organization_for(company, *_structure()):
         return set()
     return {row.get("name") for row in rows
-            if row.get("identity_request_key") and not row.get("disabled")
+            if not row.get("disabled")
             and row.get("party_type") == "Individual"
-            and (row.get("identity_review_required") or identities.get(row.get("name"), (None, None))[1] == "Pending")
+            and ((row.get("identity_request_key")
+                  and (row.get("identity_review_required")
+                       or identities.get(row.get("name"), (None, None))[1] == "Pending"))
+                 or (_legacy_personnel(row) and not row.get("person_identity")))
             and frappe.has_permission(PARTY, "write", doc=row.get("name"))}
 
 
@@ -290,10 +332,10 @@ def review_options(company, profile):
     if not doc.person_identity:
         others = frappe.get_all(
             PARTY, filters={"national_id": national_id, "party_type": "Individual", "disabled": 0},
-            fields=["name", "display_name", "company", "person_identity", "identity_request_key"],
+            fields=["name", "display_name", "company", "person_identity"],
         )
         for other in others:
-            if (other.company and other.company != company and other.identity_request_key
+            if (other.company and other.company != company and other.person_identity
                     and organization_for(other.company, *structure) == organization
                     and company_access(other.company) and frappe.has_permission(PARTY, "read", doc=other.name)
                     and profile_identities(other.company, [other]).get(other.name, (None, None))[1] == "Verified"
@@ -303,7 +345,7 @@ def review_options(company, profile):
 
 
 def review_identity(profile, source_profile=None):
-    """Explicit human approval for new registrations; not a legacy linker."""
+    """Explicit confirmation of an authorized, individual personnel identity."""
     import frappe
 
     from asoud_erp.services.party_validation import is_valid_iranian_national_code, normalize_numeric
@@ -334,9 +376,13 @@ def review_identity(profile, source_profile=None):
     documents = {key: frappe.get_doc(PARTY, key, for_update=True) for key in ids}
     for key, document in documents.items():
         if (document.company != authorized[key][0] or document.party_type != "Individual"
-                or document.disabled or not document.get("identity_request_key")):
+                or document.disabled or not (document.get("identity_request_key")
+                                             or _legacy_personnel(document.as_dict()))):
             reject()
     target = documents[profile]
+    if (target.employee and not frappe.db.exists(
+            "Employee", {"name": target.employee, "company": target.company})):
+        reject()
     national_id = normalize_numeric(target.national_id or target.get("identity_review_national_id"))
     if source_profile and target.person_identity and target.person_identity == documents[source_profile].person_identity:
         national_id = national_id or normalize_numeric(documents[source_profile].national_id)
@@ -361,7 +407,8 @@ def review_identity(profile, source_profile=None):
     else:
         link = target.person_identity
         if not link:
-            if not target.identity_review_required or normalize_numeric(target.national_id) != national_id:
+            if (not (target.identity_review_required or _legacy_personnel(target.as_dict()))
+                    or normalize_numeric(target.national_id) != national_id):
                 reject()
             # A reviewer may clear a name-only false match after the target has
             # its own confirmed national ID, without guessing another person.

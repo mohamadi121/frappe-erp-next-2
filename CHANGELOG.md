@@ -3,6 +3,10 @@
 ## Unreleased
 
 - The same start request sent twice at the same moment now creates one run.
+- ثبت اولیهٔ پرسنل در دفتر دارای محدودهٔ سازمانی معتبر از تخصیص هویت مشترک استفاده می‌کند. پروندهٔ قدیمی فقط با بررسی صریح و کد ملی معتبر از همان مسیر کد می‌گیرد؛ بدون تخصیص گروهی یا تغییر تفصیلی.
+
+- پروندهٔ پرسنلی: نگهداری خصوصی عکسِ پروندهٔ بدون رکورد استخدامی با همان API، گزارش علت تکمیل‌نشدن و وضعیت دسترسی بخش‌های پرونده؛ بدون نیاز به تغییر ساختار دیتابیس.
+
 - Employees can submit the built-in HR forms again: a unit or other record the server fills from their own file no longer requires read access to it.
 - Lock the workflow instance first when withdrawing a request, so a concurrent final approval and withdrawal cannot acquire the instance and task locks in opposite order. No migration.
 - Keep Form Entry steps submittable when the draft hides confidential source columns. The server restores their stored values and still validates any supplied read-only values.

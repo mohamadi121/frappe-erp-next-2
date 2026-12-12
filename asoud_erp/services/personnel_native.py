@@ -14,6 +14,7 @@ from pathlib import PurePosixPath
 import frappe
 from frappe.utils import get_datetime, strip_html
 
+from asoud_erp.services.personnel_contract import PARTY_PORTRAIT_FIELD
 from asoud_erp.services.personnel_employee import EMPLOYEE_FIELD_LABELS, EMPLOYEE_FIELDS, employee_for
 
 NATIVE_TYPES = {"attendance": "Employee Checkin", "evaluation": "Appraisal",
@@ -172,8 +173,8 @@ def options(person):
 
 
 def create_native(person, data):
-    employee = employee_for(person, lock=True)
     kind = data["kind"]
+    employee = None if kind == "photo" and not person.employee else employee_for(person, lock=True)
     secondary = None
     if kind == "attendance":
         require_hrms()
@@ -198,10 +199,12 @@ def create_native(person, data):
         # Force the validated content type, including for misleading supplied extensions.
         filename = PurePosixPath(filename).stem + suffix
         native = frappe.get_doc({"doctype": "File", "file_name": filename,
-            "content": raw, "is_private": 1, "attached_to_doctype": "Employee",
-            "attached_to_name": employee.name,
-            "attached_to_field": "image" if kind == "photo" else None}).insert(ignore_permissions=True)
-        if kind == "photo":
+            "content": raw, "is_private": 1,
+            "attached_to_doctype": "Employee" if employee else "ASOUD Party Profile",
+            "attached_to_name": employee.name if employee else person.name,
+            "attached_to_field": ("image" if employee else PARTY_PORTRAIT_FIELD)
+            if kind == "photo" else None}).insert(ignore_permissions=True)
+        if kind == "photo" and employee:
             employee.image = native.file_url
             employee.save(ignore_permissions=True)
     else:
@@ -227,10 +230,15 @@ def link_record(doc, native, secondary, data):
 
 
 def native_documents(doc, person, lock=False):
-    employee = employee_for(person)
     if doc.native_doctype != NATIVE_TYPES.get(doc.kind):
         frappe.throw("Invalid native record reference")
     native = frappe.get_doc(doc.native_doctype, doc.native_name, for_update=lock)
+    if doc.kind == "photo" and native.attached_to_doctype == "ASOUD Party Profile":
+        if (native.attached_to_name != person.name
+                or native.attached_to_field != PARTY_PORTRAIT_FIELD or not native.is_private):
+            frappe.throw("این تصویر به پروندهٔ پرسنلی انتخاب‌شده تعلق ندارد.", frappe.PermissionError)
+        return [native]
+    employee = employee_for(person)
     docs = [native]
     if doc.kind == "attendance":
         if not doc.native_secondary:

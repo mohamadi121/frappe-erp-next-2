@@ -95,16 +95,16 @@ def _office_card(doc):
 def list_offices() -> dict:
     """The same authorised offices as login, enriched for the existing office cards."""
     from asoud_erp.api.v1.session import _require_session
-    from asoud_erp.services.login_state import accessible_offices
+    from asoud_erp.services.login_state import accessible_offices, preferred_office
     from asoud_erp.services.system_admin import is_system_admin
 
     user = _require_session()
     allowed = [row['id'] for row in accessible_offices(user, is_system_admin(user))]
     rows = frappe.get_all('ASOUD Company Setup', filters={'company': ['in', allowed or ['']]},
                           fields=['*'], order_by='modified desc', limit_page_length=0)
-    selected = frappe.defaults.get_user_default('company', user=user)
+    selected = preferred_office(user, allowed) or (allowed[0] if len(allowed) == 1 else None)
     return success({'offices': [_office_card(row) for row in rows],
-                    'selected_office': selected if selected in allowed else None})
+                    'selected_office': selected})
 
 
 @frappe.whitelist()
@@ -119,7 +119,15 @@ def get_office_organization_options() -> dict:
 @frappe.whitelist()
 def get_setup_status(company: str | None = None) -> dict:
     require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
-    selected = company or frappe.defaults.get_user_default('company')
+    selected = company
+    if not selected:
+        from asoud_erp.services.login_state import accessible_offices, preferred_office
+        from asoud_erp.services.system_admin import is_system_admin
+
+        user = frappe.session.user
+        allowed = [row['id'] for row in accessible_offices(user, is_system_admin(user))]
+        # Keep the existing native fallback for the not-yet-saved setup flow.
+        selected = preferred_office(user, allowed) or frappe.defaults.get_user_default('company', user=user)
     if not selected:
         candidates = frappe.get_all(
             "ASOUD Company Setup", pluck="company", order_by="roles_saved desc, modified desc"

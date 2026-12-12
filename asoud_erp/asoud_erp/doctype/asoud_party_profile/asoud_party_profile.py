@@ -46,5 +46,5 @@ class ASOUDPartyProfile(Document):
         validate_financial(self.as_dict())
 
     def on_trash(self):
-        if self.get("identity_request_key"):
+        if self.get("identity_request_key") or self.get("person_identity"):
             frappe.throw("پروندهٔ دارای سابقهٔ تخصیص هویت را غیرفعال کنید؛ حذف آن مجاز نیست.", frappe.PermissionError)

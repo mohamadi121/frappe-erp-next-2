@@ -3640,6 +3640,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.forms.get_validation",
       "parameters": {
+        "attendance_date": {
+          "default": null,
+          "name": "attendance_date",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
@@ -3652,10 +3658,28 @@
           "required": false,
           "type": null
         },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": false,
+          "type": null
+        },
+        "revision_name": {
+          "default": null,
+          "name": "revision_name",
+          "required": false,
+          "type": null
+        },
         "schema": {
           "default": null,
           "name": "schema",
-          "required": true,
+          "required": false,
+          "type": null
+        },
+        "subject": {
+          "default": null,
+          "name": "subject",
+          "required": false,
           "type": null
         },
         "values": {
@@ -3712,6 +3736,24 @@
           "default": null,
           "name": "company",
           "required": true,
+          "type": null
+        },
+        "kind": {
+          "default": null,
+          "name": "kind",
+          "required": false,
+          "type": null
+        },
+        "limit_page_length": {
+          "default": null,
+          "name": "limit_page_length",
+          "required": false,
+          "type": null
+        },
+        "limit_start": {
+          "default": 0,
+          "name": "limit_start",
+          "required": false,
           "type": null
         }
       },
@@ -7153,7 +7195,14 @@
       ],
       "kind": "read",
       "name": "asoud_erp.api.v1.personnel_file.get_my_personnel_file",
-      "parameters": {},
+      "parameters": {
+        "complete_first_office": {
+          "default": false,
+          "name": "complete_first_office",
+          "required": false,
+          "type": "bool"
+        }
+      },
       "pilot": false
     },
     "asoud_erp.api.v1.personnel_file.get_personnel_file": {
@@ -13231,6 +13280,18 @@
           "required": false,
           "type": "str | None"
         },
+        "document_id": {
+          "default": null,
+          "name": "document_id",
+          "required": false,
+          "type": "str | None"
+        },
+        "exact_status": {
+          "default": "",
+          "name": "exact_status",
+          "required": false,
+          "type": "str"
+        },
         "limit_page_length": {
           "default": 50,
           "name": "limit_page_length",
@@ -13243,6 +13304,12 @@
           "required": false,
           "type": "int"
         },
+        "module_key": {
+          "default": "",
+          "name": "module_key",
+          "required": false,
+          "type": "str"
+        },
         "priority": {
           "default": null,
           "name": "priority",
@@ -13252,6 +13319,12 @@
         "search": {
           "default": "",
           "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "sort_order": {
+          "default": "newest",
+          "name": "sort_order",
           "required": false,
           "type": "str"
         },
@@ -13266,6 +13339,24 @@
           "name": "template_key",
           "required": false,
           "type": "str | None"
+        },
+        "type_key": {
+          "default": "",
+          "name": "type_key",
+          "required": false,
+          "type": "str"
+        },
+        "valid_on": {
+          "default": null,
+          "name": "valid_on",
+          "required": false,
+          "type": "str | None"
+        },
+        "workspace": {
+          "default": 0,
+          "name": "workspace",
+          "required": false,
+          "type": "int"
         }
       },
       "pilot": true

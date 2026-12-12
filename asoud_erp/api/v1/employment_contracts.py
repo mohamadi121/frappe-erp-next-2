@@ -596,6 +596,10 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
                         addendum: dict | str | None = None) -> dict:
     require_company(company)
     require_roles(HR_OPERATIONAL_ROLES, company=company)
+    from asoud_erp.services.office_permission_scope import hr_subject_access
+
+    if not hr_subject_access(company, employee, "Contract", "write" if contract_id else "create"):
+        frappe.throw(_("مجوز ذخیرهٔ قرارداد پرسنلی در این دفتر وجود ندارد."), frappe.PermissionError)
 
     if len(str(notes or "")) > 10000:
         frappe.throw(_("طول یادداشت قرارداد بیش از حد مجاز است."))
@@ -861,6 +865,10 @@ def finalize_contract(contract_id: str, client_id: str | None = None,
     emp_company = frappe.db.get_value("Employee", contract.party_name, "company")
     require_company(emp_company)
     require_roles(HR_OPERATIONAL_ROLES, company=emp_company)
+    from asoud_erp.services.office_permission_scope import hr_subject_access
+
+    if not hr_subject_access(emp_company, contract.party_name, "Contract", "submit"):
+        frappe.throw(_("مجوز ارسال یا نهایی‌کردن قرارداد در این دفتر وجود ندارد."), frappe.PermissionError)
 
     from asoud_erp.services.employment_contract_workflow import submit
 
