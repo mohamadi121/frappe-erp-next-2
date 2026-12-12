@@ -24,7 +24,7 @@ from frappe.utils import add_days, add_to_date, now_datetime, nowdate
 
 from asoud_erp.api.v1 import forms, workflow, workflow_runtime
 from asoud_erp.integration_tests import test_automatic_action_audit as audit
-from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, APITestCase, _user
+from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, EMPLOYEE_USER, APITestCase, _user
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.services import automatic_action_runtime as runtime
 from asoud_erp.services.automatic_action_metadata import validate_config
@@ -170,7 +170,7 @@ def _start_in_own_connection(site, sites_path, definition, request_id, barrier, 
     frappe.init(site=site, sites_path=sites_path)
     frappe.connect()
     try:
-        frappe.set_user("Administrator")
+        frappe.set_user(EMPLOYEE_USER)
         # Both sessions read before either locks, as two HTTP requests would.
         frappe.db.get_value("ASOUD Workflow Definition", definition, "status")
         barrier.wait(timeout=60)
@@ -190,8 +190,8 @@ class TestTwoStartsAtOnce(APITestCase):
     def test_the_same_start_sent_twice_at_once_creates_one_run(self):
         definition, _ = make_definition(self.company, approvals=0, fields=[])
         self.addCleanup(_purge, definition)
-        workflow.save_start_settings(definition, "Manual", ["System Manager"], "General Subject",
-                                     settings={"trigger_type": "Manual", "initiator_roles": ["System Manager"]})
+        workflow.save_start_settings(definition, "Manual", ["Employee"], "General Subject",
+                                     settings={"trigger_type": "Manual", "initiator_roles": ["Employee"]})
         frappe.db.commit()
         barrier, out, request_id = threading.Barrier(2), [], uuid4().hex
         args = (frappe.local.site, frappe.local.sites_path, definition, request_id, barrier, out)
