@@ -1,5 +1,6 @@
 import base64
 import binascii
+import hashlib
 import json
 from pathlib import Path
 
@@ -837,6 +838,10 @@ def _run_system_action(instance, stage, config: dict, source_task=None) -> None:
         )
 
 
+def _start_receipt_name(definition: str, request_id: str) -> str:
+    return hashlib.sha256(f"{frappe.session.user}|{definition}|{request_id}".encode()).hexdigest()[:40]
+
+
 def _validate_request_id(request_id: str | None) -> None:
     try:
         validate_request_id(request_id)
@@ -940,7 +945,14 @@ def start_workflow_instance(
 
     assert_design_valid(definition)
 
+    receipt_name = _start_receipt_name(definition, request_id) if request_id else None
     if request_id:
+        # Locking reads: this transaction's snapshot predates a start committed while it waited for the lock.
+        started = frappe.db.get_value('ASOUD Workflow Activity', receipt_name, 'workflow_instance', for_update=True)
+        if started:
+            status = frappe.db.get_value('ASOUD Workflow Instance', started, 'status', for_update=True)
+            return success({"name": started, "status": status})
+        # Receipts written before they had a derived name.
         activity_rows = frappe.db.sql("""
             SELECT a.workflow_instance, i.status, a.change_json
             FROM `tabASOUD Workflow Activity` a
@@ -1037,7 +1049,8 @@ def start_workflow_instance(
             'workflow_stage': start, 'actor': frappe.session.user, 'action': 'Workflow Started',
             'comment': reason.strip(), 'created_on': instance.started_on,
             'change_json': json.dumps(change_data, ensure_ascii=False),
-            'reference_doctype': reference_doctype, 'reference_name': reference_name}).insert(ignore_permissions=True)
+            'reference_doctype': reference_doctype, 'reference_name': reference_name}).insert(
+                ignore_permissions=True, set_name=receipt_name)
     stage = _next_stage(instance, start)
     if not stage:
         frappe.throw(_("گردش‌کار مرحلهٔ قابل‌اجرا ندارد."))
