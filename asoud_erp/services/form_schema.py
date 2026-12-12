@@ -920,7 +920,9 @@ def validate_values(schema, raw, company, _file_budget=None):
                     fail(f"{label}: رکورد با فیلتر وابسته سازگار نیست.")
         elif kind == 'Link':
             source = field['source']
-            if not isinstance(value, str) or not frappe.has_permission(source, 'read', value):
+            # A value the server filled from the user's own record needs no read access to its doctype.
+            own = field.get('default_source') and value == default_value(field, company)
+            if not isinstance(value, str) or not (own or frappe.has_permission(source, 'read', value)):
                 fail(f"{label}: رکورد انتخاب‌شده در دسترس نیست.")
             if field.get('exclude_self') and value == employee():
                 fail('نمی‌توانید خودتان را انتخاب کنید.')
