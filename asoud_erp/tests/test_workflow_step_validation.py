@@ -1,5 +1,6 @@
 import pytest
 
+from asoud_erp.services.workflow_response import normalize_form_response
 from asoud_erp.services.workflow_step_validation import validate_request_bounds
 
 
@@ -33,3 +34,16 @@ def test_equipment_rows_are_projected_and_each_quantity_is_bounded():
     with pytest.raises(ValueError, match="قابل تغییر نیست"):
         validate_request_bounds(fields, request, {"approved_items": [
             {"item": "X", "approved": 2}, {"approved": 3}]})
+
+
+def test_projected_form_entry_rows_restore_missing_confidential_columns():
+    fields = [{"key": "checked_rows", "type": "Table", "rows_from_request": "rows", "columns": [
+        {"key": "qty", "type": "Number", "readonly": True},
+        {"key": "internal_note", "type": "Short Text", "readonly": True, "required": True},
+        {"key": "decision", "type": "Short Text"},
+    ]}]
+    source = {"rows": [{"qty": "2", "internal_note": "server value"}]}
+    draft = {"checked_rows": [{"qty": "2", "decision": "approved"}]}
+    normalized = normalize_form_response(fields, draft, projected_tables=True)
+    assert validate_request_bounds(fields, source, normalized) == {
+        "checked_rows": [{"qty": "2", "internal_note": "server value", "decision": "approved"}]}

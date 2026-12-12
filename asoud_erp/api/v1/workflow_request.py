@@ -784,13 +784,21 @@ def create_request(company: str, workflow_definition: str | None = None, subject
 # ------------------------------------------------------------------ change and cancel
 
 
-def _own_running_request(name, not_editable_code: bool = False):
+def _own_running_request(name, not_editable_code: bool = False, *, lock_instance=False):
+    if lock_instance:
+        from asoud_erp.services.workflow_wait import lock_for_cancellation
+
+        instance = lock_for_cancellation(name)
     doc = frappe.get_doc(REQUEST_DOCTYPE, name, for_update=True)
     if doc.owner != frappe.session.user:
         frappe.throw(_("فقط درخواست‌کننده می‌تواند این درخواست را تغییر دهد."), frappe.PermissionError)
     require_company(doc.company)
-    instance = (frappe.get_doc("ASOUD Workflow Instance", doc.workflow_instance)
-                if doc.workflow_instance else None)
+    if lock_instance:
+        if instance and instance.name != doc.workflow_instance:
+            frappe.throw('اجرای درخواست تغییر کرده است؛ صفحه را تازه کنید.')
+    else:
+        instance = (frappe.get_doc("ASOUD Workflow Instance", doc.workflow_instance)
+                    if doc.workflow_instance else None)
     if not instance or instance.status != "Running":
         if not_editable_code:
             templates.throw_error("REQUEST_NOT_EDITABLE")
@@ -814,14 +822,7 @@ def _activity(instance, action: str, comment: str = "", before: dict | None = No
 @frappe.whitelist(methods=["POST"])
 def cancel_request(name: str, reason: str = ""):
     """The requester withdraws a request that is still in progress."""
-    from asoud_erp.services.workflow_wait import lock_for_cancellation
-
-    waiting = lock_for_cancellation(name)
-    doc, instance = _own_running_request(name)
-    if waiting:
-        if waiting.name != doc.workflow_instance:
-            frappe.throw('اجرای درخواست تغییر کرده است؛ صفحه را تازه کنید.')
-        instance = waiting
+    doc, instance = _own_running_request(name, lock_instance=True)
     frappe.db.set_value("ASOUD Workflow Task", {"workflow_instance": instance.name, "status": "Open"},
                         "status", "Cancelled", update_modified=False)
     # A withdrawn request must not still fire a queued automatic action in the background.

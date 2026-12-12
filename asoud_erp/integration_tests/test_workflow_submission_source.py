@@ -112,10 +112,46 @@ class TestWorkflowSubmissionSource(APITestCase):
         self.assertFalse(can_read(EMPLOYEE_B_USER, entry_file))
         self.assertFalse(can_read(EMPLOYEE_B_USER, task_file))
 
+    def test_projected_draft_can_be_submitted_without_the_confidential_source_column(self):
+        source_schema = schema()
+        source_schema['sections'][0]['fields'][2]['columns'].append(
+            {'key': 'private_note', 'label': 'یادداشت خصوصی', 'type': 'Text', 'sensitive': True})
+        saved = forms.save_form(self.company, source_schema, client_id=uuid4().hex)['data']
+        forms.transition(saved['name'], 'publish', saved['draft_version'])
+        source = forms.get_form(saved['name'])['data']
+        config = {**self.config, 'submission_source': {'form': source['name'], 'revision': source['revision']},
+                  'form_fields': [{'key': 'checked_rows', 'label': 'ردیف‌ها', 'type': 'Table',
+                    'rows_from_request': 'rows', 'columns': [
+                        {'key': 'title', 'label': 'عنوان', 'type': 'Short Text', 'readonly': True},
+                        {'key': 'private_note', 'label': 'یادداشت خصوصی', 'type': 'Short Text', 'readonly': True},
+                        {'key': 'decision', 'label': 'نتیجه', 'type': 'Short Text'},
+                    ]}]}
+        frappe.db.set_value('ASOUD Workflow Definition', self.definition, 'status', 'Inactive')
+        workflow.save_stage_settings(self.definition, self.stage.name, config)
+        frappe.db.set_value('ASOUD Workflow Definition', self.definition, 'status', 'Active')
+        frappe.set_user(EMPLOYEE_USER)
+        entry = forms.submit_form(source['name'], source['revision'], 'درخواست آزمایشی', {
+            'note': 'اطلاعات', 'rows': [{'title': 'ردیف', 'qty': 2, 'private_note': 'مقدار محرمانه'}]},
+            uuid4().hex)['data']
+        task = frappe.db.get_value('ASOUD Workflow Task', {'workflow_instance': entry['workflow_instance']}, 'name')
+        payload = workflow_runtime.get_workflow_task(task)['data']
+        row = payload['draft']['checked_rows'][0]
+        self.assertEqual(row, {'title': 'ردیف'})
+        self.assertNotIn('مقدار محرمانه', frappe.as_json(payload))
+        row['decision'] = 'تأیید'
+        workflow_runtime.save_workflow_task_draft(task, payload['draft'])
+        workflow_runtime.complete_workflow_task(task, 'Complete')
+        stored = frappe.parse_json(frappe.db.get_value('ASOUD Workflow Task', task, 'response_json'))
+        self.assertEqual(stored['checked_rows'][0], {
+            'title': 'ردیف', 'private_note': 'مقدار محرمانه', 'decision': 'تأیید'})
+        completed = workflow_runtime.get_workflow_task(task)['data']
+        self.assertNotIn('مقدار محرمانه', frappe.as_json(completed))
+
     def test_manager_roles_do_not_read_the_run_through_raw_rest(self):
         frappe.set_user(EMPLOYEE_USER)
         result = forms.submit_form(self.source['name'], self.source['revision'], 'ثبت اصلی',
-            {'note': 'اطلاعات'}, uuid4().hex)['data']
+            {'note': 'اطلاعات', 'secret': 'مقدار محرمانه'}, uuid4().hex)['data']
+        self.assertEqual(forms.get_entry(result['name'])['data']['values']['secret'], 'مقدار محرمانه')
         frappe.set_user('Administrator')
         instance = frappe.get_doc('ASOUD Workflow Instance', result['workflow_instance'])
         task = frappe.get_doc('ASOUD Workflow Task', frappe.db.get_value(
@@ -134,6 +170,14 @@ class TestWorkflowSubmissionSource(APITestCase):
         finally:
             frappe.set_user('Administrator')
         self.assertIn('e.owner=', clause)
+        frappe.set_user(SYSTEM_APPROVER_USER)
+        try:
+            entry = forms.get_entry(result['name'])['data']
+            self.assertEqual(entry['values']['note'], 'اطلاعات')
+            self.assertNotIn('secret', entry['values'])
+            self.assertNotIn('مقدار محرمانه', frappe.as_json(entry))
+        finally:
+            frappe.set_user('Administrator')
 
     def test_published_revision_change_requires_explicit_rebinding(self):
         current = forms.get_form(self.source['name'], manage=1)['data']

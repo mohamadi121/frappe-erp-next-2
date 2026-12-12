@@ -603,11 +603,13 @@ def run(execution):
     receipt.save(ignore_permissions=True)
     # Worker-only entry point. Persist the attempt before effects, so an OS kill
     # cannot reset the retry budget. Effects and successful receipt still commit together.
+    instance_name = receipt.workflow_instance
     frappe.db.commit()
+    # Cancellation takes the instance before updating its receipts.
+    instance = frappe.get_doc("ASOUD Workflow Instance", instance_name, for_update=True)
     receipt = frappe.get_doc(RECEIPT, execution, for_update=True)
     if receipt.status != "Running":
         return
-    instance = frappe.get_doc("ASOUD Workflow Instance", receipt.workflow_instance, for_update=True)
     if marked_instance(instance):
         return
     if instance.status != "Running" or instance.current_stage != receipt.workflow_stage:
@@ -632,10 +634,10 @@ def run(execution):
         # This is a dedicated worker transaction: full rollback also runs native
         # File cleanup and discards email/realtime after-commit callbacks.
         frappe.db.rollback()
+        instance = frappe.get_doc("ASOUD Workflow Instance", instance_name, for_update=True)
         receipt = frappe.get_doc(RECEIPT, execution, for_update=True)
         if receipt.status != "Running":
             return
-        instance = frappe.get_doc("ASOUD Workflow Instance", receipt.workflow_instance, for_update=True)
         from rq.timeouts import JobTimeoutException
 
         delay = retry_delay(
@@ -660,13 +662,14 @@ def dispatch():
     running = frappe.get_all(
         RECEIPT,
         filters={"status": "Running"},
-        fields=["name", "config_json", "started_on"],
+        fields=["name", "workflow_instance", "config_json", "started_on"],
         limit_page_length=100,
     )
     for row in running:
         policy = json.loads(row.config_json)["execution"]
         if time_diff_in_seconds(now_datetime(), row.started_on) <= policy["timeout_seconds"] + 60:
             continue
+        instance = frappe.get_doc("ASOUD Workflow Instance", row.workflow_instance, for_update=True)
         receipt = frappe.get_doc(RECEIPT, row.name, for_update=True)
         policy = json.loads(receipt.config_json)["execution"]
         if (
@@ -674,7 +677,6 @@ def dispatch():
             or time_diff_in_seconds(now_datetime(), receipt.started_on) <= policy["timeout_seconds"] + 60
         ):
             continue
-        instance = frappe.get_doc("ASOUD Workflow Instance", receipt.workflow_instance, for_update=True)
         delay = retry_delay(policy, receipt.attempts, transient=True)
         receipt.status = "Retry Pending" if delay is not None else "Failed"
         receipt.error_code, receipt.error_message = (

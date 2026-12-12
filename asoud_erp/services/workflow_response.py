@@ -105,7 +105,8 @@ def _text(value: Any, key: str, field: dict) -> str:
     return value.strip()
 
 
-def normalize_form_response(fields: Any, response: Any, allow_auto: bool = False) -> dict[str, Any]:
+def normalize_form_response(fields: Any, response: Any, allow_auto: bool = False, *,
+                            projected_tables: bool = False) -> dict[str, Any]:
     """Validates a form response against the field definitions.
 
     `Auto` fields are computed by the server: a client value is rejected unless
@@ -175,7 +176,22 @@ def normalize_form_response(fields: Any, response: Any, allow_auto: bool = False
             columns = field.get("columns")
             if not isinstance(columns, list) or not columns:
                 raise ValueError(f"Table columns are missing: {key}")
-            result[key] = [normalize_form_response(columns, row) for row in value]
+            source_keys = ({column["key"] for column in columns if column.get("readonly") is True}
+                           if projected_tables and field.get("rows_from_request") else set())
+            if source_keys:
+                # The projection validates supplied source values and fills omitted columns.
+                editable = [column for column in columns if column["key"] not in source_keys]
+                rows = []
+                for row in value:
+                    if not isinstance(row, dict):
+                        raise ValueError(f"Invalid table row: {key}")
+                    normalized = normalize_form_response(editable, {
+                        name: cell for name, cell in row.items() if name not in source_keys})
+                    normalized.update({name: cell for name, cell in row.items() if name in source_keys})
+                    rows.append(normalized)
+                result[key] = rows
+            else:
+                result[key] = [normalize_form_response(columns, row) for row in value]
         elif field_type == "Attachment":
             result[key] = _file_reference(value, key)
         elif field_type == "Date":

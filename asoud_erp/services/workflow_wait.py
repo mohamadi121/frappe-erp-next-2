@@ -120,11 +120,9 @@ def persist(instance, snapshot):
 
 
 def lock_for_cancellation(request_name):
-    """Wait workers and requester cancellation serialize on the same instance first."""
+    """Serialize cancellation with task completion and Wait on the instance first."""
     from asoud_erp.services.request_access import require_company
 
-    if not ready():
-        return None
     request = frappe.db.get_value('ASOUD Workflow Request', request_name,
         ['owner', 'company', 'workflow_instance'], as_dict=True)
     if not request or not request.workflow_instance:
@@ -132,12 +130,7 @@ def lock_for_cancellation(request_name):
     if request.owner != frappe.session.user:
         frappe.throw('فقط ثبت‌کننده می‌تواند این درخواست را لغو کند.', frappe.PermissionError)
     require_company(request.company)
-    if not frappe.db.get_value(INSTANCE, request.workflow_instance, 'wait_due_utc'):
-        return None
-    instance = frappe.get_doc(INSTANCE, request.workflow_instance, for_update=True)
-    if instance.status != 'Running':
-        frappe.throw('این فرایند دیگر در حال انتظار نیست؛ وضعیت درخواست را تازه کنید.')
-    return instance
+    return frappe.get_doc(INSTANCE, request.workflow_instance, for_update=True)
 
 
 def failed(instance, snapshot, error):

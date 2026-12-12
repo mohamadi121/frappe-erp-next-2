@@ -12,11 +12,12 @@ from asoud_erp.integration_tests.fixtures import (
     ITEM,
     SUPPLIER,
     APITestCase,
+    _user,
     warehouse,
 )
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import create
-from asoud_erp.services.automatic_action_metadata import identity, validate_config
+from asoud_erp.services.automatic_action_metadata import identity, validate_config, validate_permissions
 from asoud_erp.services.automatic_action_runtime import perform
 
 
@@ -223,6 +224,25 @@ class TestAutomaticActionAudit(APITestCase):
         with self.assertRaises((ValueError, frappe.ValidationError)):
             validate_config(definition, stage, {'schema_version': 2, 'action_type': 'Change Status',
                 'operation': {'target': {'source': 'current'}, 'transition': 'وضعیت ساختگی'}})
+
+    def test_service_user_without_native_create_permission_is_refused(self):
+        from frappe.permissions import add_permission, update_permission_property
+
+        definition, stage, _, _, _ = self.execution()
+        token = uuid4().hex[:8]
+        role = f'Workflow read only {token}'
+        frappe.get_doc({'doctype': 'Role', 'role_name': role}).insert()
+        user = _user(f'workflow-read-{token}@example.com', [role])
+        for doctype in ('Company', 'ASOUD Workflow Request'):
+            add_permission(doctype, role, 0)
+            update_permission_property(doctype, role, 0, 'read', 1)
+        frappe.clear_cache(user=user)
+        frappe.conf.asoud_workflow_service_user = user
+
+        config = {'action_type': 'Create Document', 'operation': {'doctype': 'Material Request'}}
+        with self.assertRaisesRegex(frappe.PermissionError, 'lacks create permission on Material Request'):
+            validate_permissions(definition, stage, config)
+        self.assertEqual(frappe.session.user, 'Administrator')
 
     def test_change_status_uses_a_real_native_transition_under_service_permissions(self):
         definition, stage, instance, receipt, _ = self.execution()
