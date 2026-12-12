@@ -1,5 +1,5 @@
 import frappe
-from frappe.utils import add_days, get_first_day, nowdate
+from frappe.utils import add_days, get_first_day, getdate, nowdate
 
 from asoud_erp.api.v1 import hr_self_service as hr
 from asoud_erp.integration_tests.fixtures import (
@@ -82,7 +82,9 @@ class TestHRSelfService(APITestCase):
         frappe.get_doc({"doctype": "Attendance", "employee": me, "attendance_date": day, "status": "Present",
                         "company": self.company}).submit()
         holidays = frappe.get_doc("Holiday List", frappe.db.get_value("Employee", me, "holiday_list"))
-        holidays.append("holidays", {"holiday_date": next_weekday(20), "description": "تعطیل آزمایشی"})
+        holiday_date = getdate(next_weekday(20))
+        holidays.to_date = max(getdate(holidays.to_date), holiday_date)
+        holidays.append("holidays", {"holiday_date": holiday_date, "description": "تعطیل آزمایشی"})
         holidays.save()
         frappe.set_user(EMPLOYEE_USER)
         rows = hr.list_my_attendance(add_days(day, -1), add_days(day, 1))["data"]
