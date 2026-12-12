@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The same start request sent twice at the same moment now creates one run.
 - Lock the workflow instance first when withdrawing a request, so a concurrent final approval and withdrawal cannot acquire the instance and task locks in opposite order. No migration.
 - Keep Form Entry steps submittable when the draft hides confidential source columns. The server restores their stored values and still validates any supplied read-only values.
 
