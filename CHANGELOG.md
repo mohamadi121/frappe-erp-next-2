@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Office reset and demo-seed reset can delete the floating details of identified persons again; other deletes stay refused.
+- Choosing a detail group for an existing person without a floating detail now returns an error instead of being ignored.
+
 - The same start request sent twice at the same moment now creates one run.
 - ثبت اولیهٔ پرسنل در دفتر دارای محدودهٔ سازمانی معتبر از تخصیص هویت مشترک استفاده می‌کند. پروندهٔ قدیمی فقط با بررسی صریح و کد ملی معتبر از همان مسیر کد می‌گیرد؛ بدون تخصیص گروهی یا تغییر تفصیلی.
 
