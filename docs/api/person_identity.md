@@ -18,6 +18,10 @@ existing detail without an identity backfill.
 
 Initial registration uses one accounting group for the initial role. Later
 roles reuse that detail; regular edits never allocate a missing legacy code.
+Editing an existing individual that has no floating detail yet with a chosen
+`detail_group`/`detail_groups` is rejected with a Persian error saying the
+person has no floating detail and must be reviewed first; a save without a
+chosen group still succeeds.
 The existing accounting allocator preserves group starting codes, serializes
 site-wide and skips codes already assigned in any group. The existing unique
 field and primary key remain unchanged. Multiple ledger accounts can use the

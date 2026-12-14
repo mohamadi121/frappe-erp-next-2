@@ -165,7 +165,13 @@ def _sync_floating_details(
                     detail.save()
             return
         if not new_person:
-            return  # Historical records without a detail require explicit review.
+            # Historical records without a detail require explicit review; refuse
+            # a chosen group instead of ignoring it, a plain save stays silent.
+            if (detail_group or requested_groups) and not internal_registration:
+                frappe.throw(
+                    "این شخص هنوز تفصیلی شناور ندارد؛ ابتدا بررسی و تکمیل شود، سپس گروه تفصیلی انتخاب کنید."
+                )
+            return
         if detail_group and requested_groups and requested_groups != [detail_group]:
             frappe.throw("برای شخص فقط یک گروه تفصیلی اولیه انتخاب کنید.")
         if len(requested_groups) > 1:
