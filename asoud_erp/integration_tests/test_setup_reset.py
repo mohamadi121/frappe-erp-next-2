@@ -296,18 +296,14 @@ class TestSetupReset(APITestCase):
         self.assertTrue(frappe.db.exists('ASOUD Floating Detail', detail.name))
 
     def test_demo_reset_flag_allows_only_the_demo_company_detail(self):
-        from asoud_erp.demo import markers as m
-
         office, detail = self.identified_detail()
         with patch.dict(frappe.flags, {'asoud_demo_reset': True}):
             with self.assertRaises(frappe.PermissionError):
                 frappe.delete_doc('ASOUD Floating Detail', detail.name, ignore_permissions=True)
             self.assertTrue(frappe.db.exists('ASOUD Floating Detail', detail.name))
-            # The same flag allows the delete only inside the demo company itself.
-            party = frappe.get_doc('ASOUD Party Profile', detail.linked_document)
-            party.company = m.COMPANY
-            party.save(ignore_permissions=True)
-            frappe.delete_doc('ASOUD Floating Detail', detail.name, ignore_permissions=True)
+            # The CI site has no demo company: treat this office as the demo one.
+            with patch('asoud_erp.demo.markers.COMPANY', office):
+                frappe.delete_doc('ASOUD Floating Detail', detail.name, ignore_permissions=True)
         self.assertFalse(frappe.db.exists('ASOUD Floating Detail', detail.name))
 
     def identified_office(self, suffix):
@@ -362,16 +358,15 @@ class TestSetupReset(APITestCase):
             self.assertFalse(frappe.db.exists(doctype, name), f'{doctype} {name} must be gone')
 
     def test_identity_of_profile_outside_the_reset_blocks_the_reset(self):
-        office, profile_name, identity, _ = self.identified_office(uuid4().hex[:10])
+        # The identity must belong to an office the resetting admin owns.
+        actor, office, profile_name, identity, _ = self.identity_reset_fixture()
         # An outsider profile of another office reuses this identity: the reset
-        # of the first office must refuse instead of deleting the shared identity.
-        # Written without validation: the profile validate() refuses a second
-        # office binding to an identity, which is exactly the legacy shape under test.
+        # must refuse instead of deleting the shared identity. Written without
+        # validation, which refuses this legacy shape.
         outsider = frappe.get_doc({'doctype': 'ASOUD Party Profile',
             'display_name': 'شخص وابسته خارجی', 'party_type': 'Individual',
             'company': self.company, 'person_identity': identity})
         outsider.db_insert()
-        actor, other_office, *_ = self.reset_fixture()
         job = uuid4().hex
         self.addCleanup(frappe.cache.delete_value, f'asoud_setup_reset_job:{job}')
         with patch.dict(frappe.conf, {'asoud_allow_setup_reset': 1}), patch.dict(frappe.flags,
