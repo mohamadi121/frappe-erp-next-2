@@ -347,8 +347,6 @@ def employee_code(company, employee):
 
 def employees_matching_code(company, query):
     """Only candidate IDs; the caller must still apply its Employee filters."""
-    import frappe
-
     from asoud_erp.services.party_validation import normalize_numeric
 
     term = normalize_numeric(query) or ""
@@ -360,6 +358,7 @@ def employees_matching_code(company, query):
 def accounting_code_candidates(company, term):
     """Scoped candidate Party IDs; validate the primary code before returning."""
     import frappe
+
     from asoud_erp.services.party_validation import normalize_numeric
 
     term = normalize_numeric(term) or ""
