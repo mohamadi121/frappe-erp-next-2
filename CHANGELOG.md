@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Office reset and demo-seed reset can delete the floating details of identified persons again; other deletes stay refused.
+- Office reset and demo-seed reset can delete identified persons (floating detail, profile and shared identity) again; an identity used outside the reset blocks it, and ordinary deletes stay refused.
 - Choosing a detail group for an existing person without a floating detail now returns an error instead of being ignored.
 
 - The same start request sent twice at the same moment now creates one run.
