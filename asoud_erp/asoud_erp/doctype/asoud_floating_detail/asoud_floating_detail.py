@@ -11,7 +11,7 @@ class ASOUDFloatingDetail(Document):
         if _individual(self.linked_doctype, self.linked_document):
             profile = frappe.get_doc(person_identity.PARTY, self.linked_document)
             require_company(profile.company)
-            if profile.person_identity:
+            if profile.person_identity and not _reset_in_scope(self, profile.company):
                 frappe.throw("تفصیلی تخصیص‌یافته به هویت شخص را غیرفعال کنید؛ حذف آن مجاز نیست.",
                              frappe.PermissionError)
 
@@ -44,4 +44,17 @@ def _individual(linked_doctype, linked_document):
     return bool(linked_doctype == person_identity.PARTY and linked_document and frappe.db.get_value(
         person_identity.PARTY, linked_document, "party_type",
     ) == "Individual")
+
+
+def _reset_in_scope(detail, company):
+    # The verified office reset and the demo seed may delete their own
+    # identified details; every other delete stays refused.
+    scope = getattr(frappe.flags, "asoud_setup_reset_scope", None)
+    if isinstance(scope, dict):
+        targets = scope.get("targets") or {}
+        return (detail.name in targets.get("ASOUD Floating Detail", ())
+                and company in (scope.get("companies") or ()))
+    from asoud_erp.demo import markers as m
+
+    return bool(getattr(frappe.flags, "asoud_demo_reset", False)) and company == m.COMPANY
 

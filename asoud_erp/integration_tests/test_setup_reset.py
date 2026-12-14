@@ -238,6 +238,69 @@ class TestSetupReset(APITestCase):
             self.assertFalse(frappe.db.exists('ASOUD Party Profile', party.name))
             self.assertFalse(frappe.db.exists('ASOUD Floating Detail', fd.name))
 
+    def identified_detail(self):
+        """One Individual party with a shared identity and its floating detail."""
+        from asoud_erp.api.v1 import party, setup
+
+        office = setup.save_office('Personal', f'دفتر تفصیلی {uuid4().hex[:6]}')['data']['company']
+        frappe.db.set_value('ASOUD Company Setup', office, 'parent_office', 'ندارد')
+        saved = party.save_party(party_type='Individual', display_name=f'شخص تفصیلی {uuid4().hex[:6]}',
+            roles=['Employee'], company=office, identity_request_id=str(uuid4()))['data']
+        self.assertTrue(frappe.db.get_value('ASOUD Party Profile', saved['name'], 'person_identity'),
+                        'The registration must allocate a shared identity')
+        group = frappe.get_doc({'doctype': 'ASOUD Detail Group',
+            'group_code': str(91000000 + uuid4().int % 1000000),
+            'group_name': 'گروه تفصیلی آزمون', 'party_role': 'Employee'}).insert(ignore_permissions=True)
+        detail = frappe.get_doc({'doctype': 'ASOUD Floating Detail',
+            'detail_code': str(91000000 + uuid4().int % 1000000), 'title': 'تفصیلی هویت',
+            'detail_type': 'Employee', 'detail_group': group.name,
+            'linked_doctype': 'ASOUD Party Profile', 'linked_document': saved['name']}).insert()
+        return office, detail
+
+    def test_reset_scope_deletes_identified_detail_of_in_scope_company(self):
+        office, detail = self.identified_detail()
+        scope = {'actor': 'Administrator', 'job': 'job-x', 'digest': 'digest-x',
+            'companies': (office,), 'targets': {'ASOUD Floating Detail': (detail.name,)}}
+        with patch.dict(frappe.flags, {'asoud_setup_reset_scope': scope}):
+            frappe.delete_doc('ASOUD Floating Detail', detail.name, ignore_permissions=True)
+        self.assertFalse(frappe.db.exists('ASOUD Floating Detail', detail.name))
+
+    def test_identified_detail_delete_is_refused_outside_the_reset_scope(self):
+        office, detail = self.identified_detail()
+        # No scope flag at all: the ordinary delete stays refused.
+        with self.assertRaises(frappe.PermissionError):
+            frappe.delete_doc('ASOUD Floating Detail', detail.name, ignore_permissions=True)
+        self.assertTrue(frappe.db.exists('ASOUD Floating Detail', detail.name))
+        # A scope that does not target this detail keeps the refusal.
+        scope = {'actor': 'Administrator', 'job': 'job-x', 'digest': 'digest-x',
+            'companies': (office,), 'targets': {'ASOUD Floating Detail': ('other-detail',)}}
+        with patch.dict(frappe.flags, {'asoud_setup_reset_scope': scope}):
+            with self.assertRaises(frappe.PermissionError):
+                frappe.delete_doc('ASOUD Floating Detail', detail.name, ignore_permissions=True)
+        self.assertTrue(frappe.db.exists('ASOUD Floating Detail', detail.name))
+        # A scope whose companies exclude the profile's office keeps the refusal.
+        scope = {'actor': 'Administrator', 'job': 'job-x', 'digest': 'digest-x',
+            'companies': (), 'targets': {'ASOUD Floating Detail': (detail.name,)}}
+        with patch.dict(frappe.flags, {'asoud_setup_reset_scope': scope}):
+            with self.assertRaises(frappe.PermissionError):
+                frappe.delete_doc('ASOUD Floating Detail', detail.name, ignore_permissions=True)
+        self.assertTrue(frappe.db.exists('ASOUD Floating Detail', detail.name))
+
+    def test_demo_reset_flag_allows_only_the_demo_company_detail(self):
+        from asoud_erp.demo import markers as m
+
+        office, detail = self.identified_detail()
+        with patch.dict(frappe.flags, {'asoud_demo_reset': True}):
+            with self.assertRaises(frappe.PermissionError):
+                frappe.delete_doc('ASOUD Floating Detail', detail.name, ignore_permissions=True)
+            self.assertTrue(frappe.db.exists('ASOUD Floating Detail', detail.name))
+            # The same flag allows the delete only inside the demo company itself.
+            party = frappe.get_doc('ASOUD Party Profile', detail.linked_document)
+            party.company = m.COMPANY
+            party.save(ignore_permissions=True)
+            frappe.delete_doc('ASOUD Floating Detail', detail.name, ignore_permissions=True)
+        self.assertFalse(frappe.db.exists('ASOUD Floating Detail', detail.name))
+
     # Named test_zz_* so unittest (alphabetical) runs it last: it leaves its office behind (a ledger
     # row blocks the reset), and _collect() looks at every office, so earlier tests that execute a
     # real reset would otherwise see this office's role profile holders as outside blockers.
@@ -252,7 +315,14 @@ class TestSetupReset(APITestCase):
         details = [frappe.get_doc({'doctype': 'ASOUD Floating Detail', 'detail_code': f'{suffix}-{index}',
             'title': 'تفصیلی آزمون', 'detail_type': 'Other', 'detail_group': group.name,
             'linked_doctype': party.doctype, 'linked_document': party.name}).insert(ignore_permissions=True)
-            for index in range(2)]
+            for index in range(1)]
+        # The second detail is legacy-shaped: validate() rejects two details for
+        # one person, so it is written like the GL Entry rows below.
+        legacy = frappe.get_doc({'doctype': 'ASOUD Floating Detail', 'detail_code': f'{suffix}-legacy',
+            'title': 'تفصیلی آزمون', 'detail_type': 'Other', 'detail_group': group.name,
+            'linked_doctype': party.doctype, 'linked_document': party.name})
+        legacy.db_insert()
+        details.append(legacy)
         # Transaction-local legacy ledger shapes exercise the real query without
         # posting or modifying a native ledger controller. A different party type
         # with the same identifier must not mark the unused detail as referenced.
