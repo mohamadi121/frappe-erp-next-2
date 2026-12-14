@@ -238,6 +238,21 @@ class TestSetupReset(APITestCase):
             self.assertFalse(frappe.db.exists('ASOUD Party Profile', party.name))
             self.assertFalse(frappe.db.exists('ASOUD Floating Detail', fd.name))
 
+    def ensure_floating_detail(self, profile_name):
+        """The profile's floating detail: registration may already have created it."""
+        detail = frappe.db.get_value('ASOUD Floating Detail',
+            {'linked_doctype': 'ASOUD Party Profile', 'linked_document': profile_name},
+            ['name', 'detail_group', 'title'], as_dict=True)
+        if detail:
+            return detail.name
+        group = frappe.get_doc({'doctype': 'ASOUD Detail Group',
+            'group_code': str(91000000 + uuid4().int % 1000000),
+            'group_name': 'گروه تفصیلی آزمون', 'party_role': 'Employee'}).insert(ignore_permissions=True)
+        return frappe.get_doc({'doctype': 'ASOUD Floating Detail',
+            'detail_code': str(91000000 + uuid4().int % 1000000), 'title': 'تفصیلی هویت',
+            'detail_type': 'Employee', 'detail_group': group.name,
+            'linked_doctype': 'ASOUD Party Profile', 'linked_document': profile_name}).insert().name
+
     def identified_detail(self):
         """One Individual party with a shared identity and its floating detail."""
         from asoud_erp.api.v1 import party, setup
@@ -248,14 +263,7 @@ class TestSetupReset(APITestCase):
             roles=['Employee'], company=office, identity_request_id=str(uuid4()))['data']
         self.assertTrue(frappe.db.get_value('ASOUD Party Profile', saved['name'], 'person_identity'),
                         'The registration must allocate a shared identity')
-        group = frappe.get_doc({'doctype': 'ASOUD Detail Group',
-            'group_code': str(91000000 + uuid4().int % 1000000),
-            'group_name': 'گروه تفصیلی آزمون', 'party_role': 'Employee'}).insert(ignore_permissions=True)
-        detail = frappe.get_doc({'doctype': 'ASOUD Floating Detail',
-            'detail_code': str(91000000 + uuid4().int % 1000000), 'title': 'تفصیلی هویت',
-            'detail_type': 'Employee', 'detail_group': group.name,
-            'linked_doctype': 'ASOUD Party Profile', 'linked_document': saved['name']}).insert()
-        return office, detail
+        return office, self.ensure_floating_detail(saved['name'])
 
     def test_reset_scope_deletes_identified_detail_of_in_scope_company(self):
         office, detail = self.identified_detail()
@@ -311,14 +319,7 @@ class TestSetupReset(APITestCase):
             roles=['Employee'], company=office, identity_request_id=str(uuid4()))['data']
         identity = frappe.db.get_value('ASOUD Party Profile', saved['name'], 'person_identity')
         self.assertTrue(identity, 'The registration must allocate a shared identity')
-        group = frappe.get_doc({'doctype': 'ASOUD Detail Group',
-            'group_code': str(92000000 + uuid4().int % 1000000),
-            'group_name': 'گروه هویت آزمون', 'party_role': 'Employee'}).insert(ignore_permissions=True)
-        detail = frappe.get_doc({'doctype': 'ASOUD Floating Detail',
-            'detail_code': str(92000000 + uuid4().int % 1000000), 'title': 'تفصیلی هویت',
-            'detail_type': 'Employee', 'detail_group': group.name,
-            'linked_doctype': 'ASOUD Party Profile', 'linked_document': saved['name']}).insert()
-        return office, saved['name'], identity, detail.name
+        return office, saved['name'], identity, self.ensure_floating_detail(saved['name'])
 
     def identity_reset_fixture(self):
         """A fresh System Manager, an office, and a person registered with an identity."""
@@ -339,14 +340,7 @@ class TestSetupReset(APITestCase):
             roles=['Employee'], company=office, identity_request_id=str(uuid4()))['data']
         identity = frappe.db.get_value('ASOUD Party Profile', saved['name'], 'person_identity')
         self.assertTrue(identity, 'The registration must allocate a shared identity')
-        group = frappe.get_doc({'doctype': 'ASOUD Detail Group',
-            'group_code': str(93000000 + uuid4().int % 1000000),
-            'group_name': 'گروه بازنشانی هویت', 'party_role': 'Employee'}).insert(ignore_permissions=True)
-        detail = frappe.get_doc({'doctype': 'ASOUD Floating Detail',
-            'detail_code': str(93000000 + uuid4().int % 1000000), 'title': 'تفصیلی بازنشانی',
-            'detail_type': 'Employee', 'detail_group': group.name,
-            'linked_doctype': 'ASOUD Party Profile', 'linked_document': saved['name']}).insert()
-        return actor, office, saved['name'], identity, detail.name
+        return actor, office, saved['name'], identity, self.ensure_floating_detail(saved['name'])
 
     def test_full_reset_removes_identity_profile_detail_and_company(self):
         actor, office, profile_name, identity, detail_name = self.identity_reset_fixture()
