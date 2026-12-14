@@ -1,6 +1,8 @@
 import frappe
 from frappe.model.document import Document
 
+from asoud_erp.services.reset_scope import delete_allowed
+
 
 class ASOUDPersonIdentity(Document):
     def validate(self):
@@ -14,4 +16,5 @@ class ASOUDPersonIdentity(Document):
             frappe.throw("تأیید هویت فقط از فرایند بررسی قابل انجام است.", frappe.PermissionError)
 
     def on_trash(self):
-        frappe.throw("حذف هویت تخصیص‌یافته مجاز نیست.", frappe.PermissionError)
+        if not delete_allowed(self.doctype, self.name, self.organization):
+            frappe.throw("حذف هویت تخصیص‌یافته مجاز نیست.", frappe.PermissionError)

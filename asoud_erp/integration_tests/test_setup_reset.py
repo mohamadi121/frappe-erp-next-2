@@ -301,6 +301,100 @@ class TestSetupReset(APITestCase):
             frappe.delete_doc('ASOUD Floating Detail', detail.name, ignore_permissions=True)
         self.assertFalse(frappe.db.exists('ASOUD Floating Detail', detail.name))
 
+    def identified_office(self, suffix):
+        """One office with a registered person, its identity, detail and group."""
+        from asoud_erp.api.v1 import party, setup
+
+        office = setup.save_office('Personal', f'دفتر هویت {suffix}')['data']['company']
+        frappe.db.set_value('ASOUD Company Setup', office, 'parent_office', 'ندارد')
+        saved = party.save_party(party_type='Individual', display_name=f'شخص هویت {suffix}',
+            roles=['Employee'], company=office, identity_request_id=str(uuid4()))['data']
+        identity = frappe.db.get_value('ASOUD Party Profile', saved['name'], 'person_identity')
+        self.assertTrue(identity, 'The registration must allocate a shared identity')
+        group = frappe.get_doc({'doctype': 'ASOUD Detail Group',
+            'group_code': str(92000000 + uuid4().int % 1000000),
+            'group_name': 'گروه هویت آزمون', 'party_role': 'Employee'}).insert(ignore_permissions=True)
+        detail = frappe.get_doc({'doctype': 'ASOUD Floating Detail',
+            'detail_code': str(92000000 + uuid4().int % 1000000), 'title': 'تفصیلی هویت',
+            'detail_type': 'Employee', 'detail_group': group.name,
+            'linked_doctype': 'ASOUD Party Profile', 'linked_document': saved['name']}).insert()
+        return office, saved['name'], identity, detail.name
+
+    def identity_reset_fixture(self):
+        """A fresh System Manager, an office, and a person registered with an identity."""
+        from frappe.utils.password import update_password
+
+        from asoud_erp.api.v1 import party, setup
+
+        suffix = uuid4().hex[:10]
+        actor = f'identity-reset-{suffix}@example.com'
+        frappe.get_doc({'doctype': 'User', 'email': actor, 'username': f'idr{suffix}',
+            'first_name': 'مدیر آزمایش', 'send_welcome_email': 0, 'user_type': 'System User',
+            'roles': [{'role': 'System Manager'}]}).insert(ignore_permissions=True)
+        update_password(actor, uuid4().hex)
+        frappe.set_user(actor)
+        office = setup.save_office('Personal', f'دفتر بازنشانی هویت {suffix}')['data']['company']
+        frappe.db.set_value('ASOUD Company Setup', office, 'parent_office', 'ندارد')
+        saved = party.save_party(party_type='Individual', display_name=f'شخص بازنشانی {suffix}',
+            roles=['Employee'], company=office, identity_request_id=str(uuid4()))['data']
+        identity = frappe.db.get_value('ASOUD Party Profile', saved['name'], 'person_identity')
+        self.assertTrue(identity, 'The registration must allocate a shared identity')
+        group = frappe.get_doc({'doctype': 'ASOUD Detail Group',
+            'group_code': str(93000000 + uuid4().int % 1000000),
+            'group_name': 'گروه بازنشانی هویت', 'party_role': 'Employee'}).insert(ignore_permissions=True)
+        detail = frappe.get_doc({'doctype': 'ASOUD Floating Detail',
+            'detail_code': str(93000000 + uuid4().int % 1000000), 'title': 'تفصیلی بازنشانی',
+            'detail_type': 'Employee', 'detail_group': group.name,
+            'linked_doctype': 'ASOUD Party Profile', 'linked_document': saved['name']}).insert()
+        return actor, office, saved['name'], identity, detail.name
+
+    def test_full_reset_removes_identity_profile_detail_and_company(self):
+        actor, office, profile_name, identity, detail_name = self.identity_reset_fixture()
+        job = uuid4().hex
+        self.addCleanup(frappe.cache.delete_value, f'asoud_setup_reset_job:{job}')
+        with patch.dict(frappe.conf, {'asoud_allow_setup_reset': 1}), patch.dict(frappe.flags,
+                {'asoud_setup_reset_worker': True, 'asoud_setup_reset_job': job}):
+            preview_data = setup_reset.preview()['data']
+            self.addCleanup(frappe.cache.delete_value, f"asoud_setup_reset:{preview_data['token']}")
+            self.assertIn('ASOUD Person Identity', preview_data['counts'])
+            groups, blockers, digest = service._collect(actor)
+            self.assertEqual(blockers, [], service._collect(actor, include_access_blockers=True)[3])
+            self.assertIn(identity, [r['name'] for r in groups['ASOUD Person Identity']])
+            service._save_receipt(job, actor, 'running', digest=digest)
+            service._execute(actor, digest)
+        for doctype, name in [('ASOUD Floating Detail', detail_name), ('ASOUD Party Profile', profile_name),
+                ('ASOUD Person Identity', identity), ('Company', office)]:
+            self.assertFalse(frappe.db.exists(doctype, name), f'{doctype} {name} must be gone')
+
+    def test_identity_of_profile_outside_the_reset_blocks_the_reset(self):
+        office, profile_name, identity, _ = self.identified_office(uuid4().hex[:10])
+        # An outsider profile of another office reuses this identity: the reset
+        # of the first office must refuse instead of deleting the shared identity.
+        outsider = frappe.get_doc({'doctype': 'ASOUD Party Profile',
+            'display_name': 'شخص وابسته خارجی', 'party_type': 'Individual',
+            'company': self.company, 'person_identity': identity}).insert(ignore_permissions=True)
+        actor, other_office, *_ = self.reset_fixture()
+        job = uuid4().hex
+        self.addCleanup(frappe.cache.delete_value, f'asoud_setup_reset_job:{job}')
+        with patch.dict(frappe.conf, {'asoud_allow_setup_reset': 1}), patch.dict(frappe.flags,
+                {'asoud_setup_reset_worker': True, 'asoud_setup_reset_job': job}):
+            _, blockers, digest = service._collect(actor)
+            self.assertTrue(any('هویت مشترک' in message for message in blockers), blockers)
+            service._save_receipt(job, actor, 'running', digest=digest)
+            with self.assertRaises(frappe.ValidationError):
+                service._execute(actor, digest)
+        for doctype, name in [('Company', office), ('ASOUD Party Profile', outsider.name),
+                ('ASOUD Party Profile', profile_name), ('ASOUD Person Identity', identity)]:
+            self.assertTrue(frappe.db.exists(doctype, name), f'{doctype} {name} must stay')
+
+    def test_identity_profile_and_detail_deletes_stay_refused_without_reset(self):
+        office, profile_name, identity, detail_name = self.identified_office(uuid4().hex[:10])
+        for doctype, name in [('ASOUD Floating Detail', detail_name),
+                ('ASOUD Party Profile', profile_name), ('ASOUD Person Identity', identity)]:
+            with self.assertRaises(frappe.PermissionError):
+                frappe.delete_doc(doctype, name, ignore_permissions=True)
+            self.assertTrue(frappe.db.exists(doctype, name), f'{doctype} {name} must stay')
+
     # Named test_zz_* so unittest (alphabetical) runs it last: it leaves its office behind (a ledger
     # row blocks the reset), and _collect() looks at every office, so earlier tests that execute a
     # real reset would otherwise see this office's role profile holders as outside blockers.
