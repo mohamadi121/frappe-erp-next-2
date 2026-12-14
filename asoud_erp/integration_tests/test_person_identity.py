@@ -123,6 +123,24 @@ class TestPersonIdentity(APITestCase):
             self.assertEqual(personnel._row(legacy)["shared_person_code"], approved["shared_person_code"])
         self.assertEqual(frappe.db.count(person_identity.IDENTITY, {"organization": self.company}), count)
 
+    def test_editing_a_person_without_a_detail_refuses_a_chosen_group_but_saves(self):
+        legacy = frappe.get_doc({
+            "doctype": person_identity.PARTY, "company": self.company, "party_type": "Individual",
+            "display_name": f"بدون تفصیلی {uuid4().hex[:8]}", "roles_text": '["Other"]',
+        }).insert()
+        key = {"linked_doctype": person_identity.PARTY, "linked_document": legacy.name}
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", key), 0)
+        with self.assertRaises(frappe.ValidationError):
+            party.save_party(company=self.company, name=legacy.name, display_name=legacy.display_name,
+                             party_type="Individual", roles=["Other"], primary_role="Other",
+                             detail_group=self.group)
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", key), 0)
+        saved = party.save_party(company=self.company, name=legacy.name, display_name=legacy.display_name,
+                                 party_type="Individual", roles=["Other"])["data"]
+        self.assertEqual(saved["name"], legacy.name)
+        self.assertIsNone(saved["shared_person_code"])
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", key), 0)
+
     def test_explicit_review_can_clear_a_name_only_false_match(self):
         first = party.save_party(**self.payload)["data"]
         second = party.save_party(**{**self.payload, "identity_request_id": str(uuid4())})["data"]

@@ -1135,6 +1135,17 @@ def _reset_records() -> None:
                             "reference_name": ["in", demo_employees] or [""]},
         pluck="name", limit_page_length=0) if demo_employees else [])
     wipe("ASOUD Party Profile", demo_profiles)
+    # Shared identities go after the profiles; one used by a profile outside
+    # the demo company is kept and reported, never deleted.
+    demo_identities = _pluck("ASOUD Person Identity", {"organization": m.COMPANY})
+    if demo_identities:
+        outside = _pluck("ASOUD Party Profile",
+                         {"person_identity": ["in", demo_identities],
+                          "name": ["not in", demo_profiles] or [""]})
+        if outside:
+            SUMMARY.setdefault("kept", {})["ASOUD Person Identity"] = demo_identities
+        else:
+            wipe("ASOUD Person Identity", demo_identities)
     # Break the reports_to chain first: a manager cannot be deleted while
     # their reports still point at them. Scoped to demo employees only.
     for employee in demo_employees:

@@ -4,6 +4,7 @@ from frappe.model.document import Document
 
 from asoud_erp.services import person_identity
 from asoud_erp.services.request_access import require_company
+from asoud_erp.services.reset_scope import delete_allowed
 
 
 class ASOUDFloatingDetail(Document):
@@ -11,7 +12,8 @@ class ASOUDFloatingDetail(Document):
         if _individual(self.linked_doctype, self.linked_document):
             profile = frappe.get_doc(person_identity.PARTY, self.linked_document)
             require_company(profile.company)
-            if profile.person_identity:
+            if profile.person_identity and not delete_allowed(
+                    self.doctype, self.name, profile.company):
                 frappe.throw("تفصیلی تخصیص‌یافته به هویت شخص را غیرفعال کنید؛ حذف آن مجاز نیست.",
                              frappe.PermissionError)
 

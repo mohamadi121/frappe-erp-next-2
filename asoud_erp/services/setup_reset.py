@@ -58,6 +58,17 @@ def _collect(actor, include_access_blockers=False):
         blockers.append('مشخصات مدیر به دفتر دیگری متصل است؛ حذف خودکار متوقف شد.')
     groups['ASOUD Party Profile'] = list({r['name']: r for r in [*groups['ASOUD Party Profile'], *personal]}.values())
     profile_names = [r['name'] for r in groups['ASOUD Party Profile']]
+    # Shared identities are deleted after the profiles, before the companies;
+    # one used by a profile outside the group blocks the whole reset.
+    identities = rows('ASOUD Person Identity', {'organization': ['in', names or ['']]})
+    identity_names = [r['name'] for r in identities]
+    if identity_names:
+        outside = frappe.get_all('ASOUD Party Profile',
+            filters={'person_identity': ['in', identity_names], 'name': ['not in', profile_names or ['']]},
+            pluck='name', limit_page_length=1)
+        if outside:
+            blockers.append('هویت مشترک به پرونده‌ای خارج از محدودهٔ بازنشانی متصل است؛ حذف خودکار مجاز نیست.')
+    groups['ASOUD Person Identity'] = identities
     floating_details = rows('ASOUD Floating Detail', {'linked_doctype': 'ASOUD Party Profile',
         'linked_document': ['in', profile_names or ['']]})
     detail_names = [row['name'] for row in floating_details]
@@ -164,7 +175,8 @@ def _collect(actor, include_access_blockers=False):
             deduped_access.append(item)
     groups['User Permission'] = rows('User Permission', {'allow': 'Company', 'for_value': ['in', names or ['']]})
     # Do not erase operational records: a real linked record blocks the whole reset.
-    allowed = set(COMPANY_DATA) | set(NATIVE_COMPANY_DATA) | {'Company'}
+    # The identity has no company field of its own; its organization link is in scope.
+    allowed = set(COMPANY_DATA) | set(NATIVE_COMPANY_DATA) | {'Company', 'ASOUD Person Identity'}
     links = frappe.get_all('DocField', filters={'fieldtype': 'Link', 'options': 'Company'}, fields=['parent', 'fieldname'])
     links += frappe.get_all('Custom Field', filters={'fieldtype': 'Link', 'options': 'Company'}, fields=['dt as parent', 'fieldname'])
     seen = set()
@@ -301,7 +313,8 @@ def _execute(actor, expected_digest):
         order = ('ASOUD Access Assignment', 'ASOUD Office Role Assignment', 'ASOUD Personnel Record',
             'ASOUD Organization Chart', 'ASOUD Workflow Transition', 'ASOUD Workflow Stage',
             'ASOUD Form Revision', 'ASOUD Form', 'Version', 'ASOUD Workflow Definition', 'ASOUD Document Template',
-            'ASOUD Floating Detail', 'ASOUD Party Profile', 'Employee', 'Department', 'ASOUD Company Setup', 'User Permission',
+            'ASOUD Floating Detail', 'ASOUD Party Profile', 'ASOUD Person Identity',
+            'Employee', 'Department', 'ASOUD Company Setup', 'User Permission',
             'ASOUD Account Token', 'ASOUD Account State', 'User', 'ASOUD Role Definition',
             'Role Profile', 'Custom DocPerm', 'Role', 'Company')
         for doctype in order:

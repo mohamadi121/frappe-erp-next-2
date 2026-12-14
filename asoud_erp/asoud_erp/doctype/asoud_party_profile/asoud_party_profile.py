@@ -3,6 +3,7 @@ from frappe.model.document import Document
 
 from asoud_erp.services.party_validation import normalize_numeric
 from asoud_erp.services.personnel_contract import validate_financial
+from asoud_erp.services.reset_scope import delete_allowed
 
 
 def on_doctype_update():
@@ -46,5 +47,6 @@ class ASOUDPartyProfile(Document):
         validate_financial(self.as_dict())
 
     def on_trash(self):
-        if self.get("identity_request_key") or self.get("person_identity"):
+        if (self.get("identity_request_key") or self.get("person_identity")) and not delete_allowed(
+                self.doctype, self.name, self.company):
             frappe.throw("پروندهٔ دارای سابقهٔ تخصیص هویت را غیرفعال کنید؛ حذف آن مجاز نیست.", frappe.PermissionError)
