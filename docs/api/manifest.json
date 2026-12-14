@@ -6268,6 +6268,12 @@
           "required": false,
           "type": "str | None"
         },
+        "position_code": {
+          "default": null,
+          "name": "position_code",
+          "required": false,
+          "type": "str | None"
+        },
         "postal_code": {
           "default": null,
           "name": "postal_code",
@@ -7187,7 +7193,7 @@
       "pilot": false
     },
     "asoud_erp.api.v1.personnel_file.get_my_personnel_file": {
-      "description": "The session user's own personnel file («اطلاعات من»).",
+      "description": "Read-only own dossier. Retain the old parameter for client compatibility.",
       "effectful": false,
       "http": [
         "GET",

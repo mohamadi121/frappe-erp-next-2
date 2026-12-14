@@ -181,6 +181,8 @@ def save_admin_profile(first_name, last_name, mobile, national_id=None, email=No
         else:
             person_identity.stage_first_office_admin(profile, user, identity_request_id)
         profile.insert(ignore_permissions=True)
+        if profile.company and not profile.identity_review_required:
+            person_identity.allocate_initial_admin_detail(profile)
 
     state = account_state.ensure(user, lock=True)
     if (before_mobile or "") != mobile_n:

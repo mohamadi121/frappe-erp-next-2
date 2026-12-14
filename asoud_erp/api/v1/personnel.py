@@ -147,9 +147,16 @@ def _row(doc, include_financial=False, codes=None):
             row["access_permissions"] = json.loads(doc.get("access_permissions") or "{}")
         except (TypeError, ValueError):
             row["access_permissions"] = {}
-    from asoud_erp.services.personnel_employee import LINK_FIELDS, shared_values
+    from asoud_erp.services.personnel_employee import LINK_FIELDS, chart_assignment, shared_values
 
     row.update(shared_values(doc))
+    assignment = chart_assignment(doc.company, doc.employee) or {}
+    if assignment.get("position_id"):
+        row.update(position_id=assignment["position_id"], position_label=assignment["title"])
+        if assignment.get("department"):
+            row["department"] = assignment["department"]
+        if assignment.get("designation"):
+            row["job_title"] = assignment["designation"]
     row["completion_missing"] = [
         key for key, value in (("office", doc.company), ("gender", row.get("employee_gender")),
                                ("birth_date", row.get("birth_date")), ("joining_date", row.get("date_of_joining")),
@@ -260,9 +267,6 @@ def personnel_detail(doc, profile=None):
             ) or ""
         elif assignment.get("title"):
             profile["legacy_position_title"] = assignment["title"]
-        profile["department_label"] = (frappe.db.get_value(
-            "Department", {"name": assignment["department"], "company": doc.company}, "department_name"
-        ) or "") if assignment.get("department") else ""
     if doc.get("latitude") or doc.get("longitude"):
         profile.update(latitude=doc.latitude, longitude=doc.longitude)
     writable = _manager(doc.company)

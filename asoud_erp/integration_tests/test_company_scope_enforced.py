@@ -176,11 +176,20 @@ class TestFloatingDetailCompanyScope(APITestCase):
             )
 
     def test_own_company_detail_still_links(self):
+        profile = frappe.get_doc({
+            "doctype": "ASOUD Party Profile", "company": self.company, "party_type": "Individual",
+            "display_name": "ASOUD Scope Unlinked Party", "roles_text": '["Customer"]',
+        }).insert().name
         frappe.set_user(ACCOUNTS_A_USER)
-        data = floating_detail.link_floating_detail(name=self.detail, party_profile=self.scope["party_a"])["data"]
-        self.assertEqual(data["linked_document"], self.scope["party_a"])
+        data = floating_detail.link_floating_detail(name=self.detail, party_profile=profile)["data"]
+        self.assertEqual(data["linked_document"], profile)
 
     def _linked_detail(self, title: str, party: str) -> str:
+        existing = frappe.db.get_value("ASOUD Floating Detail", {
+            "linked_doctype": "ASOUD Party Profile", "linked_document": party, "disabled": 0,
+        }, "name")
+        if existing:
+            return existing
         return floating_detail.create_floating_detail(
             title=title, detail_type="Customer", detail_group="10000",
             linked_doctype="ASOUD Party Profile", linked_document=party,

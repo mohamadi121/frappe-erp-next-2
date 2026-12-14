@@ -8,9 +8,11 @@ def next_detail_code(detail_group: str, digits: int) -> str:
     ``digits`` is retained for API compatibility with older ASOUD clients; the
     configured group code now defines both the range and its starting value.
     """
-    # Serialize code allocation per group for the lifetime of the current
-    # Frappe transaction. The insert that follows commits before another
-    # request can calculate the next value for the same group.
+    # Group ranges can overlap. Serialize allocation site-wide, but preserve
+    # the configured starting point and the historical codes of each group.
+    from asoud_erp.services.person_identity import _lock_series
+
+    _lock_series("ASOUD-FLOATING-DETAIL-ALLOCATION")
     group_rows = frappe.db.sql(
         """
         select group_code
@@ -46,5 +48,12 @@ def next_detail_code(detail_group: str, digits: int) -> str:
         if row and str(row[0]).strip().isdigit()
     ]
     start = int(start_code)
-    return str(max([start - 1, *numeric_codes]) + 1).zfill(len(start_code))
+    candidate = max([start - 1, *numeric_codes]) + 1
+    while True:
+        code = str(candidate).zfill(len(start_code))
+        if not frappe.db.get_value(
+            "ASOUD Floating Detail", {"detail_code": code}, "name", for_update=True,
+        ):
+            return code
+        candidate += 1
 

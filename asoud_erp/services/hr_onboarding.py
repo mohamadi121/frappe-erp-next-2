@@ -5,8 +5,8 @@ Reuses what exists instead of creating a parallel path:
 * the personnel file is the ERPNext ``Employee`` created by ``party._ensure_employee``;
 * the account is created or linked by ``auth.sync_employee_access`` (no duplicate User,
   no second Employee for one login);
-* tafsili codes are made only on request, only through ``party._sync_floating_details``
-  (the existing accounting coding).
+* initial registration uses the configured personnel detail group through
+  ``party._sync_floating_details`` (the existing accounting coding).
 """
 
 import secrets
@@ -194,7 +194,8 @@ def register(company, first_name, last_name, mobile, email, *, national_id=None,
             profile.date_of_joining, mobile_n, mail)
         # The explicit HR gate above authorises this write (HR Manager has no create right on the
         # party DocType, by design: the profile is only ever made through this audited path).
-        if profile.is_new():
+        new_profile = profile.is_new()
+        if new_profile:
             profile.insert(ignore_permissions=True)
         else:
             profile.save(ignore_permissions=True)
@@ -210,7 +211,10 @@ def register(company, first_name, last_name, mobile, email, *, national_id=None,
             _grant_native(user, "HR Manager")
         groups = list(detail_groups or [])
         if groups:
-            _tafsili(party, profile, title, groups)
+            _tafsili(party, profile, title, groups, new_person=new_profile)
+        elif new_profile:
+            party._sync_floating_details(profile.name, title, ["Employee"], primary_role="Employee",
+                                         new_person=True, internal_registration=True)
         activation_info = _activate(user, mail, activation)
         if request_id:
             frappe.get_doc({"doctype": "ASOUD Personnel Operation", "party": profile.name,
@@ -262,13 +266,13 @@ def _grant_native(user: str, role: str) -> None:
         doc.save(ignore_permissions=True)
 
 
-def _tafsili(party, profile, title, groups) -> None:
+def _tafsili(party, profile, title, groups, *, new_person=False) -> None:
     allowed = {"System Manager", "Accounts Manager", "Accounts User"}
     if not allowed & set(frappe.get_roles()):
         frappe.throw("ایجاد کد تفصیلی نیازمند دسترسی حسابداری است.", frappe.PermissionError)
     groups = party._parse_detail_groups(groups)
     party._sync_floating_details(profile.name, title, ["Employee"], primary_role="Employee",
-                                 detail_groups=groups)
+                                 detail_groups=groups, new_person=new_person)
 
 
 def _activate(user: str, mail: str, method: str, *, include_login: bool = False, company: str | None = None) -> dict:

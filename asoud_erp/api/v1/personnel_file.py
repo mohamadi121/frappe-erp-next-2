@@ -594,21 +594,12 @@ def get_personnel_file(name: str) -> dict:
 
 @frappe.whitelist()
 def get_my_personnel_file(complete_first_office: bool = False) -> dict:
-    """The session user's own personnel file («اطلاعات من»)."""
+    """Read-only own dossier. Retain the old parameter for client compatibility."""
     user = frappe.session.user
     person = own_admin_person(user)
     if person:
         from asoud_erp.services.request_access import company_access
 
-        if (not person.get("person_identity") and complete_first_office and frappe.request
-                and frappe.request.method == "POST"
-                and frappe.db.get_single_value("ASOUD Settings", "first_office_created_by") == user):
-            from asoud_erp.services.person_identity import assign_staged_first_office_admin
-
-            company = frappe.db.get_single_value("ASOUD Settings", "first_office_company")
-            if company and company_access(company, user):
-                assign_staged_first_office_admin(company, user, allow_legacy=True)
-                person.reload()
         if not person.company:
             frappe.throw("دفتر این پرونده هنوز مشخص نشده است.", frappe.ValidationError)
         if not company_access(person.company, user):
@@ -623,8 +614,15 @@ def get_my_personnel_file(complete_first_office: bool = False) -> dict:
                 frappe.throw("ارتباط پرونده با رکورد پرسنلی معتبر نیست.", frappe.PermissionError)
             if ended_employees(person.company, [employee.name]) and not personnel_api._manager(person.company, "read"):
                 frappe.throw("به این پرونده دسترسی ندارید.", frappe.PermissionError)
-        return success(build_file(person.name, include_detail=True) | {"admin_identity": True})
-    return success(build_file(_my_profile(), include_detail=True))
+        return success(_read_only_self_file(person.name) | {"admin_identity": True})
+    return success(_read_only_self_file(_my_profile()))
+
+
+def _read_only_self_file(profile):
+    data = build_file(profile, include_detail=True)
+    flags = {key: False for key in ("can_edit", "can_add_portrait",
+                                    "can_remove_portrait", "can_complete_employment")}
+    return {**data, "can_edit": False, "detail": {**data["detail"], **flags}}
 
 
 # ---------------------------------------------------------------- HR writes

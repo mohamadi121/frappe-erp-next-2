@@ -183,7 +183,10 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         after = personnel_file.get_my_personnel_file()["data"]
         self.assertEqual(after["profile_id"], profile)
         self.assertEqual(after["header"]["company"], office)
-        self.assertTrue(after["header"]["shared_person_code"].startswith("ASOUD-PERSON-"))
+        code = after["header"]["shared_person_code"]
+        self.assertTrue(code.isdigit())
+        self.assertEqual(frappe.db.get_value("ASOUD Floating Detail", code, "linked_document"), profile)
+        self.assertFalse(row.person_identity.startswith("ASOUD-PERSON-"))
         self.assertFalse(after["header"]["linked"])
         self.assertFalse(after["detail"]["can_complete_employment"])
         self.assertFalse(frappe.has_permission("Employee", "create"))
@@ -199,7 +202,7 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         current = personnel_file.get_my_personnel_file()["data"]
         self.assertEqual(current["profile_id"], profile)
         self.assertTrue(current["header"]["linked"])
-        self.assertEqual(current["header"]["shared_person_code"], after["header"]["shared_person_code"])
+        self.assertEqual(current["header"]["shared_person_code"], completed["shared_person_code"])
         self.assertFalse(frappe.db.get_value("Employee", current["header"]["employee_code"], "user_id"))
         self.login("Administrator")
         contracts = personnel_file.save_contract(profile, nowdate(), "پیش‌نویس آزمایشی")["data"]
@@ -221,7 +224,11 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         second = onboarding.save_admin_profile(**params)["data"]
         self.assertEqual(first["person"], second["person"])
         code = personnel_file.get_my_personnel_file()["data"]["header"]["shared_person_code"]
-        self.assertTrue(code.startswith("ASOUD-PERSON-"))
+        self.assertTrue(code.isdigit())
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", {
+            "linked_doctype": "ASOUD Party Profile", "linked_document": first["person"],
+        }), 1)
+        self.assertTrue(frappe.db.get_value("ASOUD Party Profile", first["person"], "person_identity"))
         self.assertFalse(frappe.db.exists("Employee", {"user_id": ADMIN}))
 
     def test_admin_own_file_uses_standard_personnel_without_employee(self):
@@ -252,7 +259,10 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
             self.assertIsNone(data["header"]["shared_person_code"])
         with mock.patch.object(frappe, "request", SimpleNamespace(method="POST")):
             data = personnel_file.get_my_personnel_file(complete_first_office=True)["data"]
-            self.assertTrue(data["header"]["shared_person_code"].startswith("ASOUD-PERSON-"))
+            self.assertIsNone(data["header"]["shared_person_code"])
+            self.assertFalse(frappe.db.get_value("ASOUD Party Profile", profile, "person_identity"))
+            self.assertFalse(data["detail"]["can_edit"])
+            self.assertFalse(data["detail"]["can_add_portrait"])
             self.assertEqual(
                 personnel_file.get_my_personnel_file(complete_first_office=True)["data"]["header"]["shared_person_code"],
                 data["header"]["shared_person_code"],
@@ -266,7 +276,7 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         match = [row for row in personnel.list_personnel(self.company)["data"]["rows"] if row["id"] == profile]
         self.assertEqual(len(match), 1)
         code = match[0]["shared_person_code"]
-        self.assertTrue(code.startswith("ASOUD-PERSON-"))
+        self.assertIsNone(code)
         self.assertEqual(data["detail"]["profile"]["id"], profile)
         self.assertTrue(data["detail"]["can_add_portrait"])
         self.assertEqual(data["header"]["status"], "")
@@ -288,7 +298,12 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertEqual(file["header"]["shared_person_code"], code)
         self.assertEqual(file["personal"]["father_name"], "علی")
         self.assertEqual(file["personal"]["postal_code"], "1234567890")
-        self.assertEqual(personnel_file.get_personnel_file(profile)["data"], file)
+        managed_file = personnel_file.get_personnel_file(profile)["data"]
+        self.assertTrue(managed_file["can_edit"])
+        self.assertFalse(file["can_edit"])
+        flags = {key: False for key in ("can_edit", "can_add_portrait",
+                                        "can_remove_portrait", "can_complete_employment")}
+        self.assertEqual({**managed_file, "can_edit": False, "detail": {**managed_file["detail"], **flags}}, file)
         with self.assertRaises(frappe.ValidationError):
             onboarding.save_admin_profile("مریم", "احمدی نیا", DIGITS_MOBILE,
                                           personal_details={"role": "System Manager"})
@@ -377,7 +392,10 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertEqual(frappe.db.count("ASOUD Party Profile", {"user": ADMIN}), 1)
         self.assertEqual(frappe.db.count("User"), users)
         self.assertEqual(frappe.db.count("Employee"), employees)
-        self.assertEqual(frappe.db.count("ASOUD Floating Detail"), details)
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail"), details + 1)
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", {
+            "linked_doctype": "ASOUD Party Profile", "linked_document": person,
+        }), 1)
         self.assertEqual(frappe.db.get_value("ASOUD Party Profile", person, "user"), ADMIN)
         self.assertNotIn("System Manager", [r.role for r in frappe.get_doc("User", ADMIN).roles if r.role != "System Manager"])
         self.assertEqual(session.login_state()["data"]["next"]["route"], "home")
@@ -947,7 +965,11 @@ class TestHrOnboarding(LoginOnboardingBase):
         self.login(HR_USER)
         key = str(uuid4())
         first = self.register(identity_request_id=key)
-        self.assertTrue(first["shared_person_code"].startswith("ASOUD-PERSON-"))
+        identity = frappe.db.get_value("ASOUD Party Profile", first["person"], "person_identity")
+        self.assertTrue(identity and not identity.startswith("ASOUD-PERSON-"))
+        self.assertEqual(first["shared_person_code"], frappe.db.get_value("ASOUD Floating Detail", {
+            "linked_doctype": "ASOUD Party Profile", "linked_document": first["person"], "disabled": 0,
+        }, "detail_code"))
         retry = self.register(identity_request_id=key)
         self.assertEqual(retry["person"], first["person"])
         self.assertEqual(retry["shared_person_code"], first["shared_person_code"])
@@ -981,8 +1003,11 @@ class TestHrOnboarding(LoginOnboardingBase):
         self.assertEqual(frappe.db.count("ASOUD Party Profile"), persons + 1)
         self.assertEqual(frappe.db.count("Employee", {"user_id": result["user"]}), 1)
         self.assertEqual(frappe.db.count("User", {"name": result["user"]}), 1)
-        # no accounting tafsili without a request
-        self.assertFalse(frappe.db.exists("ASOUD Floating Detail", {"linked_document": result["person"]}))
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", {
+            "linked_doctype": "ASOUD Party Profile", "linked_document": result["person"],
+        }), 1)
+        self.assertTrue(result["shared_person_code"].isdigit())
+        self.assertEqual(again["shared_person_code"], result["shared_person_code"])
         for row in audit("hr.personnel_register"):
             self.assertNotIn(temp, row.details or "")
 

@@ -495,7 +495,7 @@ def get_field_catalog(has_payroll_permission: bool = True) -> dict[str, Any]:
                 {"id": "personnel.last_name", "label": "نام خانوادگی", "type": "Text", "source": "Employee.last_name"},
                 {"id": "personnel.father_name", "label": "نام پدر", "type": "Text", "source": "Employee.father_name"},
                 {"id": "personnel.national_id", "label": "کد ملی", "type": "Text", "source": "Employee.national_id"},
-                {"id": "personnel.employee_number", "label": "کد پرسنلی", "type": "Text", "source": "ASOUD Person Identity.person_code"},
+                {"id": "personnel.employee_number", "label": "کد پرسنلی", "type": "Text", "source": "ASOUD Floating Detail.detail_code"},
                 {"id": "personnel.department", "label": "واحد سازمانی", "type": "Text", "source": "Employee.department"},
                 {"id": "personnel.job_title", "label": "عنوان شغلی", "type": "Text", "source": "Employee.designation"},
                 {"id": "personnel.date_of_joining", "label": "تاریخ شروع همکاری", "type": "Date", "source": "Employee.date_of_joining"},

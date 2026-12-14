@@ -58,7 +58,7 @@ def chart_jobs(company):
     if not company:
         return []
     raw = frappe.db.get_value("ASOUD Organization Chart", {"company": company}, "structure_json")
-    return [{"title": row["title"], "department": row.get("department_id") or "",
+    return [{"code": row.get("code"), "title": row["title"], "department": row.get("department_id") or "",
              "designation": row.get("designation_id")}
             for row in json.loads(raw or "[]") if row.get("title")]
 

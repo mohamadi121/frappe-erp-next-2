@@ -4,20 +4,30 @@ In the existing `POST asoud_erp.api.v1.party.save_party`, send a stable
 `identity_request_id` (UUID) for an individual creation. Keep the same key
 and payload when retrying. It is scoped to the current actor and bound to the
 original office; changing the payload or office under the same key is rejected. Role and
-office checks still apply. Legacy requests without a key keep their old
-behavior and do not allocate a shared code.
+office checks still apply. Existing keyless personnel clients can still
+register where the organization scope is valid.
 
 The existing Party/personnel response can return `shared_person_code`
-(string or null) and `identity_review_required` (boolean). A code can be
-issued when only the name is present. It means **Pending** verification, not
-proof of identity. An unresolved office or possible duplicate has no shared
-code; no existing identity is linked by name or national ID. Retrying never
-repeats financial side effects. Add roles using the existing Party record.
+(string or null) and `identity_review_required` (boolean). The display code
+comes from the single active accounting detail on the individual Party or
+an explicitly linked Party in the same valid organization. The cross-office
+response contains the code only, not the detail or other Party's metadata.
+No detail, multiple linked details (including inactive ones), or a pending
+identity conflict leave the display code empty. A legacy Party can show its
+existing detail without an identity backfill.
+
+Initial registration uses one accounting group for the initial role. Later
+roles reuse that detail; regular edits never allocate a missing legacy code.
+The existing accounting allocator preserves group starting codes, serializes
+site-wide and skips codes already assigned in any group. The existing unique
+field and primary key remain unchanged. Multiple ledger accounts can use the
+same detail when mapped to its group under the existing accounting rules.
 
 Organization scope follows native Company links to a root group; a registered
 standalone office is its own scope unless a textual parent declaration makes
-the affiliation unresolved. Code projection requires an existing scoped
-Party association. Technical employee and accounting IDs do not change.
+the affiliation unresolved. Verification is independent of the display code.
+New Person Identity rows use an opaque technical key. Existing identity,
+Employee and accounting IDs do not change.
 
 `party.list_parties` and the saved-person response additionally expose
 `identity_verification_status` (Pending, Verified or null) and the server's
@@ -56,9 +66,10 @@ The existing HR onboarding endpoints (`register_personnel` and
 HR candidates needing identity review are saved without automatically opening
 an account or creating an Employee or accounting records. Existing account
 links are not reassigned. If the administrator registers before the first
-office exists, that new registration reserves the request key but receives
-no code until the same administrator creates the first office. That step
-never backfills an older pre-existing profile.
+office exists, that new registration reserves the request key until the same
+administrator creates the first office. A new, unambiguous admin registration
+uses the configured Employee detail group without creating Employee or
+employment records. Opening the read-only own dossier does not bind an identity.
 
 For new offices, `setup.get_office_organization_options` returns the existing
 registered groups the creator may write. `setup.save_office` accepts their
@@ -76,8 +87,8 @@ unmapped. Preserve existing native/financial IDs and historical snapshots.
 There is no bulk allocation or merge. An authorized reviewer can confirm an
 individual legacy personnel profile through the same review endpoint if the
 profile's existing national ID is valid and unambiguous in the registered
-organization. This assigns a code to that profile only and never rewrites an
-existing identity, Employee identifier, account, or accounting detail.
+organization. This verifies the identity; it does not allocate a missing
+legacy detail or rewrite an Employee identifier, account, or accounting detail.
 
 Personnel creation calls without a client identity key also use the existing
 allocator when the office has a verified organizational scope. The offline

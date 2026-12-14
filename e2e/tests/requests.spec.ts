@@ -6,7 +6,7 @@
 
 import { expect, test } from '../support/fixtures';
 import type { ApiSession } from '../support/api';
-import { METHOD, errorText } from '../support/api';
+import { METHOD, errorText, parse } from '../support/api';
 import { requestId, subject, type UserKey } from '../support/config';
 import { loadState } from '../support/state';
 
@@ -76,6 +76,127 @@ async function instanceOf(session: ApiSession, name: string): Promise<Instance> 
 }
 
 test.describe('request lifecycle over HTTP', () => {
+  test('authorized catalog opens its published revision and submits to its existing workflow over HTTP', async ({ api }) => {
+    const company = state.company;
+    const forms = 'asoud_erp.api.v1.forms.';
+    const admin = await api.login('admin');
+    const employee = await api.login('employee');
+    const schema = {
+      kind: 'Request', title: subject('فرم آزمایشی ثبت', 'catalog'),
+      module: 'HR', workflow: state.request_type,
+      sections: [{ id: 'main', title: 'اطلاعات', fields: [
+        { key: 'amount', label: 'مبلغ', type: 'Integer', required: true, workflow_key: 'amount' },
+        { key: 'reason', label: 'دلیل ثبت', type: 'Text', required: true, workflow_key: 'reason' },
+      ] }],
+    };
+    const save = (suffix: string, changes: Record<string, unknown> = {}) =>
+      admin.mutate<{ name: string; draft_version: number }>(forms + 'save_form', {
+        company, client_id: requestId('catalog', suffix),
+        schema: JSON.stringify({ ...schema, ...changes }),
+      });
+    const publish = (form: { name: string; draft_version: number }) =>
+      admin.mutate<{ active_revision: string; draft_version: number }>(forms + 'transition', {
+        name: form.name, action: 'publish', expected_version: form.draft_version,
+      });
+    const published = await save('published');
+    const revision = await publish(published);
+    const draft = await save('draft', { title: subject('پیش‌نویس', 'catalog') });
+    const disabled = await save('disabled', { title: subject('غیرفعال', 'catalog') });
+    const disabledRevision = await publish(disabled);
+    await admin.mutate(forms + 'transition', {
+      name: disabled.name, action: 'disable', expected_version: disabledRevision.draft_version,
+    });
+    const restricted = await save('restricted', {
+      title: subject('ویژه مدیر', 'catalog'), access: { mode: 'roles', roles: ['System Manager'] },
+    });
+    const restrictedRevision = await publish(restricted);
+    const doc = await save('document', {
+      kind: 'Document', workflow: null, target: 'Journal Entry', title: subject('سند آزمایشی', 'catalog'),
+      sections: [{ id: 'main', title: 'سند', fields: [
+        { key: 'posting_date', label: 'تاریخ ثبت', type: 'Date', native_key: 'posting_date' },
+        { key: 'accounts', label: 'ردیف‌ها', type: 'Table', native_key: 'accounts',
+          columns: [{ key: 'debit', label: 'مبلغ', type: 'Money', native_key: 'debit_in_account_currency' }] },
+      ] }],
+    });
+    await publish(doc);
+
+    const headers = { 'X-Frappe-CSRF-Token': await employee.csrf() };
+    const list = await parse<Array<{ name: string; kind: string; status: string }>>(
+      await employee.context.post(`/api/method/${forms}list_forms`, {
+        data: { company, kind: 'Request', manage: 0 }, headers,
+      }),
+    );
+    expect(list.status).toBe(200);
+    expect(list.envelope.meta).toMatchObject({ api_version: 'v1', registration_allowed: true });
+    expect(list.envelope.data).toContainEqual(expect.objectContaining({
+      name: published.name, kind: 'Request', status: 'Published',
+    }));
+    for (const hidden of [draft, disabled, restricted, doc]) {
+      expect(list.envelope.data.some(row => row.name === hidden.name)).toBe(false);
+    }
+    expect((await employee.get(forms + 'list_forms', {
+      company: state.second_company, kind: 'Request', manage: 0,
+    })).status).toBe(403);
+    expect((await employee.get(forms + 'get_form', { name: restricted.name })).status).toBe(403);
+    expect((await employee.get(forms + 'get_form', { name: disabled.name })).status).toBe(403);
+    const definition = await employee.get<Array<{ name: string }>>(
+      'asoud_erp.api.v1.workflow_request.request_options', { company },
+    );
+    expect(definition.status).toBe(200);
+    expect(definition.envelope.data.some(row => row.name === state.request_type)).toBe(true);
+
+    const opened = await employee.read<{ name: string; revision: string }>(forms + 'get_form', {
+      name: published.name, manage: 0,
+    });
+    expect(opened).toMatchObject({ name: published.name, revision: revision.active_revision });
+    const payload = {
+      name: opened.name, revision_name: opened.revision, subject: subject('ارسال از فهرست', 'catalog'),
+      values: JSON.stringify({ amount: 2700, reason: 'E2E catalog' }), request_key: requestId('catalog', 'entry'),
+    };
+    expect((await employee.post(forms + 'submit_form', {
+      ...payload, name: restricted.name, revision_name: restrictedRevision.active_revision,
+    })).status).toBe(403);
+    const review = await employee.read<{ valid: boolean }>(forms + 'get_validation', {
+      company, form: payload.name, revision_name: payload.revision_name,
+      subject: payload.subject, values: payload.values, request_key: payload.request_key,
+    });
+    expect(review.valid).toBe(true);
+    const entry = await employee.mutate<{ name: string; reference_name: string; workflow_instance: string }>(
+      forms + 'submit_form', payload,
+    );
+    expect(entry.workflow_instance).toMatch(/^WFI-/);
+    const request = await employee.read<{ workflow_definition: string; workflow_instance: string }>(
+      METHOD.getRequest, { name: entry.reference_name },
+    );
+    expect(request).toMatchObject({
+      workflow_definition: state.request_type, workflow_instance: entry.workflow_instance,
+    });
+
+  });
+
+  test('personal request workspace and legacy list return distinct contracts over HTTP', async ({ api }) => {
+    const employee = await api.login('employee');
+    const created = await submit(employee, 'workspace-contract');
+    const headers = { 'X-Frappe-CSRF-Token': await employee.csrf() };
+    const post = async (data: Record<string, unknown>) => parse<Array<{ name: string; source?: string }>>(
+      await employee.context.post(`/api/method/${METHOD.listMyRequests}`, { data, headers }),
+    );
+    const args = { company: state.company, search: created.subject, limit_page_length: 1 };
+    const workspace = await post({ ...args, workspace: 1, status_group: 'all' });
+    expect(workspace.status).toBe(200);
+    expect(workspace.envelope.meta).toMatchObject({
+      api_version: 'v1', workspace: 1, total: 1,
+      counts: { all: expect.any(Number), processing: expect.any(Number),
+        correction: expect.any(Number), resolved: expect.any(Number) },
+    });
+    expect(workspace.envelope.data).toEqual([expect.objectContaining({ name: created.name, source: 'request' })]);
+    const legacy = await post(args);
+    expect(legacy.status).toBe(200);
+    expect(legacy.envelope.meta).not.toHaveProperty('workspace');
+    expect(legacy.envelope.data).toEqual([expect.objectContaining({ name: created.name })]);
+    expect((await post({ ...args, company: state.second_company, workspace: 1 })).status).toBe(403);
+  });
+
   test('a submission is normalized, echoed back and readable by its requester', async ({ api }) => {
     const employee = await api.login('employee');
     const tag = 'create';

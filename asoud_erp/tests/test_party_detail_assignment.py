@@ -15,7 +15,11 @@ def test_explicit_group_does_not_allocate_role_default_codes(monkeypatch):
         get_value=Mock(return_value="unrelated-default"),
         set_value=Mock(),
     )
-    fake.get_doc = Mock(return_value=SimpleNamespace(insert=Mock()))
+    profile = SimpleNamespace(name="person", company="office", party_type="Individual", identity_review_required=0)
+    detail = SimpleNamespace(insert=Mock(), save=Mock(), title="Person")
+    fake.get_doc = Mock(side_effect=lambda *args, **kwargs: (
+        detail if isinstance(args[0], dict) or args[0] == "ASOUD Floating Detail" else profile
+    ))
     fake.session = SimpleNamespace(user="Administrator")
     fake.get_roles = lambda *args, **kwargs: ["System Manager"]
     fake.has_permission = lambda *args, **kwargs: True
@@ -30,28 +34,29 @@ def test_explicit_group_does_not_allocate_role_default_codes(monkeypatch):
     spec.loader.exec_module(module)
     allocate = Mock(return_value="01000")
     monkeypatch.setattr(module, "next_detail_code", allocate)
+    monkeypatch.setattr(module.person_identity, "_accounting_details", lambda *args, **kwargs: [])
+    fake.db.get_value.return_value = None
 
     module._sync_floating_details(
         "person", "Person", ["Customer", "Supplier", "Employee"],
-        primary_role="Customer", detail_groups=["people"],
+        primary_role="Customer", detail_groups=["people"], new_person=True,
     )
 
     allocate.assert_called_once_with("people", 5)
-    fake.db.get_value.assert_not_called()
+    fake.db.get_value.assert_called_once_with("ASOUD Detail Group", "people", "party_role")
     payload = fake.get_doc.call_args.args[0]
     assert payload["detail_code"] == "01000"
     assert payload["detail_group"] == "people"
 
     # Editing the same profile updates the title without consuming a code.
-    fake.db.exists = lambda doctype, filters: (
-        "existing-detail" if doctype == "ASOUD Floating Detail" else True
-    )
+    monkeypatch.setattr(module.person_identity, "_accounting_details", lambda *args, **kwargs: [
+        SimpleNamespace(detail_owner="person", name="existing-detail"),
+    ])
     allocate.reset_mock()
     module._sync_floating_details(
         "person", "Renamed", ["Customer", "Employee"],
         primary_role="Customer", detail_groups=["people"],
     )
     allocate.assert_not_called()
-    fake.db.set_value.assert_called_once_with(
-        "ASOUD Floating Detail", "existing-detail", "title", "Renamed"
-    )
+    assert detail.title == "Renamed"
+    detail.save.assert_called_once_with()

@@ -423,6 +423,18 @@ the example does not perform stock delivery, return, or inventory movement.
 
 ## Consumption
 
+`list_forms(company, kind='Request', manage=0)` returns the authorized published
+request catalog in the existing v1 `data` array with Boolean
+`meta.registration_allowed`. For requests the flag reflects whether the
+versioned catalog contains a registerable form; it is not an office-wide role
+decision. A successful empty catalog is `data: []` with
+`registration_allowed: false`. Classic request types remain a separate
+authorized list from `workflow_request.request_options`. The client does not
+infer permission when the flag is missing. In particular older builds can
+return a v1 list without it; those builds do not implement this contract.
+The same publication and access checks apply again when opening and submitting
+the form. The management and Stage list contracts are unchanged.
+
 Any active employee of the company consumes forms: `list_forms(company)`, `get_form(name)`,
 `get_link_options(company, source, ...)`, `upload_file(form, filename, content)`,
 `submit_form(name, revision_name, subject, values, request_key)`, `list_my_entries(company)`,

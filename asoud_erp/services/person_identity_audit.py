@@ -25,6 +25,10 @@ def mapping_report():
             "ASOUD Floating Detail", filters={"linked_doctype": PARTY}, fields=["linked_document"],
         )
     )
+    identity_detail_counts = Counter()
+    for row in rows:
+        if row.person_identity:
+            identity_detail_counts[row.person_identity] += detail_counts[row.name]
     stats = Counter()
     by_reason = defaultdict(list)
 
@@ -46,6 +50,11 @@ def mapping_report():
             record("employee_scope_conflict", row.name)
         if detail_counts[row.name] > 1:
             record("multiple_independent_details", row.name)
+        if row.person_identity and identity_detail_counts[row.person_identity] > detail_counts[row.name]:
+            if identity_detail_counts[row.person_identity] > 1:
+                record("multiple_details_across_offices", row.name)
+        if not (identity_detail_counts[row.person_identity] if row.person_identity else detail_counts[row.name]):
+            record("no_linked_detail", row.name)
         for field in ("employee", "customer", "supplier"):
             if row.get(field):
                 native_links[(field, row[field])].add(row.name)

@@ -111,13 +111,14 @@ def _lock_series(series):
 
 def allocate(organization):
     import frappe
-    from frappe.model.naming import getseries
 
     _lock_series(SERIES)
     identity = frappe.get_doc({
         "doctype": IDENTITY,
         "organization": organization,
-        "person_code": SERIES + getseries(SERIES, 8),
+        # This required field is also the DocType's technical primary key.
+        # Existing names stay intact; new ones are opaque, not display codes.
+        "person_code": uuid4().hex,
         "verification_status": "Pending",
     })
     # Internal record of an already authorized individual Party creation.
@@ -125,13 +126,52 @@ def allocate(organization):
     return identity.insert(ignore_permissions=True).name
 
 
+def _accounting_details(company, names, current=False):
+    """Find details for authorized Party rows, including explicitly linked offices."""
+    import frappe
+
+    if not company or not names:
+        return []
+    return frappe.db.sql("""
+        select p.name as profile, p.identity_review_required, owner.name as detail_owner,
+               owner.company as owner_company, i.organization, d.name, d.detail_code,
+               d.disabled, g.disabled as group_disabled
+        from `tabASOUD Party Profile` p
+        left join `tabASOUD Person Identity` i on i.name = p.person_identity
+        join `tabASOUD Party Profile` owner on owner.party_type = 'Individual' and
+             (owner.name = p.name or (i.name is not null and owner.person_identity = i.name))
+        join `tabASOUD Floating Detail` d on d.linked_document = owner.name and d.linked_doctype = %s
+        left join `tabASOUD Detail Group` g on g.name = d.detail_group
+        where p.company = %s and p.party_type = 'Individual' and p.name in %s
+    """ + (" for update" if current else ""), (PARTY, company, tuple(sorted(names))), as_dict=True)
+
+
 def profile_codes(company, rows, current=False):
-    """Project only codes of the supplied, already authorized office rows."""
-    return {name: data[0] for name, data in profile_identities(company, rows, current).items()}
+    """Expose the code only, never other offices' Party or detail metadata."""
+    names = {row.get("name") for row in rows
+             if row.get("company") == company and row.get("name")}
+    details = _accounting_details(company, names, current)
+    if not details:
+        return {}
+    structure = _structure() if any(row.owner_company != company for row in details) else None
+    grouped = {}
+    for row in details:
+        grouped.setdefault(row.profile, []).append(row)
+    return {
+        profile: row.detail_code
+        for profile, values in grouped.items() if len(values) == 1
+        for row in values
+        if row.detail_code and not row.identity_review_required and not row.disabled
+        and row.group_disabled == 0
+        and (row.owner_company == company or (
+            row.organization and organization_for(company, *structure) == row.organization
+            and organization_for(row.owner_company, *structure) == row.organization
+        ))
+    }
 
 
 def profile_identities(company, rows, current=False):
-    """Return display code and real verification state, scoped to this office."""
+    """Return internal identity and verification state; never use it as display code."""
     import frappe
 
     links = {row.get("name"): row.get("person_identity") for row in rows
@@ -238,6 +278,16 @@ def assign_staged_first_office_admin(company, actor, *, allow_legacy=False):
         "person_identity": None if needs_review else allocate(organization),
     }
     profile.save(ignore_permissions=True)
+    if not needs_review:
+        allocate_initial_admin_detail(profile)
+
+
+def allocate_initial_admin_detail(profile):
+    """Same initial detail rule without fabricating an Employee or employment."""
+    from asoud_erp.api.v1.party import _sync_floating_details
+
+    _sync_floating_details(profile.name, profile.display_name, ["Employee"], primary_role="Employee",
+                           new_person=True, internal_registration=True)
 
 
 def _legacy_personnel(row):
@@ -301,13 +351,30 @@ def employees_matching_code(company, query):
 
     from asoud_erp.services.party_validation import normalize_numeric
 
-    term = (normalize_numeric(query) or "").upper()
-    if not term.startswith(SERIES) or not term[len(SERIES):].isascii() or not term[len(SERIES):].isdigit():
+    term = normalize_numeric(query) or ""
+    if not term.isascii() or not term.isdigit():
         return []
-    rows = frappe.get_all(PARTY, filters={"company": company, "person_identity": ["like", term + "%"]},
-                          fields=["name", "company", "person_identity", "employee"])
+    return [employee for employee in accounting_code_candidates(company, term).values() if employee]
+
+
+def accounting_code_candidates(company, term):
+    """Scoped candidate Party IDs; validate the primary code before returning."""
+    import frappe
+    from asoud_erp.services.party_validation import normalize_numeric
+
+    term = normalize_numeric(term) or ""
+    if not company or not term.isascii() or not term.isdigit():
+        return {}
+    rows = frappe.db.sql("""
+        select distinct p.name, p.company, p.employee
+        from `tabASOUD Party Profile` p
+        join `tabASOUD Party Profile` owner on owner.name = p.name or
+             (coalesce(p.person_identity, '') <> '' and owner.person_identity = p.person_identity)
+        join `tabASOUD Floating Detail` d on d.linked_document = owner.name and d.linked_doctype = %s
+        where p.company = %s and p.disabled = 0 and d.disabled = 0 and d.detail_code like %s
+    """, (PARTY, company, term + "%"), as_dict=True)
     valid = profile_codes(company, rows)
-    return [row.employee for row in rows if row.employee and row.name in valid]
+    return {row.name: row.employee for row in rows if (valid.get(row.name) or "").startswith(term)}
 
 
 def review_options(company, profile):
@@ -435,4 +502,5 @@ def review_identity(profile, source_profile=None):
             identity.verification_status = "Verified"
             identity.flags.asoud_identity_verification = True
             identity.save(ignore_permissions=True)
-    return {"shared_person_code": identity.person_code, "verification_status": identity.verification_status}
+    return {"shared_person_code": profile_codes(target.company, [target.as_dict()], current=True).get(target.name),
+            "verification_status": identity.verification_status}

@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import frappe
 
-from asoud_erp.api.v1 import forms, party, personnel, setup, sync
+from asoud_erp.api.v1 import account, detail_group, floating_detail, forms, party, personnel, setup, sync
 from asoud_erp.integration_tests.fixtures import APITestCase
 from asoud_erp.integration_tests.tenancy import (
     MANAGER_USER,
@@ -20,6 +20,12 @@ class TestPersonIdentity(APITestCase):
             frappe.get_doc({"doctype": "ASOUD Company Setup", "company": self.company,
                             "office_type": "Legal"}).insert()
         frappe.db.set_value("ASOUD Company Setup", self.company, "parent_office", "")
+        self.group = party._default_group_for_role("Employee")
+        if not self.group:
+            self.group = frappe.get_doc({"doctype": "ASOUD Detail Group",
+                "group_code": str(86000000 + uuid4().int % 1000000),
+                "group_name": f"تفصیلی آزمایشی {uuid4().hex[:8]}",
+                "party_role": "Employee"}).insert().name
         self.payload = {
             "company": self.company,
             "party_type": "Individual",
@@ -32,7 +38,11 @@ class TestPersonIdentity(APITestCase):
         first = party.save_party(**self.payload)["data"]
         second = party.save_party(**self.payload)["data"]
         self.assertEqual(second["name"], first["name"])
-        self.assertTrue(first["shared_person_code"].startswith(person_identity.SERIES))
+        code = frappe.db.get_value("ASOUD Floating Detail", {
+            "linked_doctype": person_identity.PARTY, "linked_document": first["name"],
+        }, "detail_code")
+        self.assertEqual(first["shared_person_code"], code)
+        self.assertTrue(code.isdigit())
         self.assertEqual(first["shared_person_code"], second["shared_person_code"])
         self.assertFalse(first.get("employee"))
         with self.assertRaises(frappe.ValidationError):
@@ -50,7 +60,9 @@ class TestPersonIdentity(APITestCase):
         row = next(choice for choice in choices if choice["name"] == completed["employee"])
         self.assertEqual(row["extra"]["employee_number"], first["shared_person_code"])
         self.assertIn(first["shared_person_code"], row["label"])
-        self.assertEqual(frappe.db.get_value(person_identity.IDENTITY, first["shared_person_code"],
+        identity = frappe.db.get_value(person_identity.PARTY, first["name"], "person_identity")
+        self.assertFalse(identity.startswith(person_identity.SERIES))
+        self.assertEqual(frappe.db.get_value(person_identity.IDENTITY, identity,
                                             "verification_status"), "Pending")
         self.assertEqual(personnel._row(frappe.get_doc(person_identity.PARTY, first["name"]))["shared_person_code"],
                          first["shared_person_code"])
@@ -68,7 +80,7 @@ class TestPersonIdentity(APITestCase):
         payload = {key: value for key, value in self.payload.items() if key != "identity_request_id"}
         first = party.save_party(**payload)["data"]
         second = party.save_party(**payload)["data"]
-        self.assertTrue(first["shared_person_code"].startswith(person_identity.SERIES))
+        self.assertTrue(first["shared_person_code"].isdigit())
         self.assertTrue(second["identity_review_required"])
         self.assertIsNone(second["shared_person_code"])
 
@@ -86,9 +98,19 @@ class TestPersonIdentity(APITestCase):
         row = party.list_parties(self.company, search=legacy.display_name)["data"][0]
         self.assertTrue(row["can_review_identity"])
         self.assertIsNone(row["shared_person_code"])
+        key = {"linked_doctype": person_identity.PARTY, "linked_document": legacy.name}
+        saved = party.save_party(company=self.company, name=legacy.name, display_name=legacy.display_name,
+            party_type="Individual", roles=["Employee"], national_id=legacy.national_id)["data"]
+        self.assertIsNone(saved["shared_person_code"])
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", key), 0)
+        floating_detail.create_floating_detail(
+            legacy.display_name, "Employee", self.group, person_identity.PARTY, legacy.name,
+        )
+        code = frappe.db.get_value("ASOUD Floating Detail", key, "detail_code")
+        self.assertEqual(person_identity.employee_code(self.company, employee.name), code)
         self.assertTrue(party.get_identity_review_options(self.company, legacy.name)["data"]["can_confirm"])
         approved = party.review_person_identity(legacy.name)["data"]
-        self.assertTrue(approved["shared_person_code"].startswith(person_identity.SERIES))
+        self.assertEqual(approved["shared_person_code"], code)
         self.assertEqual(party.review_person_identity(legacy.name)["data"], approved)
         legacy.reload()
         self.assertEqual(legacy.national_id, "1234567891")
@@ -122,16 +144,73 @@ class TestPersonIdentity(APITestCase):
         data = party.save_party(**{**self.payload, "identity_request_id": str(uuid4())})["data"]
         self.assertTrue(data["identity_review_required"])
         self.assertIsNone(data["shared_person_code"])
-        self.assertEqual(person_identity.profile_codes(self.company, [
-            {"company": self.company, "name": first["name"], "person_identity": first["shared_person_code"]},
+        self.assertEqual(person_identity.profile_identities(self.company, [
+            {"company": self.company, "name": first["name"],
+             "person_identity": frappe.db.get_value(person_identity.PARTY, first["name"], "person_identity")},
         ]), {})
 
     def test_several_party_roles_keep_one_identity(self):
+        customer_group = frappe.db.get_value("Customer Group", {"is_group": 0}, "name")
+        frappe.db.set_single_value("Selling Settings", "customer_group", customer_group)
         first = party.save_party(**self.payload)["data"]
         values = {key: value for key, value in self.payload.items() if key not in {"identity_request_id", "roles"}}
-        second = party.save_party(**values, name=first["name"], roles=["Employee", "Other"])["data"]
+        second = party.save_party(**values, name=first["name"], roles=["Employee", "Supplier", "Customer"])["data"]
         self.assertEqual(first["shared_person_code"], second["shared_person_code"])
-        self.assertEqual(second["roles"], ["Employee", "Other"])
+        self.assertEqual(second["roles"], ["Employee", "Supplier", "Customer"])
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", {
+            "linked_doctype": person_identity.PARTY, "linked_document": first["name"],
+        }), 1)
+        with self.assertRaises(frappe.ValidationError):
+            floating_detail.create_floating_detail(
+                "تفصیلی دوم", "Employee", self.group, person_identity.PARTY, first["name"],
+            )
+
+    def test_one_detail_is_used_by_two_explicitly_mapped_ledger_accounts(self):
+        first = party.save_party(**self.payload)["data"]
+        code = first["shared_person_code"]
+        accounts = set(frappe.get_all("Account", filters={"company": self.company, "is_group": 0},
+                                      pluck="name", limit=2))
+        self.assertEqual(len(accounts), 2)
+        for ledger in accounts:
+            detail_group.save_account_mapping(self.company, ledger, self.group)
+        rows = account.list_accounts(self.company)["data"]
+        for ledger in accounts:
+            self.assertTrue(any(row["name"] == f"DETAIL::{code}::{ledger}" for row in rows))
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", {"detail_code": code}), 1)
+
+    def test_overlapping_group_ranges_skip_a_globally_assigned_code(self):
+        base = 90000000 + (uuid4().int % 100000 * 3)
+        groups = [frappe.get_doc({"doctype": "ASOUD Detail Group", "group_code": str(base + i),
+                                 "group_name": f"بازهٔ آزمایشی {base + i}"}).insert().name
+                  for i in range(2)]
+        create = floating_detail.create_floating_detail
+        self.assertEqual(create("تفصیلی اول", "Other", groups[0])["data"]["detail_code"], str(base))
+        self.assertEqual(create("تفصیلی دوم", "Other", groups[1])["data"]["detail_code"], str(base + 1))
+        self.assertEqual(create("تفصیلی سوم", "Other", groups[0])["data"]["detail_code"], str(base + 2))
+
+    def test_registration_assigns_the_selected_chart_id_without_guessing_by_title(self):
+        from asoud_erp.api.v1 import organization
+
+        prefix = uuid4().hex[:8]
+        department = frappe.get_doc({"doctype": "Department", "company": self.company,
+            "department_name": f"واحد آزمون {prefix}", "is_group": 0}).insert().name
+        chart = organization.get_chart(self.company)["data"]
+        keys = [f"P{prefix}A", f"P{prefix}B"]
+        organization.save_chart({"company": self.company, "revision": chart["revision"], "rows": [
+            *chart["rows"],
+            *({"code": key, "title": f"جایگاه آزمون {prefix}", "department_id": department}
+              for key in keys),
+        ]})
+        args = {**self.payload, "department": department, "position_code": keys[1],
+                "employee_gender": "Male", "birth_date": "1990-01-01", "date_of_joining": "2025-01-01"}
+        first = party.save_party(**args)["data"]
+        self.assertEqual(party.save_party(**args)["data"]["name"], first["name"])
+        row = next(item for item in personnel.list_personnel(self.company)["data"]["rows"]
+                   if item["id"] == first["name"])
+        self.assertEqual((row["department"], row["position_id"]), (department, keys[1]))
+        detail = personnel.get_personnel(first["name"])["data"]["profile"]
+        self.assertEqual(detail["position_id"], row["position_id"])
+        self.assertEqual(detail["department_label"], row["department_label"])
 
     def test_multiple_details_remain_independent_for_a_restricted_actor(self):
         setup_tenancy()
@@ -139,18 +218,21 @@ class TestPersonIdentity(APITestCase):
         for group in groups:
             frappe.get_doc({"doctype": "ASOUD Detail Group", "group_code": group,
                             "group_name": f"آزمایش هویت {group}"}).insert()
+        first = party.save_party(**{**self.payload, "roles": ["Other"], "detail_groups": groups[:1]})["data"]
+        # Simulate already-existing historical ambiguity without making a
+        # second detail through the production API.
+        old = floating_detail.create_floating_detail("تفصیلی تاریخی", "Other", groups[1])["data"]
+        frappe.db.set_value("ASOUD Floating Detail", old["name"], {
+            "linked_doctype": person_identity.PARTY, "linked_document": first["name"],
+        })
         frappe.set_user(MANAGER_USER)
-        values = {**self.payload, "roles": ["Other", "Shareholder"], "detail_groups": groups}
-        first = party.save_party(**values)["data"]
-        second = party.save_party(**values)["data"]
-        self.assertTrue(first["shared_person_code"])
-        self.assertEqual(first["shared_person_code"], second["shared_person_code"])
+        row = party.list_parties(self.company, search=self.payload["display_name"])["data"][0]
+        self.assertIsNone(row["shared_person_code"])
         details = frappe.get_all("ASOUD Floating Detail", filters={"linked_doctype": person_identity.PARTY,
                                                                  "linked_document": first["name"]},
                                  fields=["detail_group", "detail_code"])
         self.assertEqual({row.detail_group for row in details}, set(groups))
         self.assertEqual(len({row.detail_code for row in details}), 2)
-        self.assertNotIn(first["shared_person_code"], {row.detail_code for row in details})
         with self.assertRaises(frappe.PermissionError):
             party.review_person_identity(first["name"])
 
@@ -187,7 +269,11 @@ class TestPersonIdentity(APITestCase):
         with self.assertRaises(frappe.PermissionError):
             party.get_identity_review_options(SECOND_COMPANY, second["name"])
         frappe.set_user("Administrator")
-        self.assertEqual(party.review_person_identity(second["name"], source["name"])["data"], verified)
+        linked = party.review_person_identity(second["name"], source["name"])["data"]
+        self.assertEqual(linked["verification_status"], verified["verification_status"])
+        self.assertEqual(linked["shared_person_code"], verified["shared_person_code"])
+        self.assertEqual(frappe.db.get_value(person_identity.PARTY, second["name"], "person_identity"),
+                         frappe.db.get_value(person_identity.PARTY, source["name"], "person_identity"))
         self.assertEqual(frappe.db.get_value(person_identity.PARTY, second["name"], "company"), SECOND_COMPANY)
         result = party.list_parties(SECOND_COMPANY, search=verified["shared_person_code"])["data"]
         self.assertEqual([row["name"] for row in result], [second["name"]])
@@ -219,7 +305,7 @@ class TestPersonIdentity(APITestCase):
         key = uuid4().hex
         first = sync.execute_mutation(key, method, payload)["data"]
         second = sync.execute_mutation(key, method, payload)["data"]
-        self.assertTrue(first["shared_person_code"].startswith(person_identity.SERIES))
+        self.assertTrue(first["shared_person_code"].isdigit())
         self.assertEqual((second["name"], second["shared_person_code"]),
                          (first["name"], first["shared_person_code"]))
         stored = frappe.db.get_value("ASOUD API Request", key, "response_json")
