@@ -175,7 +175,8 @@ def _collect(actor, include_access_blockers=False):
             deduped_access.append(item)
     groups['User Permission'] = rows('User Permission', {'allow': 'Company', 'for_value': ['in', names or ['']]})
     # Do not erase operational records: a real linked record blocks the whole reset.
-    allowed = set(COMPANY_DATA) | set(NATIVE_COMPANY_DATA) | {'Company'}
+    # The identity has no company field of its own; its organization link is in scope.
+    allowed = set(COMPANY_DATA) | set(NATIVE_COMPANY_DATA) | {'Company', 'ASOUD Person Identity'}
     links = frappe.get_all('DocField', filters={'fieldtype': 'Link', 'options': 'Company'}, fields=['parent', 'fieldname'])
     links += frappe.get_all('Custom Field', filters={'fieldtype': 'Link', 'options': 'Company'}, fields=['dt as parent', 'fieldname'])
     seen = set()

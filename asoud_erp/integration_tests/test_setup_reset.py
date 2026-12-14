@@ -263,7 +263,8 @@ class TestSetupReset(APITestCase):
             roles=['Employee'], company=office, identity_request_id=str(uuid4()))['data']
         self.assertTrue(frappe.db.get_value('ASOUD Party Profile', saved['name'], 'person_identity'),
                         'The registration must allocate a shared identity')
-        return office, self.ensure_floating_detail(saved['name'])
+        name = self.ensure_floating_detail(saved['name'])
+        return office, frappe.get_doc('ASOUD Floating Detail', name)
 
     def test_reset_scope_deletes_identified_detail_of_in_scope_company(self):
         office, detail = self.identified_detail()
@@ -364,9 +365,12 @@ class TestSetupReset(APITestCase):
         office, profile_name, identity, _ = self.identified_office(uuid4().hex[:10])
         # An outsider profile of another office reuses this identity: the reset
         # of the first office must refuse instead of deleting the shared identity.
+        # Written without validation: the profile validate() refuses a second
+        # office binding to an identity, which is exactly the legacy shape under test.
         outsider = frappe.get_doc({'doctype': 'ASOUD Party Profile',
             'display_name': 'شخص وابسته خارجی', 'party_type': 'Individual',
-            'company': self.company, 'person_identity': identity}).insert(ignore_permissions=True)
+            'company': self.company, 'person_identity': identity})
+        outsider.db_insert()
         actor, other_office, *_ = self.reset_fixture()
         job = uuid4().hex
         self.addCleanup(frappe.cache.delete_value, f'asoud_setup_reset_job:{job}')
