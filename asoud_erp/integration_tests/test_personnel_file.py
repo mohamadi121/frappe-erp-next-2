@@ -83,6 +83,20 @@ class TestPersonnelFile(FrappeTestCase):
         self.assertEqual(current["job_title"], "سرپرست فروش")
         self.assertFalse(frappe.db.get_value("Employee", self.employee.name, "reports_to"))
 
+    def test_first_chart_assignment_uses_the_form_and_rejects_future_activation(self):
+        chart = organization.get_chart(self.company)["data"]
+        code = frappe.generate_hash(length=8)
+        organization.save_chart({"company": self.company, "revision": chart["revision"], "rows": [
+            *chart["rows"], {"code": code, "title": "جایگاه ثبت اولیه", "occupants": []},
+        ]})
+        with self.assertRaises(frappe.ValidationError):
+            personnel_file.add_promotion(self.person.name, add_days(nowdate(), 2),
+                                         position_code=code, remarks="انتساب آینده")
+        result = personnel_file.add_promotion(self.person.name, nowdate(),
+                                              position_code=code, remarks="انتساب معتبر")["data"]
+        self.assertEqual(result["docstatus"], 1)
+        self.assertEqual(personnel.get_personnel(self.person.name)["data"]["profile"]["position_id"], code)
+
     def test_open_request_count_uses_only_linked_pending_requests_in_the_office(self):
         from asoud_erp.services.daily_work import _pending_requests
 
@@ -293,6 +307,20 @@ class TestPersonnelFile(FrappeTestCase):
                          ("O+", "09121111111", "sales@example.com"))
         with self.assertRaises(frappe.ValidationError):
             personnel.update_personnel(self.person.name, {"iban": "IR1"}, detail["revision"], "file-update-2")
+
+    def test_personal_details_can_be_saved_on_party_before_employment(self):
+        frappe.db.set_value("ASOUD Party Profile", self.person.name, "employee", None)
+        detail = personnel.get_personnel(self.person.name)["data"]
+        values = {"marital_status": "Single", "blood_group": "O+",
+                  "emergency_contact_name": "مریم", "emergency_phone": "۰۹۱۲۱۲۳۴۵۶۷",
+                  "emergency_relation": "خواهر"}
+        after = personnel.update_personnel(self.person.name, values, detail["revision"],
+                                           "pending-personal-data-01")["data"]["profile"]
+        self.assertTrue(after["needs_employee_details"])
+        self.assertEqual(after["emergency_phone"], "09121234567")
+        self.assertEqual(after["blood_group"], "O+")
+        self.assertEqual(after["marital_status"], "Single")
+        self.assertFalse(frappe.db.get_value("ASOUD Party Profile", self.person.name, "employee"))
 
     def test_profile_edit_round_trips_names_and_preserves_read_only_legacy_pay(self):
         frappe.db.set_value("ASOUD Party Profile", self.person.name, {"base_salary": 10000, "net_salary": 11000})

@@ -160,10 +160,11 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
 
         self.login(ADMIN)
         profile = onboarding.save_admin_profile(
-            "مریم", "راه‌اندازی", DIGITS_MOBILE, identity_request_id=str(uuid4()),
+            "مریم", "راه‌اندازی", identity_request_id=str(uuid4()),
         )["data"]["person"]
         row = frappe.get_doc("ASOUD Party Profile", profile)
         self.assertFalse(row.company)
+        self.assertEqual(session.login_state()["data"]["next"]["route"], "create-first-office")
         self.assertEqual(row.identity_request_hash, person_identity._first_office_marker(ADMIN))
         with self.assertRaises(frappe.ValidationError):
             personnel_file.get_my_personnel_file()
@@ -193,7 +194,7 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
 
         self.login("Administrator")
         completed = party.save_party(
-            name=profile, display_name="مریم راه‌اندازی", party_type="Individual",
+            name=profile, display_name="مریم راه‌اندازی ویرایش‌شده", party_type="Individual",
             company=office, roles=["Employee"], employee_gender="Female",
             birth_date="1990-05-01", date_of_joining=nowdate(),
         )["data"]
@@ -203,6 +204,10 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertEqual(current["profile_id"], profile)
         self.assertTrue(current["header"]["linked"])
         self.assertEqual(current["header"]["shared_person_code"], completed["shared_person_code"])
+        self.assertEqual(current["header"]["shared_person_code"], code)
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", {
+            "linked_doctype": "ASOUD Party Profile", "linked_document": profile,
+        }), 1)
         self.assertFalse(frappe.db.get_value("Employee", current["header"]["employee_code"], "user_id"))
         self.login("Administrator")
         contracts = personnel_file.save_contract(profile, nowdate(), "پیش‌نویس آزمایشی")["data"]
@@ -218,18 +223,53 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         frappe.db.set_value("ASOUD Company Setup", self.company, {"office_saved": 1, "parent_office": "ندارد"})
         frappe.db.set_single_value("ASOUD Settings", "first_office_company", self.company)
         frappe.set_user(ADMIN)
-        params = dict(first_name="مریم", last_name="آزمایشی", mobile=DIGITS_MOBILE,
+        params = dict(first_name="مریم", last_name="آزمایشی",
                       identity_request_id=str(uuid4()))
         first = onboarding.save_admin_profile(**params)["data"]
-        second = onboarding.save_admin_profile(**params)["data"]
+        second = onboarding.save_admin_profile(**(params | {"identity_request_id": str(uuid4())}))["data"]
         self.assertEqual(first["person"], second["person"])
         code = personnel_file.get_my_personnel_file()["data"]["header"]["shared_person_code"]
         self.assertTrue(code.isdigit())
+        self.assertEqual(first["mobile"], "")
+        self.assertTrue(session.login_state()["data"]["admin_profile_complete"])
+        self.assertEqual(frappe.db.get_value("ASOUD Floating Detail", code, "detail_type"), "Employee")
+        people = party.list_parties(self.company, search=code, role="Employee")["data"]
+        rows = [row for row in people if row["name"] == first["person"]]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["shared_person_code"], code)
+        self.assertNotIn("Employee", rows[0]["roles"])
         self.assertEqual(frappe.db.count("ASOUD Floating Detail", {
             "linked_doctype": "ASOUD Party Profile", "linked_document": first["person"],
         }), 1)
         self.assertTrue(frappe.db.get_value("ASOUD Party Profile", first["person"], "person_identity"))
         self.assertFalse(frappe.db.exists("Employee", {"user_id": ADMIN}))
+
+    def test_explicit_retry_completes_unambiguous_legacy_first_office_owner(self):
+        office = self.company
+        self.login(ADMIN)
+        profile = onboarding.save_admin_profile("مریم", "صاحب دفتر")["data"]["person"]
+        self.login("Administrator")
+        if not frappe.db.exists("ASOUD Company Setup", office):
+            frappe.get_doc({"doctype": "ASOUD Company Setup", "company": office,
+                            "office_type": "Legal"}).insert()
+        frappe.db.set_value("ASOUD Company Setup", office, {
+            "office_saved": 1, "parent_office": "ندارد", "office_admin": ADMIN,
+        })
+        frappe.db.set_single_value("ASOUD Settings", "first_office_company", office)
+        frappe.db.set_single_value("ASOUD Settings", "first_office_created_by", ADMIN)
+        frappe.db.set_value("ASOUD Party Profile", profile, {
+            "company": office, "identity_request_key": None, "identity_request_hash": None,
+            "identity_review_required": 0,
+        })
+        self.login(ADMIN)
+        self.assertIsNone(personnel_file.get_my_personnel_file()["data"]["header"]["shared_person_code"])
+        for _ in range(2):
+            self.assertEqual(onboarding.save_admin_profile("مریم", "صاحب دفتر")["data"]["person"], profile)
+        code = personnel_file.get_my_personnel_file()["data"]["header"]["shared_person_code"]
+        self.assertTrue(code.isdigit())
+        self.assertEqual(frappe.db.count("ASOUD Floating Detail", {
+            "linked_doctype": "ASOUD Party Profile", "linked_document": profile,
+        }), 1)
 
     def test_admin_own_file_uses_standard_personnel_without_employee(self):
         frappe.set_user(ADMIN)

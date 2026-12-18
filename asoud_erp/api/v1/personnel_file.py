@@ -86,7 +86,8 @@ def _header(person, employee, row, today):
         "employment_type": row.get("employment_type") or "",
         "date_of_joining": row.get("date_of_joining") or "",
         "service_length": service_length(row.get("date_of_joining"), today,
-                                         employee.relieving_date if employee else None),
+                                         employee.relieving_date if employee else None,
+                                         status=employee.status if employee else None),
         "linked": bool(employee),
     }
 
@@ -178,7 +179,8 @@ def _employment(employee, row, today):
         "date_of_joining": row.get("date_of_joining") or "",
         "status": employee.status if employee else "",
         "service_length": service_length(row.get("date_of_joining"), today,
-                                         employee.relieving_date if employee else None),
+                                         employee.relieving_date if employee else None,
+                                         status=employee.status if employee else None),
     }
     if employee:
         from asoud_erp.services.office_permission_scope import hr_subject_access
@@ -305,6 +307,8 @@ def _salary(employee, row, manager, today):
         result["legacy"] = {key: row.get(key) for key in personnel_api.FINANCIAL_FIELDS}
     if not employee or not _has("Salary Structure Assignment"):
         return result
+    if not frappe.has_permission("Salary Structure Assignment", "read") and employee.user_id != user:
+        return {**result, "visible": False}
     result["currency"] = frappe.get_cached_value("Company", employee.company, "default_currency")
     assignments = frappe.get_all("Salary Structure Assignment",
                                  filters={"employee": employee.name, "company": employee.company, "docstatus": 1},
@@ -314,6 +318,14 @@ def _salary(employee, row, manager, today):
                 "base": flt(a.base), "variable": flt(a.variable), "currency": a.currency} for a in assignments]
     result["history"] = history
     result["current"] = next((a for a in history if as_date(a["from_date"]) <= today), None)
+    if manager and not history:
+        from asoud_erp.api.v1.payroll import _existing_assignment, can_start_initial_assignment
+
+        if can_start_initial_assignment(employee.company, employee):
+            existing = _existing_assignment(employee.company, employee.name)
+            result["initial_assignment_state"] = "draft" if existing == 0 else (
+                "available" if existing is None else "unavailable"
+            )
     slip = [] if scoped and not has_grant(user, employee.company, "Salary Slip", "read") else frappe.get_all(
                           "Salary Slip", filters={"employee": employee.name, "company": employee.company, "docstatus": 1},
                           fields=["name"], order_by="start_date desc", limit_page_length=1)
@@ -334,16 +346,21 @@ def _salary(employee, row, manager, today):
 
 
 def _documents(person, employee, today):
-    rows, linked = [], set()
-    for record in frappe.get_all("ASOUD Personnel Record",
-                                 filters={"party": person.name, "company": person.company, "kind": "document"},
-                                 fields=["name", "title", "record_date", "document_category", "document_number",
-                                         "expiry_date", "native_doctype", "native_name"],
-                                 order_by="record_date desc, creation desc"):
-        filename = ""
-        if record.native_doctype == "File" and record.native_name:
-            linked.add(record.native_name)
-            filename = frappe.db.get_value("File", record.native_name, "file_name") or ""
+    rows = []
+    records = frappe.get_all(
+        "ASOUD Personnel Record",
+        filters={"party": person.name, "company": person.company, "kind": "document"},
+        fields=["name", "title", "record_date", "document_category", "document_number",
+                "expiry_date", "native_doctype", "native_name"],
+        order_by="record_date desc, creation desc",
+        limit_page_length=0,
+    )
+    linked = {record.native_name for record in records if record.native_doctype == "File" and record.native_name}
+    filenames = {row.name: row.file_name for row in frappe.get_all(
+        "File", filters={"name": ["in", sorted(linked)]}, fields=["name", "file_name"], limit_page_length=0,
+    )} if linked else {}
+    for record in records:
+        filename = filenames.get(record.native_name, "") if record.native_doctype == "File" else ""
         rows.append({"id": record.name, "title": record.title, "category": record.document_category or "",
                      "document_number": record.document_number or "", "issue_date": str(record.record_date or ""),
                      "expiry_date": str(record.expiry_date or ""),
@@ -781,6 +798,8 @@ def add_promotion(name: str, promotion_date: str, designation: str | None = None
             frappe.throw("برای تغییر واحد یا جایگاه این پرسنل از مدیریت انتساب در ساختار سازمانی استفاده کنید.")
         designation = resolve_link("job_title", designation, employee.company)
         department = resolve_link("department", department, employee.company)
+    if branch:
+        branch = resolve_link("branch", branch, employee.company)
     changes = {key: value for key, value in {"designation": designation, "department": department,
                                               "branch": branch, "employment_type": employment_type}.items() if value}
     try:
@@ -820,8 +839,15 @@ def _change_chart_assignment(employee, effective, destination, mode, manager, re
     key = f"employee:{employee.name}"
     current = next((row for row in rows if key in row.get("occupants", []) or row.get("employee") == key), None)
     target = next((row for row in rows if row["code"] == destination), None) if destination else current
-    if not current or not target:
-        frappe.throw("جایگاه فعلی و جایگاه مقصد باید در چارت این دفتر معتبر باشند.")
+    if not target:
+        frappe.throw("جایگاه مقصد باید در چارت این دفتر معتبر باشد.")
+    if current is None:
+        if effective > getdate():
+            frappe.throw("اولین انتساب جایگاه با تاریخ آینده از این فرم قابل ثبت نیست.")
+        if "occupants" not in target:
+            target["occupants"] = [target["employee"]] if target.get("employee") else []
+        target["occupants"].append(key)
+        current = target
     for row in (current, target):
         if "occupants" not in row:
             row["occupants"] = [row["employee"]] if row.get("employee") else []

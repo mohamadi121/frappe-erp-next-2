@@ -594,6 +594,27 @@ class TestForms(APITestCase):
         loaded = forms.get_form(saved["name"])["data"]["schema"]
         self.assertEqual(loaded["review_text"], draft_schema["review_text"])
 
+    def test_generic_template_display_round_trips_without_rewriting_published_revision(self):
+        body = {"key": "body", "label": "متن قالبی", "type": "Display", "readonly": True}
+        for document, payload in ((False, schema("درخواست قالبی")), (True, document_schema("سند قالبی"))):
+            ref = "posting_date" if document else "amount"
+            original = {**body, "template_body": "مقدار {{form." + ref + "}}"}
+            payload["sections"][0]["fields"].append(original)
+            saved = forms.save_form(self.company, payload, client_id=("d2" if document else "d3") * 12)["data"]
+            revision = forms.transition(saved["name"], "publish", expected_version=saved["draft_version"])["data"]
+            archive = forms.get_form(saved["name"], manage=1)["data"]
+            self.assertEqual(archive["schema"]["sections"][0]["fields"][-1], original)
+            updated = {**original, "template_body": "متن تازه"}
+            payload["sections"][0]["fields"][-1] = updated
+            edited = forms.save_form(self.company, payload, name=saved["name"],
+                                     expected_version=archive["draft_version"])["data"]
+            self.assertEqual(forms.get_form(saved["name"], manage=1)["data"]["schema"]["sections"][0]["fields"][-1], updated)
+            active = revision["active_revision"]
+            published = forms.transition(saved["name"], "publish", expected_version=edited["draft_version"])["data"]
+            self.assertNotEqual(published["active_revision"], active)
+            archived = json.loads(frappe.db.get_value("ASOUD Form Revision", active, "schema_json"))
+            self.assertEqual(archived["sections"][0]["fields"][-1], original)
+
     def test_builtin_catalog_is_read_only_until_open_and_removal_preserves_revision(self):
         from asoud_erp.services.form_schema import validate_schema
         from asoud_erp.services.hr_form_catalog import catalog, form_name

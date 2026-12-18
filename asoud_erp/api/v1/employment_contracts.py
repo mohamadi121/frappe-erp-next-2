@@ -58,6 +58,22 @@ def _has_payroll_permission(company: str) -> bool:
     return bool(set(PAYROLL_ROLES) & office_roles(frappe.session.user, company))
 
 
+def _contract_salary_source(company, employee, effective):
+    """Resolve the same submitted HRMS source for preview and draft snapshots."""
+    currency = frappe.get_cached_value("Company", company, "default_currency")
+    assignments = frappe.get_all(
+        "Salary Structure Assignment",
+        filters={"employee": employee, "company": company, "docstatus": 1,
+                 "from_date": ["<=", effective]},
+        fields=["base", "currency", "from_date"],
+        order_by="from_date desc, creation desc", limit_page_length=2,
+    )
+    if not assignments or len(assignments) > 1 and assignments[0].from_date == assignments[1].from_date:
+        return {}, currency
+    assignment = assignments[0]
+    return {"payroll.base_salary": assignment.base}, assignment.currency or currency
+
+
 def _template_name(company: str) -> str:
     return hashlib.sha256(f"asoud-contract-template:{company}".encode()).hexdigest()[:32]
 
@@ -370,20 +386,13 @@ def prepare_contract(company: str, employee: str, template_version: int | None =
 
     has_payroll = _has_payroll_permission(company)
     salary_values: dict[str, Any] = {}
+    currency = frappe.get_cached_value("Company", company, "default_currency")
     effective = getdate(start_date) if start_date else getdate()
 
     if has_payroll:
-        assignments = frappe.get_all(
-            "Salary Structure Assignment",
-            filters={"employee": employee, "company": company, "docstatus": 1, "from_date": ["<=", effective]},
-            fields=["base", "variable", "currency"],
-            order_by="from_date desc, creation desc",
-            limit_page_length=1,
-        )
-        if assignments:
-            salary_values["payroll.base_salary"] = assignments[0].base
+        salary_values, currency = _contract_salary_source(company, employee, effective)
 
-    salary_calc = calculate_salary_items(salary_rows if has_payroll else [], salary_values)
+    salary_calc = calculate_salary_items(salary_rows if has_payroll else [], salary_values, currency=currency)
 
     context = {
         "personnel": build_personnel_context(emp, employee_code(company, employee)),
@@ -712,19 +721,14 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
             return get_contract(existing_entry.reference_name)
 
     # Stored amounts are resolved at the effective date; client amounts are never authoritative.
-    assignments = [] if amendment else frappe.get_all(
-        "Salary Structure Assignment",
-        filters={"employee": employee, "company": company, "docstatus": 1,
-                 "from_date": ["<=", getdate(start_date)]},
-        fields=["base"], order_by="from_date desc, creation desc", limit_page_length=1,
-    )
-    salary_values = {"payroll.base_salary": assignments[0].base} if assignments else {}
-
     template_data = _get_active_template_data(company)
     clauses = template_data.get("clauses", DEFAULT_CLAUSES)
     salary_rows = [] if amendment else template_data.get("salary_rows", DEFAULT_SALARY_ROWS)
 
-    salary_calc = calculate_salary_items(salary_rows, salary_values)
+    salary_values, currency = ({}, None) if amendment else _contract_salary_source(
+        company, employee, getdate(start_date),
+    )
+    salary_calc = calculate_salary_items(salary_rows, salary_values, currency=currency)
 
     context = {
         "personnel": build_personnel_context(emp, employee_code(company, employee)),

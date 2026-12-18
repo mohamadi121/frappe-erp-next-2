@@ -76,6 +76,87 @@ class TestPersonIdentity(APITestCase):
         self.assertNotIn("identity_review_national_id", second)
         self.assertFalse(frappe.db.get_value(person_identity.PARTY, second["name"], "person_identity"))
 
+    def test_personnel_cursor_returns_complete_office_list(self):
+        created = [
+            party.save_party(**{
+                **self.payload, "display_name": f"پرسنل آزمایشی {uuid4().hex}",
+                "identity_request_id": str(uuid4()),
+            })["data"]["name"]
+            for _ in range(3)
+        ]
+        expected = sorted(row["id"] for row in personnel.list_personnel(self.company)["data"]["rows"])
+        ids = []
+        cursor = None
+        for _ in range(len(expected) + 1):
+            page = personnel.list_personnel(self.company, limit_page_length=2, after=cursor)["data"]
+            self.assertLessEqual(len(page["rows"]), 2)
+            ids.extend(row["id"] for row in page["rows"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+            self.assertEqual(cursor, ids[-1])
+        self.assertIsNone(cursor)
+        self.assertEqual(ids, expected)
+        self.assertTrue(set(created).issubset(ids))
+
+    def test_completing_personnel_copies_personal_fields_and_keeps_code(self):
+        created = party.save_party(**self.payload)["data"]
+        name = created["name"]
+        detail = personnel.get_personnel(name)["data"]
+        personal = {"marital_status": "Single", "blood_group": "O+",
+                    "emergency_contact_name": "مریم", "emergency_phone": "۰۹۱۲۱۲۳۴۵۶۷",
+                    "emergency_relation": "خواهر"}
+        personnel.update_personnel(name, personal, detail["revision"], "pending-to-employee-01")
+        payload = {key: value for key, value in self.payload.items() if key != "identity_request_id"}
+        completed = party.save_party(
+            **payload, name=name, employee_gender="Male", birth_date="1990-01-01",
+            date_of_joining="2025-01-01",
+        )["data"]
+        self.assertTrue(completed["employee"])
+        self.assertEqual(completed["shared_person_code"], created["shared_person_code"])
+        reloaded = personnel.get_personnel(name)["data"]["profile"]
+        personal["emergency_phone"] = "09121234567"
+        self.assertEqual({key: reloaded[key] for key in personal}, personal)
+
+    def test_party_edit_round_trips_compound_employee_names(self):
+        created = party.save_party(**{
+            **self.payload, "display_name": "محمد رضا نوری زاده",
+            "first_name": "محمد رضا", "last_name": "نوری زاده",
+            "employee_gender": "Male", "birth_date": "1990-01-01",
+            "date_of_joining": "2025-01-01",
+        })["data"]
+        details = personnel.get_personnel(created["name"])["data"]["profile"]
+        self.assertEqual((details["first_name"], details["last_name"]), ("محمد رضا", "نوری زاده"))
+        row = next(item for item in party.list_parties(self.company, search="نوری زاده")["data"]
+                   if item["name"] == created["name"])
+        self.assertEqual((row["first_name"], row["last_name"]), ("محمد رضا", "نوری زاده"))
+        edited = party.save_party(
+            name=created["name"], company=self.company, party_type="Individual", roles=["Employee"],
+            display_name="محمد امین نوری زاده", first_name="محمد امین", last_name="نوری زاده",
+            employee_gender="Male", birth_date="1990-01-01", date_of_joining="2025-01-01",
+        )["data"]
+        self.assertEqual(edited["employee"], created["employee"])
+        self.assertEqual(edited["shared_person_code"], created["shared_person_code"])
+        self.assertEqual((edited["first_name"], edited["last_name"]), ("محمد امین", "نوری زاده"))
+
+    def test_inventory_flags_legacy_person_without_allocating_or_merging(self):
+        from asoud_erp.services.person_identity_audit import mapping_report
+
+        payload = {key: value for key, value in self.payload.items() if key != "identity_request_id"}
+        first = party.save_party(**payload)["data"]
+        second = party.save_party(**payload)["data"]
+        self.assertNotEqual(first["name"], second["name"])
+        self.assertIsNone(second["shared_person_code"])
+        report = mapping_report()
+        self.assertIn(second["name"], report["by_reason"]["no_linked_detail"])
+        self.assertIn(second["name"], report["by_reason"]["manual_review"])
+        self.assertIn(tuple(sorted((first["name"], second["name"]))),
+                      report["possible_duplicate_groups"])
+        self.assertFalse(frappe.db.get_value(person_identity.PARTY, second["name"], "person_identity"))
+        self.assertFalse(frappe.db.exists("ASOUD Floating Detail", {
+            "linked_doctype": person_identity.PARTY, "linked_document": second["name"],
+        }))
+
     def test_registration_without_identity_key_still_issues_a_code(self):
         payload = {key: value for key, value in self.payload.items() if key != "identity_request_id"}
         first = party.save_party(**payload)["data"]

@@ -22,6 +22,16 @@ Salary Structure (HRMS) ─▶ create_salary_structure_assignment ─▶ create_
 | `submit_payroll_salary_slips(payroll_entry)` | POST | submits the draft slips; HRMS books the accrual journal entry |
 | `list_payroll_entries(company, …)` · `get_payroll_entry(name)` | GET | entry with its slips (`gross_pay`, `total_deduction`, `net_pay`) and totals |
 
+From the personnel file, call `payroll_options(company, initial_employee)`
+for permitted structures and the native Employee's earliest date. Save via
+`create_salary_structure_assignment(..., initial_only=1, submit=0)`. This
+mode permits only a new native draft, always uses the company's payable
+account and the selected structure's currency, and serializes repeated
+initial requests on the Employee record. Any existing non-cancelled
+assignment (including a draft or future assignment) blocks this initial path.
+Submission and payroll calculation remain in HRMS. This does not create a
+payslip, journal entry or payment.
+
 ## Site configuration HRMS needs
 
 - Company: *Default Payroll Payable Account* and a default *Cost Center*.

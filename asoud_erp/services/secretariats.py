@@ -54,7 +54,24 @@ def list_secretariats(company=None, status="all", search="", start=0):
 
 def get_secretariat(company, secretariat_id):
     company = current_office(company)
-    return _details(_document(company, secretariat_id))
+    doc = _document(company, secretariat_id)
+    from asoud_erp.services.secretariat_workflows import linked_workflow_count
+
+    data = _details(doc)
+    unit_filters = {"company": company, "disabled": 0}
+    if doc.coverage == "Selected":
+        ids = sorted({item.department for item in doc.coverage_items if item.department})
+        unit_filters["name"] = ["in", ids or [""]]
+    data.update(
+        active_unit_count=frappe.db.count("Department", unit_filters),
+        active_register_count=frappe.db.count(
+            "ASOUD Secretariat Register", {"secretariat": doc.name, "is_active": 1}),
+        linked_workflow_count=linked_workflow_count(doc),
+        modified=str(doc.modified) if doc.modified else None,
+        modified_by_label=(frappe.db.get_value("User", doc.modified_by, "full_name")
+                           if doc.modified_by else None),
+    )
+    return data
 
 
 def _document(company, secretariat_id, *, lock=False):
@@ -80,7 +97,8 @@ def _details(doc):
     detail = frappe._dict(id=doc.name, title=doc.title, code=doc.code, company=company, active=doc.active,
                           coverage=doc.coverage, primary_contact=contact,
                           company_name=frappe.db.get_value("Company", company, "company_name") or company,
-                          can_edit=_can_edit(doc))
+                          can_edit=_can_edit(doc),
+                          numbering_abbreviation=doc.get("numbering_abbreviation") or None)
     _add_unit_labels([detail], branch_has_company(), separate_branches=True)
     _add_member_counts([detail])
     return detail

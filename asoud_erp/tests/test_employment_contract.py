@@ -91,6 +91,7 @@ def test_salary_calculation_with_missing_values_explicit_state():
     assert calc["items"][1]["formatted_amount"] == "اطلاعات موجود نیست"
     assert calc["total_monthly"] == 235000000
     assert "۲۳۵٬۰۰۰٬۰۰۰" in calc["formatted_total_monthly"]
+    assert "ناقص" in calc["formatted_total_monthly"]
 
 
 def test_normalize_search_term():

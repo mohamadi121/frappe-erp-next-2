@@ -39,12 +39,18 @@ def document_status(expiry, today: date) -> str:
     return "valid"
 
 
-def service_length(joining, today: date, until=None) -> dict | None:
+def service_length(joining, today: date, until=None, *, status=None) -> dict | None:
     """Whole years and months of service up to ``until`` (relieving) or today."""
-    start = as_date(joining)
-    if start is None:
+    try:
+        start = as_date(joining)
+        recorded_end = as_date(until)
+    except (TypeError, ValueError):
         return None
-    end = min(as_date(until) or today, today)
+    if start is None or (not until and status in {"Left", "Retired"}):
+        return None
+    if recorded_end and (recorded_end < start or (status in {"Left", "Retired"} and recorded_end > today)):
+        return None
+    end = min(recorded_end or today, today)
     if end < start:
         return {"years": 0, "months": 0, "days": 0}
     months = (end.year - start.year) * 12 + end.month - start.month - (1 if end.day < start.day else 0)

@@ -10,6 +10,8 @@ import frappe
 TYPES = {"Text", "LongText", "Integer", "Decimal", "Money", "Date", "Time", "DateTime",
          "Select", "MultiSelect", "Boolean", "Checkbox", "Link", "Table", "Formula", "Display", "Rating",
          "File", "Image", "Signature", "Barcode", "Schedule"}
+TEMPLATE_TYPES = {"Text", "LongText", "Integer", "Decimal", "Money", "Date", "Time", "DateTime",
+                  "Select", "MultiSelect", "Boolean", "Checkbox", "Rating"}
 SOURCES = {"Employee", "Customer", "Supplier", "Item", "Warehouse", "Account", "Cost Center",
            "Project", "Department", "Attendance", "Shift Type", "Leave Type", "Training Event", "Asset"}
 SCOPED_SOURCES = {"Attendance", "Shift Type", "Leave Type", "Training Event", "Asset"}
@@ -212,6 +214,21 @@ def validate_schema(raw):
             kind = field.get("type")
             if not 1 <= len(str(field.get("label", "")).strip()) <= 140 or kind not in TYPES:
                 fail("عنوان یا نوع فیلد نامعتبر است.")
+            if "template_body" in field:
+                body = field["template_body"]
+                if (kind != "Display" or nested or schema.get("kind") not in {"Request", "Document"}
+                        or field.get("readonly") is not True or field.get("required")
+                        or any(field.get(k) for k in ("fetch_from", "default_source", "default", "compare", "native_key"))
+                        or not isinstance(body, str) or not 1 <= len(body.strip()) <= 6000):
+                    fail("متن قالبی فقط به‌صورت متن نمایشی در فرم سند یا درخواست مجاز است.")
+                pattern = r"\{\{form\.([a-z][a-z0-9_]{0,59})\}\}"
+                refs = set(re.findall(pattern, body))
+                remainder = re.sub(pattern, "", body)
+                allowed = {f["key"] for f in items if isinstance(f, dict) and isinstance(f.get("key"), str)
+                           and isinstance(f.get("type"), str) and f["type"] in TEMPLATE_TYPES and f.get("sensitive") is not True
+                           and f.get("visible") is not False and not f.get("fetch_from")}
+                if "{{" in remainder or "}}" in remainder or refs - allowed:
+                    fail("متن قالبی شامل فیلد ناشناخته، پنهان یا غیرمجاز است.")
             if kind == "Link" and field.get("source") not in SOURCES:
                 fail("منبع اطلاعات سیستم معتبر نیست.")
             if kind == "Schedule" and nested:
@@ -806,7 +823,7 @@ def validate_values(schema, raw, company, _file_budget=None):
             fail('مقدار روز بعد باید بله یا خیر باشد.')
         values.setdefault(companion, False)
     for field in definitions:
-        if field.get('compare'):
+        if field.get('compare') or "template_body" in field:
             values.pop(field['key'], None)
         elif field.get('readonly') or field['type'] == 'Display':
             values[field['key']] = default_value(field, company)
@@ -834,7 +851,7 @@ def validate_values(schema, raw, company, _file_budget=None):
             if formula.get('table'):
                 compute(by_key[formula['table']])
         state = flags(field, schema, values)
-        if field['type'] == 'Schedule':
+        if field['type'] == 'Schedule' or "template_body" in field:
             values.pop(field['key'], None)
             evaluating.remove(field['key'])
             calculated.add(field['key'])

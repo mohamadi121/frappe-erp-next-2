@@ -104,9 +104,15 @@ is created and the answer is `{created: false, already_exists: true, office}`; o
 Records `first_office_company/created_by/created_on` in `ASOUD Settings` and `office_admin` on the office.
 Non-admins: `PermissionError`, audited as `onboarding.denied`.
 
-### `onboarding.get_admin_profile()` — GET / `onboarding.save_admin_profile(first_name, last_name, mobile, national_id?, email?)` — POST
-Attaches identity data to the existing account (never creates a User, Employee, role or tafsili code).
-Persian digits are normalised; mobile (`09xxxxxxxxx`), national id (checksum) and e-mail are validated; a mobile used by
+### `onboarding.get_admin_profile()` — GET / `onboarding.save_admin_profile(first_name, last_name, mobile?, national_id?, email?, identity_request_id?)` — POST
+First and last names are sufficient. This attaches one individual Party profile to the existing account;
+it never creates a User, Employee, role or employment record. With a valid office and no identity
+conflict, the standard allocator uses the active default Employee detail group and exposes its code
+as the shared personnel code. Before the first office exists, the Party is saved immediately and
+the same profile receives its detail when the first office is created, if that group is available.
+Repeated writes preserve an existing detail and do not assign a second one. Login and dossier reads
+do not allocate details. Ambiguous historical links are not repaired by guessing.
+Persian digits are normalised; supplied mobile (`09xxxxxxxxx`), national id (checksum) and e-mail are validated; a mobile used by
 another account is refused. Changing the mobile or e-mail resets its verified flag. Returns
 `{username, role, active, first_name, last_name, mobile, national_id, email, mobile_verified, email_verified, completed, person}`.
 Mobile/e-mail verification flows are not implemented: the flags stay false.

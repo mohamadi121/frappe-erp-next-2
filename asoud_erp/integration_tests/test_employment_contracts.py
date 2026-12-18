@@ -274,6 +274,14 @@ class TestEmploymentContracts(APITestCase):
         row = next(row for row in api.list_contracts(comp)["data"] if row["contract_id"] == draft["contract_id"])
         self.assertEqual((row["employee"], row["employee_code"]), (employee, expected))
 
+        # A conflicting start date must not guess which amount to show.
+        frappe.get_doc({"doctype": "Salary Structure Assignment", "name": uuid4().hex,
+                        "employee": employee, "company": comp, "from_date": "2040-01-01",
+                        "base": 2345678, "docstatus": 1}).db_insert()
+        ambiguous = api.prepare_contract(comp, employee, start_date=effective)["data"]
+        self.assertIsNone(amount(ambiguous))
+        self.assertEqual(amount(api.get_contract(saved["contract_id"])["data"]), 1234567)
+
     def test_hr_manager_has_no_implicit_payroll_permission(self):
         frappe.set_user(HR_MANAGER_USER)
         self.assertFalse(api._has_payroll_permission(company()))

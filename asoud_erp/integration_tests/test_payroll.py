@@ -66,6 +66,28 @@ class TestPayroll(APITestCase):
         setup_payroll(self.company)
         self.user, self.employee, self.department = payroll_employee(self.company)
 
+    def test_initial_assignment_creates_only_one_native_draft(self):
+        opts = payroll.payroll_options(self.company, initial_employee=self.employee)["data"]
+        self.assertIn(STRUCTURE, [row.name for row in opts["salary_structures"]])
+        self.assertEqual(opts["minimum_date"], "2020-01-01")
+        with self.assertRaises(frappe.PermissionError):
+            payroll.payroll_options(self.company, initial_employee="not-in-this-office")
+        with self.assertRaises(frappe.ValidationError):
+            payroll.create_salary_structure_assignment(self.employee, STRUCTURE, "2019-12-31", 100,
+                                                       initial_only=1)
+        draft = payroll.create_salary_structure_assignment(
+            self.employee, STRUCTURE, "2040-01-01", 100, submit=1, initial_only=1,
+        )["data"]
+        self.assertEqual(draft["docstatus"], 0)
+        self.assertEqual(frappe.db.get_value(payroll.ASSIGNMENT, draft["name"], "currency"), opts["currency"])
+        with self.assertRaises(frappe.ValidationError):
+            payroll.create_salary_structure_assignment(self.employee, STRUCTURE, "2040-01-01", 100,
+                                                       initial_only=1)
+        self.assertEqual(frappe.db.count("Salary Structure Assignment", {"employee": self.employee}), 1)
+        frappe.set_user(self.user)
+        with self.assertRaises(frappe.PermissionError):
+            payroll.payroll_options(self.company, initial_employee=self.employee)
+
     def test_assign_run_and_submit_payroll(self):
         options = payroll.payroll_options(self.company)["data"]
         self.assertIn(STRUCTURE, [row.name for row in options["salary_structures"]])

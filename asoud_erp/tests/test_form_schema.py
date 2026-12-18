@@ -36,6 +36,33 @@ def test_valid_schema_uses_stable_option_ids(schema):
     assert [option["id"] for option in result["sections"][0]["fields"][2]["options"]] == ["normal", "urgent"]
 
 
+@pytest.mark.parametrize("kind", ["Request", "Document"])
+def test_template_display_uses_existing_schema_and_drops_client_output(schema, kind):
+    payload = valid_schema()
+    payload["kind"] = kind
+    if kind == "Document":
+        payload["target"] = "Journal Entry"
+    payload["sections"][0]["fields"].append({
+        "key": "body", "label": "متن", "type": "Display", "readonly": True,
+        "template_body": "مبلغ {{form.amount}}، اولویت {{form.priority}}",
+    })
+    validated = schema.validate_schema(payload)
+    assert schema.fields(validated)[-1]["template_body"] == "مبلغ {{form.amount}}، اولویت {{form.priority}}"
+    assert "body" not in schema.validate_values(validated, {"amount": 1, "priority": "normal", "body": "client"}, "Test")
+
+
+@pytest.mark.parametrize("ref", ["form.tax", "form.secret", "form.missing", "personnel.salary"])
+def test_template_display_rejects_unavailable_sources(schema, ref):
+    payload = valid_schema()
+    payload["sections"][0]["fields"] += [
+        {"key": "secret", "label": "محرمانه", "type": "Text", "sensitive": True},
+        {"key": "body", "label": "متن", "type": "Display", "readonly": True,
+         "template_body": "{{" + ref + "}}"},
+    ]
+    with pytest.raises(ValueError, match="غیرمجاز"):
+        schema.validate_schema(payload)
+
+
 def test_schema_versions_accepted_and_rejected(schema):
     payload = valid_schema()
     # Omitting schema_version defaults to 1 and is accepted

@@ -99,6 +99,7 @@ def _ensure_employee(
     date_of_joining: str | None,
     mobile: str | None,
     email: str | None,
+    name_parts: tuple[str, str] | None = None,
 ) -> str:
     if not company or not frappe.db.exists("Company", company):
         frappe.throw(_("A valid company is required for an employee"))
@@ -118,7 +119,10 @@ def _ensure_employee(
         )
     if employee and doc.company != company:
         frappe.throw(_("Employee company mismatch"))
-    if not employee or doc.employee_name != title:
+    if name_parts is not None:
+        doc.first_name, doc.last_name = name_parts
+        doc.middle_name = None
+    elif not employee or doc.employee_name != title:
         doc.first_name = title
         doc.middle_name = None
         doc.last_name = None
@@ -302,7 +306,19 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
     require_roles(("System Manager", "Accounts Manager", "Accounts User"))
     require_company(company)
     filters = {"disabled": 0, "company": company}
-    if role:
+    if role == "Employee":
+        from asoud_erp.api.v1.personnel import registered_admin_profiles
+
+        admins = registered_admin_profiles(company)
+        if admins:
+            ordinary = frappe.get_all(
+                "ASOUD Party Profile", filters={**filters, "roles_text": ["like", '%"Employee"%']},
+                pluck="name", limit_page_length=0,
+            )
+            filters["name"] = ["in", list(dict.fromkeys([*ordinary, *admins]))]
+        else:
+            filters["roles_text"] = ["like", '%"Employee"%']
+    elif role:
         filters["roles_text"] = ["like", f'%"{role}"%']
     or_filters = None
     if search:
@@ -375,6 +391,22 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
     identities = person_identity.profile_identities(company, rows)
     codes = person_identity.profile_codes(company, rows)
     can_review = person_identity.eligible_review(company, rows, identities)
+    detail_rows = frappe.get_all(
+        "ASOUD Floating Detail",
+        filters={"linked_doctype": "ASOUD Party Profile", "linked_document": ["in", [row.name for row in rows]],
+                 "disabled": 0},
+        fields=["name", "detail_code", "detail_group", "detail_type", "linked_document"],
+        order_by="detail_code asc", limit_page_length=0,
+    ) if rows else []
+    groups = sorted({item.detail_group for item in detail_rows if item.detail_group})
+    group_titles = {group.name: group.group_name for group in frappe.get_all(
+        "ASOUD Detail Group", filters={"name": ["in", groups]}, fields=["name", "group_name"], limit_page_length=0,
+    )} if groups else {}
+    details_by_party = {}
+    for detail in detail_rows:
+        profile_id = detail.pop("linked_document")
+        detail["group_title"] = group_titles.get(detail.detail_group)
+        details_by_party.setdefault(profile_id, []).append(detail)
     for row in rows:
         row.pop("user", None)
     for row in rows:
@@ -384,7 +416,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
         row["identity_review_required"] = bool(row.identity_review_required)
         row.pop("person_identity", None)
         row.pop("identity_request_key", None)
-        row.update(shared_values(row))
+        row.update(shared_values(row, combine_given_names=True))
         assignment = chart_assignment(company, row.employee) or {}
         if assignment.get("position_id"):
             row["position_code"] = assignment["position_id"]
@@ -394,21 +426,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
         if not may_read_bank:
             for field in BANK_FIELDS:
                 row.pop(field, None)
-        details = frappe.get_all(
-            "ASOUD Floating Detail",
-            filters={
-                "linked_doctype": "ASOUD Party Profile",
-                "linked_document": row["name"],
-                "disabled": 0,
-            },
-            fields=["name", "detail_code", "detail_group", "detail_type"],
-            order_by="detail_code asc",
-            limit_page_length=0,
-        )
-        for detail in details:
-            detail["group_title"] = frappe.db.get_value(
-                "ASOUD Detail Group", detail["detail_group"], "group_name"
-            )
+        details = details_by_party.get(row.name, [])
         row["floating_details"] = details
         row["detail_groups"] = [value["detail_group"] for value in details]
     return success(rows)
@@ -466,15 +484,26 @@ def save_party(
     employee_roles: str | list[str] | None = None,
     identity_request_id: str | None = None,
     position_code: str | None = None,
+    first_name: str | None = None,
+    last_name: str | None = None,
 ) -> dict:
     creation_payload = {key: value for key, value in locals().items()
-                        if key != "identity_request_id" and (key != "position_code" or value)}
+                        if key != "identity_request_id"
+                        and (key not in {"position_code", "first_name", "last_name"} or value is not None)
+                        and (key != "position_code" or value)}
     require_roles(("System Manager", "Accounts Manager", "Accounts User"))
     if party_type not in {"Individual", "Organization"}:
         frappe.throw(_("Party type must be Individual or Organization"))
     if not display_name or len(display_name.strip()) < 3:
         frappe.throw(_("Display name must contain at least 3 characters"))
     selected_roles = _parse_roles(roles)
+    name_parts = None
+    if first_name is not None or last_name is not None:
+        name_parts = (str(first_name or "").strip(), str(last_name or "").strip())
+        if (party_type != "Individual" or "Employee" not in selected_roles or not all(name_parts)
+                or any(len(part) > 140 for part in name_parts)
+                or " ".join(name_parts) != display_name.strip()):
+            frappe.throw(_("نام و نام خانوادگی با نام نمایشی پرسنل مطابقت ندارند."))
     if "Employee" in selected_roles:
         # The Employee branch writes ERPNext HR master data (gender, birth date,
         # date of joining) and mirrors `job_title` onto the designation, so it is
@@ -687,6 +716,9 @@ def save_party(
     ready_for_employee = "Employee" in selected_roles and all(
         doc.get(field) for field in ("employee_gender", "birth_date", "date_of_joining"))
     if ready_for_employee:
+        from asoud_erp.api.v1.personnel import PRE_EMPLOYMENT_PERSONAL
+
+        linking_new_employee = not doc.employee
         doc.employee = _ensure_employee(
             doc.employee,
             title,
@@ -696,10 +728,13 @@ def save_party(
             doc.date_of_joining,
             mobile,
             email,
+            name_parts,
         )
         from asoud_erp.services.personnel_employee import chart_jobs, shared_values, write_shared
 
         values = {key: doc.get(key) for key in EMPLOYEE_SHARED_FIELDS}
+        if linking_new_employee:
+            values.update({key: doc.get(key) for key in PRE_EMPLOYMENT_PERSONAL if doc.get(key)})
         if doc.job_title and not frappe.db.exists("Designation", doc.job_title) and not frappe.db.exists(
             "Designation", {"designation_name": doc.job_title}
         ) and any(row["title"] == doc.job_title and (not doc.department or row["department"] == doc.department)
@@ -757,6 +792,12 @@ def _assign_initial_position(profile, position_code, department):
 
 def _saved_party_response(doc, selected_groups, replay=False):
     result = doc.as_dict()
+    if doc.employee:
+        names = frappe.db.get_value("Employee", {"name": doc.employee, "company": doc.company},
+                                    ["first_name", "middle_name", "last_name"], as_dict=True)
+        if names:
+            result["first_name"] = " ".join(filter(None, (names.first_name, names.middle_name)))
+            result["last_name"] = names.last_name
     identities = person_identity.profile_identities(doc.company, [result], current=replay)
     result["shared_person_code"] = person_identity.profile_codes(doc.company, [result], current=replay).get(doc.name)
     result["identity_verification_status"] = identities.get(doc.name, (None, None))[1]

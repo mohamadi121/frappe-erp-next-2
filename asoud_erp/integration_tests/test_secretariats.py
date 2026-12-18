@@ -75,7 +75,10 @@ class TestSecretariats(APITestCase):
         draft = dict(year=1405, shared_abbreviation="م", register_abbreviation="و۱",
                      separator="/", digit_width="۴", start_number="۵۸۰")
         with patch("asoud_erp.services.secretariat_numbering._period", return_value=(None, None, None)):
-            self.assertIsNone(get_options(**args)["data"]["year"])
+            blocked = get_options(**args)["data"]
+            self.assertIsNone(blocked["year"])
+            self.assertTrue(blocked["can_prepare"])
+            self.assertFalse(blocked["can_edit"])
             with self.assertRaisesRegex(frappe.ValidationError, "زمانی"):
                 save(**args, revision="missing", **draft)
         with patch("asoud_erp.services.secretariat_numbering._period", return_value=(1405, "Asia/Tehran", "fixture")):
@@ -93,6 +96,9 @@ class TestSecretariats(APITestCase):
             saved = save(**args, revision=initial["revision"], **draft)["data"]
             self.assertTrue(saved["saved"])
             self.assertTrue(saved["shared_locked"])
+            details = api.get_secretariat(self.company, parent.name)["data"]
+            self.assertEqual(details["numbering_abbreviation"], "م")
+            self.assertEqual(details["active_register_count"], 0)
             self.assertEqual(save(**args, revision=initial["revision"], **draft)["data"], saved)
             self.assertEqual(registers.get_secretariat_register(**args)["data"]["numbering_saved_year"], 1405)
             with self.assertRaisesRegex(frappe.ValidationError, "تغییر کرده"):

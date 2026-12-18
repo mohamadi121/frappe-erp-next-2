@@ -28,6 +28,14 @@ def test_service_length() -> None:
     assert service_length("2026-09-26", TODAY) == {"years": 0, "months": 0, "days": 0}
     assert service_length("2020-01-31", TODAY, until="2021-02-28")["months"] == 0
     assert service_length("2020-01-31", TODAY, until="2021-02-28")["years"] == 1
+    assert service_length("2020-01-31", TODAY, status="Left") is None
+    assert service_length("2020-01-31", TODAY, status="Retired") is None
+    assert service_length("2020-01-31", TODAY, until="2019-12-31") is None
+    assert service_length("2020-01-31", TODAY, until="2021-01-31", status="Left")["years"] == 1
+    assert service_length("invalid", TODAY, status="Active") is None
+    assert service_length("2020-01-31", TODAY, until="invalid", status="Active") is None
+    assert service_length("2020-01-31", TODAY, until="2027-01-31", status="Retired") is None
+    assert service_length("2020-01-31", TODAY, until="2027-01-31", status="Active") == service_length("2020-01-31", TODAY)
 
 
 @pytest.mark.parametrize("args, state", [

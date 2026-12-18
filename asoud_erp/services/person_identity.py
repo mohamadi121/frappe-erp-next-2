@@ -271,6 +271,7 @@ def assign_staged_first_office_admin(company, actor, *, allow_legacy=False):
         if not needs_review and not profile.identity_review_required:
             profile.flags.asoud_identity_review = allocate(organization)
             profile.save(ignore_permissions=True)
+            allocate_initial_admin_detail(profile)
         return
     profile.company = company
     profile.flags.asoud_first_office_binding = {
@@ -284,8 +285,15 @@ def assign_staged_first_office_admin(company, actor, *, allow_legacy=False):
 
 def allocate_initial_admin_detail(profile):
     """Same initial detail rule without fabricating an Employee or employment."""
+    import frappe
+
     from asoud_erp.api.v1.party import _sync_floating_details
 
+    if not profile.company or not profile.person_identity or profile.disabled or profile.identity_review_required:
+        return
+    identity_office = frappe.db.get_value(IDENTITY, profile.person_identity, "organization")
+    if not identity_office or identity_office != organization_for(profile.company, *_structure()):
+        return
     _sync_floating_details(profile.name, profile.display_name, ["Employee"], primary_role="Employee",
                            new_person=True, internal_registration=True)
 

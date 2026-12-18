@@ -79,9 +79,10 @@ def _context(parent, register, clock, row, *, decorate=True):
                                         "register_abbreviation", order_by="jalali_year desc") if year else None)
         values = dict(register_abbreviation=previous or "", separator="/", digit_width=4, start_number=1)
     effective = row.secretariat_abbreviation if row else shared
+    can_prepare = _can_edit(parent)
     data = dict(year=year, timezone=zone, year_source=source, saved=row is not None,
                 shared_abbreviation=effective, shared_locked=bool(shared),
-                can_edit=bool(year and _can_edit(parent)),
+                can_prepare=can_prepare, can_edit=bool(year and can_prepare),
                 revision=_revision(parent, register, row, clock), **values,
                 samples=(samples(year, effective, values["register_abbreviation"], values["separator"],
                                  values["digit_width"], values["start_number"]) if row else []))

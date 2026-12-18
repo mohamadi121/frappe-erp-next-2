@@ -5,7 +5,7 @@ from uuid import uuid4
 import frappe
 
 from asoud_erp.api.v1 import secretariat_workflows as api
-from asoud_erp.api.v1 import sync, workflow, workflow_runtime
+from asoud_erp.api.v1 import secretariats, sync, workflow, workflow_runtime
 from asoud_erp.integration_tests.fixtures import APITestCase
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.services.secretariat_create import secretariat_insert
@@ -66,11 +66,13 @@ class TestSecretariatWorkflowLinks(APITestCase):
         listing = api.list_links(**self.scope, search='ثبت دبيرخانه')['data']
         self.assertEqual(listing['counts'], {'all': 1, 'Incoming': 1, 'Outgoing': 0})
         self.assertEqual(listing['total'], 1)
+        self.assertEqual(secretariats.get_secretariat(**self.scope)['data']['linked_workflow_count'], 1)
         self.assertEqual(api.list_links(**self.scope, direction='Outgoing')['data']['total'], 0)
         with secretariat_insert():
             rival_parent = frappe.get_doc(doctype='ASOUD Secretariat', title='دبیرخانه دوم آزمایشی',
                                           code='WF-' + uuid4().hex[:9], company=self.company).insert()
         rival_scope = self.scope | {'secretariat_id': rival_parent.name}
+        self.assertEqual(secretariats.get_secretariat(**rival_scope)['data']['linked_workflow_count'], 0)
         rival = api.get_context(**rival_scope, definition=self.definition)['data']
         occupied = next(row for row in rival['stages'] if row['id'] == self.stage)
         self.assertTrue(occupied['occupied'])

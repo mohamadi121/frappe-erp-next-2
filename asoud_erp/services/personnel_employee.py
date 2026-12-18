@@ -101,6 +101,15 @@ def _assignable_filters(key, company):
         return {"company": company, "is_group": 0, "disabled": 0}
     if key == "reports_to":
         return {"company": company, "status": "Active"}
+    if key == "branch":
+        field = frappe.get_meta("Branch").get_field("company")
+        # Standard sites without an office link cannot safely offer a new branch.
+        if not field or field.fieldtype != "Link" or field.options != "Company":
+            return {"name": ["in", []]}
+        filters = {"company": company}
+        if frappe.get_meta("Branch").has_field("disabled"):
+            filters["disabled"] = 0
+        return filters
     return {}
 
 
@@ -109,6 +118,8 @@ def resolve_link(key, value, company):
         return value
     doctype, title_field = LINK_FIELDS[key]
     scope = _assignable_filters(key, company)
+    if key == "branch" and "company" not in scope:
+        frappe.throw("ارتباط معتبر شعبه با دفتر در تنظیمات تعریف نشده است.")
     if frappe.db.exists(doctype, value):
         if not scope or frappe.db.exists(doctype, {**scope, "name": value}):
             return value
@@ -161,7 +172,7 @@ def employee_for(person, lock=False):
     return employee
 
 
-def shared_values(person):
+def shared_values(person, *, combine_given_names=False):
     if not person.get("employee"):
         return {}
     employee = employee_for(person)
@@ -169,6 +180,8 @@ def shared_values(person):
               for key, field in EMPLOYEE_FIELDS.items()
               if employee.meta.has_field(field)}
     result["employee_status"] = employee.status
+    if combine_given_names and employee.get("middle_name"):
+        result["first_name"] = " ".join(filter(None, (employee.first_name, employee.middle_name)))
     if not result.get("job_title") and person.get("job_title"):
         result["job_title"] = str(person.job_title)
     result["disabled"] = employee.status != "Active"

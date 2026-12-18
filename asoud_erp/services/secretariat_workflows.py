@@ -181,6 +181,35 @@ def _definitions(parent):
             yield doc
 
 
+def linked_workflow_count(parent):
+    """Count distinct readable definitions linked through the existing design metadata."""
+    if not frappe.has_permission(DEFINITION, "read") or not has_grant(
+            frappe.session.user, parent.company, DEFINITION, "read"):
+        return None
+    definitions = [doc.name for doc in _definitions(parent)]
+    if not definitions:
+        return 0
+    stages = frappe.get_list(STAGE, filters={"workflow_definition": ["in", definitions]},
+                            fields=["workflow_definition", "config_json", "stage_type", "configuration_status"],
+                            limit_page_length=0)
+    registers = _register_rows(parent)
+    linked = set()
+    for stage in stages:
+        link = _link(stage)
+        direction = link.get("direction")
+        if not _eligible(stage) or link.get("secretariat") != parent.name or direction not in DIRECTIONS:
+            continue
+        register_id = link.get("register")
+        if register_id and not isinstance(register_id, str):
+            continue
+        register = registers.get(register_id) if register_id else None
+        if register_id and (not register or register["direction"] != direction
+                            or not register["active"]):
+            continue
+        linked.add(stage.workflow_definition)
+    return len(linked)
+
+
 def listing(company, secretariat_id, search, direction, start):
     query = _page(search, start)
     if direction not in ('all', *DIRECTIONS):

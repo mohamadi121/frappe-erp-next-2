@@ -2,7 +2,22 @@
 
 ## Unreleased
 
+- Expose secretariat summary counts and separate permission to prepare numbering inputs from permission to save an official period.
+
 - Use a stable continuation cursor in My Requests, align standalone tracking labels with saved revisions, and offer authorized private form attachments through the existing download endpoint.
+
+- Validate template text as a presentation-only Display field on generic Request and Document revisions; no DocType migration.
+
+- Allow permitted managers to create one native initial salary-structure draft from a personnel file, without submitting payroll or creating payment documents.
+
+- Preserve the recorded given and family names in the shared personnel editor; do not report an ongoing tenure for a closed Employee with no relieving date.
+- Contract preview and new drafts share one date-effective salary lookup and leave payroll amounts unknown when the latest submitted assignments conflict.
+
+- Personnel directory: optional stable cursor pagination with unchanged legacy response and office access checks.
+- Personnel: support office-validated first chart assignment, include registered administrators in the existing accounting personnel filter, distinguish unauthorized payroll from missing assignments, and label incomplete contract totals in the assignment currency. Existing standard Branch records without an office link are not offered for new assignments.
+- Pending dossiers can record marital status, blood group, and emergency contact on the existing Party. Requires normal schema synchronization of ASOUD Party Profile before use; no data backfill or renumbering.
+
+- First-run administrators can register with their names only. Their office-scoped shared code uses the existing Employee detail group and allocator; no migration is required.
 
 - Office reset and demo-seed reset can delete identified persons (floating detail, profile and shared identity) again; an identity used outside the reset blocks it, and ordinary deletes stay refused.
 - Choosing a detail group for an existing person without a floating detail now returns an error instead of being ignored.

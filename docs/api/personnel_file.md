@@ -31,6 +31,23 @@ For employment-derived office access, an approved exit applies after its recorde
 | `get_my_home()` | GET | the employee home screen (below) |
 | `list_announcements()` | GET | public, unexpired announcements, newest first |
 
+The HR list uses `personnel.list_personnel(company, limit_page_length, after)`.
+Pass an explicit page length (up to 200) and omit `after` on the first request.
+Use the returned `next_cursor` for the next page; a null cursor ends the list.
+Every page reuses the same company and personnel access checks. Without a page
+length the API retains the legacy full-list response. The app searches and counts
+across the complete result and does not replace the offline snapshot with a partial list.
+
+The shared party editor reads name parts from a linked Employee. Optional
+`first_name` and `last_name` submitted with `party.save_party` must match the
+display name and are written to the native Employee when it is created or edited.
+Unlinked legacy parties still have only their display name. Tenure from the
+native employment dates is unknown for a closed employment without an end date
+or for inverted dates; contracts and transfers do not stand in for employment periods.
+Contract preview and new drafts resolve base pay from the submitted assignment
+effective on the selected date. A tie on that effective date leaves the amount
+unknown. Unmapped benefits remain unknown and existing snapshots are not updated.
+
 Document and portrait files keep using `personnel.get_record(id)` (it returns `file` as base64).
 Portrait uploads use the existing `personnel.add_record` call with `kind: "photo"`.
 Until an Employee is linked, the private File belongs to the existing Party Profile
@@ -120,7 +137,7 @@ Values and their meaning:
 
 | Method | HTTP | Purpose |
 | --- | --- | --- |
-| `personnel.update_personnel(name, values, revision, request_id)` | POST | also accepts `marital_status`, `blood_group`, `emergency_contact_name`, `emergency_phone`, `emergency_relation`, `company_email`, `branch`, `reports_to` (Employee id, same company), `final_confirmation_date`, `contract_end_date`, `notice_number_of_days`, all written to Employee |
+| `personnel.update_personnel(name, values, revision, request_id)` | POST | Marital status, blood group and emergency contact fields are writable on the existing Party before employment, without creating an Employee; linked profiles retain the native Employee write path. Employment-only values remain on Employee. New branch assignments require a valid same-company Branch link. |
 | `personnel.add_record(name, payload, request_id)` | POST | documents accept `document_category`, `document_number`, `expiry_date` (not before `date`) |
 | `save_contract(name, start_date, terms, end_date?, contract?, is_signed=0, file?, filename?, submit=0)` | POST | creates, or edits while draft, an ERPNext Contract; `file` = base64 PDF/PNG/JPEG ≤ 5 MB; submitting a contract with an end date also updates the Employee's *contract end date*; returns the contracts list |
 | `add_promotion(name, promotion_date, designation?, department?, branch?, remarks?, position_code?, manager_mode?, manager?, employment_type?)` | POST | `remarks` is required. `employment_type` is a native Employment Type link and is recorded separately in Employee Promotion, with previous/next values. Future records remain drafts without a scheduler. Chart-managed position/manager changes keep their existing path. |

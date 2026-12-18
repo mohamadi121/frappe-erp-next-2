@@ -20,6 +20,9 @@ NUMERIC_PERSONAL_FIELDS = (
     "birth_certificate_number",
 )
 PERSON_IDENTITY_EXTENSIONS = ("nationality", "birth_place", "residence_country")
+PRE_EMPLOYMENT_PERSONAL = {
+    "marital_status", "blood_group", "emergency_contact_name", "emergency_phone", "emergency_relation",
+}
 
 
 def _normalize_numeric(data: dict) -> dict:
@@ -165,6 +168,10 @@ def _row(doc, include_financial=False, codes=None):
     for key in PERSON_IDENTITY_EXTENSIONS:
         if not doc.meta.has_field(key):
             row.pop(key, None)
+    if not doc.employee:
+        for key in PRE_EMPLOYMENT_PERSONAL:
+            if not doc.meta.has_field(key):
+                row.pop(key, None)
     for key in ("department", "job_title", "employment_type", "reports_to"):
         label = f"{key}_label"
         row[label] = ""
@@ -179,7 +186,9 @@ def _row(doc, include_financial=False, codes=None):
 
 
 @frappe.whitelist()
-def list_personnel(company):
+def list_personnel(company, limit_page_length=None, after=None):
+    from asoud_erp.services.transaction_lines import paging
+
     _company(company)
     filters = {"company": company, "roles_text": ["like", '%"Employee"%']}
     if not _manager(company, "read"):
@@ -187,24 +196,55 @@ def list_personnel(company):
 
         employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user, "company": company}, "name")
         if not employee or not hr_subject_access(company, employee, 'ASOUD Party Profile'):
-            return success({"rows": [], "can_edit": False})
+            data = {"rows": [], "can_edit": False}
+            if limit_page_length is not None:
+                data["next_cursor"] = None
+            return success(data)
         filters["employee"] = employee
-    names = frappe.get_all("ASOUD Party Profile", filters=filters, pluck="name", limit_page_length=0)
+    paged = limit_page_length is not None
+    _, length = paging(0, limit_page_length, maximum=200) if paged else (0, 0)
+    cursor = str(after or "")
+    if paged and cursor:
+        filters["name"] = [">", cursor]
+    names = frappe.get_all(
+        "ASOUD Party Profile", filters=filters, pluck="name",
+        limit_page_length=length + 1 if paged else 0,
+        **({"order_by": "name asc"} if paged else {}),
+    )
     if "employee" not in filters:
-        from asoud_erp.services.onboarding import is_registered_admin, own_admin_person
         from asoud_erp.services.request_access import company_access
-        from asoud_erp.services.system_admin import active_named_admins
 
         if company_access(company):
-            for user in ["Administrator", *active_named_admins()]:
-                if not is_registered_admin(user):
-                    continue
-                admin = own_admin_person(user)
-                if admin and admin.company == company and admin.name not in names:
-                    names.append(admin.name)
+            names = list(dict.fromkeys([*names, *(
+                name for name in registered_admin_profiles(company) if not paged or name > cursor
+            )]))
+    next_cursor = None
+    if paged:
+        names = sorted(names)
+        if len(names) > length:
+            next_cursor = names[length - 1]
+        names = names[:length]
     documents = [frappe.get_doc("ASOUD Party Profile", name) for name in names]
     codes = profile_codes(company, [doc.as_dict() for doc in documents])
-    return success({"rows": [_row(doc, codes=codes) for doc in documents], "can_edit": _manager(company)})
+    data = {"rows": [_row(doc, codes=codes) for doc in documents], "can_edit": _manager(company)}
+    if paged:
+        data["next_cursor"] = next_cursor
+    return success(data)
+
+
+def registered_admin_profiles(company):
+    """Same office-bound first-run Party profiles for HR and accounting."""
+    from asoud_erp.services.onboarding import is_registered_admin, own_admin_person
+    from asoud_erp.services.system_admin import active_named_admins
+
+    names = []
+    for user in ["Administrator", *active_named_admins()]:
+        if not is_registered_admin(user):
+            continue
+        profile = own_admin_person(user)
+        if profile and profile.company == company:
+            names.append(profile.name)
+    return names
 
 
 @frappe.whitelist()
@@ -245,7 +285,8 @@ def personnel_detail(doc, profile=None):
     from asoud_erp.services.personnel_file import service_length
 
     relieving = frappe.db.get_value("Employee", {"name": doc.employee, "company": doc.company}, "relieving_date") if doc.employee else None
-    profile["service_length"] = service_length(profile.get("date_of_joining"), getdate(), relieving)
+    profile["service_length"] = service_length(profile.get("date_of_joining"), getdate(), relieving,
+                                              status=profile.get("employee_status"))
     company = frappe.db.get_value("Company", doc.company, ["company_name", "parent_company"], as_dict=True)
     if company:
         profile["office_label"] = company.company_name
@@ -292,8 +333,11 @@ def get_profile_options(name):
         raw = frappe.db.get_value("ASOUD Organization Chart", {"company": person.company}, "structure_json")
         positions = {row["code"]: row for row in json.loads(raw or "[]")}
         active = {row["name"] for row in options["reports_to"]}
+        departments = {row["name"]: row["label"] for row in options["department"]}
         options["organization_positions"] = [
-            {"name": code, "label": row["title"], "manager": suggested_manager(row, positions, active)}
+            {"name": code, "label": " · ".join(filter(None, (
+                row["title"], departments.get(row.get("department_id")), code,
+            ))), "manager": suggested_manager(row, positions, active)}
             for code, row in positions.items()
         ]
     options["office_today"] = nowdate()
@@ -415,8 +459,7 @@ def update_personnel(name, values, revision, request_id=None):
         frappe.throw("مبالغ جدید را در حکم تغییر حقوق یا ساختار حقوق HRMS ثبت کنید؛ اطلاعات قبلی پرونده فقط خواندنی است.")
     if not person.employee and any(data.get(key) not in (None, "") for key in (
         "reports_to", "final_confirmation_date", "contract_end_date", "notice_number_of_days",
-        "emergency_contact_name", "emergency_phone", "emergency_relation",
-        "marital_status", "blood_group", "company_email",
+        "company_email",
     )):
         frappe.throw("برای ذخیرهٔ این فیلد، ابتدا تکمیل اطلاعات استخدامی و اتصال پرونده به پرسنل لازم است.")
     try:
@@ -430,6 +473,15 @@ def update_personnel(name, values, revision, request_id=None):
         frappe.throw(str(exc))
     if "display_name" in data and not str(data["display_name"] or "").strip():
         frappe.throw("Name is required")
+    if not person.employee:
+        for key in PRE_EMPLOYMENT_PERSONAL.intersection(data):
+            if not person.meta.has_field(key):
+                frappe.throw("برای ثبت این فیلد، ساختار پرونده باید روی سرور به‌روز شود.")
+        for key in ("marital_status", "blood_group"):
+            if data.get(key) and data[key] != stored.get(key):
+                options = frappe.get_meta("Employee").get_field(key).options or ""
+                if data[key] not in options.splitlines():
+                    frappe.throw("مقدار را از گزینه‌های معتبر پرونده انتخاب کنید.")
     for key in PERSON_IDENTITY_EXTENSIONS:
         if key in data and not person.meta.has_field(key):
             frappe.throw("برای ثبت این فیلد، ساختار پرونده باید روی سرور به‌روز شود.")

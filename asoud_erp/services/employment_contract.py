@@ -431,7 +431,8 @@ def build_company_context(comp: dict[str, Any], company: str) -> dict[str, Any]:
     }
 
 
-def calculate_salary_items(salary_rows: list[dict], values_by_field_ref: dict[str, Any]) -> dict[str, Any]:
+def calculate_salary_items(salary_rows: list[dict], values_by_field_ref: dict[str, Any],
+                           *, currency: str | None = None) -> dict[str, Any]:
     """Calculates each salary row amount, formats values with Persian digits, and computes monthly total.
 
     Hard rule: Missing payroll value => explicit Persian "اطلاعات موجود نیست" state, never silently 0.
@@ -439,6 +440,7 @@ def calculate_salary_items(salary_rows: list[dict], values_by_field_ref: dict[st
     """
     items = []
     total_monthly = Decimal("0")
+    currency_label = CURRENCY_LABEL if not currency or currency == "IRR" else currency
 
     for row in salary_rows:
         ref = row.get("fieldRef", "")
@@ -453,7 +455,7 @@ def calculate_salary_items(salary_rows: list[dict], values_by_field_ref: dict[st
                 dec = Decimal(str(to_ascii_digits(str(raw_val))).replace(",", "")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
                 num_amount = int(dec)
                 has_value = True
-                formatted_amount = f"{to_persian_digits(f'{num_amount:,}'.replace(',', '٬'))} {CURRENCY_LABEL}"
+                formatted_amount = f"{to_persian_digits(f'{num_amount:,}'.replace(',', '٬'))} {currency_label}"
                 if row.get("period") == "monthly":
                     total_monthly += dec
             except Exception:
@@ -473,7 +475,12 @@ def calculate_salary_items(salary_rows: list[dict], values_by_field_ref: dict[st
         })
 
     int_total_monthly = int(total_monthly)
-    formatted_total_monthly = f"{to_persian_digits(f'{int_total_monthly:,}'.replace(',', '٬'))} {CURRENCY_LABEL}"
+    formatted_total_monthly = f"{to_persian_digits(f'{int_total_monthly:,}'.replace(',', '٬'))} {currency_label}"
+    monthly = [item for item in items if item["period_raw"] == "monthly"]
+    if monthly and not any(item["has_value"] for item in monthly):
+        formatted_total_monthly = MISSING_PAYROLL_TEXT
+    elif any(not item["has_value"] for item in monthly):
+        formatted_total_monthly = f"{formatted_total_monthly} (جمع اقلام ثبت‌شده؛ ناقص)"
 
     return {
         "items": items,

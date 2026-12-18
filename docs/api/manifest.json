@@ -5571,8 +5571,8 @@
         "mobile": {
           "default": null,
           "name": "mobile",
-          "required": true,
-          "type": "str"
+          "required": false,
+          "type": "str | None"
         },
         "national_id": {
           "default": null,
@@ -6178,6 +6178,12 @@
           "required": false,
           "type": "str | None"
         },
+        "first_name": {
+          "default": null,
+          "name": "first_name",
+          "required": false,
+          "type": "str | None"
+        },
         "founding_date": {
           "default": null,
           "name": "founding_date",
@@ -6199,6 +6205,12 @@
         "job_title": {
           "default": null,
           "name": "job_title",
+          "required": false,
+          "type": "str | None"
+        },
+        "last_name": {
+          "default": null,
+          "name": "last_name",
           "required": false,
           "type": "str | None"
         },
@@ -6668,6 +6680,12 @@
           "required": true,
           "type": "str"
         },
+        "initial_only": {
+          "default": 0,
+          "name": "initial_only",
+          "required": false,
+          "type": "int"
+        },
         "payroll_payable_account": {
           "default": null,
           "name": "payroll_payable_account",
@@ -6797,6 +6815,12 @@
           "name": "company",
           "required": true,
           "type": "str"
+        },
+        "initial_employee": {
+          "default": null,
+          "name": "initial_employee",
+          "required": false,
+          "type": "str | None"
         }
       },
       "pilot": false
@@ -6935,10 +6959,22 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.personnel.list_personnel",
       "parameters": {
+        "after": {
+          "default": null,
+          "name": "after",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
           "required": true,
+          "type": null
+        },
+        "limit_page_length": {
+          "default": null,
+          "name": "limit_page_length",
+          "required": false,
           "type": null
         }
       },

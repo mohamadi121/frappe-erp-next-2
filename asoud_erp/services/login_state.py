@@ -3,7 +3,6 @@
 import frappe
 
 from asoud_erp.services import account_state, office_access, post_login
-from asoud_erp.services.credential_policy import normalize_mobile
 from asoud_erp.services.delegation import DELEGATE_ROLE, OFFICE_CREATOR_ROLE
 from asoud_erp.services.request_access import company_access
 from asoud_erp.services.system_admin import is_system_admin, roles_of
@@ -20,14 +19,10 @@ def first_office_exists() -> bool:
 
 
 def admin_profile_complete(user: str) -> bool:
-    row = frappe.db.get_value("User", user, ["first_name", "last_name", "mobile_no"], as_dict=True)
+    row = frappe.db.get_value("User", user, ["first_name", "last_name"], as_dict=True)
     if not row or not (row.first_name or "").strip() or not (row.last_name or "").strip():
         return False
-    try:
-        return bool(normalize_mobile(row.mobile_no) and
-                    frappe.db.exists("ASOUD Party Profile", {"user": user}))
-    except ValueError:
-        return False
+    return bool(frappe.db.exists("ASOUD Party Profile", {"user": user, "party_type": "Individual"}))
 
 
 def accessible_offices(user: str, admin: bool) -> list[dict]:

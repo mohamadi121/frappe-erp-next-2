@@ -28,6 +28,11 @@
     "birth_certificate_number",
     "birth_certificate_issue_place",
     "nationality",
+    "marital_status",
+    "blood_group",
+    "emergency_contact_name",
+    "emergency_phone",
+    "emergency_relation",
     "birth_place",
     "founding_date",
     "mobile",
@@ -297,6 +302,11 @@
       "fieldtype": "Data"
     },
     {"fieldname": "nationality", "label": "Nationality", "fieldtype": "Link", "options": "Country"},
+    {"fieldname": "marital_status", "label": "Marital Status", "fieldtype": "Data", "permlevel": 1},
+    {"fieldname": "blood_group", "label": "Blood Group", "fieldtype": "Data", "permlevel": 1},
+    {"fieldname": "emergency_contact_name", "label": "Emergency Contact Name", "fieldtype": "Data", "permlevel": 1},
+    {"fieldname": "emergency_phone", "label": "Emergency Phone", "fieldtype": "Data", "permlevel": 1},
+    {"fieldname": "emergency_relation", "label": "Emergency Contact Relation", "fieldtype": "Data", "permlevel": 1},
     {"fieldname": "birth_place", "label": "Place of Birth", "fieldtype": "Data"},
     {"fieldname": "residence_country", "label": "Country of Residence", "fieldtype": "Link", "options": "Country"},
     {
