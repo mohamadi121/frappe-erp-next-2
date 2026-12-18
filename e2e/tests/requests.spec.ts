@@ -4,6 +4,7 @@
  * shared fixture is the request type designed by global setup.
  */
 
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '../support/fixtures';
 import type { ApiSession } from '../support/api';
 import { METHOD, errorText, parse } from '../support/api';
@@ -185,7 +186,7 @@ test.describe('request lifecycle over HTTP', () => {
     const workspace = await post({ ...args, workspace: 1, status_group: 'all' });
     expect(workspace.status).toBe(200);
     expect(workspace.envelope.meta).toMatchObject({
-      api_version: 'v1', workspace: 1, total: 1,
+      api_version: 'v1', workspace: 1, total: 1, next_cursor: null,
       counts: { all: expect.any(Number), processing: expect.any(Number),
         correction: expect.any(Number), resolved: expect.any(Number) },
     });
@@ -195,6 +196,50 @@ test.describe('request lifecycle over HTTP', () => {
     expect(legacy.envelope.meta).not.toHaveProperty('workspace');
     expect(legacy.envelope.data).toEqual([expect.objectContaining({ name: created.name })]);
     expect((await post({ ...args, company: state.second_company, workspace: 1 })).status).toBe(403);
+  });
+
+  test('private RecordOnly attachment is downloadable by its owner over HTTP', async ({ api }) => {
+    const forms = 'asoud_erp.api.v1.forms.';
+    const download = 'asoud_erp.api.v1.workflow_request.get_attachment';
+    const admin = await api.login('admin');
+    const employee = await api.login('employee');
+    const form = await admin.mutate<{ name: string; draft_version: number }>(forms + 'save_form', {
+      company: state.company, client_id: requestId('record-only', 'form'),
+      schema: JSON.stringify({
+        kind: 'Request', module: 'HR', title: subject('آزمون پیوست', 'record-only'),
+        workflow_mode: 'RecordOnly',
+        sections: [{ id: 'main', title: 'اطلاعات', fields: [
+          { key: 'proof', label: 'مدرک', type: 'File', extensions: ['csv'] },
+        ] }],
+      }),
+    });
+    const revision = await admin.mutate<{ active_revision: string }>(forms + 'transition', {
+      name: form.name, action: 'publish', expected_version: form.draft_version,
+    });
+    const filename = `request-evidence-${randomUUID()}.csv`;
+    const content = Buffer.from(`fixture\n${filename}\n`).toString('base64');
+    const file = await employee.mutate<{ name: string; label: string }>(forms + 'upload_file', {
+      form: form.name, filename, content,
+    });
+    expect(file.label).toMatch(/^request-evidence-.*\.csv$/);
+    const entry = await employee.mutate<{ name: string }>(forms + 'submit_form', {
+      name: form.name, revision_name: revision.active_revision, subject: subject('ثبت پیوست', 'record-only'),
+      request_key: requestId('record-only', 'entry'), values: JSON.stringify({ proof: file.name }),
+    });
+    expect(await employee.read(forms + 'get_entry', { name: entry.name })).toMatchObject({
+      tracking_state: 'recorded_only', display_number: '',
+      request_attachments: [{ filename: file.label, download_name: file.name, download_entry: entry.name }],
+    });
+    expect(await employee.read(download, { name: file.name, entry_name: entry.name })).toMatchObject({
+      filename: file.label, content_base64: content,
+    });
+    expect((await employee.get(download, { name: file.name })).status).toBe(403);
+    for (const key of ['accountant', 'outsider'] as const) {
+      const other = await api.login(key);
+      const denied = await other.get(download, { name: file.name, entry_name: entry.name });
+      expect(denied.status).toBe(403);
+      expect(denied.body.exc_type).toBe('PermissionError');
+    }
   });
 
   test('a submission is normalized, echoed back and readable by its requester', async ({ api }) => {
@@ -365,7 +410,7 @@ test.describe('request lifecycle over HTTP', () => {
       action: 'Approve',
     });
     expect(stolen.status).toBe(403);
-    expect(errorText(stolen)).toContain('permitted');
+    expect(stolen.body.exc_type).toBe('PermissionError');
 
     await approver.mutate(METHOD.completeTask, { task: task!.name, action: 'Approve', comment: 'تأیید شد' });
 
@@ -449,8 +494,9 @@ test.describe('request lifecycle over HTTP', () => {
     await approver.mutate(METHOD.completeTask, { task: task!.name, action: 'Approve' });
 
     const refused = await employee.post(METHOD.cancelRequest, { name: done.name });
-    expect(refused.status).toBeGreaterThanOrEqual(400);
-    expect(errorText(refused)).toContain('in progress');
+    expect(refused.status).toBe(417);
+    expect(refused.body.exc_type).toBe('ValidationError');
+    expect((await instanceOf(employee, done.workflow_instance)).status).toBe('Completed');
   });
 
   test('a non-requester cannot read, edit or cancel a request', async ({ api }) => {
@@ -461,7 +507,7 @@ test.describe('request lifecycle over HTTP', () => {
       const other = await api.login(key);
       const read = await other.get(METHOD.getRequest, { name: created.name });
       expect(read.status, `${key} must not read the request`).toBe(403);
-      expect(errorText(read)).toContain('permitted');
+      expect(read.body.exc_type).toBe('PermissionError');
 
       const edit = await other.post(METHOD.updateRequest, {
         name: created.name,
@@ -469,9 +515,11 @@ test.describe('request lifecycle over HTTP', () => {
         values: JSON.stringify({ amount: 1, reason: 'x' }),
       });
       expect(edit.status, `${key} must not edit`).toBe(403);
+      expect(edit.body.exc_type).toBe('PermissionError');
 
       const cancel = await other.post(METHOD.cancelRequest, { name: created.name });
       expect(cancel.status, `${key} must not cancel`).toBe(403);
+      expect(cancel.body.exc_type).toBe('PermissionError');
     }
 
     const stillRunning = await employee.read<Created>(METHOD.getRequest, { name: created.name });

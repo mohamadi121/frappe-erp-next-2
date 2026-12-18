@@ -13205,6 +13205,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.workflow_request.get_attachment",
       "parameters": {
+        "entry_name": {
+          "default": null,
+          "name": "entry_name",
+          "required": false,
+          "type": "str | None"
+        },
         "name": {
           "default": null,
           "name": "name",
@@ -13271,6 +13277,12 @@
         "company": {
           "default": null,
           "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
+        "cursor": {
+          "default": null,
+          "name": "cursor",
           "required": false,
           "type": "str | None"
         },

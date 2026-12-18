@@ -110,6 +110,12 @@ class TestRequestList(APITestCase):
         self.assertEqual(self._names(workspace=1, status_group="correction"), {self.returned["name"]})
         self.assertEqual(self._names(workspace=1, search="کمک 128", module_key="HR",
                                      type_key=request["name"], exact_status="submitted"), {entry})
+        tracking = forms.get_entry(entry)["data"]
+        row = next(row for row in rows if row["name"] == entry)
+        for field in ("tracking_state", "display_number", "workspace_status", "workspace_group"):
+            self.assertEqual(tracking[field], row[field])
+        self.assertEqual(tracking["tracking_state"], "recorded_only")
+        self.assertEqual(tracking["display_number"], "")
         # A legacy link with no primary request in this user's list still has
         # its own entry. The list must not return the related identifier.
         legacy = forms.store(frappe.get_doc({"doctype": "ASOUD Form Entry", "company": self.company,
@@ -120,11 +126,39 @@ class TestRequestList(APITestCase):
         self.assertEqual([row["name"] for row in rows], [legacy.name])
         self.assertEqual(rows[0]["entry_name"], legacy.name)
         self.assertNotIn("reference_name", rows[0])
+        self.assertEqual(rows[0]["tracking_state"], "unavailable")
+        self.assertEqual(forms.get_entry(legacy.name)["data"]["tracking_state"], "unavailable")
         frappe.set_user(self.approver)
         self.assertEqual(self._list(workspace=1)["data"], [])
         frappe.set_user(self.user)
         with self.assertRaises(frappe.PermissionError):
             workflow_request.list_my_requests(company=self.second, workspace=1)
+
+    def test_explicit_record_only_entry_attachment_download(self):
+        from asoud_erp.integration_tests.test_forms import schema
+
+        frappe.set_user("Administrator")
+        form = forms.save_form(self.company, {**schema("ثبت پیوست"), "workflow_mode": "RecordOnly"},
+                               client_id=uuid4().hex)["data"]
+        revision = forms.transition(form["name"], "publish", form["draft_version"])["data"]["active_revision"]
+        frappe.set_user(self.user)
+        entry = forms.submit_form(form["name"], revision, "پیوست خصوصی", {"amount": 100, "priority": "normal"},
+                                  uuid4().hex)["data"]["name"]
+        filename = f"request-test-{uuid4().hex}.txt"
+        file = frappe.get_doc({"doctype": "File", "file_name": filename, "content": b"synthetic attachment",
+            "is_private": 1, "attached_to_doctype": "ASOUD Form Entry",
+            "attached_to_name": entry}).insert(ignore_permissions=True)
+        detail = forms.get_entry(entry)["data"]
+        row = self._list(workspace=1, search="پیوست خصوصی")["data"][0]
+        self.assertEqual((row["tracking_state"], detail["tracking_state"]), ("recorded_only", "recorded_only"))
+        self.assertEqual(detail["request_attachments"][0]["download_name"], file.name)
+        self.assertEqual(detail["request_attachments"][0]["filename"], filename)
+        attachment = workflow_request.get_attachment(file.name)["data"]
+        self.assertEqual(attachment["filename"], filename)
+        self.assertEqual(attachment["size"], len(b"synthetic attachment"))
+        frappe.set_user(self.approver)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_request.get_attachment(file.name)
 
     def test_filters_and_counts_follow_them_but_not_the_tab(self):
         self.assertEqual(self._names(template_key="leave"), {self.rejected["name"]})
@@ -162,6 +196,27 @@ class TestRequestList(APITestCase):
         creations = [row["creation"] for page in pages for row in page["data"]]
         self.assertEqual(creations, sorted(creations, reverse=True))
         self.assertEqual(self._list(limit_page_length=1000)["meta"]["limit_page_length"], 100)
+
+    def test_workspace_cursor_keeps_tied_rows_after_insert(self):
+        names = [row["name"] for row in self._list(workspace=1)["data"]]
+        for name in names:
+            frappe.db.set_value("ASOUD Workflow Request", name, "creation", "2020-01-01 10:00:00")
+        for order in ("newest", "oldest"):
+            first = self._list(workspace=1, sort_order=order, limit_page_length=2)
+            cursor = first["meta"]["next_cursor"]
+            inserted = create(self.company, user=self.user, definition=self.custom, subject="ثبت بین صفحات")["name"]
+            frappe.db.set_value("ASOUD Workflow Request", inserted, "creation",
+                                "2020-01-02" if order == "newest" else "2019-12-31")
+            rows = list(first["data"])
+            while cursor:
+                page = self._list(workspace=1, sort_order=order, limit_page_length=2, cursor=cursor)
+                self.assertTrue(page["data"])
+                rows.extend(page["data"])
+                cursor = page["meta"]["next_cursor"]
+            self.assertEqual([row["name"] for row in rows], sorted(names, reverse=order == "newest"))
+            names.append(inserted)
+            for name in names:
+                frappe.db.set_value("ASOUD Workflow Request", name, "creation", "2020-01-01 10:00:00")
 
     def test_list_rows_keep_the_legacy_keys_and_add_the_new_ones(self):
         row = self._list(limit_page_length=1)["data"][0]

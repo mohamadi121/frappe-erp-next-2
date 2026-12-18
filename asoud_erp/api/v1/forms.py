@@ -1103,8 +1103,14 @@ def get_entry(name):
     values = json.loads(entry.values_json or '{}')
     schema = migrate_schema(schema, values=values)
     result = {'name': entry.name, 'subject': entry.subject, 'schema': schema, 'values': values, 'version': rev.version}
+    native = None
     if entry.reference_name:
-        native = frappe.get_doc(entry.reference_doctype, entry.reference_name)
+        if (owner and schema.get('kind') == 'Request' and entry.reference_doctype == 'ASOUD Workflow Request'
+                and not frappe.db.exists(entry.reference_doctype, entry.reference_name)):
+            result['workflow_tracking_unavailable'] = True
+        else:
+            native = frappe.get_doc(entry.reference_doctype, entry.reference_name)
+    if native is not None:
         native.check_permission('read')
         result['reference_name'] = native.name
         if entry.reference_doctype in NATIVE:
@@ -1129,7 +1135,7 @@ def get_entry(name):
     if not hr_metadata and result['schema'].get('kind') == 'Request':
         from asoud_erp.api.v1.workflow_runtime import _assert_instance_access
 
-        instance = native.workflow_instance if entry.reference_doctype == 'ASOUD Workflow Request' and entry.reference_name else frappe.db.get_value('ASOUD Workflow Instance', {
+        instance = native.workflow_instance if native and entry.reference_doctype == 'ASOUD Workflow Request' else frappe.db.get_value('ASOUD Workflow Instance', {
             'reference_doctype': 'ASOUD Form Entry', 'reference_name': entry.name,
         }, 'name', order_by='creation desc, name desc')
         if instance:
@@ -1138,21 +1144,22 @@ def get_entry(name):
             except (frappe.PermissionError, frappe.DoesNotExistError):
                 result['workflow_tracking_unavailable'] = True
             else:
+                result.pop('workflow_tracking_unavailable', None)
                 result['workflow_instance'] = instance
     if hr_metadata:
         result.update(hr_metadata)
         if (hr_metadata['builtin_key'] in {'mission', 'overtime'} and entry.owner == frappe.session.user
-                and entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'):
+                and native and entry.reference_doctype == 'ASOUD Workflow Request'):
             from asoud_erp.services.period_request_view import result_state
 
             result['period_result'] = result_state(native, hr_metadata['builtin_key'], result['values'])
         if (hr_metadata['builtin_key'] == 'equipment' and entry.owner == frappe.session.user
-                and entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'):
+                and native and entry.reference_doctype == 'ASOUD Workflow Request'):
             from asoud_erp.services.equipment_request_view import movement
 
             result['equipment_movement'] = movement(native, result['values'])
         if (hr_metadata['builtin_key'] == 'training' and entry.owner == frappe.session.user
-                and entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'):
+                and native and entry.reference_doctype == 'ASOUD Workflow Request'):
             from asoud_erp.services.training_request_view import enrollment
 
             result['training_outcome'] = enrollment(native, result['values'])
@@ -1163,7 +1170,7 @@ def get_entry(name):
                 entry.company, result['values'],
                 owner_form=entry.form if entry.owner == frappe.session.user else None,
             )
-            if (entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'
+            if (native and entry.reference_doctype == 'ASOUD Workflow Request'
                     and native.native_doctype == 'Shift Request' and native.native_name
                     and frappe.has_permission('Shift Request', 'read', native.native_name)):
                 draft = frappe.db.get_value('Shift Request', {
@@ -1172,17 +1179,17 @@ def get_entry(name):
                 if draft == 0:
                     result['shift_draft_created'] = True
         if (hr_metadata['builtin_key'] == 'employment_certificate'
-                and entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'):
+                and native and entry.reference_doctype == 'ASOUD Workflow Request'):
             from asoud_erp.api.v1.workflow_request import _certificate_summary
 
             certificate = _certificate_summary(native)
             if certificate is not None:
                 result['certificate'] = certificate
         instance = (
-            native.workflow_instance if entry.reference_name and entry.reference_doctype == 'ASOUD Workflow Request'
+            native.workflow_instance if native and entry.reference_doctype == 'ASOUD Workflow Request'
             else frappe.db.get_value('ASOUD Workflow Instance', {
                 'reference_doctype': 'ASOUD Form Entry', 'reference_name': entry.name,
-            }, 'name')
+            }, 'name', order_by='creation desc, name desc')
         )
         if instance:
             from asoud_erp.api.v1.workflow_runtime import _assert_instance_access
@@ -1193,6 +1200,7 @@ def get_entry(name):
             except (frappe.PermissionError, frappe.DoesNotExistError):
                 result['workflow_tracking_unavailable'] = True
             else:
+                result.pop('workflow_tracking_unavailable', None)
                 result['workflow_instance'] = instance
                 if hr_metadata['builtin_key'] == 'settlement' and entry.owner == frappe.session.user:
                     from asoud_erp.services.settlement_request_view import clearance, final_statement
@@ -1237,8 +1245,9 @@ def _describe_request_entry(entry, result, request, owner):
         if not instance and request.workflow_instance:
             result['tracking_state'] = 'unavailable'
     else:
-        only_recorded = not instance and not result.get('workflow_tracking_unavailable') and (
-            schema.get('workflow_mode') == 'RecordOnly' or not (schema.get('workflow_mode') or schema.get('workflow')))
+        only_recorded = not instance and requests._recorded_only(
+            schema.get('workflow_mode'), schema.get('workflow'), entry.reference_name,
+            result.get('workflow_tracking_unavailable'))
         state = instance.status if instance else ''
         key = ''
         if instance and state == 'Running' and stage and stage.stage_type == 'User Task':
@@ -1252,7 +1261,7 @@ def _describe_request_entry(entry, result, request, owner):
         status, lane = requests._workspace_status(key, state, stopped=end == 'Stopped', recorded_only=only_recorded)
         result.update(display_number='', workspace_status=status, workspace_group=lane,
                       tracking_state='available' if instance else (
-                          'recorded_only' if only_recorded and schema.get('workflow_mode') == 'RecordOnly' else 'unavailable'))
+                          'recorded_only' if only_recorded else 'unavailable'))
     module = schema.get('module') or ''
     module = 'Sales' if module == 'Selling' else module
     result.update(creation=str(request.creation if request else entry.creation),
@@ -1274,11 +1283,8 @@ def _describe_request_entry(entry, result, request, owner):
         _entry_attachments(entry, schema, result['values'], request, instance) if owner else (None, False))
 
 
-def _entry_attachments(entry, schema, values, request, instance, *, request_files=None):
-    from asoud_erp.api.v1 import workflow_request as requests
-
-    names = {}
-
+def _entry_file_refs(schema, values):
+    names = set()
     def collect(definitions, row):
         for field in definitions:
             value = row.get(field['key'])
@@ -1289,10 +1295,25 @@ def _entry_attachments(entry, schema, values, request, instance, *, request_file
             if field['type'] in {'File', 'Image', 'Signature'} and value:
                 for name in value if isinstance(value, list) else [value]:
                     if isinstance(name, str):
-                        names.setdefault(name, set()).add('form')
+                        names.add(name)
 
+    collect(fields(schema), values)
+    return names
+
+
+def _owned_unbound_entry_file(file, entry):
+    return (not file.attached_to_doctype and not file.attached_to_name
+            and file.owner == entry.owner == frappe.session.user
+            and file.is_private and str(file.file_url).startswith('/private/files/')
+            and file.has_permission('read') and file.is_downloadable())
+
+
+def _entry_attachments(entry, schema, values, request, instance, *, request_files=None):
+    from asoud_erp.api.v1 import workflow_request as requests
+
+    names = {}
     if entry:
-        collect(fields(schema), values)
+        names = {name: {'form'} for name in sorted(_entry_file_refs(schema, values))}
         for name in frappe.get_all('File', filters={'attached_to_doctype': 'ASOUD Form Entry',
                 'attached_to_name': entry.name, 'is_private': 1}, pluck='name'):
             names.setdefault(name, set()).add('form')
@@ -1326,8 +1347,14 @@ def _entry_attachments(entry, schema, values, request, instance, *, request_file
         row = result.setdefault(identity, {'filename': file.file_name, 'type': requests.files.content_type(file.file_name or ''),
                                            'sources': [], 'download_name': ''})
         row['sources'] = sorted(set(row['sources']) | sources)
-        if 'request' in sources and file.attached_to_doctype == 'ASOUD Workflow Request' and file.attached_to_name == request.name:
+        if ('request' in sources and file.attached_to_doctype == 'ASOUD Workflow Request'
+                and file.attached_to_name == request.name and str(file.file_url).startswith('/private/files/')):
             row['download_name'] = file.name
+            row.pop('download_entry', None)
+        elif not row['download_name'] and requests._downloadable_entry_attachment(file):
+            row['download_name'] = file.name
+        elif not row['download_name'] and 'form' in sources and _owned_unbound_entry_file(file, entry):
+            row.update(download_name=file.name, download_entry=entry.name)
     return list(result.values()), incomplete
 
 

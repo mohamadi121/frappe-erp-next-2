@@ -1045,7 +1045,7 @@ def list_my_requests(company: str | None = None, template_key: str | None = None
                      date_to: str | None = None, limit_start: int = 0, limit_page_length: int = 50,
                      workspace: int = 0, module_key: str = "", type_key: str = "",
                      exact_status: str = "", sort_order: str = "newest",
-                     valid_on: str | None = None, document_id: str | None = None):
+                     valid_on: str | None = None, document_id: str | None = None, cursor: str | None = None):
     """The caller's own requests, newest first, filtered and paginated in SQL.
 
     `date_from`/`date_to` bound the request date (creation). `meta.counts` ignores `status_group`.
@@ -1057,7 +1057,7 @@ def list_my_requests(company: str | None = None, template_key: str | None = None
                                       date_from, date_to, valid_on, document_id)
     if workspace == 1:
         return _my_request_workspace(company, status_group, search, module_key, type_key,
-                                     exact_status, sort_order, limit_start, limit_page_length)
+                                     exact_status, sort_order, limit_start, limit_page_length, cursor)
     if status_group not in ("all", *GROUP_NAMES):
         frappe.throw(_("گروه وضعیت نامعتبر است."))
     if priority and priority not in PRIORITY_LABELS:
@@ -1351,7 +1351,15 @@ def _workspace_status(key, state, *, execution="", stopped=False, recorded_only=
     return "submitted", "resolved" if recorded_only else ""
 
 
-def _my_request_workspace(company, group, search, module, type_key, exact, order, offset, length):
+def _recorded_only(workflow_mode, configured_workflow, reference_name, instance_expected):
+    # Read the saved revision, not the current catalog or the absence of an instance alone.
+    return not instance_expected and not reference_name and (
+        workflow_mode == "RecordOnly"
+        or not (workflow_mode or configured_workflow)
+    )
+
+
+def _my_request_workspace(company, group, search, module, type_key, exact, order, offset, length, cursor=None):
     """Same personal endpoint; merge only authorized metadata, never entry values."""
     from asoud_erp.services.hr_form_catalog import builtin_key
     from asoud_erp.services.workflow_graph_snapshot import load as snapshot_graph
@@ -1364,6 +1372,19 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
     offset = max(0, int(offset))
     length = max(1, min(int(length), LIST_MAX_PAGE_LENGTH))
     owner = frappe.session.user
+    terms = _workspace_search(search).split()
+    scope = hashlib.sha256(json.dumps([owner, company, group, terms, module, type_key, exact, order]).encode()).hexdigest()
+    after = None
+    if cursor:
+        try:
+            if len(cursor) > 2048:
+                raise ValueError
+            cursor_scope, created, name = json.loads(base64.b64decode(cursor, altchars=b"-_", validate=True))
+            if cursor_scope != scope or not all(isinstance(value, str) and value for value in (created, name)):
+                raise ValueError
+            after = created, name
+        except (ValueError, TypeError):
+            frappe.throw(_("نشانگر ادامهٔ فهرست درخواست‌ها نامعتبر است."))
     requests = frappe.get_all(REQUEST_DOCTYPE, filters={"company": company, "owner": owner},
         fields=["name", "subject", "request_type", "workflow_definition", "workflow_instance", "template_key", "requester_employee",
                 "status", "status_key", "display_status", "native_status", "creation"], limit_page_length=0)
@@ -1394,12 +1415,13 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
                 orphan_references.add(entry.reference_name)
             standalone.append(entry)
     stored = frappe.get_all("ASOUD Workflow Instance", filters={"reference_doctype": "ASOUD Form Entry",
-        "reference_name": ["in", [r.name for r in standalone] or [""]], "started_by": owner},
-        fields=["name", "reference_name"], order_by="creation desc, name desc", limit_page_length=0) if standalone else []
+        "reference_name": ["in", [r.name for r in standalone] or [""]]},
+        fields=["name", "reference_name", "started_by"], order_by="creation desc, name desc",
+        limit_page_length=0) if standalone else []
     entry_instances = {}
     for row in stored:
-        entry_instances.setdefault(row.reference_name, row.name)
-    ids = {row.workflow_instance for row in requests if row.workflow_instance} | set(entry_instances.values())
+        entry_instances.setdefault(row.reference_name, row.name if row.started_by == owner else None)
+    ids = {row.workflow_instance for row in requests if row.workflow_instance} | {name for name in entry_instances.values() if name}
     instances = {row.name: row for row in frappe.get_all("ASOUD Workflow Instance",
         filters={"name": ["in", sorted(ids)]}, fields=["name", "status", "current_stage", "workflow_definition",
         "graph_snapshot_json"], limit_page_length=0)} if ids else {}
@@ -1444,9 +1466,8 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
         spec = templates.get(row.get("template_key")) if row.get("template_key") else None
         execution = request_execution.build_execution(state, row.get("native_status"), has_execution=bool(spec))
         end = outcomes.get(instance.name) if instance else None
-        registered_only = bool(entry and row.name == entry.name and not instance
-            and (entry.workflow_mode == "RecordOnly"
-                 or not (entry.workflow_mode or entry.configured_workflow or entry.reference_name)))
+        registered_only = bool(entry and row.name == entry.name and not instance and _recorded_only(
+            entry.workflow_mode, entry.configured_workflow, entry.reference_name, entry.name in entry_instances))
         status, lane = _workspace_status(key, state, execution=execution["state"], stopped=end == "Stopped",
                                          recorded_only=registered_only)
         mod = (entry.module_key if entry else definitions.get(row.get("workflow_definition"))) or ""
@@ -1467,7 +1488,7 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
             "status": state, "status_key": key, "status_label": status_label(key, row.get("display_status"), state),
             "end_outcome": end or "", "workspace_status": status, "workspace_group": lane,
             "tracking_state": "available" if instance else (
-                "recorded_only" if registered_only and entry.workflow_mode == "RecordOnly"
+                "recorded_only" if registered_only
                 else "not_started" if status == "draft" else "unavailable"),
             "execution_label": execution["label"] if status == "approved" and lane == "processing" else "",
             "source": source, "entry_name": entry.name if source == "entry" else "",
@@ -1488,7 +1509,6 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
         if row["type_key"]:
             options[(row["module_key"], row["type_key"])] = {
                 key: row[key] for key in ("module_key", "module_label", "type_key", "request_type")}
-    terms = _workspace_search(search).split()
     visible = []
     for row in rows:
         if ((module and row["module_key"] != module) or (type_key and row["type_key"] != type_key)
@@ -1499,10 +1519,23 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
             "subject", "request_type", "number", "display_number", "module_key", "module_label", "stage_title")))
         if all(term in haystack for term in terms):
             visible.append(row)
-    visible.sort(key=lambda row: (row["creation"], row["name"]), reverse=order == "newest")
-    return success(visible[offset:offset + length], meta={
-        "total": len(visible), "counts": counts, "filter_options": list(options.values()), "workspace": 1,
-        "limit_start": offset, "limit_page_length": length})
+    def key(row):
+        return row["creation"], row["name"]
+
+    newest = order == "newest"
+    visible.sort(key=key, reverse=newest)
+    total = len(visible)
+    if after is not None:
+        remaining = [row for row in visible if (key(row) < after if newest else key(row) > after)]
+    else:
+        remaining = visible[offset:]
+    page = remaining[:length]
+    next_cursor = None
+    if len(remaining) > length:
+        next_cursor = base64.urlsafe_b64encode(json.dumps([scope, *key(page[-1])]).encode()).decode()
+    return success(page, meta={
+        "total": total, "counts": counts, "filter_options": list(options.values()), "workspace": 1,
+        "limit_start": offset if after is None else 0, "limit_page_length": length, "next_cursor": next_cursor})
 
 
 @frappe.whitelist()
@@ -1551,10 +1584,28 @@ def add_request_comment(name: str, content: str = ""):
 # ------------------------------------------------------------------ attachments and native documents
 
 
+def _downloadable_entry_attachment(file):
+    if not file.is_private or not str(file.file_url).startswith("/private/files/") or not file.attached_to_name:
+        return False
+    if file.attached_to_doctype == "ASOUD Workflow Task":
+        instance = frappe.db.get_value("ASOUD Workflow Task", file.attached_to_name, "workflow_instance")
+        kind = frappe.db.get_value("ASOUD Workflow Instance", instance, "reference_doctype") if instance else None
+        if kind not in {"ASOUD Form Entry", REQUEST_DOCTYPE}:
+            return False
+    elif file.attached_to_doctype != "ASOUD Form Entry":
+        return False
+    return (request_access.file_permission(file, permission_type="read") is True
+            and file.has_permission("read") and file.is_downloadable())
+
+
 @frappe.whitelist()
-def get_attachment(name, thumbnail: int | str = 0):
+def get_attachment(name, thumbnail: int | str = 0, entry_name: str | None = None):
     file = frappe.get_doc("File", name)
-    if file.attached_to_doctype != REQUEST_DOCTYPE or not file.is_private:
+    if file.attached_to_doctype != REQUEST_DOCTYPE:
+        if not _downloadable_entry_attachment(file) and not _downloadable_unbound_entry_file(file, entry_name):
+            frappe.throw(_("دانلود این پیوست برای شما مجاز نیست."), frappe.PermissionError)
+        return _attachment_content(file, thumbnail)
+    if not file.is_private:
         frappe.throw("پیوست درخواست نامعتبر است.", frappe.PermissionError)
     request = _readable_request(file.attached_to_name)
     if file.attached_to_field == certificate_access.FIELD and not certificate_permission(request):
@@ -1575,6 +1626,34 @@ def get_attachment(name, thumbnail: int | str = 0):
                                   details={"endpoint": "get_attachment", "request": request.name},
                                   commit=True)
             frappe.throw(_("دانلود این پیوست برای شما مجاز نیست."), frappe.PermissionError)
+    return _attachment_content(file, thumbnail)
+
+
+def _downloadable_unbound_entry_file(file, entry_name):
+    if not entry_name or file.attached_to_doctype or file.attached_to_name or file.owner != frappe.session.user:
+        return False
+    from asoud_erp.api.v1.forms import _entry_file_refs, _owned_unbound_entry_file
+    from asoud_erp.services.workflow_submission_source import values
+
+    entry = frappe.db.get_value("ASOUD Form Entry", entry_name,
+        ["name", "owner", "revision", "values_json", "reference_doctype", "reference_name"], as_dict=True)
+    if not entry or not request_access.form_entry_file_permission(entry.name, permission_type="read"):
+        return False
+    if entry.reference_name:
+        # A proven standalone submission needs no other source authorization.
+        # A linked request must still be readable at full level.
+        if entry.reference_doctype != REQUEST_DOCTYPE:
+            return False
+        if (frappe.db.exists(REQUEST_DOCTYPE, entry.reference_name)
+                and request_access.request_level(frappe.get_doc(REQUEST_DOCTYPE, entry.reference_name))
+                != request_access_policy.FULL):
+            return False
+    schema, submitted = values(entry)
+    return (schema.get("kind") == "Request" and file.name in _entry_file_refs(schema, submitted)
+            and _owned_unbound_entry_file(file, entry))
+
+
+def _attachment_content(file, thumbnail):
     if not str(file.file_url).startswith("/private/files/"):
         frappe.throw(_("پیوست‌های از راه دور پشتیبانی نمی‌شوند."))
     content = file.get_content()

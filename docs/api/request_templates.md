@@ -22,7 +22,19 @@ are `frappe.throw` with a code in `_server_messages[].title` (see the table at t
 | `get_request(name)` | GET | read | detail (owner, System/HR Manager or a task assignee); `viewer = {is_requester, open_task: {name, stage_title, stage_type, approve_action, allow_reject, allow_return, comment_required, reject_comment_required, has_form} or null}` is computed from the caller's own Open task only |
 | `list_request_comments(name, limit_start?, limit_page_length≤100)` | GET | read | free comments, oldest first; a MASKED viewer gets only their own comments (their own page and total) |
 | `add_request_comment(name, content)` | POST | `add_` | add a comment (1–2000 characters, HTML stripped); FULL viewers only — a MASKED previous participant is refused with `COMMENT_ADD_DENIED` |
-| `get_attachment(name, thumbnail?)` | GET | read | one file; `thumbnail=1` scales an image to at most 256 px |
+| `get_attachment(name, thumbnail?, entry_name?)` | GET | read | one file; `thumbnail=1` scales an image to at most 256 px |
+
+For `list_my_requests(workspace=1)`, pass the previous `meta.next_cursor` as `cursor` with
+the same filters and sort to continue after the last `(creation, name)` pair. A null cursor
+means the end of the list. Older clients may still use `limit_start`. `meta.total` is the
+full filtered result count; `meta.counts` is independent of list filters.
+
+`get_attachment` also accepts private local files on Form Entries and tasks in their
+workflow or a request workflow, subject to the existing file and source permissions.
+In `request_attachments`, `filename` is metadata and a non-empty `download_name`
+identifies an attachment offered for download; authorization is checked again on download.
+If metadata includes `download_entry`, pass it as `entry_name`. A file without a direct parent
+requires ownership of the file and proof of its use in that saved request submission.
 | `get_certificate(name)` | GET | requester, HR Manager, System Manager | issued employment certificate PDF as base64; others get «شما اجازهٔ دریافت این گواهی را ندارید.»; `get_request.certificate` is `{number, filename, issued_on}` or null (see [form execution](form-execution.md)) |
 | `create_native_document(name)` | POST | `create_` | retry a failed native document (System, HR or Purchase Manager) |
 | `void_native_document(name, reason)` | POST | `void_` | HR Manager only: void the executed native document (see «Void and reissue» in `form-execution.md`) |

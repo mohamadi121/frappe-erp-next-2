@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import frappe
 
-from asoud_erp.api.v1 import forms, workflow, workflow_runtime
+from asoud_erp.api.v1 import forms, workflow, workflow_request, workflow_runtime
 from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, EMPLOYEE_USER, APITestCase
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import valid_pdf_bytes
@@ -108,16 +108,35 @@ class TestWorkflowSubmissionSource(APITestCase):
         frappe.set_user(EMPLOYEE_USER)
         files = forms.get_entry(result['name'])['data']['request_attachments']
         self.assertCountEqual([row['sources'] for row in files], [['form'], ['workflow']])
-        self.assertTrue(all(not row['download_name'] for row in files))
+        self.assertCountEqual([row['download_name'] for row in files], [entry_file, task_file])
+        for file in (entry_file, task_file):
+            self.assertTrue(workflow_request.get_attachment(file)['data']['size'])
         # An Accounts Manager of the office who is not part of the run reads neither.
         self.assertFalse(can_read(MANAGER_USER, entry_file))
         self.assertFalse(can_read(MANAGER_USER, task_file))
         # Another office's employee reads neither.
         self.assertFalse(can_read(EMPLOYEE_B_USER, entry_file))
         self.assertFalse(can_read(EMPLOYEE_B_USER, task_file))
+        for user in (MANAGER_USER, EMPLOYEE_B_USER):
+            frappe.set_user(user)
+            for file in (entry_file, task_file):
+                with self.assertRaises(frappe.PermissionError):
+                    workflow_request.get_attachment(file)
         frappe.set_user(EMPLOYEE_B_USER)
         with self.assertRaises(frappe.PermissionError):
             forms.get_entry(result['name'])
+        # A distinct assignee has only the open task's file permission.
+        frappe.set_user('Administrator')
+        frappe.db.set_value('ASOUD Workflow Task', task, 'assigned_to', MANAGER_USER)
+        frappe.set_user(MANAGER_USER)
+        self.assertTrue(workflow_request.get_attachment(task_file)['data']['size'])
+        with self.assertRaises(frappe.PermissionError):
+            workflow_request.get_attachment(entry_file)
+        frappe.set_user('Administrator')
+        frappe.db.set_value('ASOUD Workflow Task', task, 'status', 'Completed')
+        frappe.set_user(MANAGER_USER)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_request.get_attachment(task_file)
 
     def test_projected_draft_can_be_submitted_without_the_confidential_source_column(self):
         source_schema = schema()

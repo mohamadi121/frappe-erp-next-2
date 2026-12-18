@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use a stable continuation cursor in My Requests, align standalone tracking labels with saved revisions, and offer authorized private form attachments through the existing download endpoint.
+
 - Office reset and demo-seed reset can delete identified persons (floating detail, profile and shared identity) again; an identity used outside the reset blocks it, and ordinary deletes stay refused.
 - Choosing a detail group for an existing person without a floating detail now returns an error instead of being ignored.
 

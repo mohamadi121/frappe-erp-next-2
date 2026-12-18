@@ -19,6 +19,7 @@ test_document_templates
 test_workflow_templates
 test_workflow_card_actions
 test_workflow_submission_source
+test_request_list
 test_workflow_start_phase3
 test_workflow_return_route
 test_workflow_task_detail
