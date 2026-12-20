@@ -3,8 +3,8 @@
 import frappe
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import first_office_errors, security_audit
 from asoud_erp.services import onboarding as service
-from asoud_erp.services import security_audit
 from asoud_erp.services.login_state import first_office_exists
 
 
@@ -60,14 +60,17 @@ def create_first_office(
             postal_code=postal_code, fiscal_year=fiscal_year, chart_template=chart_template,
             description=description)["data"]
         service.mark_first_office(office["company"], user)
-    except Exception:
+    except Exception as exc:
         try:
             frappe.db.rollback(save_point="asoud_first_office")
         except Exception:
             # ERPNext commits inside Company creation, which releases the savepoint; the original
             # error (shown to the user) must not be replaced by «SAVEPOINT does not exist».
             frappe.log_error("first office rollback skipped: savepoint was released")
-        raise
+        if first_office_errors.user_message(exc, "") is None:
+            raise
+        log = frappe.log_error(title="create_first_office")
+        frappe.throw(first_office_errors.user_message(exc, log.name))
     security_audit.record("office.create_first", target_type="Company", target=office["company"],
                           company=office["company"], details={"office_type": office_type})
     return success({"created": True, "already_exists": False, "office": office})
