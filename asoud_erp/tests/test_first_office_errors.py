@@ -10,7 +10,7 @@ import types
 
 import pytest
 
-from asoud_erp.services.first_office_errors import has_persian, user_message
+from asoud_erp.services.first_office_errors import SENTENCE, has_persian, user_message
 
 
 class PermissionError_(Exception):
@@ -67,3 +67,10 @@ def test_sentence_carries_the_log_reference_and_no_internal_detail(frappe_stub):
     assert "ERR-9" in message
     assert "Warehouse" not in message
     assert has_persian(message) is True
+
+
+def test_a_missing_log_name_falls_back_to_a_dash(frappe_stub):
+    # The endpoint passes "-" when the Error Log row has no name to show.
+    message = user_message(LinkValidationError("Could not find Warehouse Type: Transit"), "-")
+    assert message == SENTENCE + "-"
+    assert message.endswith("کد پیگیری: -")

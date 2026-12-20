@@ -100,3 +100,4 @@ test_security_audit_agent
 test_ai_assistant
 test_phase_c_regression
 test_deferred_runtime_checks
+test_first_office_error

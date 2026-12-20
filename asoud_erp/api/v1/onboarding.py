@@ -70,7 +70,8 @@ def create_first_office(
         if first_office_errors.user_message(exc, "") is None:
             raise
         log = frappe.log_error(title="create_first_office")
-        frappe.throw(first_office_errors.user_message(exc, log.name))
+        frappe.db.commit()  # the request ends in an error and is rolled back; the log row must survive
+        frappe.throw(first_office_errors.user_message(exc, getattr(log, "name", None) or "-"))
     security_audit.record("office.create_first", target_type="Company", target=office["company"],
                           company=office["company"], details={"office_type": office_type})
     return success({"created": True, "already_exists": False, "office": office})
