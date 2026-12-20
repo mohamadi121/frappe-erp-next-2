@@ -101,3 +101,4 @@ test_ai_assistant
 test_phase_c_regression
 test_deferred_runtime_checks
 test_erpnext_base_data
+test_first_office_error
