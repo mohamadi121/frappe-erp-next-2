@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Creating an office now installs the missing ERPNext setup-wizard base data (Warehouse Type, units of measure, item groups) once, so a site that never ran the setup wizard no longer fails with «Could not find Warehouse Type: Transit».
+
+- An unexpected non-Persian failure of `onboarding.create_first_office` is written to the Error Log and answered with a Persian sentence carrying its log name.
+
 - Expose secretariat summary counts and separate permission to prepare numbering inputs from permission to save an official period.
 
 - Use a stable continuation cursor in My Requests, align standalone tracking labels with saved revisions, and offer authorized private form attachments through the existing download endpoint.
