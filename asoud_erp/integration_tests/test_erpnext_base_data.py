@@ -36,7 +36,8 @@ class TestErpnextBaseData(APITestCase):
 
         def exists(doctype, *args, **kwargs):
             # Only the marker lookup is faked; every other record stays real.
-            if doctype == erpnext_base_data.MARKER_DOCTYPE and not args:
+            if doctype == erpnext_base_data.MARKER_DOCTYPE and args == (erpnext_base_data.MARKER_NAME,) \
+                    and not installed:
                 return False
             return real_exists(doctype, *args, **kwargs)
 
