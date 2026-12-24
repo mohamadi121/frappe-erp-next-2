@@ -109,7 +109,9 @@ def setup_records() -> dict:
     if not frappe.db.exists("Leave Allocation", {"employee": employee, "leave_type": LEAVE_TYPE,
                                                  "docstatus": 1}):
         frappe.get_doc({"doctype": "Leave Allocation", "employee": employee, "leave_type": LEAVE_TYPE,
-                        "from_date": get_year_start(nowdate()), "to_date": get_year_ending(nowdate()),
+                        "from_date": get_year_start(nowdate()),
+                        # Tests apply for leave a few weeks ahead, which crosses the year end in December.
+                        "to_date": get_year_ending(add_days(nowdate(), 31)),
                         "new_leaves_allocated": 10}).submit()
     _ensure("Purpose of Travel", "ASOUD Mission", {"purpose_of_travel": "ASOUD Mission"})
     expense_account = frappe.get_all("Account", filters={"company": company(), "root_type": "Expense",
