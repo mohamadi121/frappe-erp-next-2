@@ -19,7 +19,10 @@
     "request_fingerprint",
     "document_category",
     "document_number",
-    "expiry_date"
+    "expiry_date",
+    "document_type",
+    "issue_date",
+    "versions_json"
   ],
   "fields": [
     {
@@ -105,7 +108,7 @@
       "fieldname": "document_category",
       "label": "Document Category",
       "fieldtype": "Select",
-      "options": "\nIdentity\nEducation\nEmployment\nMedical\nFinancial\nOther"
+      "options": "\nIdentity\nEducation\nTraining\nEmployment\nMedical\nFinancial\nOther"
     },
     {
       "fieldname": "document_number",
@@ -116,6 +119,23 @@
       "fieldname": "expiry_date",
       "label": "Expiry Date",
       "fieldtype": "Date"
+    },
+    {
+      "fieldname": "document_type",
+      "label": "Document Type",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "issue_date",
+      "label": "Issue Date",
+      "fieldtype": "Date"
+    },
+    {
+      "fieldname": "versions_json",
+      "label": "Previous Versions",
+      "fieldtype": "Long Text",
+      "read_only": 1,
+      "no_copy": 1
     }
   ],
   "permissions": [

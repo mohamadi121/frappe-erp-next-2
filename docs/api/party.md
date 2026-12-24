@@ -11,6 +11,7 @@ address, bank details).
 | `save_party(party_type, display_name, roles, …)` | POST | creates or updates a profile; `name` updates, otherwise creates |
 | `disable_party(name)` | POST | sets `disabled = 1`; never deletes |
 | `get_form_options(company)` | GET | office Department IDs/labels and `chart_jobs` rows (title, department ID), among existing form options |
+| `get_geo_options()` | GET | `{source, provinces: [{name, cities: [...]}]}`; also `HR Manager` |
 
 Roles: `System Manager`, `Accounts Manager`, `Accounts User`.
 
@@ -49,6 +50,31 @@ Only `PERSONAL_FIELDS` are mirrored from the profile onto the Employee; every
 other party argument stays on the profile. The Employee write itself goes
 through Frappe's own permission check, so the caller's Employee write right and
 Company User Permission apply as well.
+
+## Shared person rules
+
+- `save_party` accepts an optional `revision` (the `profile_revision` returned by
+  `list_parties` and by the save). A stale value is refused with
+  `TimestampMismatchError` and nothing is saved. Without it, the old behaviour
+  applies.
+- For a person linked to an Employee, `department`, `job_title`,
+  `employment_type`, `date_of_joining` and `position_code` are ignored. Those are
+  edited in the [personnel file](personnel.md). Omitted gender or birth date keep
+  the Employee values; an empty string is refused.
+- A linked person keeps the `Employee` role even when it is not sent; leaving the
+  company is the exit flow's job. Persons without an Employee are not changed.
+- The response, including a replayed registration, always has `ignored_fields`:
+  `[]`, or the keys that were not applied. A key of the list above is named only
+  when a non-empty value was sent that differs from the stored one (ids, titles
+  and digit styles are compared as equal); `roles` when `Employee` was left out.
+- Individuals are validated like `personnel.update_personnel` (changed values
+  only); Iranian mobile spellings are stored as `09xxxxxxxxx`.
+- A profile waiting for identity review never gets an Employee.
+- `operational_roles` (optional list) is stored apart from `employee_roles`.
+- Unset coordinates are returned as `null`.
+- `get_form_options` adds `chart_jobs_state` (`ok`, `empty`, `not_permitted`),
+  `chart_jobs_unlinked`, `employment_type_labels`; its department list includes
+  group units that have positions.
 
 ## Listing
 
@@ -108,8 +134,11 @@ API response.
   `job_title`, `department`, `bank` lists, `can_edit_financial` and
   `warnings`. IDs are native names. Department is company-filtered; no position
   assignment is created by this form. Each list is limited to 300 rows.
-- New/changed bank values validate Iranian IBAN (IR + 24 digits, MOD-97) and
-  16-digit card checksum. Unchanged historical bank values are not rewritten.
+- A changed `iban`, `card_number` or `account_number` is normalised and checked
+  with the rules and messages of [`save_bank_details`](personnel_bank.md)
+  (spaces, dashes in IBAN/card and Persian digits are accepted). The same number
+  in another spelling is not a change: the stored value is neither checked nor
+  rewritten. `bank_name` is not checked here.
 - Currency input is validated using Decimal before native Currency storage.
   Credit needs the existing financial-manager gate. Existing opening-balance
   metadata is preserved; this endpoint cannot create/change an opening amount

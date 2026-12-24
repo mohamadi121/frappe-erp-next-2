@@ -413,6 +413,8 @@ def build_personnel_context(emp: dict[str, Any], shared_person_code: str | None 
         "mobile": emp.get("cell_number") or "",
         "address": emp.get("current_address") or "",
         "postal_code": emp.get("current_postal_code") or "",
+        # Present only when the caller may see bank data (services.personnel_bank).
+        "iban": emp.get("iban") or "",
     }
 
 

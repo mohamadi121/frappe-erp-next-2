@@ -240,7 +240,15 @@ def hr_file_denied(doc, user=None):
                 'file_url': doc.file_url, 'is_private': 1, 'attached_to_doctype': 'ASOUD Party Profile',
                 'attached_to_field': PARTY_PORTRAIT_FIELD}):
             return True
-    if user == 'Administrator' or not managed(user):
+    if user == 'Administrator':
+        return False
+    # Only an Employee attachment, or a private path that may alias one, can be financial.
+    if doc.attached_to_doctype == 'Employee' or (doc.is_private and doc.file_url):
+        from asoud_erp.services.personnel_documents import file_denied
+
+        if file_denied(doc, user):
+            return True
+    if not managed(user):
         return False
     parents = {(doc.attached_to_doctype, doc.attached_to_name, doc.get('attached_to_field'))}
     if doc.is_private and doc.file_url:
@@ -371,6 +379,9 @@ def file_query(user=None):
     hr_denied = _hr_file_sql(user)
     if hr_denied:
         _deny_shared_protected_list('File', user, hr_denied)
+    financial = _financial_file_sql(user)
+    if financial:
+        _deny_shared_protected_list('File', user, financial)
     manager = bool(certificate_access.MANAGER_ROLES & set(frappe.get_roles(user)))
     certificate = "" if manager else (
         " AND (COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Workflow Request'"
@@ -381,7 +392,27 @@ def file_query(user=None):
             " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
             + request_query(user) + ")) AND (" + file_clause(user) + ")" + certificate
             + " AND " + ordinary_file_query(user)
-            + " AND NOT " + protected + (" AND NOT " + hr_denied if hr_denied else ""))
+            + " AND NOT " + protected + (" AND NOT " + hr_denied if hr_denied else "")
+            + (" AND NOT " + financial if financial else ""))
+
+
+def _financial_file_sql(user):
+    """The list-query form of ``personnel_documents.file_denied``."""
+    from asoud_erp.services.personnel_documents import FINANCIAL, _record_files, can_see_financial
+
+    if user == 'Administrator':
+        return ''
+    records = frappe.get_all('ASOUD Personnel Record', filters={'kind': 'document', 'document_category': FINANCIAL},
+                             fields=['company', 'native_name', 'versions_json'], limit_page_length=0)
+    closed = {company for company in {row.company for row in records} if not can_see_financial(company, user)}
+    names = set().union(*(_record_files(row) for row in records if row.company in closed))
+    if not names:
+        return ''
+    listed = ','.join(frappe.db.escape(name) for name in sorted(names))
+    return (f"((COALESCE(`tabFile`.attached_to_doctype,'')='Employee' AND `tabFile`.name IN ({listed}))"
+            f" OR (COALESCE(`tabFile`.is_private,0)=1 AND COALESCE(`tabFile`.file_url,'') IN"
+            f" (SELECT f.file_url FROM `tabFile` f WHERE f.is_private=1 AND COALESCE(f.file_url,'')<>''"
+            f" AND f.attached_to_doctype='Employee' AND f.name IN ({listed}))))")
 
 
 def _hr_file_sql(user):

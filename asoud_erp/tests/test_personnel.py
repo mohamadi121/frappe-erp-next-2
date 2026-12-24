@@ -47,6 +47,15 @@ def api(monkeypatch):
     fake.db = SimpleNamespace(get_value=Mock(return_value="another@example.com"), table_exists=lambda _: False)
     fake.get_doc = Mock(return_value=SimpleNamespace(company="office", employee="EMP1", roles_text='["Employee"]'))
     monkeypatch.setitem(sys.modules, "frappe", fake)
+    # The document rules need a site; these tests cover the record endpoints around them.
+    documents = ModuleType("asoud_erp.services.personnel_documents")
+    documents.validate_payload = lambda payload, record_name=None: validate_record(
+        json.loads(payload) if isinstance(payload, str) else payload)
+    documents.require_document_read = documents.require_file_read = lambda *args: None
+    documents.record_details = lambda doc, data: data
+    monkeypatch.setitem(sys.modules, documents.__name__, documents)
+    monkeypatch.setattr(importlib.import_module("asoud_erp.services"), "personnel_documents", documents,
+                        raising=False)
     path = Path(__file__).parents[1] / "api" / "v1" / "personnel.py"
     spec = importlib.util.spec_from_file_location("personnel_test_api", path)
     module = importlib.util.module_from_spec(spec)
@@ -86,7 +95,7 @@ def test_hr_manager_can_edit_authorized_company(api):
 
 def test_hr_update_rejects_financial_payload(api):
     api.frappe.get_roles = lambda: ["HR Manager"]
-    with pytest.raises(PermissionError, match="HR profile fields"):
+    with pytest.raises(PermissionError, match="فیلدهای مجاز"):
         api.update_personnel("allowed", {"iban":"123"}, "revision")
 
 
@@ -104,7 +113,7 @@ def test_update_retry_uses_original_request_without_second_write(api):
 def test_update_retry_rejects_different_payload(api):
     api.frappe.get_roles = lambda: ["HR Manager"]
     api.frappe.db.get_value.return_value = SimpleNamespace(party="allowed", payload='{}')
-    with pytest.raises(PermissionError, match="Request ID conflict"):
+    with pytest.raises(PermissionError, match="برای درخواست دیگری"):
         api.update_personnel("allowed", {"display_name": "Changed"}, "old", "request-123")
 
 
@@ -139,7 +148,7 @@ def test_legacy_record_is_read_only_and_preserved(record_api):
     assert result["score"] == 70
     assert result["_legacy"] is True
     assert result["_can_edit"] is False
-    with pytest.raises(PermissionError, match="Legacy records"):
+    with pytest.raises(PermissionError, match="رکوردهای قدیمی"):
         api.update_record("allowed", doc.name, json.loads(original), "1", "edit-request-1")
     assert doc.payload == original
     assert audits == []
@@ -150,10 +159,10 @@ def test_record_edit_rejects_wrong_person_and_kind(record_api):
     api, doc, _ = record_api
     payload = {"kind": "evaluation", "title": "Review", "date": "2026-09-12", "score": 90}
     doc.party = "another"
-    with pytest.raises(PermissionError, match="does not belong"):
+    with pytest.raises(PermissionError, match="در پروندهٔ این فرد ثبت نشده"):
         api.update_record("allowed", "record-1", payload, "1", "edit-request-1")
     doc.party = "allowed"
-    with pytest.raises(PermissionError, match="kind cannot"):
+    with pytest.raises(PermissionError, match="نوع رکورد"):
         api.update_record("allowed", "record-1", {**payload, "kind": "history"}, "1", "edit-request-1")
     doc.save.assert_not_called()
 
@@ -186,7 +195,7 @@ def test_native_record_cannot_point_to_another_employee(api):
     native = sys.modules["asoud_erp.services.personnel_native"]
     native.employee_for = Mock(return_value=SimpleNamespace(name="EMP1", company="office"))
     api.frappe.get_doc = Mock(return_value=SimpleNamespace(doctype="Appraisal", employee="EMP2", company="office"))
-    with pytest.raises(PermissionError, match="does not belong"):
+    with pytest.raises(PermissionError, match="متعلق به این پرسنل نیست"):
         native.native_documents(SimpleNamespace(kind="evaluation", native_doctype="Appraisal", native_name="A1"), object())
 
 

@@ -198,6 +198,7 @@ Pre-populates contract data for an employee, rendering clauses and resolving sal
   - Clause placeholders are never silently dropped. A known field with no value renders a neutral placeholder (`—`) and is reported; an unknown (legacy) token renders the same placeholder and is reported. The technical key never appears in the rendered clause text.
 - **Response** (additive keys, existing keys unchanged):
   - `missing_fields` (list[str]): Persian titles of known fields that had no value, de-duplicated in order of first appearance. Lets the designer see which field is empty in the preview. Note: `{{payroll.*}}` tokens in a clause body are always reported here (and render `—`) because the clause render context carries no `payroll` group — payroll values feed only the salary table, so a payroll token in a clause is treated as a known field with no value even for a payroll-authorized caller.
+  - `missing_employment_fields` (list): empty fields of the employee's record as `{field,label,section,blocking}` (`section`: `personal`, `organization`, `employment`), so the client can open the section that owns each one.
   - `unknown_tokens` (list[str]): raw unknown (legacy) tokens found in the template, de-duplicated in order of first appearance. For the designer/support to migrate or remove them; never rendered into the clause text. Any `{{...}}` span that is not a known field — including a malformed spelling that does not match the strict token grammar (a space, Persian digits, or nested braces, e.g. `{{employee name}}`, `{{personnel.۱۲۳}}`, `{{a.{{b}}}}`) — is reported here as the raw span text *without* the surrounding braces and replaced with `—`; such a span is never resolved (no whitespace-trimming).
 
 ### 4.2 `list_contracts`
@@ -211,6 +212,7 @@ Lists personnel contracts with server-side search, filtering, and pagination.
   - `status` (str, optional): Filter by `all` (همه), `draft` (پیش‌نویس), `in_progress` (در جریان), or `final` (نهایی).
   - `start` (int, optional, default: 0)
   - `page_length` (int, optional, default: 20)
+- **`contract_type`** is `null` when the contract has none recorded; no default type is reported.
 - **Response**:
   ```json
   {
@@ -250,6 +252,9 @@ Retrieves a single contract by ID with complete rendered snapshot and print payl
 - **Path**: `asoud_erp.api.v1.employment_contracts.get_contract`
 - **Arguments**:
   - `contract_id` (str, required): Document name / ID.
+- Every IBAN in the response (clauses, print payload and HTML; also through `get_contract_print`) is masked
+  (`IR********************1234`) unless the caller is the employee or holds the personnel financial grant.
+  `prepare_contract` fills `{{personnel.iban}}` for grant holders only.
 
 ### 4.4 `save_contract_draft`
 

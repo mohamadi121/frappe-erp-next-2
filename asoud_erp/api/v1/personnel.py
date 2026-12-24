@@ -4,25 +4,31 @@ import frappe
 
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services.digits import normalize_numeric_text
-from asoud_erp.services.person_identity import profile_codes
+from asoud_erp.services.employment_periods import collaboration_status
+from asoud_erp.services.geo import countries, country_label
+from asoud_erp.services.person_identity import _structure, organization_for, profile_codes
 from asoud_erp.services.personnel_contract import (
     FINANCIAL_FIELDS,
+    OPERATIONAL_ROLES,
     PERSONAL_FIELDS,
+    PRE_EMPLOYMENT_PERSONAL,
+    canonical_mobile,
+    clean_operational_roles,
+    coordinates,
+    employment_type_label,
+    operational_roles,
+    require_employee_values,
     validate_financial,
     validate_profile_update,
-    validate_record,
 )
 
 #: ``PERSONAL_FIELDS`` stored in identifier/number columns: Persian digits must
 #: never reach the Party Profile or the linked Employee.
 NUMERIC_PERSONAL_FIELDS = (
     "national_id", "mobile", "phone", "postal_code", "emergency_phone", "notice_number_of_days",
-    "birth_certificate_number",
+    "birth_certificate_number", "secondary_phone", "latitude", "longitude",
 )
 PERSON_IDENTITY_EXTENSIONS = ("nationality", "birth_place", "residence_country")
-PRE_EMPLOYMENT_PERSONAL = {
-    "marital_status", "blood_group", "emergency_contact_name", "emergency_phone", "emergency_relation",
-}
 
 
 def _normalize_numeric(data: dict) -> dict:
@@ -64,9 +70,9 @@ def can_read_personnel_contract(company, employee_user=None):
 
 def _company(company):
     if frappe.session.user == "Guest":
-        frappe.throw("Sign in required", frappe.PermissionError)
+        frappe.throw("برای ادامه وارد حساب خود شوید.", frappe.PermissionError)
     if not frappe.get_list("Company", filters={"name": company}, pluck="name"):
-        frappe.throw("Company access denied", frappe.PermissionError)
+        frappe.throw("به این دفتر دسترسی ندارید.", frappe.PermissionError)
 
 
 def _person(name, write=False):
@@ -77,15 +83,15 @@ def _person(name, write=False):
         from asoud_erp.services.request_access import require_company
 
         if not is_admin_person(doc):
-            frappe.throw("Not a personnel profile")
+            frappe.throw("این پرونده متعلق به پرسنل نیست.")
         require_company(doc.company)
     if not _manager(doc.company, "write" if write else "read"):
         from asoud_erp.services.office_permission_scope import hr_subject_access
 
         if write or not doc.employee or frappe.db.get_value("Employee", doc.employee, "user_id") != frappe.session.user:
-            frappe.throw("Personnel access denied", frappe.PermissionError)
+            frappe.throw("به پروندهٔ پرسنلی این فرد دسترسی ندارید.", frappe.PermissionError)
         if not hr_subject_access(doc.company, doc.employee, 'ASOUD Party Profile'):
-            frappe.throw("Personnel access denied", frappe.PermissionError)
+            frappe.throw("به پروندهٔ پرسنلی این فرد دسترسی ندارید.", frappe.PermissionError)
     return doc
 
 
@@ -130,7 +136,16 @@ def photo_record(party_profile, employee=None):
     return None if removed_on and removed_on >= fallback.creation else fallback.name
 
 
-def _row(doc, include_financial=False, codes=None):
+def _exit_ended(company, employees) -> set:
+    """Employees whose completed exit overrides a stale Active status."""
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    return ended_employees(company, [employee for employee in employees if employee])
+
+
+def _row(doc, include_financial=False, codes=None, ended=None):
+    if ended is None:
+        ended = _exit_ended(doc.company, [doc.get("employee")])
     if codes is None:
         codes = profile_codes(doc.company, [doc.as_dict()])
     row = {"id": doc.name, "employee_code": str(doc.get("employee") or doc.name), "company": doc.company, "disabled": bool(doc.disabled),
@@ -153,6 +168,10 @@ def _row(doc, include_financial=False, codes=None):
     from asoud_erp.services.personnel_employee import LINK_FIELDS, chart_assignment, shared_values
 
     row.update(shared_values(doc))
+    row["collaboration_status"] = collaboration_status(
+        row.get("employee_status"), linked=bool(doc.get("employee")), exit_ended=doc.get("employee") in ended)
+    row["latitude"], row["longitude"] = coordinates(doc.get("latitude"), doc.get("longitude"))
+    row["operational_roles"] = operational_roles(doc.get("operational_roles"), doc.get("employee_roles"))
     assignment = chart_assignment(doc.company, doc.employee) or {}
     if assignment.get("position_id"):
         row.update(position_id=assignment["position_id"], position_label=assignment["title"])
@@ -172,6 +191,9 @@ def _row(doc, include_financial=False, codes=None):
         for key in PRE_EMPLOYMENT_PERSONAL:
             if not doc.meta.has_field(key):
                 row.pop(key, None)
+    for key in ("nationality", "residence_country"):
+        if key in row:
+            row[f"{key}_label"] = country_label(row[key])
     for key in ("department", "job_title", "employment_type", "reports_to"):
         label = f"{key}_label"
         row[label] = ""
@@ -181,7 +203,8 @@ def _row(doc, include_financial=False, codes=None):
         filters = {"name": value}
         if key in {"department", "reports_to"}:
             filters["company"] = doc.company
-        row[label] = frappe.db.get_value(doctype, filters, field) or ""
+        row[label] = (employment_type_label(value) if key == "employment_type"
+                      else frappe.db.get_value(doctype, filters, field) or "")
     return row
 
 
@@ -226,7 +249,8 @@ def list_personnel(company, limit_page_length=None, after=None):
         names = names[:length]
     documents = [frappe.get_doc("ASOUD Party Profile", name) for name in names]
     codes = profile_codes(company, [doc.as_dict() for doc in documents])
-    data = {"rows": [_row(doc, codes=codes) for doc in documents], "can_edit": _manager(company)}
+    ended = _exit_ended(company, [doc.get("employee") for doc in documents])
+    data = {"rows": [_row(doc, codes=codes, ended=ended) for doc in documents], "can_edit": _manager(company)}
     if paged:
         data["next_cursor"] = next_cursor
     return success(data)
@@ -247,13 +271,27 @@ def registered_admin_profiles(company):
     return names
 
 
+def _organization_label(company, row):
+    """The head office above this office, or the office itself when it stands alone."""
+    root = organization_for(company, *_structure()) or row.parent_company
+    if not root:
+        legacy = str(frappe.db.get_value("ASOUD Company Setup", company, "parent_office") or "").strip()
+        return legacy if legacy not in ("", "ندارد") else row.company_name
+    if root == company:
+        return row.company_name
+    if frappe.has_permission("Company", "read", doc=root):
+        return frappe.db.get_value("Company", root, "company_name")
+    return None
+
+
 @frappe.whitelist()
 def get_personnel(name):
     return success(personnel_detail(_person(name)))
 
 
 def personnel_detail(doc, profile=None):
-    from asoud_erp.services.personnel_employee import profile_revision
+    from asoud_erp.services import personnel_documents
+    from asoud_erp.services.personnel_employee import can_link_employee, profile_revision
     from asoud_erp.services.personnel_native import NATIVE_TYPES, external_records, read_record, record_access
 
     records = []
@@ -275,6 +313,7 @@ def personnel_detail(doc, profile=None):
         records.append({"name": record.name, "kind": record.kind, "title": data["title"],
                         "record_date": data["date"], "legacy": data.get("_legacy", False)})
     records.extend(external_records(doc, linked))
+    records = personnel_documents.visible_records(doc, records)
     records.sort(key=lambda row: str(row["record_date"]), reverse=True)
     profile = dict(profile) if profile is not None else _row(doc, include_financial=_financial_manager(doc.company))
     employee_user = frappe.db.get_value("Employee", doc.employee, "user_id") if doc.employee else None
@@ -285,16 +324,21 @@ def personnel_detail(doc, profile=None):
     from asoud_erp.services.personnel_file import service_length
 
     relieving = frappe.db.get_value("Employee", {"name": doc.employee, "company": doc.company}, "relieving_date") if doc.employee else None
-    profile["service_length"] = service_length(profile.get("date_of_joining"), getdate(), relieving,
-                                              status=profile.get("employee_status"))
+    profile["service_length"] = service_length(
+        profile.get("date_of_joining"), getdate(), relieving, status=profile.get("employee_status"),
+        exit_ended=doc.employee in _exit_ended(doc.company, [doc.employee]),
+    ) if doc.employee else None
     company = frappe.db.get_value("Company", doc.company, ["company_name", "parent_company"], as_dict=True)
     if company:
         profile["office_label"] = company.company_name
-        if company.parent_company and frappe.has_permission("Company", "read", doc=company.parent_company):
-            profile["organization_label"] = frappe.db.get_value("Company", company.parent_company, "company_name")
+        if label := _organization_label(doc.company, company):
+            profile["organization_label"] = label
     from asoud_erp.services.personnel_employee import chart_assignment
 
     assignment = chart_assignment(doc.company, doc.employee)
+    # The chart owns the manager of the people it places.
+    profile["manager_source"] = "chart" if assignment else "manual" if profile.get("reports_to") else None
+    profile["manager_editable"] = bool(doc.employee and not assignment)
     if assignment:
         profile["chart_managed"] = True
         profile["assignment_date"] = str(assignment.get("started_at") or "")[:10]
@@ -308,12 +352,9 @@ def personnel_detail(doc, profile=None):
             ) or ""
         elif assignment.get("title"):
             profile["legacy_position_title"] = assignment["title"]
-    if doc.get("latitude") or doc.get("longitude"):
-        profile.update(latitude=doc.latitude, longitude=doc.longitude)
     writable = _manager(doc.company)
     return {"profile": profile, "records": records, "can_edit": writable,
-            "can_complete_employment": bool(writable and not doc.employee and not doc.disabled
-                and frappe.has_permission("Employee", "create", ignore_share_permissions=True)),
+            "can_complete_employment": bool(writable and can_link_employee(doc)),
             "can_add_portrait": writable and record_access(doc, "File", "create"),
             "can_remove_portrait": writable and record_access(doc, "File", "write"),
             "revision": profile_revision(doc)}
@@ -323,7 +364,7 @@ def personnel_detail(doc, profile=None):
 def get_profile_options(name):
     from frappe.utils import nowdate
 
-    from asoud_erp.services.personnel_employee import profile_options
+    from asoud_erp.services.personnel_employee import chart_jobs, profile_options
 
     person = _person(name, write=True)
     options = profile_options(person.company)
@@ -341,14 +382,14 @@ def get_profile_options(name):
             for code, row in positions.items()
         ]
     options["office_today"] = nowdate()
+    options["chart_jobs"] = chart_jobs(person.company)
+    options["operational_roles"] = list(OPERATIONAL_ROLES)
     options["employee_gender"] = frappe.get_all("Gender", fields=["name", "gender"], order_by="name")
     employee_meta = frappe.get_meta("Employee")
     for key in ("marital_status", "blood_group"):
         options[key] = (employee_meta.get_field(key).options or "").splitlines()
     if person.meta.has_field("nationality"):
-        options["countries"] = frappe.get_all(
-            "Country", fields=["name", "country_name"], order_by="country_name", limit_page_length=0
-        )
+        options["countries"] = countries()
     return success(options)
 
 
@@ -366,7 +407,7 @@ def _lock_person(name):
 
 def _request(request_id):
     if not isinstance(request_id, str) or not 8 <= len(request_id) <= 100:
-        frappe.throw("Invalid request ID")
+        frappe.throw("شناسهٔ درخواست معتبر نیست.")
 
 
 def _receipt(person, request_id, action, digest):
@@ -374,7 +415,7 @@ def _receipt(person, request_id, action, digest):
                                    ["party", "action", "fingerprint"], as_dict=True, for_update=True)
     if existing:
         if existing.party != person.name or existing.action != action or existing.fingerprint != digest:
-            frappe.throw("Request ID conflict")
+            frappe.throw("این شناسهٔ درخواست قبلاً برای درخواست دیگری استفاده شده است.")
         return True
     return False
 
@@ -420,9 +461,9 @@ def update_personnel(name, values, revision, request_id=None):
     data = json.loads(values) if isinstance(values, str) else values
     if isinstance(data, dict):
         _normalize_numeric(data)
-    allowed = PERSONAL_FIELDS | (FINANCIAL_FIELDS if _manager(person.company) else set())
+    allowed = PERSONAL_FIELDS | {"operational_roles"} | (FINANCIAL_FIELDS if _manager(person.company) else set())
     if not isinstance(data, dict) or set(data) - allowed:
-        frappe.throw("Only authorized HR profile fields can be edited")
+        frappe.throw("فقط فیلدهای مجاز پروندهٔ پرسنلی قابل ویرایش است.")
     validate_financial(data)
     _request(request_id)
     # Existing queued requests may have a receipt from the old implementation.
@@ -431,13 +472,19 @@ def update_personnel(name, values, revision, request_id=None):
     old_fingerprint = json.dumps({"values": data, "revision": revision}, sort_keys=True, ensure_ascii=False)
     if legacy:
         if legacy.party != name or json.loads(legacy.payload).get("_update") != old_fingerprint:
-            frappe.throw("Request ID conflict")
+            frappe.throw("این شناسهٔ درخواست قبلاً برای درخواست دیگری استفاده شده است.")
         return get_personnel(name)
     from asoud_erp.services.personnel_employee import (
+        EMPLOYEE_FIELDS,
+        can_link_employee,
         employee_for,
+        link_employee,
         profile_revision,
+        ready_for_employee,
         resolve_link,
         shared_values,
+        sync_person_title,
+        validate_job_pair,
         write_shared,
     )
     from asoud_erp.services.personnel_native import fingerprint
@@ -454,10 +501,16 @@ def update_personnel(name, values, revision, request_id=None):
     if person.employee:
         employee_for(person, lock=True)
     if profile_revision(person, lock=True) != revision:
-        frappe.throw("Profile changed; reload before saving", frappe.TimestampMismatchError)
+        frappe.throw("پرونده پس از باز شدن فرم تغییر کرده است؛ پیش از ذخیره آن را دوباره بارگیری کنید.", frappe.TimestampMismatchError)
     if FINANCIAL_FIELDS.intersection(data):
         frappe.throw("مبالغ جدید را در حکم تغییر حقوق یا ساختار حقوق HRMS ثبت کنید؛ اطلاعات قبلی پرونده فقط خواندنی است.")
-    if not person.employee and any(data.get(key) not in (None, "") for key in (
+    previous_title = person.display_name
+    merged = {key: data.get(key, person.get(key))
+              for key in ("employee_gender", "birth_date", "date_of_joining")}
+    # Only an edit of the employment basics completes a person; an unrelated edit of a
+    # profile that happens to hold all three does not create an Employee.
+    will_link = bool(merged.keys() & data.keys()) and ready_for_employee(merged) and can_link_employee(person)
+    if not (person.employee or will_link) and any(data.get(key) not in (None, "") for key in (
         "reports_to", "final_confirmation_date", "contract_end_date", "notice_number_of_days",
         "company_email",
     )):
@@ -468,11 +521,32 @@ def update_personnel(name, values, revision, request_id=None):
         stored = {key: person.get(key) for key in set(data) | context_fields}
         if person.employee:
             stored.update(shared_values(person))
+            require_employee_values(data)
+        if data.get("mobile") and data["mobile"] != stored.get("mobile"):
+            data["mobile"] = canonical_mobile(data["mobile"])
         validate_profile_update(data, stored)
+        if "operational_roles" in data:
+            data["operational_roles"] = json.dumps(
+                clean_operational_roles(data["operational_roles"]), ensure_ascii=False)
     except ValueError as exc:
         frappe.throw(str(exc))
     if "display_name" in data and not str(data["display_name"] or "").strip():
-        frappe.throw("Name is required")
+        frappe.throw("نام و نام خانوادگی الزامی است.")
+    if data.get("website") and data["website"] != stored.get("website"):
+        from asoud_erp.services.office_validation import website
+
+        try:
+            data["website"] = website(data["website"])
+        except ValueError:
+            frappe.throw("نشانی وب‌سایت معتبر نیست.")
+    unit = data.get("department", stored.get("department"))
+    title = data.get("job_title", stored.get("job_title"))
+    if unit:
+        unit = resolve_link("department", unit, person.company) if unit != stored.get("department") else unit
+    # A linked person's pair is checked where the Employee is written.
+    if not (person.employee or will_link) and (unit, title) != (stored.get("department"),
+                                                              stored.get("job_title")):
+        validate_job_pair(person.company, unit, title)
     if not person.employee:
         for key in PRE_EMPLOYMENT_PERSONAL.intersection(data):
             if not person.meta.has_field(key):
@@ -498,14 +572,20 @@ def update_personnel(name, values, revision, request_id=None):
                                 "name": ["!=", person.name]}
     ):
         frappe.throw("این کد ملی قبلاً در همین دفتر ثبت شده است.")
-    if person.employee:
-        write_shared(person, data)
-    else:
+    if not person.employee:
         for key in ("department", "job_title", "employment_type"):
             if data.get(key) and data[key] != person.get(key):
                 data[key] = resolve_link(key, data[key], person.company)
         if {"first_name", "last_name"} <= data.keys():
             data["display_name"] = f"{data['first_name'].strip()} {data['last_name'].strip()}"
+    if will_link:
+        for key, value in data.items():
+            if key in EMPLOYEE_FIELDS and person.meta.has_field(key):
+                person.set(key, value if value not in (None, "") else None)
+        names = tuple(str(data.get(key) or "").strip() for key in ("first_name", "last_name"))
+        link_employee(person, names if all(names) else None)
+    if person.employee:
+        write_shared(person, data)
     for key, value in data.items():
         if key in {"first_name", "last_name"}:
             continue
@@ -515,6 +595,7 @@ def update_personnel(name, values, revision, request_id=None):
             continue
         person.set(key, value or None)
     person.save(ignore_permissions=True)
+    sync_person_title(person.name, previous_title)
     # Native Version handles document changes; the receipt contains no HR data.
     _save_receipt(person, request_id, "profile", digest)
     return get_personnel(name)
@@ -522,6 +603,7 @@ def update_personnel(name, values, revision, request_id=None):
 
 @frappe.whitelist(methods=["POST"])
 def add_record(name, payload, request_id):
+    from asoud_erp.services import personnel_documents
     from asoud_erp.services.personnel_native import (
         NATIVE_TYPES,
         create_native,
@@ -531,7 +613,7 @@ def add_record(name, payload, request_id):
     )
 
     _person(name, write=True)
-    data = validate_record(json.loads(payload) if isinstance(payload, str) else payload)
+    data = personnel_documents.validate_payload(payload)
     if data.get("document_number"):
         data["document_number"] = normalize_numeric_text(data["document_number"])
     _request(request_id)
@@ -543,21 +625,23 @@ def add_record(name, payload, request_id):
     if existing:
         previous = existing.request_fingerprint or fingerprint(json.loads(existing.payload))
         if existing.party != name or previous != digest:
-            frappe.throw("Request ID conflict")
+            frappe.throw("این شناسهٔ درخواست قبلاً برای درخواست دیگری استفاده شده است.")
         return success({"id": existing.name})
     if frappe.db.exists("ASOUD Personnel Operation", {"request_id": request_id}):
-        frappe.throw("Request ID conflict")
+        frappe.throw("این شناسهٔ درخواست قبلاً برای درخواست دیگری استفاده شده است.")
     native, secondary = create_native(person, data)
     doc = frappe.get_doc({"doctype": "ASOUD Personnel Record", "company": person.company, "party": name,
                           "kind": data["kind"], "payload": "{}", "request_id": request_id,
                           "request_fingerprint": digest})
     link_record(doc, native, secondary, data)
+    personnel_documents.apply_fields(doc, data)
     doc.insert(ignore_permissions=True)
     return success({"id": doc.name})
 
 
 @frappe.whitelist()
 def get_record(name):
+    from asoud_erp.services import personnel_documents
     from asoud_erp.services.personnel_native import (
         NATIVE_TYPES,
         external_owner,
@@ -572,29 +656,32 @@ def get_record(name):
         company = frappe.db.get_value("Employee", employee, "company")
         profile = frappe.db.get_value("ASOUD Party Profile", {"employee": employee, "company": company}, "name")
         if not profile:
-            frappe.throw("Employee has no linked personnel profile", frappe.PermissionError)
+            frappe.throw("برای این پرسنل، پروندهٔ شخص متصل وجود ندارد.", frappe.PermissionError)
         person = _person(profile)
         if native.doctype in {"Appraisal", "Attendance"} and native.company != person.company:
-            frappe.throw("Company mismatch", frappe.PermissionError)
+            frappe.throw("دفتر رکورد با دفتر پرونده یکسان نیست.", frappe.PermissionError)
         require_record_access(person, native.doctype, linked=False)
+        personnel_documents.require_file_read(native, person)
         return success(read_external(native))
     doc = frappe.get_doc("ASOUD Personnel Record", name)
     person = _person(doc.party)
     if person.company != doc.company:
-        frappe.throw("Company mismatch", frappe.PermissionError)
+        frappe.throw("دفتر رکورد با دفتر پرونده یکسان نیست.", frappe.PermissionError)
     native_type = doc.get('native_doctype') or NATIVE_TYPES.get(doc.kind)
     require_record_access(person, native_type)
-    return success(read_record(doc, person, manager=_manager(person.company, "write")
-                               and record_access(person, native_type, 'write')))
+    personnel_documents.require_document_read(doc, person)
+    data = read_record(doc, person, manager=_manager(person.company, "write")
+                       and record_access(person, native_type, 'write'))
+    return success(personnel_documents.record_details(doc, data))
 
 
 @frappe.whitelist(methods=["POST"])
 def update_record(name, record_name, payload, revision, request_id):
+    from asoud_erp.services import personnel_documents
     from asoud_erp.services.personnel_native import (
         NATIVE_TYPES,
         fingerprint,
         require_record_access,
-        update_native,
     )
 
     _person(name, write=True)
@@ -602,13 +689,13 @@ def update_record(name, record_name, payload, revision, request_id):
     frappe.db.sql("select name from `tabASOUD Personnel Record` where name=%s for update", (record_name,))
     doc = frappe.get_doc("ASOUD Personnel Record", record_name, for_update=True)
     if doc.party != name or doc.company != person.company:
-        frappe.throw("Record does not belong to this person", frappe.PermissionError)
+        frappe.throw("این رکورد در پروندهٔ این فرد ثبت نشده است.", frappe.PermissionError)
     require_record_access(person, doc.get('native_doctype') or NATIVE_TYPES.get(doc.kind), 'write')
-    data = validate_record(json.loads(payload) if isinstance(payload, str) else payload)
+    data = personnel_documents.validate_payload(payload, record_name)
     if data.get("document_number"):
         data["document_number"] = normalize_numeric_text(data["document_number"])
     if data["kind"] != doc.kind:
-        frappe.throw("Record kind cannot be changed")
+        frappe.throw("نوع رکورد قابل تغییر نیست.")
     _request(request_id)
     digest = fingerprint({"record": record_name, "revision": revision, "payload": data})
     legacy = frappe.db.get_value("ASOUD Personnel Record", {"request_id": request_id},
@@ -617,12 +704,12 @@ def update_record(name, record_name, payload, revision, request_id):
         old_fingerprint = json.dumps({"record": record_name, "revision": revision, "payload": data},
                                      sort_keys=True, ensure_ascii=False)
         if legacy.party != name or json.loads(legacy.payload).get("_record_update") != old_fingerprint:
-            frappe.throw("Request ID conflict")
+            frappe.throw("این شناسهٔ درخواست قبلاً برای درخواست دیگری استفاده شده است.")
         return get_record(record_name)
     if _receipt(person, request_id, "record", digest):
         return get_record(record_name)
     if not doc.get("native_name"):
-        frappe.throw("Legacy records are read-only until migration to HRMS is complete")
-    update_native(doc, person, data, revision)
+        frappe.throw("رکوردهای قدیمی تا پایان انتقال به سامانهٔ منابع انسانی فقط خواندنی هستند.")
+    personnel_documents.save_update(doc, person, data, revision)
     _save_receipt(person, request_id, "record", digest)
     return get_record(record_name)

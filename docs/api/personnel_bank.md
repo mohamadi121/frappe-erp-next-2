@@ -1,0 +1,51 @@
+# Bank reference and personnel bank details
+
+All under `asoud_erp.api.v1.personnel_bank`. Responses use the usual `{data, meta}` envelope.
+
+## Reference list
+
+ERPNext `Bank` (the docname is the Persian name) with `asoud_*` custom fields, seeded from
+`services/iran_banks.json` on install, migrate and patch `v0_21.seed_banks`. Existing rows are matched and
+completed, never renamed or deleted; only empty fields are filled. The data is compiled from public lists and is
+**not confirmed by the central bank** (`meta.officially_confirmed: false`). Account number lengths are empty for
+every bank because no documented rule was found.
+
+`list_banks(search=None, include_inactive=1)` — roles System Manager, HR Manager, HR User, Accounts Manager,
+Accounts User, Employee. Row keys: `id`, `label`, `key`, `name_en`, `iban_code`, `card_bins`, `former_names`,
+`active`, `merged_into`, `account_lengths`, `data_confidence`.
+
+## One person's bank details
+
+| Person | Stored on |
+| --- | --- |
+| linked to an Employee | `Employee.bank_name`, `iban`, `bank_ac_no`, `asoud_card_number`, `asoud_account_holder` (the last two at permlevel 1) |
+| not linked | Party Profile `bank_name`, `iban`, `account_number`, `card_number`, `account_holder` |
+
+Party values are never copied to the Employee. `salary_mode` is not touched.
+
+| Caller | `get_bank_details` | `get_full_bank_details` | `save_bank_details` |
+| --- | --- | --- | --- |
+| financial grant of the personnel file (+ office write to save) | masked | full, audited | yes |
+| the person themself | masked | refused | refused |
+| anyone else who can open the profile | `state: not_permitted` | refused | refused |
+| no access to the profile or office | PermissionError | PermissionError | PermissionError |
+
+- `get_bank_details(name)` — keys `profile_id`, `state` (`ok` | `not_recorded` | `not_permitted`), `masked`,
+  `can_edit`, `can_reveal`; and, unless `not_permitted`: `source` (`employee` | `party`), `bank_name`,
+  `account_holder`, `iban`, `account_number`, `card_number`, `revision`, `party_mismatch`, `mismatch_fields`,
+  `warnings` (`{field, code, message}`; codes `iban_bank_mismatch`, `card_bank_mismatch`, `bank_inactive`).
+- `get_full_bank_details(name)` (POST) — full values. Each call writes `ASOUD Security Audit`
+  `personnel.bank_reveal`; a refusal is written with result `denied`.
+- `save_bank_details(name, bank_name, account_holder, iban, account_number, card_number, revision)` (POST) —
+  send only changed fields; `""` clears one. Returns the `get_bank_details` shape. Values are strings; Persian and
+  Arabic digits, spaces and direction marks are normalised; `iban` may be 24 digits without `IR`.
+
+Refusals (Persian): IBAN not `IR` + 24 digits or MOD-97 wrong; card not 16 digits or Luhn wrong; account number
+with other characters than digits and `- . /` or longer than 34; bank not in the list; a masked value sent back;
+stale or missing `revision`; `cvv`, `cvv2`, `pin`, `pin2`, `otp`, `password`, `dynamic_password`, `card_expiry`.
+A code or card prefix of another bank is only a warning; merged banks count as one; an unknown prefix is accepted.
+Only changed values are validated. None of this proves who owns the account.
+
+Changes write a `Version` row and an audit row `personnel.bank_change` with masked values only.
+
+Do not queue `save_bank_details` in an offline outbox: the request holds full numbers.
