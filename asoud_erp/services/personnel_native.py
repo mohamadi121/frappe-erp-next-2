@@ -16,6 +16,7 @@ from frappe.utils import get_datetime, strip_html
 
 from asoud_erp.services.personnel_contract import PARTY_PORTRAIT_FIELD
 from asoud_erp.services.personnel_employee import EMPLOYEE_FIELD_LABELS, EMPLOYEE_FIELDS, employee_for
+from asoud_erp.services.personnel_file import ATTENDANCE_LABELS, LOG_TYPE_LABELS
 
 NATIVE_TYPES = {"attendance": "Employee Checkin", "evaluation": "Appraisal",
                 "photo": "File", "document": "File", "history": "Comment"}
@@ -49,7 +50,7 @@ def external_id(doctype, name):
 def external_owner(identifier):
     _, doctype, name = identifier.split(":", 2)
     if doctype not in EXTERNAL_TYPES:
-        frappe.throw("Unsupported personnel record")
+        frappe.throw("این نوع سابقهٔ پرسنلی پشتیبانی نمی‌شود.")
     native = frappe.get_doc(doctype, name)
     if doctype == "File":
         employee = native.attached_to_name if native.attached_to_doctype == "Employee" else None
@@ -60,7 +61,7 @@ def external_owner(identifier):
     else:
         employee = native.employee
     if not employee:
-        frappe.throw("Record is not attached to an Employee", frappe.PermissionError)
+        frappe.throw("این سابقه به پرسنلی متصل نیست.", frappe.PermissionError)
     return native, employee
 
 
@@ -71,12 +72,17 @@ def read_external(native, include_file=True):
             "_can_edit": False, "_native_doctype": native.doctype, "_native_name": native.name}
     if native.doctype == "Employee Checkin":
         timestamp = get_datetime(native.time)
-        data.update(date=timestamp.date().isoformat(), title=f"{native.log_type or 'Checkin'} {timestamp:%H:%M}")
+        data.update(date=timestamp.date().isoformat(), log_type=native.log_type,
+                    title=f"{LOG_TYPE_LABELS.get(native.log_type, 'تردد')} {timestamp:%H:%M}")
     elif native.doctype == "Attendance":
-        data.update(date=str(native.attendance_date), title=native.status)
+        label = ATTENDANCE_LABELS.get(native.status, native.status)
+        data.update(date=str(native.attendance_date), title=label, status=native.status, status_label=label,
+                    late_entry=bool(native.late_entry), early_exit=bool(native.early_exit),
+                    in_time=str(native.in_time) if native.in_time else None,
+                    out_time=str(native.out_time) if native.out_time else None)
     elif native.doctype == "Appraisal":
         data.update(title=native.appraisal_cycle, date=str(native.start_date),
-                    score=float(native.total_score or 0) * 20, appraisal_cycle=native.appraisal_cycle)
+                    score=appraisal_score(native), appraisal_cycle=native.appraisal_cycle)
     elif native.doctype == "Comment":
         data.update(title="یادداشت پرسنلی", notes=strip_html(native.content or ""))
     elif native.doctype == "Version":
@@ -90,14 +96,21 @@ def read_external(native, include_file=True):
                     kind="photo" if native.attached_to_field == "image" else "document")
         if include_file:
             if not native.is_private or not str(native.file_url).startswith("/private/files/"):
-                frappe.throw("Personnel attachments must be stored as private local files")
+                frappe.throw("پیوست پرسنلی باید فایل خصوصی باشد.")
             content = native.get_content()
             if isinstance(content, str):
                 content = content.encode()
             if len(content) > 5 * 1024 * 1024:
-                frappe.throw("Attachment exceeds the mobile download limit")
+                frappe.throw("حجم پیوست بیشتر از حد دریافت در برنامه است.")
             data["file"] = base64.b64encode(content).decode()
     return data
+
+
+def appraisal_score(native):
+    """Percent, or ``None`` for a draft nobody has scored; a submitted zero is a real score."""
+    if native.docstatus != 1 and not native.total_score:
+        return None
+    return float(native.total_score or 0) * 20
 
 
 def external_records(person, linked):
@@ -123,7 +136,9 @@ def external_records(person, linked):
                 continue
             data = read_external(frappe.get_doc(doctype, name), include_file=False)
             rows.append({"name": data["_id"], "kind": data["kind"],
-                         "title": data["title"], "record_date": data["date"]})
+                         "title": data["title"], "record_date": data["date"],
+                         **{key: data[key] for key in ("status", "status_label", "late_entry", "early_exit")
+                            if key in data}})
     return rows
 
 
@@ -133,25 +148,25 @@ def fingerprint(value):
 
 def require_hrms():
     if "hrms" not in frappe.get_installed_apps():
-        frappe.throw("Install HRMS version-15 and migrate the site before recording HR transactions")
+        frappe.throw("ماژول منابع انسانی راه‌اندازی نشده است.")
 
 
 def evaluation_context(person, cycle_name):
     require_hrms()
     if not cycle_name:
-        frappe.throw("Select an appraisal cycle configured for this employee")
+        frappe.throw("دوره ارزیابی تعریف‌شده برای این پرسنل را انتخاب کنید.")
     cycle = frappe.get_doc("Appraisal Cycle", cycle_name)
     if cycle.company != person.company or cycle.status == "Completed":
-        frappe.throw("Appraisal cycle is unavailable for this company")
+        frappe.throw("دوره ارزیابی انتخاب‌شده برای این دفتر در دسترس نیست.")
     if cycle.kra_evaluation_method != "Manual Rating":
-        frappe.throw("Use HRMS to evaluate cycles based on goals")
+        frappe.throw("ارزیابی دوره‌های هدف‌محور باید در ماژول منابع انسانی ثبت شود.")
     assignments = [row for row in cycle.appraisees if row.employee == person.employee]
     if len(assignments) != 1 or not assignments[0].appraisal_template:
-        frappe.throw("Assign an appraisal template to this employee in the selected cycle")
+        frappe.throw("برای این پرسنل در دوره انتخاب‌شده قالب ارزیابی تعیین کنید.")
     template = frappe.get_doc("Appraisal Template", assignments[0].appraisal_template)
     if (len(template.goals) != 1 or float(template.goals[0].per_weightage) != 100
             or template.rating_criteria):
-        frappe.throw("This appraisal template has multiple criteria; complete it in HRMS")
+        frappe.throw("این قالب چند معیار دارد؛ ارزیابی را در ماژول منابع انسانی تکمیل کنید.")
     return cycle, template
 
 
@@ -185,6 +200,9 @@ def create_native(person, data):
         native, secondary = docs[0], docs[1].name
     elif kind == "evaluation":
         cycle, template = evaluation_context(person, data.get("appraisal_cycle"))
+        if frappe.db.exists("Appraisal", {"employee": employee.name, "appraisal_cycle": cycle.name,
+                                          "docstatus": ["!=", 2]}):
+            frappe.throw("برای این پرسنل در این دوره ارزیابی ثبت شده است.")
         native = frappe.get_doc({"doctype": "Appraisal", "employee": employee.name,
             "company": employee.company, "appraisal_cycle": cycle.name,
             "appraisal_template": template.name, "start_date": cycle.start_date,
@@ -231,7 +249,7 @@ def link_record(doc, native, secondary, data):
 
 def native_documents(doc, person, lock=False):
     if doc.native_doctype != NATIVE_TYPES.get(doc.kind):
-        frappe.throw("Invalid native record reference")
+        frappe.throw("ارجاع این سابقه معتبر نیست.")
     native = frappe.get_doc(doc.native_doctype, doc.native_name, for_update=lock)
     if doc.kind == "photo" and native.attached_to_doctype == "ASOUD Party Profile":
         if (native.attached_to_name != person.name
@@ -242,7 +260,7 @@ def native_documents(doc, person, lock=False):
     docs = [native]
     if doc.kind == "attendance":
         if not doc.native_secondary:
-            frappe.throw("Missing departure checkin")
+            frappe.throw("ثبت خروج این حضور یافت نشد.")
         docs.append(frappe.get_doc("Employee Checkin", doc.native_secondary, for_update=lock))
     for item in docs:
         if item.doctype == "File":
@@ -254,7 +272,7 @@ def native_documents(doc, person, lock=False):
             if item.doctype == "Appraisal":
                 valid = valid and item.company == employee.company
         if not valid:
-            frappe.throw("Native record does not belong to this employee", frappe.PermissionError)
+            frappe.throw("این سابقه متعلق به این پرسنل نیست.", frappe.PermissionError)
     return docs
 
 
@@ -294,7 +312,7 @@ def read_record(doc, person, manager=False, include_file=True):
         if start.date() != end.date() or start >= end or native.log_type != "IN" or docs[1].log_type != "OUT":
             data["_can_edit"] = False
     elif doc.kind == "evaluation":
-        data.update(score=float(native.total_score or 0) * 20, appraisal_cycle=native.appraisal_cycle,
+        data.update(score=appraisal_score(native), appraisal_cycle=native.appraisal_cycle,
                     appraisal_template=native.appraisal_template)
     elif doc.kind in {"photo", "document"}:
         data["filename"] = native.file_name
@@ -304,12 +322,12 @@ def read_record(doc, person, manager=False, include_file=True):
                         expiry_date=str(doc.get("expiry_date") or ""))
         if include_file:
             if not native.is_private or not str(native.file_url).startswith("/private/files/"):
-                frappe.throw("Personnel attachments must be stored as private local files")
+                frappe.throw("پیوست پرسنلی باید فایل خصوصی باشد.")
             content = native.get_content()
             if isinstance(content, str):
                 content = content.encode()
             if len(content) > 5 * 1024 * 1024:
-                frappe.throw("Attachment exceeds the mobile download limit")
+                frappe.throw("حجم پیوست بیشتر از حد دریافت در برنامه است.")
             data["file"] = base64.b64encode(content).decode()
     else:
         data["notes"] = strip_html(native.content or "")
@@ -319,9 +337,9 @@ def read_record(doc, person, manager=False, include_file=True):
 def update_native(doc, person, data, expected_revision):
     docs = native_documents(doc, person, lock=True)
     if revision(doc, docs) != expected_revision:
-        frappe.throw("Record changed; reload before saving", frappe.TimestampMismatchError)
+        frappe.throw("سابقه تغییر کرده است؛ پیش از ذخیره دوباره بارگذاری کنید.", frappe.TimestampMismatchError)
     if not editable(doc, docs):
-        frappe.throw("This native record cannot be edited in the simplified form")
+        frappe.throw("این سابقه از این فرم قابل ویرایش نیست.")
     native = docs[0]
     if doc.kind == "attendance":
         for item, key in zip(docs, ("start", "end")):
@@ -329,7 +347,7 @@ def update_native(doc, person, data, expected_revision):
             item.save(ignore_permissions=True)
     elif doc.kind == "evaluation":
         if data.get("appraisal_cycle") != native.appraisal_cycle:
-            frappe.throw("The appraisal cycle cannot be changed")
+            frappe.throw("دوره ارزیابی قابل تغییر نیست.")
         evaluation_context(person, native.appraisal_cycle)
         native.goals[0].score = data["score"] / 20
         native.save(ignore_permissions=True)

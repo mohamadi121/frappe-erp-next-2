@@ -1,4 +1,5 @@
 import base64
+import json
 import re
 from datetime import date, time
 from decimal import Decimal
@@ -7,12 +8,19 @@ PERSONAL_FIELDS = {
     "display_name", "first_name", "last_name", "national_id", "birth_date", "employee_gender", "father_name",
     "alias_name", "birth_certificate_number", "birth_certificate_issue_place",
     "nationality", "birth_place", "residence_country",
-    "mobile", "phone", "email", "province", "city", "address_line", "postal_code",
+    "mobile", "phone", "secondary_phone", "email", "website",
+    "province", "city", "address_line", "postal_code",
+    "region", "neighborhood", "plaque", "unit", "latitude", "longitude",
     "date_of_joining", "job_title", "department", "employment_type",
     # Stored on Employee (see personnel_employee.EMPLOYEE_FIELDS).
     "marital_status", "blood_group", "emergency_contact_name", "emergency_phone",
     "emergency_relation", "company_email", "branch", "reports_to",
     "final_confirmation_date", "contract_end_date", "notice_number_of_days",
+}
+
+#: Personal details kept on the profile until the Employee exists.
+PRE_EMPLOYMENT_PERSONAL = {
+    "marital_status", "blood_group", "emergency_contact_name", "emergency_phone", "emergency_relation",
 }
 
 # Bank details stay on the ERPNext Employee form; this API neither edits nor returns them.
@@ -24,6 +32,79 @@ FINANCIAL_FIELDS = {
     "base_salary", "housing_allowance", "transport_allowance", "other_allowances",
     "deductions", "net_salary",
 }
+
+
+COORDINATE_LIMITS = {"latitude": 90, "longitude": 180}
+
+#: Stored values of the cash/sales duties of a person. They are not access roles.
+OPERATIONAL_ROLES = ("صندوق", "فروشنده", "تنخواه‌گردان", "بازاریاب")
+
+#: Display titles of Employment Type ids; the stored ids never change.
+EMPLOYMENT_TYPE_LABELS = {
+    "Apprentice": "کارآموز حرفه‌ای",
+    "Commission": "پورسانتی",
+    "Contract": "قراردادی",
+    "Full-time": "تمام‌وقت",
+    "Intern": "کارورز",
+    "Part-time": "پاره‌وقت",
+    "Piecework": "کارمزدی",
+    "Probation": "دوره آزمایشی",
+    "Internship": "کارآموزی",
+    "Temporary": "موقت",
+    "Permanent": "دائم",
+}
+
+#: An ERPNext Employee cannot exist without these.
+REQUIRED_EMPLOYEE_VALUES = (
+    ("employee_gender", "جنسیت برای پرسنل الزامی است و نمی‌توان آن را خالی کرد."),
+    ("birth_date", "تاریخ تولد برای پرسنل الزامی است و نمی‌توان آن را خالی کرد."),
+    ("date_of_joining", "تاریخ شروع همکاری برای پرسنل الزامی است و نمی‌توان آن را خالی کرد."),
+)
+
+
+def employment_type_label(value) -> str:
+    return EMPLOYMENT_TYPE_LABELS.get(value, value or "")
+
+
+def require_employee_values(data):
+    for key, message in REQUIRED_EMPLOYEE_VALUES:
+        if key in data and not str(data[key] or "").strip():
+            raise ValueError(message)
+
+
+def canonical_mobile(value):
+    """Iranian mobile spellings (+98, 0098, without the zero) become 09xxxxxxxxx."""
+    match = re.fullmatch(r"(?:\+98|0098|98|0)?(9[0-9]{9})", re.sub(r"[\s-]", "", str(value or "")))
+    return "0" + match[1] if match else value
+
+
+def coordinates(latitude, longitude):
+    """(0, 0) is how the Float columns hold «not recorded»."""
+    pair = (float(latitude or 0), float(longitude or 0))
+    return (None, None) if pair == (0, 0) else pair
+
+
+def operational_roles(stored, employee_roles):
+    """The saved list; before the first save, the labels already kept with the access roles."""
+    def parse(raw):
+        try:
+            values = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            return []
+        return values if isinstance(values, list) else []
+
+    values = parse(employee_roles if stored in (None, "") else stored)
+    return [value for value in values if value in OPERATIONAL_ROLES]
+
+
+def clean_operational_roles(value):
+    try:
+        values = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        values = None
+    if not isinstance(values, list) or any(item not in OPERATIONAL_ROLES for item in values):
+        raise ValueError("نقش عملیاتی را از فهرست صندوق، فروشنده، تنخواه‌گردان و بازاریاب انتخاب کنید.")
+    return list(dict.fromkeys(values))
 
 
 def validate_record(data):
@@ -102,6 +183,11 @@ def validate_profile_update(data, previous):
             not re.fullmatch(pattern, value) or key == "national_id" and not is_valid_iranian_national_code(value)
         ):
             raise ValueError(message)
+    value = str(data.get("secondary_phone") or "").strip()
+    if value and value != str(previous.get("secondary_phone") or "") and not re.fullmatch(
+            r"\+?[0-9][0-9 -]{2,19}", value):
+        raise ValueError("تلفن دوم معتبر نیست.")
+    _validate_location(data, previous)
     for key in ("first_name", "last_name", "emergency_contact_name", "emergency_relation"):
         if key not in data or data[key] == previous.get(key):
             continue
@@ -140,6 +226,20 @@ def validate_profile_update(data, previous):
                 date.fromisoformat(data[field])
             except (TypeError, ValueError) as exc:
                 raise ValueError("تاریخ معتبر را از تقویم انتخاب کنید.") from exc
+
+
+def _validate_location(data, previous):
+    try:
+        new = {key: float(data.get(key, previous.get(key)) or 0) for key in COORDINATE_LIMITS}
+        old = {key: float(previous.get(key) or 0) for key in COORDINATE_LIMITS}
+    except (TypeError, ValueError) as exc:
+        raise ValueError("مختصات موقعیت باید عدد باشد.") from exc
+    if new == old:
+        return
+    if any(not abs(new[key]) <= limit for key, limit in COORDINATE_LIMITS.items()):
+        raise ValueError("مختصات موقعیت خارج از محدودهٔ معتبر است.")
+    if bool(new["latitude"]) != bool(new["longitude"]):
+        raise ValueError("برای مختصات موقعیت، طول و عرض جغرافیایی را با هم وارد کنید.")
 
 
 def derived_net_salary(data):

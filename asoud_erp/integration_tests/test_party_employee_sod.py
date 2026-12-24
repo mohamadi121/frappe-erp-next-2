@@ -65,8 +65,10 @@ class TestPartyEmployeeSoD(APITestCase):
         person who holds both roles.
         """
         frappe.set_user(PERSONNEL_USER)
-        party.save_party(**self._payload(job_title=DESIGNATION_OTHER))
-        self.assertEqual(frappe.db.get_value("Employee", self.employee, "designation"), DESIGNATION_OTHER)
+        party.save_party(**self._payload(job_title=DESIGNATION_OTHER, mobile="09127777777"))
+        self.assertEqual(frappe.db.get_value("Employee", self.employee, "cell_number"), "09127777777")
+        # The job title of a linked person is edited in the personnel file only.
+        self.assertEqual(frappe.db.get_value("Employee", self.employee, "designation"), DESIGNATION_A)
 
     def test_minimal_personnel_draft_completes_on_same_profile(self):
         frappe.set_user(PERSONNEL_USER)

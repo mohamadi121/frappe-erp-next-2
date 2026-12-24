@@ -13,6 +13,7 @@ from frappe import _
 from frappe.utils import cint, getdate, now_datetime, nowdate
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import personnel_bank
 from asoud_erp.services.employment_contract import (
     ADDENDUM_FIELDS,
     DEFAULT_CLAUSES,
@@ -34,6 +35,7 @@ from asoud_erp.services.employment_contract import (
 from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.jalali import gregorian_to_jalali
 from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
+from asoud_erp.services.personnel_file import missing_employment_fields
 from asoud_erp.services.request_access import require_company
 
 TEMPLATE_DESIGNERS = ("System Manager", "HR Manager")
@@ -355,9 +357,9 @@ def _employee_for_contract(employee):
     meta = frappe.get_meta("Employee")
     fields = ["employee_name", "first_name", "last_name", "father_name", "national_id",
               "department", "designation", "date_of_joining", "cell_number", "current_address",
-              "current_postal_code", "company"]
-    return frappe.db.get_value("Employee", employee,
-                               ["name", *(field for field in fields if meta.has_field(field))], as_dict=True)
+              "current_postal_code", "company", "employment_type"]
+    return personnel_bank.with_contract_iban(frappe.db.get_value("Employee", employee,
+                               ["name", *(field for field in fields if meta.has_field(field))], as_dict=True))
 
 
 @frappe.whitelist()
@@ -414,6 +416,11 @@ def prepare_contract(company: str, employee: str, template_version: int | None =
         "template_version": template_data.get("version", 1),
         "rendered_clauses": rendered_clauses,
         "missing_fields": findings["missing_fields"],
+        "missing_employment_fields": missing_employment_fields({
+            key: emp.get(source) for key, source in (
+                ("national_id", "national_id"), ("department", "department"), ("job_title", "designation"),
+                ("date_of_joining", "date_of_joining"), ("employment_type", "employment_type"))
+            if frappe.get_meta("Employee").has_field(source)}),
         "unknown_tokens": findings["unknown_tokens"],
         "salary_table": salary_calc["items"],
         "total_monthly": salary_calc["total_monthly"],
@@ -504,7 +511,7 @@ def list_contracts(company: str, search: str | None = None, status: str | None =
             "employee": employee_id,
             "employee_code": emp_code or MISSING_CODE,
             "employee_name": emp_name,
-            "contract_type": snap.get("contract_type") or "مدت‌معین",
+            "contract_type": snap.get("contract_type"),
             "start_date": str(c.start_date or ""),
             "end_date": str(c.end_date or ""),
             "jalali_start_date": _format_jalali(c.start_date),
@@ -945,7 +952,7 @@ def get_contract(contract_id: str) -> dict:
     )
 
     print_payload["letterhead_missing"] = missing
-    return success({
+    return success(personnel_bank.hide_contract_iban(emp_company, contract.party_name, {
         "letterhead_missing": missing,
         "contract_id": contract.name,
         "contract_number": contract_number,
@@ -978,7 +985,7 @@ def get_contract(contract_id: str) -> dict:
         "total_monthly": snapshot.get("total_monthly", 0),
         "formatted_total_monthly": snapshot.get("formatted_total_monthly", ""),
         "print_payload": print_payload,
-    })
+    }))
 
 
 @frappe.whitelist()
