@@ -16,8 +16,8 @@ own panel (خانه · اطلاعات من). Everything is read from standard re
 | activity | Employee change Versions (field labels only), contracts and personnel records |
 
 **Access.** HR Manager / System Manager: every profile of their companies, and
-all writes. An employee: only their own file, read-only. **Bank details are never
-returned** and cannot be edited here; HR keeps them on the ERPNext Employee form.
+all writes. An employee: only their own file, read-only. This API **never returns
+bank numbers**.
 
 ## Reading
 
@@ -27,6 +27,7 @@ For employment-derived office access, an approved exit applies after its recorde
 | --- | --- | --- |
 | `get_personnel_file(name)` | GET | the file of profile `name` (an ASOUD Party Profile id) |
 | `get_my_personnel_file()` | GET | the session user's own file («اطلاعات من»); `DoesNotExistError` until HR creates the profile |
+| `get_attendance(name, from_date?, to_date?, start=0, page_length=50)` | GET | attendance and check-ins per day (below) |
 | `get_contract_file(contract)` | GET | `{filename, content_base64}` of a contract's signed copy |
 | `get_my_home()` | GET | the employee home screen (below) |
 | `list_announcements()` | GET | public, unexpired announcements, newest first |
@@ -127,11 +128,102 @@ Values and their meaning:
   `no_expiry`. `category` ∈ Identity, Education, Employment, Medical, Financial, Other.
 - `contracts[].state`: `draft`, `unsigned`, `upcoming`, `active`, `expired`
   (`cancelled` contracts are not listed).
-- `history[].kind`: `joining`, `internal`, `promotion`, `transfer`, `contract`,
-  `salary`, `relieving`; newest first.
+- `history[].kind`: see *History* below; newest first.
 - `salary.legacy` holds the old display-only amounts, for HR only, when HRMS has no
   salary assignment yet. Employees see HRMS data only.
 - Dates are ISO; show them in Jalali.
+
+### Overview cards — `cards`
+
+Keys: `tenure`, `contract_end`, `attendance`, `leave`, `open_requests`,
+`documents_followup`, `activity`. Each has `state` and `reason`:
+
+| state | meaning |
+| --- | --- |
+| `ok` | there is a value |
+| `zero` | the source was read and the value is zero |
+| `not_recorded` | nothing has been entered for this person |
+| `unavailable` | it cannot be read: `reason` is `not_linked` or `error` |
+| `not_permitted` | the account has no access |
+| `not_configured` | the module or its master data is not set up |
+
+Values: `tenure.value` `{years,months,days}`; `contract_end` `{end_date, days_remaining,
+contract, contract_state, source}` (`source` is `contract` or `employee`, `reason`
+`open_ended` or `no_final_contract`); `attendance` (current Jalali month)
+`{from_date,to_date,absent,late_entries,early_exits}`, `reason: unprocessed_checkins`
+when there are check-ins but no Attendance; `leave.remaining`;
+`open_requests.count`; `documents_followup.count`; `activity.count`.
+A card with a failed or forbidden source may carry only `state` and `reason`.
+
+`section_states` additionally has `contracts`, and after a read failure `error`
+for `salary`, `organization`, `history` (`partial` when contracts are missing from
+it), `activity` or `open_requests`.
+
+### Status, tenure, employment
+
+`header.collaboration_status` / `employment.collaboration_status` / `salary.employment_status`
+are `{code,label}`: `active`, `inactive`, `suspended`, `left`, `retired`, `ended`
+(an approved exit has passed while the Employee is still Active), `unlinked`,
+`unknown`. `header.status` keeps the stored Employee value.
+
+`service_length` is the union of the recorded employment periods (`header.periods`):
+gaps are excluded and overlaps count once. One Employee record holds one period;
+periods of other offices and earlier periods of a rehired record are not stored
+anywhere and are not inferred. It is `null` for an unlinked profile, a missing
+start date, inverted dates, or ended employment with no end date.
+
+`employment` also has `employment_type_label`, `probation`
+`{applicable: true|false|null, status, label, end_date}` (`status`: `in_progress`,
+`awaiting_confirmation`, `completed`, `not_applicable`, `not_recorded`), `notice`
+`{applicable, state, days}` (`state`: `ok`, `not_recorded`, `not_applicable`),
+`last_status_change` `{state, date, from, to}` and `missing_fields`
+`[{field,label,section,blocking}]` with `section` in `personal`, `organization`,
+`employment`.
+
+### Manager — `organization`
+
+`manager_source` is `chart`, `manual` or `null`; `manager_editable` is `false` for
+chart-managed people; `manager_assigned_on` is the date of the recorded change that
+installed the current manager, else `null`; `manager_history[]` is
+`{date, manager, manager_name, previous, previous_name, source, by, reason}`
+(`reason` only for HR).
+
+### Contracts
+
+Each row also has `status_label`, `overlaps[]`, `addenda[]`, `renewals[]`
+(contract names) and `modified`. `contract_type` is `null` when none was recorded. In `terms`, IBANs are masked
+(`IR********************1234`) unless the caller is the person or holds the financial grant.
+
+### Salary
+
+Additional keys: `state`, `conflict`, `conflict_date`, `conflicts[]`
+(`name, salary_structure, from_date`) and `employment_status`. Several submitted
+assignments on the latest effective date give `current: null`, `conflict: true`;
+those `history` rows carry `conflict: true` and no amount is chosen.
+
+### History
+
+`history` is bounded to 100 events (`history_truncated`). Each event is
+`{kind,title,date,details,reference,by,changes:[{field,label,old,new}]}`.
+Kinds: `joining`, `internal`, `promotion`, `transfer`, `contract`, `contract_change`,
+`salary`, `relieving`, `planned_exit`, `unit`, `position`, `manager`,
+`employment_type`, `status`, `period`, `core`, `bank`. Sources: native Version of
+Employee, ASOUD Party Profile and Contract, the organization chart's assignment
+history, promotions, transfers, contracts and salary assignments. Version-based
+events need the Personnel Record read grant; `salary` needs the salary grant;
+`bank` needs the personnel financial grant and never carries a number. Contract
+kinds are omitted without contract access.
+
+### Attendance — `get_attendance`
+
+The range defaults to the current Jalali month and is at most 366 days;
+`page_length` is at most 100. `state`: `ok`, `not_recorded`, `unavailable`
+(unlinked), `not_permitted`, `not_configured`. `rows[]` (one per day, newest first):
+`{date,status,status_label,late_entry,early_exit,in_time,out_time,working_hours,
+checkins:[{time,log_type,log_type_label}]}`; a day with check-ins only has
+`status: null`. `summary` covers the whole range. `overtime` is always
+`{state:"not_configured", value:null}`: HRMS v15 has no overtime record.
+Errors (Persian): invalid date, end before start, range over one year.
 
 ## Writing (HR managers)
 
@@ -139,8 +231,8 @@ Values and their meaning:
 | --- | --- | --- |
 | `personnel.update_personnel(name, values, revision, request_id)` | POST | Marital status, blood group and emergency contact fields are writable on the existing Party before employment, without creating an Employee; linked profiles retain the native Employee write path. Employment-only values remain on Employee. New branch assignments require a valid same-company Branch link. |
 | `personnel.add_record(name, payload, request_id)` | POST | documents accept `document_category`, `document_number`, `expiry_date` (not before `date`) |
-| `save_contract(name, start_date, terms, end_date?, contract?, is_signed=0, file?, filename?, submit=0)` | POST | creates, or edits while draft, an ERPNext Contract; `file` = base64 PDF/PNG/JPEG ≤ 5 MB; submitting a contract with an end date also updates the Employee's *contract end date*; returns the contracts list |
-| `add_promotion(name, promotion_date, designation?, department?, branch?, remarks?, position_code?, manager_mode?, manager?, employment_type?)` | POST | `remarks` is required. `employment_type` is a native Employment Type link and is recorded separately in Employee Promotion, with previous/next values. Future records remain drafts without a scheduler. Chart-managed position/manager changes keep their existing path. |
+| `save_contract(name, start_date, terms, end_date?, contract?, is_signed=0, file?, filename?, submit=0)` | POST | creates, or edits while draft, an ERPNext Contract; `file` = base64 PDF/PNG/JPEG ≤ 5 MB; submitting a contract with an end date also updates the Employee's *contract end date*; returns the contracts list. A second non-cancelled contract with the same start and end date is rejected; an overlapping one is saved and reported in `meta.warnings[]` `{code:"contract_overlap", message, contracts}` |
+| `add_promotion(name, promotion_date, designation?, department?, branch?, remarks?, position_code?, manager_mode?, manager?, employment_type?)` | POST | `remarks` is required. `employment_type` is a native Employment Type link and is recorded separately in Employee Promotion, with previous/next values. Future records remain drafts without a scheduler. A new designation/department pair that the organization chart places elsewhere is rejected. Chart-managed position/manager changes keep their existing path. |
 
 The file includes `open_requests: {state, count?}` for request records explicitly
 linked to this Employee and visible under the normal request ACL in the file's
@@ -166,6 +258,9 @@ draft is never reported as paid; payment requires a submitted Paid statement.
 | `create_announcement(title, content, expire_on?)` | POST | a public Frappe Note shown on every employee's home screen |
 
 ## Employee home — `get_my_home()`
+
+It also returns `designation_label` and `leave_state` (a card state):
+`counts.leave_remaining` is meaningful only when it is `ok` or `zero`.
 
 ```json
 {
