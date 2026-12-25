@@ -7,7 +7,7 @@ Employee, validation and the accounting title are shared by both
 
 | Method | HTTP | Purpose |
 | --- | --- | --- |
-| `list_personnel(company, limit_page_length?, after?)` | GET | `{rows, can_edit, next_cursor?}` |
+| `list_personnel(company, limit_page_length?, after?, search?, branch?, status?, department?)` | GET | `{rows, can_edit, next_cursor}` |
 | `get_personnel(name)` | GET | `{profile, records, can_edit, can_complete_employment, can_add_portrait, can_remove_portrait, revision}` |
 | `get_profile_options(name)` | GET | pickers of the editor |
 | `update_personnel(name, values, revision, request_id)` | POST | partial edit; returns `get_personnel` |
@@ -15,6 +15,29 @@ Employee, validation and the accounting title are shared by both
 
 Writers: `System Manager`, `HR Manager` (office grants apply). Company scope is
 checked on every call.
+
+## Directory and identifiers
+
+The directory starts with authorized Employee records in the requested company, then
+shows unmatched Employee-role profiles and registered administrator profiles as
+`legacy_incomplete`. Native rows use `record_state: "employee"`. Search matches the
+display name, Employee ID, native personnel number, or permitted shared person code.
+`branch`, `status` and `department` match exact ids/native values. Legacy rows have
+no native branch or status. Use the same filters and `next_cursor` as the next
+`after` value until it is null. A page is capped at 200 rows.
+
+The row's `id` remains the primary profile ID for linked and legacy profiles,
+and is the Employee ID for native-only or additional employments. Use it as the
+`name` argument. `employee_code` remains the legacy display alias.
+Each row contains `employee_id`, `person_id`, `shared_person_code`,
+`personnel_number`, `profile_id`, `company_id`, `branch_id`, `user_id`, and
+`revision`. Unavailable identifiers are null. `personnel_number` is the current
+native `Employee.employee_number` without a shared-code fallback.
+
+Personnel updates only write fields present in `values`. An explicit null or
+empty string clears an optional field. Standard HR values come from Employee
+after a link; deprecated profile columns are compatibility mirrors. Native changes
+invalidate the same revision token as ASOUD changes.
 
 ## Profile fields
 

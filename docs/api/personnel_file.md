@@ -25,19 +25,23 @@ For employment-derived office access, an approved exit applies after its recorde
 
 | Method | HTTP | Purpose |
 | --- | --- | --- |
-| `get_personnel_file(name)` | GET | the file of profile `name` (an ASOUD Party Profile id) |
-| `get_my_personnel_file()` | GET | the session user's own file («اطلاعات من»); `DoesNotExistError` until HR creates the profile |
+| `get_personnel_file(name)` | GET | file of the selected Employee or ASOUD Party Profile |
+| `get_my_personnel_file()` | GET | the session user's own file («اطلاعات من») for the authorized employment |
 | `get_attendance(name, from_date?, to_date?, start=0, page_length=50)` | GET | attendance and check-ins per day (below) |
 | `get_contract_file(contract)` | GET | `{filename, content_base64}` of a contract's signed copy |
 | `get_my_home()` | GET | the employee home screen (below) |
 | `list_announcements()` | GET | public, unexpired announcements, newest first |
 
-The HR list uses `personnel.list_personnel(company, limit_page_length, after)`.
+The HR list uses [personnel.list_personnel](personnel.md#directory-and-identifiers).
 Pass an explicit page length (up to 200) and omit `after` on the first request.
 Use the returned `next_cursor` for the next page; a null cursor ends the list.
-Every page reuses the same company and personnel access checks. Without a page
-length the API retains the legacy full-list response. The app searches and counts
-across the complete result and does not replace the offline snapshot with a partial list.
+Every page reuses the same company and personnel access checks. The default page
+length is 200. The app walks the pages before replacing its offline snapshot.
+
+The file includes the independent identifiers documented in the directory API.
+`profile_id` is null for a native-only Employee. The nested
+`organization.employee_number` retains its existing fallback from the native number
+to the shared person code and then to the display placeholder.
 
 The shared party editor reads name parts from a linked Employee. Optional
 `first_name` and `last_name` submitted with `party.save_party` must match the
