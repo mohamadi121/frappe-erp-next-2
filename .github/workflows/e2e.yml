@@ -1,8 +1,15 @@
-# This manual workflow provisions a fresh, runner-local site for test fixtures.
+# Every run provisions a fresh, runner-local site for test fixtures.
 name: e2e
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'asoud_erp/**'
+      - 'e2e/**'
+      - 'pyproject.toml'
+      - '.github/workflows/e2e.yml'
 
 permissions:
   contents: read
@@ -17,7 +24,6 @@ jobs:
     timeout-minutes: 45
     env:
       E2E_SITE: test.localhost
-      E2E_BENCH_PATH: ${{ runner.temp }}/frappe-bench
     services:
       mariadb:
         image: mariadb:10.6
@@ -37,6 +43,9 @@ jobs:
           --health-interval=10s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@v4
+
+      - name: Choose an isolated Bench path
+        run: printf 'E2E_BENCH_PATH=%s/frappe-bench\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
         with:
