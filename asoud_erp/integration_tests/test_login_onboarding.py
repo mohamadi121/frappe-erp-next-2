@@ -1048,6 +1048,26 @@ class TestHrOnboarding(LoginOnboardingBase):
         with self.assertRaises(frappe.PermissionError):
             hr_onboarding.manage_personnel_account(**login)
 
+    def test_create_account_once_for_a_standard_employee_without_a_profile(self):
+        self.login("Administrator")
+        employee = frappe.get_doc({
+            "doctype": "Employee", "first_name": "کارمند استاندارد", "company": self.company,
+            "status": "Active", "gender": "Female", "date_of_birth": "1995-01-01",
+            "date_of_joining": "2024-01-01", "personal_email": "staff-contact@example.com",
+        }).insert()
+        self.login(HR_USER)
+        params = {"company": self.company, "employee_id": employee.name, "account_mode": "create",
+                  "email": "asoud.lo-standalone@example.com", "activation": "temporary_password"}
+        first = hr_onboarding.manage_personnel_account(**params)["data"]
+        replay = hr_onboarding.manage_personnel_account(**params)["data"]
+        self.assertTrue(first["account_created"])
+        self.assertTrue(check_password(first["user_id"], first["activation"]["temporary_password"]))
+        self.assertFalse(first["profile_id"])
+        self.assertEqual(frappe.db.get_value("Employee", employee.name, "personal_email"), "staff-contact@example.com")
+        self.assertEqual(replay["user_id"], first["user_id"])
+        self.assertFalse(replay["account_created"])
+        self.assertNotIn("temporary_password", replay["activation"])
+
     def test_keyed_hr_registration_and_uncertain_candidate(self):
         if not frappe.db.exists("ASOUD Company Setup", self.company):
             frappe.get_doc({"doctype": "ASOUD Company Setup", "company": self.company,
