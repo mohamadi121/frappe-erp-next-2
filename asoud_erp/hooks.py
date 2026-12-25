@@ -11,7 +11,8 @@ doc_events = {
     "File": {"validate": "asoud_erp.services.communication_access.guard_file",
              "on_trash": "asoud_erp.services.communication_access.guard_file"},
     "DocShare": {"validate": ["asoud_erp.services.communication_access.guard_share",
-                              "asoud_erp.services.security_record_access.guard_share"]},
+                              "asoud_erp.services.security_record_access.guard_share",
+                              "asoud_erp.services.office_permission_scope.guard_personnel_share"]},
     "Notification Log": {"before_insert": "asoud_erp.services.communication_access.notification_guard"},
     "Email Queue": {"before_insert": "asoud_erp.services.first_office_setup.block_internal_mail"},
     "*": {

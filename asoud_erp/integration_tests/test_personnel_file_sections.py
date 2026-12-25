@@ -66,10 +66,15 @@ class TestPersonnelFileSections(FrappeTestCase):
         self.assertEqual(missing["employee_gender"]["section"], "personal")
 
     def test_a_failed_section_is_reported_and_the_rest_still_loads(self):
-        with patch.object(personnel_file, "_contracts", side_effect=RuntimeError("boom")), \
+        private_detail = "synthetic private data in an exception message"
+        with patch.object(personnel_file, "_contracts", side_effect=RuntimeError(private_detail)), \
                 patch.object(personnel_file, "_attendance", side_effect=RuntimeError("boom")), \
-                patch.object(personnel_file, "_documents", side_effect=frappe.PermissionError):
+                patch.object(personnel_file, "_documents", side_effect=frappe.PermissionError), \
+                patch.object(frappe, "logger") as logger:
             data = self.file()
+        logger.return_value.warning.assert_any_call("Could not read the personnel %s section (%s)",
+                                                    "contracts", "RuntimeError")
+        self.assertNotIn(private_detail, str(logger.mock_calls))
         self.assertEqual(data["section_states"]["contracts"], "error")
         self.assertEqual(data["cards"]["contract_end"], {"state": "unavailable", "reason": "error"})
         self.assertEqual(data["cards"]["attendance"]["state"], "unavailable")

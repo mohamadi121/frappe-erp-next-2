@@ -3,6 +3,22 @@ import frappe
 
 from asoud_erp.services.permission_catalog import PROTECTED_HR_DOCTYPES
 
+PERSONNEL_SCOPE = frozenset({"Employee", "ASOUD Party Profile"})
+PERSONNEL_TECHNICAL = frozenset({"ASOUD Person Identity", "ASOUD Checkin Review"})
+PERSONNEL_DENIED = "این اطلاعات پرسنلی در محدودهٔ دسترسی شما نیست."
+
+
+def _scope_denied(doctype):
+    if doctype in PERSONNEL_SCOPE:
+        # A negative controller decision can still fall back to a native share.
+        frappe.throw(PERSONNEL_DENIED, frappe.PermissionError)
+    return False
+
+
+def guard_personnel_share(doc, method=None):
+    if doc.share_doctype in PERSONNEL_TECHNICAL:
+        frappe.throw(PERSONNEL_DENIED, frappe.PermissionError)
+
 
 def managed(user):
     return frappe.db.table_exists('ASOUD Access Assignment') and bool(frappe.db.exists(
@@ -213,7 +229,11 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
 
         # Run before tenant/native denials that Frappe may turn into a share check.
         technical_permission(doc, user=user)
-    if user == 'Administrator' or user == 'Guest':
+    if user == 'Administrator':
+        return None
+    if doc.doctype in PERSONNEL_TECHNICAL:
+        frappe.throw(PERSONNEL_DENIED, frappe.PermissionError)
+    if user == 'Guest' and doc.doctype not in PERSONNEL_SCOPE:
         return None
     if doc.doctype == "ASOUD Floating Detail":
         _check_party_detail(doc, user)
@@ -230,7 +250,7 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
             _check_party_detail(before, user)
         stored_company = document_company(before)
         if stored_company and not company_access(stored_company, user):
-            return False
+            return _scope_denied(doc.doctype)
         if (doc.doctype == 'Contract' and managed(user)
                 and 'Employee' in {before.get('party_type'), doc.get('party_type')}
                 and (before.get('party_type'), before.get('party_name'))
@@ -242,8 +262,8 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
         if not company or not hr_subject_access(company, doc.get('party_name'), 'Contract', user=user):
             frappe.throw('مجوز مشاهدهٔ قرارداد پرسنلی در این دفتر وجود ندارد.', frappe.PermissionError)
         return None
-    if company and not company_access(company, user):
-        return False
+    if (company or doc.doctype in PERSONNEL_SCOPE) and not company_access(company, user):
+        return _scope_denied(doc.doctype)
     if not managed(user) or not company:
         return None
     if action == 'delete' and doc.doctype in PROTECTED_HR_DOCTYPES:
@@ -262,12 +282,16 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
     # Workflow task/instance permissions remain owned by the existing runtime.
     if doc.doctype.startswith('ASOUD Workflow'):
         return None
-    return None if has_grant(user, company, doc.doctype, action) else False
+    return None if has_grant(user, company, doc.doctype, action) else _scope_denied(doc.doctype)
 
 
 def query(user=None, doctype=None):
     user = user or frappe.session.user
-    if user in {'Administrator', 'Guest'} or not doctype:
+    if user == 'Administrator' or not doctype:
+        return ''
+    if doctype in PERSONNEL_TECHNICAL:
+        frappe.throw(PERSONNEL_DENIED, frappe.PermissionError)
+    if user == 'Guest' and doctype not in PERSONNEL_SCOPE:
         return ''
     if doctype == "ASOUD Floating Detail":
         return _party_detail_query(user)
@@ -282,7 +306,7 @@ def query(user=None, doctype=None):
     linked_employee = doctype != 'Employee' and meta.has_field('employee')
     if doctype != 'Company' and not meta.has_field('company') and not linked_employee:
         return ''
-    from asoud_erp.services.request_access import company_access
+    from asoud_erp.services.request_access import _deny_shared_protected_list, company_access
 
     companies = [name for name in frappe.get_all('Company', pluck='name') if company_access(name, user)]
     personal = doctype == 'Employee' or linked_employee
@@ -290,6 +314,8 @@ def query(user=None, doctype=None):
         companies = [c for c in companies if has_grant(user, c, doctype, 'read') or (
             personal and frappe.db.exists('Employee', {'company': c, 'user_id': user}))]
     if not companies:
+        if doctype in PERSONNEL_SCOPE:
+            _deny_shared_protected_list(doctype, user, '1=1')
         return '1=0'
     if linked_employee and not meta.has_field('company'):
         clauses = [f"(`company`={frappe.db.escape(c)}" + (
@@ -305,6 +331,8 @@ def query(user=None, doctype=None):
             '1=1)' if has_grant(user, c, doctype, 'read') else personal_clause + ')')
             for c in companies]
         scope += ' AND (' + ' OR '.join(clauses) + ')'
+    if doctype in PERSONNEL_SCOPE:
+        _deny_shared_protected_list(doctype, user, f'NOT COALESCE(({scope}), 0)')
     return scope
 
 

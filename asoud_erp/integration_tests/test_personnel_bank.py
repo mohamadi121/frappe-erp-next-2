@@ -190,6 +190,11 @@ class TestPersonnelBank(base.PersonnelFixture):
         hidden = self.details()
         self.assertEqual(hidden["state"], "not_permitted")
         self.assertFalse({"iban", "card_number", "account_number", "bank_name"} & set(hidden))
+        # Record the upstream metadata policy separately from the audited ASOUD API.
+        native = frappe.get_doc("Employee", self.employee.name)
+        native.check_permission("read")
+        for field in ("iban", "bank_ac_no"):
+            self.assertEqual(int(native.meta.get_field(field).permlevel or 0), 0)
         with self.assertRaises(frappe.PermissionError):
             personnel_bank.get_full_bank_details(self.person.name)
         with self.assertRaises(frappe.PermissionError):

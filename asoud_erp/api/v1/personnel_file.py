@@ -807,9 +807,10 @@ def _section(name, read, fallback, states):
         frappe.local.message_log = messages
         states[name] = "forbidden"
         return fallback, "not_permitted"
-    except Exception:
+    except Exception as error:
         frappe.local.message_log = messages
-        frappe.logger("asoud.personnel").warning("Could not read the personnel %s section", name, exc_info=True)
+        frappe.logger("asoud.personnel").warning("Could not read the personnel %s section (%s)",
+                                                   name, type(error).__name__)
         states[name] = "error"
         return fallback, "error"
 
@@ -964,6 +965,7 @@ def _open_personnel_requests(employee):
     user = frappe.session.user
     if not company_access(employee.company, user):
         return {"state": "forbidden"}
+    messages = list(frappe.local.message_log or [])
     try:
         if employee.user_id == user:
             # The self-service request list authorizes the owner explicitly; a raw
@@ -974,9 +976,12 @@ def _open_personnel_requests(employee):
             "requester_employee": employee.name, "status_key": ["in", group_keys("pending")]},
             fields=["count(name) as total"], order_by="", limit_page_length=1)
     except frappe.PermissionError:
+        frappe.local.message_log = messages
         return {"state": "forbidden"}
-    except Exception:
-        frappe.logger("asoud.personnel").warning("Could not read the personnel request summary", exc_info=True)
+    except Exception as error:
+        frappe.local.message_log = messages
+        frappe.logger("asoud.personnel").warning("Could not read the personnel request summary (%s)",
+                                                   type(error).__name__)
         return {"state": "error"}
     return {"state": "ready", "count": int(count[0].total) if count else 0}
 
