@@ -36,3 +36,5 @@ When using a selected profile, version 2 permits omission of `first_name` and
 other unknown identity facts. An explicitly supplied name, birth date, gender
 or national ID that conflicts with known facts requires review. The API never
 propagates changes to other employments.
+If an existing Employee points to the chosen profile while its primary
+employment pointer is missing, registration requires review of that link first.

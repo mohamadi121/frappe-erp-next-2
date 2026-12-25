@@ -370,11 +370,17 @@ def link_employee(person, name_parts=None):
     mirror_shared_fields(person, employee_for(person))
 
 
-def validate_primary_number(profile):
+def validate_primary_number(profile, *, uses_shared=True):
     from asoud_erp.services.person_identity import _lock_series, profile_codes
     from asoud_erp.services.person_policy import NUMBER_LOCK, assert_shared_code_available
 
-    if not profile.is_new():
+    if profile.is_new():
+        return
+    if frappe.get_meta("Employee").has_field(EMPLOYEE_PROFILE_LINK) and frappe.db.get_value(
+        "Employee", {"company": profile.company, EMPLOYEE_PROFILE_LINK: profile.name}, "name", for_update=True,
+    ):
+        frappe.throw("این پرونده رابطهٔ استخدامی دارد و پیوند اصلی آن نیازمند بازبینی است.")
+    if uses_shared:
         _lock_series(NUMBER_LOCK)
         code = profile_codes(profile.company, [profile.as_dict()], current=True).get(profile.name)
         assert_shared_code_available(profile, code)

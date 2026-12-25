@@ -366,8 +366,7 @@ def _register_employment(party, profile, new_employment, names, gender, birth_da
         return primary.name
     if not primary:
         profile.check_permission("write")
-        if "employee_number" not in employment_fields:
-            validate_primary_number(profile)
+        validate_primary_number(profile, uses_shared="employee_number" not in employment_fields)
     if not frappe.get_meta("Employee").has_field(EMPLOYEE_PROFILE):
         frappe.throw("پیوند پروندهٔ شخص روی کارمند در این سایت نصب نشده است.")
     if primary:

@@ -931,6 +931,8 @@ def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
     return {
         **{key: row[key] for key in ("profile_id", "employee_id", "person_id", "shared_person_code",
                                     "personnel_number", "company_id", "branch_id", "user_id", "record_state")},
+        "effective_personnel_number": row.get("effective_personnel_number"),
+        "identity_link_conflict": bool(row.get("identity_link_conflict")),
         **({"detail": detail} if detail is not None else {}),
         "background_available": bool(employee),
         "can_edit": detail["can_edit"] if detail is not None else personnel_api._manager(person.company),
