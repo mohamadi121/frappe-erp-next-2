@@ -3,11 +3,13 @@
 import json
 
 import frappe
+from frappe import client
 from frappe.utils import add_days, getdate, nowdate
 
 from asoud_erp.api.v1 import employment_contracts, personnel_bank, personnel_file
 from asoud_erp.integration_tests import test_personnel_documents as base
 from asoud_erp.integration_tests.test_personnel_documents import account
+from asoud_erp.services import native_bank_access, native_bank_reports
 from asoud_erp.services import personnel_bank as service
 from asoud_erp.services.bank_reference import banks, ensure_banks, load_data
 from asoud_erp.services.employment_contract import (
@@ -186,15 +188,24 @@ class TestPersonnelBank(base.PersonnelFixture):
         self.assertFalse(native.get("asoud_card_number"))
         frappe.set_user("Administrator")
 
-        frappe.set_user(self.hr_without_grant())
+        frappe.set_user(self.hr_without_grant(Employee=["read"]))
         hidden = self.details()
         self.assertEqual(hidden["state"], "not_permitted")
         self.assertFalse({"iban", "card_number", "account_number", "bank_name"} & set(hidden))
-        # Record the upstream metadata policy separately from the audited ASOUD API.
+        # Native read permission stays available for nonsensitive Employee fields.
         native = frappe.get_doc("Employee", self.employee.name)
         native.check_permission("read")
         for field in ("iban", "bank_ac_no"):
-            self.assertEqual(int(native.meta.get_field(field).permlevel or 0), 0)
+            self.assertEqual(int(native.meta.get_field(field).permlevel or 0), native_bank_access.BANK_LEVEL)
+        native_response = client.get("Employee", self.employee.name)
+        self.assertEqual(native_response["name"], self.employee.name)
+        self.assertNotIn(self.iban, frappe.as_json(native_response))
+        self.assertNotIn(self.card, frappe.as_json(native_response))
+        rows = client.get_list("Employee", filters={"name": self.employee.name},
+                               fields=["name", "iban", "bank_ac_no", "asoud_card_number"])
+        self.assertEqual(rows[0]["name"], self.employee.name)
+        self.assertNotIn(self.iban, frappe.as_json(rows))
+        self.assertNotIn("0012345", frappe.as_json(rows))
         with self.assertRaises(frappe.PermissionError):
             personnel_bank.get_full_bank_details(self.person.name)
         with self.assertRaises(frappe.PermissionError):
@@ -206,6 +217,33 @@ class TestPersonnelBank(base.PersonnelFixture):
                      lambda: personnel_bank.save_bank_details(self.person.name, account_holder="x", revision="any")):
             with self.assertRaises(frappe.PermissionError):
                 call()
+
+    def test_native_bank_report_requires_financial_grant_and_requested_company(self):
+        hr = self.hr_without_grant(Employee=["read"], **{"Salary Slip": ["read"]})
+        finance = self.office_admin("bank.reports@example.com")
+        frappe.set_user(hr)
+        for report in sorted(native_bank_reports.BANK_REPORTS):
+            with self.assertRaises(frappe.PermissionError):
+                native_bank_reports.run(report, {"company": self.company})
+        frappe.set_user(finance)
+        report = frappe.get_doc("Report", "Bank Remittance")
+        columns, *_ = report.execute_script_report({"company": self.company})
+        self.assertIn("employee_account_no", [row["fieldname"] for row in columns])
+        with self.assertRaises(frappe.PermissionError):
+            report.execute_script_report({"company": "Foreign Synthetic Company"})
+
+    def test_native_employee_bank_account_remains_available_to_in_scope_payment_staff(self):
+        finance = account("native.payments@example.com", "Accounts User")
+        frappe.get_doc({"doctype": "User Permission", "user": finance, "allow": "Company",
+                        "for_value": self.company, "apply_to_all_doctypes": 1}).insert()
+        acct = frappe.get_doc({"doctype": "Bank Account", "account_name": "Synthetic personnel payout",
+            "bank": MELLI, "bank_account_no": "0007123", "party_type": "Employee",
+            "party": self.employee.name, "company": self.company}).insert()
+        frappe.set_user(finance)
+        self.assertEqual(native_bank_access.get_bank_account_details(acct.name)["bank_account_no"], "0007123")
+        frappe.set_user(self.user)
+        with self.assertRaises(frappe.PermissionError):
+            native_bank_access.get_bank_account_details(acct.name)
 
     def test_contract_iban_only_for_the_grant(self):
         self.filled()

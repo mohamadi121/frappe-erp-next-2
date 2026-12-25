@@ -154,18 +154,32 @@ def save(person, changes: dict, revision: str | None) -> dict:
             error = rules.error_for(field, updates[field], selected)
             if error:
                 frappe.throw(error)
+    _write_bank_fields(doctype, name, mapping, stored, updates, person)
+    return get_details(person)
+
+
+def store_party_bank_fields(person, values):
+    """Store already authorized and validated general-party edits after the ordinary save."""
+    stored = _values("ASOUD Party Profile", person.name, PARTY, lock=True)
+    updates = {field: value for field, value in values.items() if (value or "") != stored[field]}
+    if updates:
+        _write_bank_fields("ASOUD Party Profile", person.name, PARTY, stored, updates, person)
+        person.update(updates)
+
+
+def _write_bank_fields(doctype, name, mapping, stored, updates, person):
     # Column writes: an unrelated legacy value on the record must not block this, and
     # the automatic Version would keep full numbers. A masked Version is written instead.
     frappe.db.set_value(doctype, name, {mapping[field]: value or None for field, value in updates.items()})
     before, after = _masked(stored), _masked({**stored, **updates})
+    before["account_holder"] = after["account_holder"] = "••••"
     # History readers drop a change whose two sides are equal, which two masks can be.
     changed = [[mapping[field], before[field], after[field] if after[field] != before[field] else
                 f"{after[field]} (جدید)"] for field in updates]
     frappe.get_doc({"doctype": "Version", "ref_doctype": doctype, "docname": name,
                     "data": json.dumps({"changed": changed}, ensure_ascii=False)}).insert(ignore_permissions=True)
     record("personnel.bank_change", strict=True, target_type=doctype, target=name, company=person.company,
-           details={"profile": person.name, "changed": changed})
-    return get_details(person)
+           details={"profile": person.name, "changed_fields": [mapping[field] for field in updates]})
 
 
 def with_contract_iban(employee_row):

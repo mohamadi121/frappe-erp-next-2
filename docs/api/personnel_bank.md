@@ -18,7 +18,7 @@ Accounts User, Employee. Row keys: `id`, `label`, `key`, `name_en`, `iban_code`,
 
 | Person | Stored on |
 | --- | --- |
-| linked to an Employee | `Employee.bank_name`, `iban`, `bank_ac_no`, `asoud_card_number`, `asoud_account_holder` (the last two at permlevel 1) |
+| linked to an Employee | `Employee.bank_name`, `iban`, `bank_ac_no`, `asoud_card_number`, `asoud_account_holder` |
 | not linked | Party Profile `bank_name`, `iban`, `account_number`, `card_number`, `account_holder` |
 
 Party values are never copied to the Employee. The form's Employee bank fields
@@ -54,8 +54,35 @@ stale or missing `revision`; `cvv`, `cvv2`, `pin`, `pin2`, `otp`, `password`, `d
 A code or card prefix of another bank is only a warning; merged banks count as one; an unknown prefix is accepted.
 Only changed values are validated. None of this proves who owns the account.
 
-Changes write a `Version` row and an audit row `personnel.bank_change` with masked values only.
+Changes write a masked `Version` row. Audit events record field names, without banking values.
 
 Bank writes and full-number reveals require a live request. The mutation
 dispatcher refuses these calls, preventing banking data from entering the
 generic replay receipts. The app does not cache bank details on disk.
+
+## Native Desk, REST, reports and payments
+
+- Site install and `bench migrate` synchronize native property metadata for Employee,
+  Party Profile, Salary Slip and the bank fields carried by standard accounting payment
+  records. Personnel and salary-slip details use a reserved field permission level.
+  Generic Desk, REST and list projections for ordinary HR users still return general
+  personnel fields. Full numbers are available through the scoped audited API.
+- The general-party API retains authorized supplier and customer bank access. Personnel
+  bank fields are omitted from bulk responses and linked Employee details are maintained
+  through the personnel banking API. Historical native versions are masked in Desk and
+  sensitive raw versions are excluded from ordinary native query results.
+- HRMS Bank Remittance and Salary Payments via ECS require an explicit permitted
+  company, the applicable native report permission and the existing ASOUD financial
+  grant. Bank transfer fields remain strings. Report exports are downloaded directly;
+  the system does not generate an unscoped bank report email attachment.
+- Standard ERPNext payment mapping still runs on native Bank Account, Payment Entry
+  and Payment Request. Existing authorized accounting roles keep their native payment
+  field access inside the permitted office. Company and Employee references are checked
+  independently of native sharing. Standard salary-slip and payroll calculations remain
+  in HRMS. Existing data, including account values and transactions, stays on its native
+  documents.
+
+The role level is configured on the site through Frappe customization metadata. Treat
+changes to reserved `permlevel` 9 and preexisting public export files as administrator
+operations. Rehearse field permissions, report downloads and payment creation on the
+approved synthetic site before deployment. [Native field permission model](https://docs.frappe.io/erpnext/perm-levels)

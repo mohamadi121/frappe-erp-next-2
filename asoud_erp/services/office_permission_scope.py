@@ -4,12 +4,13 @@ import frappe
 from asoud_erp.services.permission_catalog import PROTECTED_HR_DOCTYPES
 
 PERSONNEL_SCOPE = frozenset({"Employee", "ASOUD Party Profile"})
+PAYMENT_SCOPE = frozenset({"Bank Account", "Payment Entry", "Payment Request"})
 PERSONNEL_TECHNICAL = frozenset({"ASOUD Person Identity", "ASOUD Checkin Review"})
 PERSONNEL_DENIED = "این اطلاعات پرسنلی در محدودهٔ دسترسی شما نیست."
 
 
 def _scope_denied(doctype):
-    if doctype in PERSONNEL_SCOPE:
+    if doctype in PERSONNEL_SCOPE | PAYMENT_SCOPE:
         # A negative controller decision can still fall back to a native share.
         frappe.throw(PERSONNEL_DENIED, frappe.PermissionError)
     return False
@@ -233,10 +234,14 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
         return None
     if doc.doctype in PERSONNEL_TECHNICAL:
         frappe.throw(PERSONNEL_DENIED, frappe.PermissionError)
-    if user == 'Guest' and doc.doctype not in PERSONNEL_SCOPE:
+    if user == 'Guest' and doc.doctype not in PERSONNEL_SCOPE | PAYMENT_SCOPE:
         return None
     if doc.doctype == "ASOUD Floating Detail":
         _check_party_detail(doc, user)
+    if doc.doctype in PAYMENT_SCOPE:
+        from asoud_erp.services.native_bank_access import require_payment_scope
+
+        require_payment_scope(doc, user)
     if doc.doctype == 'Company' and doc.is_new() and (ptype or permission_type) == 'create':
         return None  # native create permission still applies before ownership exists
     from asoud_erp.services.request_access import company_access
@@ -248,6 +253,8 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
         before = doc.get_doc_before_save() or frappe.get_doc(doc.doctype, doc.name)
         if doc.doctype == "ASOUD Floating Detail":
             _check_party_detail(before, user)
+        if doc.doctype in PAYMENT_SCOPE:
+            require_payment_scope(before, user)
         stored_company = document_company(before)
         if stored_company and not company_access(stored_company, user):
             return _scope_denied(doc.doctype)
@@ -291,7 +298,7 @@ def query(user=None, doctype=None):
         return ''
     if doctype in PERSONNEL_TECHNICAL:
         frappe.throw(PERSONNEL_DENIED, frappe.PermissionError)
-    if user == 'Guest' and doctype not in PERSONNEL_SCOPE:
+    if user == 'Guest' and doctype not in PERSONNEL_SCOPE | PAYMENT_SCOPE:
         return ''
     if doctype == "ASOUD Floating Detail":
         return _party_detail_query(user)
@@ -314,7 +321,7 @@ def query(user=None, doctype=None):
         companies = [c for c in companies if has_grant(user, c, doctype, 'read') or (
             personal and frappe.db.exists('Employee', {'company': c, 'user_id': user}))]
     if not companies:
-        if doctype in PERSONNEL_SCOPE:
+        if doctype in PERSONNEL_SCOPE | PAYMENT_SCOPE:
             _deny_shared_protected_list(doctype, user, '1=1')
         return '1=0'
     if linked_employee and not meta.has_field('company'):
@@ -331,7 +338,11 @@ def query(user=None, doctype=None):
             '1=1)' if has_grant(user, c, doctype, 'read') else personal_clause + ')')
             for c in companies]
         scope += ' AND (' + ' OR '.join(clauses) + ')'
-    if doctype in PERSONNEL_SCOPE:
+    if doctype in PAYMENT_SCOPE:
+        from asoud_erp.services.native_bank_access import payment_query_scope
+
+        scope = payment_query_scope(doctype, user, companies, scope)
+    if doctype in PERSONNEL_SCOPE | PAYMENT_SCOPE:
         _deny_shared_protected_list(doctype, user, f'NOT COALESCE(({scope}), 0)')
     return scope
 

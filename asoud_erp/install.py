@@ -3,6 +3,7 @@ import frappe
 from asoud_erp.api.v1.detail_group import DEFAULT_GROUPS
 from asoud_erp.services.bank_reference import ensure_banks
 from asoud_erp.services.gender_seed import ensure_genders
+from asoud_erp.services.native_bank_access import ensure_native_bank_permissions
 
 
 def after_install():
@@ -17,6 +18,7 @@ def after_install():
     ensure_security_roles()
     ensure_genders()
     ensure_banks()
+    ensure_native_bank_permissions()
     settings = frappe.get_single("ASOUD Settings")
     settings.accounting_basis = "Accrual"
     settings.display_currency = "Rial"
@@ -68,6 +70,7 @@ def after_migrate():
     ensure_genders()
     ensure_system_templates()
     ensure_banks()
+    ensure_native_bank_permissions()
     for code, title, party_role in DEFAULT_GROUPS:
         existing = frappe.db.exists("ASOUD Detail Group", code)
         if not existing:

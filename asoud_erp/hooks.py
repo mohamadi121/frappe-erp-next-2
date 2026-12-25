@@ -96,12 +96,15 @@ has_permission = {
     "ASOUD Workflow Task": "asoud_erp.services.request_access.task_document_permission",
     "ASOUD Workflow Activity": "asoud_erp.services.request_access.workflow_document_permission",
     "ASOUD Form Entry": "asoud_erp.services.request_access.form_entry_permission",
+    "Prepared Report": "asoud_erp.services.native_bank_reports.prepared_report_permission",
+    "Version": "asoud_erp.services.native_bank_access.protect_bank_version",
 }
 permission_query_conditions = {
     "*": "asoud_erp.services.office_permission_scope.query",
     "ASOUD Access Assignment": "asoud_erp.services.office_permission_scope.assignment_query",
     "ASOUD Security Audit": "asoud_erp.services.security_record_access.audit_query",
     "ASOUD API Request": "asoud_erp.services.security_record_access.receipt_query",
+    "Version": "asoud_erp.services.native_bank_access.bank_version_query",
     "ASOUD Role Definition": "asoud_erp.services.office_permission_scope.role_definition_query",
     "ASOUD Secretariat": "asoud_erp.services.secretariat_scope.permission_query",
     "ASOUD Secretariat Coverage": "asoud_erp.services.secretariat_scope.coverage_query",
@@ -116,8 +119,19 @@ permission_query_conditions = {
     "ASOUD Form Entry": "asoud_erp.services.request_access.form_entry_query",
 }
 
-override_doctype_class = {"File": "asoud_erp.services.private_file.ASOUDPrivateFile"}
+override_doctype_class = {
+    "File": "asoud_erp.services.private_file.ASOUDPrivateFile",
+    "Report": "asoud_erp.services.native_bank_reports.ASOUDPayrollBankReport",
+}
 override_whitelisted_methods = {
     "frappe.desk.form.load.getdoc": "asoud_erp.services.desk_attachment_access.getdoc",
     "frappe.desk.form.load.get_docinfo": "asoud_erp.services.desk_attachment_access.get_docinfo",
+    "frappe.desk.query_report.run": "asoud_erp.services.native_bank_reports.run",
+    "frappe.desk.query_report.export_query": "asoud_erp.services.native_bank_reports.export_query",
+    "erpnext.accounts.doctype.bank_account.bank_account.get_bank_account_details":
+        "asoud_erp.services.native_bank_access.get_bank_account_details",
+    "erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry":
+        "asoud_erp.services.native_bank_access.get_payment_entry",
+    "erpnext.accounts.doctype.payment_request.payment_request.make_payment_request":
+        "asoud_erp.services.native_bank_access.make_payment_request",
 }

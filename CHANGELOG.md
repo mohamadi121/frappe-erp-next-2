@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Protect personnel bank values in native Desk and REST fields, payroll bank reports, exports, and recording of changes. Keep ERPNext payment processing standard and limit full payment data to authorized accounting roles and offices. Synchronize field permission metadata on install or migrate.
+
 - Add a test-site-only rehearsal for backfilling verified Employee profile links. The operator can inspect counts before applying eligible links. Existing profile, personnel, accounting, contract and attachment identifiers are preserved.
 
 - Preserve vacancies and dated assignment history in the organization chart. Apply confirmed department, designation and reporting changes through native Employee validation.

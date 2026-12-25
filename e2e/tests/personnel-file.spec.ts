@@ -220,6 +220,17 @@ test('bank details: masked by default, full only with the financial grant', asyn
   refused(await outsider.post(`${BANK}get_full_bank_details`, { name: person }), 'employee reveal');
   refused(await hr.get(`${BANK}get_bank_details`, { name: extra.foreign }), 'other office read');
   refused(await hr.post(`${BANK}get_full_bank_details`, { name: extra.foreign }), 'other office reveal');
+  const native = await hr.context.get(`/api/resource/Employee/${encodeURIComponent(employee)}`);
+  expect(native.status()).toBe(200);
+  const desk = await hr.get('frappe.desk.form.load.getdoc', { doctype: 'Employee', name: employee });
+  expect(desk.status).toBe(200);
+  for (const value of Object.values(numbers)) {
+    expect(await native.text()).not.toContain(value);
+    expect(JSON.stringify(desk.body)).not.toContain(value);
+  }
+  refused(await noGrant.get('frappe.desk.query_report.run', {
+    report_name: 'Bank Remittance', filters: JSON.stringify({ company: state.company }),
+  }), 'native bank report without grant');
 });
 
 test('get_record refuses a financial document without the grant', async ({ api, baseURL }) => {
