@@ -12,7 +12,7 @@ from asoud_erp.integration_tests.tenancy import EMPLOYEE_A_USER, setup_tenancy
 from asoud_erp.services.person_identity import IDENTITY, PARTY
 from asoud_erp.services.person_identity_audit import mapping_report
 from asoud_erp.services.personnel_employee import EMPLOYEE_PROFILE_LINK
-from asoud_erp.services.personnel_migration import backfill_employee_profile_links
+from asoud_erp.services.personnel_migration import backfill_employee_profile_links, migrate_legacy_records
 
 
 class TestPersonnelLinkMigration(APITestCase):
@@ -86,6 +86,21 @@ class TestPersonnelLinkMigration(APITestCase):
             mapping_report()
         with self.assertRaises(frappe.PermissionError):
             backfill_employee_profile_links(self.company, dry_run=False)
+
+    def test_existing_archive_report_flags_stale_reference_without_exposing_payload(self):
+        profile, _ = self._record()
+        secret = "SYNTHETIC PAYLOAD VALUE"
+        record = frappe.get_doc({"doctype": "ASOUD Personnel Record", "company": self.company,
+                                 "party": profile, "kind": "attendance", "title": "QA stale link",
+                                 "record_date": "2026-01-02", "payload": secret,
+                                 "request_id": str(uuid4())}).insert()
+        frappe.db.set_value(record.doctype, record.name,
+                            {"native_doctype": "Employee Checkin", "native_name": "MISSING-QA-CHECKIN"})
+        report = migrate_legacy_records(self.company)
+        self.assertIn({"name": record.name, "status": "needs_review", "reason": "invalid_native_reference"},
+                      report["records"])
+        self.assertNotIn(secret, str(report))
+        self.assertEqual(frappe.db.get_value(record.doctype, record.name, "payload"), secret)
 
     def test_concurrent_personnel_registration_allocates_unique_codes_and_replays(self):
         site = frappe.local.site
