@@ -284,8 +284,10 @@ def save_office(
         if not tree.get(parent_company, (None, False))[1] or not organization_for(parent_company, tree, offices):
             frappe.throw("سازمان بالادستی از ساختار ثبت‌شده و معتبر انتخاب نشده است.")
     workplace = {"workshop_code": workshop_code, "insurance_branch_code": insurance_branch_code}
-    if company_doc and any(value is not None for value in workplace.values()):
-        company_doc.check_permission("write")
+    if any(value is not None for value in workplace.values()):
+        require_roles(("System Manager",))
+        if company_doc:
+            company_doc.check_permission("write")
     if isinstance(new_branches, str):
         new_branches = frappe.parse_json(new_branches)
     if new_branches is not None and (
@@ -296,7 +298,7 @@ def save_office(
     ):
         frappe.throw("فهرست شعبه‌های جدید معتبر نیست.")
     if new_branches:
-        require_roles(("System Manager",), company=company)
+        require_roles(("System Manager",))
         if group or (any(not item.get("id") for item in new_branches)
                      and not frappe.has_permission("Branch", "create")):
             frappe.throw("مجوز ایجاد شعبه برای این دفتر وجود ندارد.", frappe.PermissionError)

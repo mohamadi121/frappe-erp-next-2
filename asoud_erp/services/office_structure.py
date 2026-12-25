@@ -59,7 +59,7 @@ def metadata_for(allowed):
         office["structure"] = "group" if group else "member" if parent else "independent"
         writable = frappe.has_permission("Company", "write", doc=row.name)
         office["can_edit_structure"] = manager and writable and (not parent or parent in allowed)
-        office["can_edit_workshop"] = writable
+        office["can_edit_workshop"] = manager and writable
         office["branch_settings"] = []
         office.update({key: row.get(field) for key, field in WORKPLACE_FIELDS.items()})
     for row in branches:
