@@ -100,46 +100,46 @@ jobs:
       - name: Create ERPNext v15 test site
         working-directory: frappe-bench
         run: |
-          bench new-site test.localhost --db-root-password root --admin-password admin --no-mariadb-socket
-          bench --site test.localhost install-app erpnext
-          bench --site test.localhost install-app hrms
-          bench --site test.localhost install-app asoud_erp
-          bench --site test.localhost migrate
-          bench --site test.localhost set-config allow_tests true
+          bench new-site arch05.test --db-root-password root --admin-password admin --no-mariadb-socket
+          bench --site arch05.test install-app erpnext
+          bench --site arch05.test install-app hrms
+          bench --site arch05.test install-app asoud_erp
+          bench --site arch05.test migrate
+          bench --site arch05.test set-config allow_tests true
 
       - name: Complete the ERPNext setup wizard for tests
         # ERPNext's before_tests runs the setup wizard only while no Company exists; the
         # company setup tests create one, so run it first to get item groups, UOMs and
         # the test company that the API integration tests use.
         working-directory: frappe-bench
-        run: bench --site test.localhost execute erpnext.setup.utils.before_tests
+        run: bench --site arch05.test execute erpnext.setup.utils.before_tests
 
       - name: Run ASOUD setup integration tests
         if: matrix.shard == 0
         working-directory: frappe-bench
         run: >-
-          bench --site test.localhost run-tests --app asoud_erp
+          bench --site arch05.test run-tests --app asoud_erp
           --module asoud_erp.asoud_erp.doctype.asoud_company_setup.test_asoud_company_setup
 
       - name: Run native HR integration tests
         if: matrix.shard == 0
         working-directory: frappe-bench
         run: >-
-          bench --site test.localhost run-tests --app asoud_erp --skip-test-records
+          bench --site arch05.test run-tests --app asoud_erp --skip-test-records
           --module asoud_erp.asoud_erp.doctype.asoud_personnel_record.test_asoud_personnel_record
 
       - name: Run personnel compensation draft integration tests
         if: matrix.shard == 0
         working-directory: frappe-bench
         run: >-
-          bench --site test.localhost run-tests --app asoud_erp --skip-test-records
+          bench --site arch05.test run-tests --app asoud_erp --skip-test-records
           --module asoud_erp.integration_tests.test_personnel_compensation
 
       - name: Run workflow request and access integration tests
         if: matrix.shard == 0
         working-directory: frappe-bench
         run: >-
-          bench --site test.localhost run-tests --app asoud_erp --skip-test-records
+          bench --site arch05.test run-tests --app asoud_erp --skip-test-records
           --module asoud_erp.asoud_erp.doctype.asoud_workflow_request.test_asoud_workflow_request
 
       - name: Run API module integration tests (shard ${{ matrix.shard }})
@@ -161,7 +161,7 @@ jobs:
             fi
             selected=$((selected + 1))
             echo "::group::$module"
-            if bench --site test.localhost run-tests --app asoud_erp --skip-test-records \
+            if bench --site arch05.test run-tests --app asoud_erp --skip-test-records \
                 --module asoud_erp.integration_tests.$module; then
               echo "PASS: $module"
             else

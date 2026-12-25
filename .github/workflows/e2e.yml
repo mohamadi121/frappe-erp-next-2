@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      E2E_SITE: test.localhost
+      E2E_SITE: arch05.test
     services:
       mariadb:
         image: mariadb:10.6
