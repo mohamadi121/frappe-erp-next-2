@@ -1,19 +1,11 @@
-# PROPOSAL — not verified on a runner.
-#
-# The Playwright suite needs a full Frappe bench (site + MariaDB + Redis + the
-# asoud_erp app), which is more than a GitHub runner has out of the box. Keep
-# this manual until someone runs it against a real bench image and reports the
-# result; do not add it to branch protection before then.
+# Manual suite (as on main) until it is green end to end. Every run provisions a fresh, runner-local site for test fixtures.
 name: e2e
 
 on:
   workflow_dispatch:
-    inputs:
-      site:
-        description: Bench site to test
-        required: true
-        default: asoud.test
-        type: string
+
+permissions:
+  contents: read
 
 concurrency:
   group: e2e-${{ github.ref }}
@@ -22,24 +14,68 @@ concurrency:
 jobs:
   playwright:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
-      E2E_SITE: ${{ inputs.site }}
-      E2E_BENCH_PATH: /home/runner/frappe-bench
+      E2E_SITE: arch05.test
+    services:
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s --health-timeout=5s --health-retries=10
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install the bench
+      - name: Choose an isolated Bench path
+        run: printf 'E2E_BENCH_PATH=%s/frappe-bench\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install Bench prerequisites
         run: |
-          set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/frappe/bench/develop/install.sh | bash
-          bench init --skip-redis-config-generation "$E2E_BENCH_PATH"
-          bench --site "$E2E_SITE" new-site --admin-password "${{ secrets.SITE_ADMIN_PASSWORD }}" \
-            --mariadb-root-password "${{ secrets.MARIADB_ROOT_PASSWORD }}"
+          sudo apt-get update
+          sudo apt-get install -y mariadb-client libmariadb-dev gettext
+          python -m pip install frappe-bench
+          npm install --global yarn
+
+      - name: Provision a fresh Frappe v15 site
+        run: |
+          bench init --skip-assets --skip-redis-config-generation --python python3 --frappe-branch version-15 "$E2E_BENCH_PATH"
+          cd "$E2E_BENCH_PATH"
+          bench set-config -g db_host 127.0.0.1
+          bench set-config -g redis_cache redis://127.0.0.1:6379
+          bench set-config -g redis_queue redis://127.0.0.1:6379
+          bench set-config -g redis_socketio redis://127.0.0.1:6379
           bench get-app erpnext https://github.com/frappe/erpnext --branch version-15
           bench get-app hrms https://github.com/frappe/hrms --branch version-15
-          bench get-app asoud_erp "$GITHUB_WORKSPACE"
-          bench --site "$E2E_SITE" install-app asoud_erp erpnext hrms
+          bench get-app "$GITHUB_WORKSPACE"
+          bench new-site "$E2E_SITE" --db-root-password root --admin-password admin --no-mariadb-socket
+          bench --site "$E2E_SITE" install-app erpnext hrms asoud_erp
+          bench --site "$E2E_SITE" migrate
+          bench --site "$E2E_SITE" set-config allow_tests true
+          bench --site "$E2E_SITE" execute erpnext.setup.utils.before_tests
+          bench build
 
       - name: Install the Playwright suite
         working-directory: e2e

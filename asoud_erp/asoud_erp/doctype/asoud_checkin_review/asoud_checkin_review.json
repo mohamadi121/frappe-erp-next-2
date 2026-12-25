@@ -1,0 +1,35 @@
+{
+  "doctype": "DocType",
+  "name": "ASOUD Checkin Review",
+  "module": "ASOUD ERP",
+  "autoname": "field:request_key",
+  "field_order": [
+    "request_key", "request_id", "fingerprint", "employee", "company", "log_type", "occurred_at",
+    "received_at", "device_id", "has_location", "latitude", "longitude", "status", "review_flags",
+    "checkin", "reviewed_by", "reviewed_at", "review_reason"
+  ],
+  "fields": [
+    {"fieldname": "request_key", "label": "Request Key", "fieldtype": "Data", "reqd": 1, "unique": 1},
+    {"fieldname": "request_id", "label": "Request Identifier", "fieldtype": "Data", "reqd": 1},
+    {"fieldname": "fingerprint", "label": "Fingerprint", "fieldtype": "Data", "reqd": 1},
+    {"fieldname": "employee", "label": "Employee", "fieldtype": "Link", "options": "Employee", "reqd": 1, "search_index": 1},
+    {"fieldname": "company", "label": "Company", "fieldtype": "Link", "options": "Company", "reqd": 1, "search_index": 1},
+    {"fieldname": "log_type", "label": "Log Type", "fieldtype": "Select", "options": "IN\nOUT", "reqd": 1},
+    {"fieldname": "occurred_at", "label": "Device Time (UTC)", "fieldtype": "Data"},
+    {"fieldname": "received_at", "label": "Received Time (UTC)", "fieldtype": "Data", "reqd": 1},
+    {"fieldname": "device_id", "label": "Device ID", "fieldtype": "Data"},
+    {"fieldname": "has_location", "label": "Location Supplied", "fieldtype": "Check"},
+    {"fieldname": "latitude", "label": "Latitude", "fieldtype": "Float", "precision": "8"},
+    {"fieldname": "longitude", "label": "Longitude", "fieldtype": "Float", "precision": "8"},
+    {"fieldname": "status", "label": "Status", "fieldtype": "Select", "options": "accepted\npending_review\napproved\nrejected", "reqd": 1},
+    {"fieldname": "review_flags", "label": "Review Flags", "fieldtype": "Small Text"},
+    {"fieldname": "checkin", "label": "Employee Checkin", "fieldtype": "Link", "options": "Employee Checkin"},
+    {"fieldname": "reviewed_by", "label": "Reviewed By", "fieldtype": "Link", "options": "User"},
+    {"fieldname": "reviewed_at", "label": "Reviewed At (UTC)", "fieldtype": "Data"},
+    {"fieldname": "review_reason", "label": "Review Reason", "fieldtype": "Small Text"}
+  ],
+  "permissions": [],
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "track_changes": 1
+}

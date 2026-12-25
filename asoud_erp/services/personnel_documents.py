@@ -231,6 +231,8 @@ def require_file_read(file_doc, person) -> None:
 
 def visible_records(person, records: list) -> list:
     """Filter ``personnel_detail`` records: hidden financial documents and old versions."""
+    if getattr(person, "native_subject", None):
+        return records
     rows = frappe.get_all(RECORD, filters={"party": person.name, "company": person.company, "kind": "document"},
                           fields=["name", "document_category", "native_name", "versions_json"], limit_page_length=0)
     see = can_see_financial(person.company)
@@ -310,7 +312,7 @@ def record_details(doc, data: dict) -> dict:
 def list_documents(person, employee, today) -> list[dict]:
     """The documents tab. The caller has authorised the person and the record read."""
     see = can_see_financial(person.company)
-    records = frappe.get_all(
+    records = [] if getattr(person, "native_subject", None) else frappe.get_all(
         RECORD, filters={"party": person.name, "company": person.company, "kind": "document"},
         fields=["name", "title", "record_date", "issue_date", "document_type", "document_category",
                 "document_number", "expiry_date", "notes", "native_doctype", "native_name", "versions_json",

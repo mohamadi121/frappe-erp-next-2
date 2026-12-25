@@ -184,15 +184,35 @@ Reply shapes and ordinary personnel registration without protected role grants a
 
 Roles: `System Manager` or `HR Manager` (also an office-scoped HR Manager) with access to the company. Idempotent.
 
-### `hr_onboarding.register_personnel(company, first_name, last_name, mobile, email, national_id?, gender?, birth_date?, date_of_joining?, job_title?, department?, roles?, activation="invite", detail_groups?, request_id?)` — POST
-Person (`ASOUD Party Profile`, reused by login, Employee link or national id) -> personnel file (`Employee`) -> login account
-(`email` is the user name) -> role definitions (`roles`, with the delegation rules above) -> activation.
-`activation = "invite"` e-mails a one-time code (requires an outgoing e-mail account; otherwise a Persian error);
-`activation = "temporary_password"` returns a random temporary password exactly once in `data.activation`
-(`temporary_password`, `expires_in_hours: 72`, `must_change_on_first_login: true`). A tafsili code is created only when
-`detail_groups` is sent. Gender, birth date and joining date are required to create a new personnel file.
-Reply: `{person, employee, user, company, reused_person, account_created, roles, activation, hr_lead}`.
-Registering the same person again changes nothing; a different e-mail for a person who already has a login is refused.
+### `hr_onboarding.register_personnel(company, first_name, last_name?, mobile?, email?, national_id?, gender?, birth_date?, date_of_joining?, job_title?, department?, roles?, activation="invite", detail_groups?, request_id?, identity_request_id?, account_mode?, profile_id?, new_employment=false)` — POST
+
+Use `account_mode="none"` for employment only. Mobile and e-mail are optional personnel contacts. With neither mode nor
+e-mail supplied the request defaults to employment only. Older requests that supply e-mail without a mode still use the
+bundled registration flow, in which e-mail also identifies the login. Gender, birth date and joining date are required to
+create a new Employee, subject to ERPNext validation. A configured personnel detail group can allocate a shared code.
+
+An authorized caller can pass `profile_id` for an existing individual in the company. Set `new_employment=true` with that
+profile and employment-only mode to create an additional relationship. The original Employee and its documents are
+preserved. Use the same `identity_request_id` or `request_id` on retries. Mobile alone never identifies an existing person.
+Uncertain identity matches go through identity review.
+Concurrent retries read the committed Employee and profile links with current, locking reads after
+the registration lock; a transaction's earlier read snapshot must not hide a completed registration.
+
+The existing `person`, `employee`, `user`, `company`, `reused_person`, `account_created`, `roles`, `activation` and
+`hr_lead` keys remain available. Additive keys include `profile_id`, `person_id` (shared identity), `employee_id`, `user_id`,
+`company_id` and `shared_person_code`. Accountless results have a null user and `activation.method` is null.
+
+### `hr_onboarding.manage_personnel_account(company, employee_id, account_mode, email?, user_id?, activation="invite")` — POST
+
+An HR Manager or System Manager with company and Employee write access can create an optional login using
+`account_mode="create", email=...` or link an existing enabled account with `account_mode="link", user_id=...`.
+The operation preserves employment contact values and existing account credentials. ERPNext permits at most one active
+Employee per User. The service refuses disabled or protected accounts, employees outside the selected company and a
+different login for an already-linked Employee. Activation is issued only when a new account is created. The response
+includes the registration identifiers, `account_created` and `activation`.
+
+`activation="invite"` e-mails a one-time code and requires outgoing mail. `activation="temporary_password"` returns the
+temporary password once, with `expires_in_hours: 72` and `must_change_on_first_login: true`. A replay never returns a secret.
 
 ### `hr_onboarding.bootstrap_hr_lead(company, first_name, last_name, mobile, email, national_id?, activation?, gender?, birth_date?, date_of_joining?, request_id?)` — POST
 System administrator only: creates the first HR lead (gets `HR Manager`) without any prior HR account. Audited as

@@ -122,6 +122,7 @@ def _sync_floating_details(
     allocate_missing: bool = True,
     new_person: bool = False,
     internal_registration: bool = False,
+    code_policy=None, manual_code=None,
 ) -> None:
     profile = frappe.get_doc(person_identity.PARTY, profile_name, for_update=True)
     settings = frappe.get_single("ASOUD Settings")
@@ -130,6 +131,10 @@ def _sync_floating_details(
     if profile.party_type == "Individual":
         if profile.identity_review_required or not profile.company:
             return
+        if new_person:
+            from asoud_erp.services.person_policy import NUMBER_LOCK
+
+            person_identity._lock_series(NUMBER_LOCK)
         details = person_identity._accounting_details(profile.company, [profile.name], current=True)
         if details:
             if len(details) == 1 and details[0].detail_owner == profile.name:
@@ -154,6 +159,8 @@ def _sync_floating_details(
         role = primary_role or next((role for role in roles if role in PARTY_ROLES_WITH_DEFAULT_GROUP), "Other")
         group = detail_group or (requested_groups[0] if requested_groups else _default_group_for_role(role))
         if not group:
+            if manual_code:
+                frappe.throw("برای ثبت کد دستی گروه تفصیلی را انتخاب کنید.")
             if role in PARTY_ROLES_WITH_DEFAULT_GROUP and not internal_registration:
                 frappe.throw("گروه تفصیلی اولیه برای این نقش در حسابداری تعریف نشده است.")
             return
@@ -163,9 +170,13 @@ def _sync_floating_details(
                 role = group_role
             else:
                 frappe.throw("گروه تفصیلی اولیه با نقش انتخاب‌شده مطابقت ندارد.")
+        from asoud_erp.services.person_policy import shared_code_unavailable
+
         frappe.get_doc({
             "doctype": "ASOUD Floating Detail",
-            "detail_code": next_detail_code(group, digits), "title": title,
+            "detail_code": next_detail_code(group, digits, policy=code_policy, manual=manual_code,
+                                            unavailable=lambda code: shared_code_unavailable(profile, code)),
+            "title": title,
             "detail_type": role if role in PARTY_ROLES_WITH_DEFAULT_GROUP else "Other",
             "detail_group": group, "linked_doctype": person_identity.PARTY,
             "linked_document": profile.name,
@@ -218,8 +229,13 @@ BANK_FIELDS = ("bank_name", "iban", "account_number", "card_number", "account_ho
 BANK_ROLES = ("System Manager", "Accounts Manager")
 
 
-def _may_read_bank_details() -> bool:
-    return bool(set(BANK_ROLES) & set(frappe.get_roles()))
+def _may_read_bank_details(company, action="read") -> bool:
+    from asoud_erp.services.office_permission_scope import has_grant, managed
+    from asoud_erp.services.request_access import company_access
+
+    user = frappe.session.user
+    return (bool(set(BANK_ROLES) & set(frappe.get_roles())) and company_access(company, user)
+            and (not managed(user) or has_grant(user, company, "ASOUD Party Profile", action)))
 
 
 #: The personnel master: the roles `personnel.update_personnel` accepts.
@@ -234,7 +250,10 @@ def _require_personnel_master() -> None:
 def get_form_options(company):
     require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     require_company(company)
-    result = dict(can_edit_financial=_may_read_bank_details(), warnings=[])
+    from asoud_erp.services.person_policy import load
+
+    result = dict(can_edit_financial=_may_read_bank_details(company, "write"), warnings=[], coding_policy=load(company),
+                  personnel_registration=True, personnel_registration_version=2)
     from asoud_erp.services.personnel_employee import assignable_departments, chart_jobs
 
     may_see_chart = bool({"System Manager", "HR Manager", "HR User"}.intersection(frappe.get_roles()))
@@ -301,7 +320,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
         candidates = person_identity.accounting_code_candidates(company, search)
         if candidates:
             or_filters["name"] = ["in", list(candidates)]
-    may_read_bank = _may_read_bank_details()
+    may_read_bank = _may_read_bank_details(company)
     rows = frappe.get_all(
         "ASOUD Party Profile",
         filters=filters,
@@ -366,7 +385,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
 
     revisions = profile_revisions(rows)
     identities = person_identity.profile_identities(company, rows)
-    codes = person_identity.profile_codes(company, rows)
+    codes, review_codes = person_identity.profile_code_state(company, rows)
     can_review = person_identity.eligible_review(company, rows, identities)
     detail_rows = frappe.get_all(
         "ASOUD Floating Detail",
@@ -392,6 +411,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
         row["latitude"], row["longitude"] = coordinates(row.latitude, row.longitude)
         row["operational_roles"] = operational_roles(row.operational_roles, row.employee_roles)
         row["shared_person_code"] = codes.get(row.name)
+        row["code_review_required"] = row.name in review_codes
         row["identity_verification_status"] = identities.get(row.name, (None, None))[1]
         row["can_review_identity"] = row.name in can_review
         row["identity_review_required"] = bool(row.identity_review_required)
@@ -404,7 +424,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
             row["position_label"] = assignment["title"]
             row["department"] = assignment.get("department") or row["department"]
         row["roles"] = json.loads(row.pop("roles_text") or "[]")
-        if not may_read_bank:
+        if not may_read_bank or row.employee or "Employee" in row["roles"]:
             for field in BANK_FIELDS:
                 row.pop(field, None)
         details = details_by_party.get(row.name, [])
@@ -413,27 +433,30 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
     return success(rows)
 
 
+_UNSENT = object()
+
+
 @frappe.whitelist(methods=["POST"])
 def save_party(
     party_type: str,
     display_name: str,
     roles: str | list[str],
     national_id: str | None = None,
-    mobile: str | None = None,
-    email: str | None = None,
+    mobile: str | None = _UNSENT,
+    email: str | None = _UNSENT,
     name: str | None = None,
     company: str | None = None,
     phone: str | None = None,
     website: str | None = None,
     province: str | None = None,
     city: str | None = None,
-    address_line: str | None = None,
+    address_line: str | None = _UNSENT,
     postal_code: str | None = None,
     bank_name: str | None = None,
     iban: str | None = None,
     account_number: str | None = None,
-    birth_date: str | None = None,
-    employee_gender: str | None = None,
+    birth_date: str | None = _UNSENT,
+    employee_gender: str | None = _UNSENT,
     date_of_joining: str | None = None,
     father_name: str | None = None,
     birth_certificate_number: str | None = None,
@@ -464,18 +487,29 @@ def save_party(
     longitude: str | float | None = None,
     employee_roles: str | list[str] | None = None,
     identity_request_id: str | None = None,
+    manual_person_code: str | None = None,
     position_code: str | None = None,
     first_name: str | None = None,
     last_name: str | None = None,
     revision: str | None = None,
     operational_roles: str | list[str] | None = None,
 ) -> dict:
-    creation_payload = {key: value for key, value in locals().items()
+    creation_payload = {key: None if value is _UNSENT else value for key, value in locals().items()
                         if key not in {"identity_request_id", "revision"}
-                        and (key not in {"position_code", "first_name", "last_name", "operational_roles"}
+                        and (key not in {"position_code", "first_name", "last_name", "operational_roles", "manual_person_code"}
                              or value is not None)
                         and (key != "position_code" or value)}
+    supplied_shared = {key for key, value in (
+        ("display_name", display_name), ("mobile", mobile), ("email", email), ("address_line", address_line),
+        ("birth_date", birth_date), ("employee_gender", employee_gender),
+    ) if value is not _UNSENT}
+    mobile, email, address_line, birth_date, employee_gender = (
+        None if value is _UNSENT else value for value in (mobile, email, address_line, birth_date, employee_gender)
+    )
     require_roles(("System Manager", "Accounts Manager", "Accounts User"))
+    if manual_person_code is not None and (name or party_type != "Individual" or not company
+                                           or not isinstance(manual_person_code, str)):
+        frappe.throw("کد دستی فقط برای ثبت شخص جدید در شرکت مشخص مجاز است.")
     if party_type not in {"Individual", "Organization"}:
         frappe.throw(_("Party type must be Individual or Organization"))
     if not display_name or len(display_name.strip()) < 3:
@@ -518,15 +552,21 @@ def save_party(
     email = normalize_optional(email)
 
     if name:
-        doc = frappe.get_doc("ASOUD Party Profile", name, for_update=True)
+        doc = frappe.get_doc("ASOUD Party Profile", name)
         # The profile's own company is the tenant it was created in; never let a
         # caller scoped to another company load and move it (F-P1).
         if doc.company:
             require_company(doc.company)
+        doc.check_permission("write")
         if doc.employee or "Employee" in json.loads(doc.roles_text or "[]"):
             _require_personnel_master()
             if party_type != 'Individual':
                 frappe.throw('پرونده متصل به پرسنل نمی‌تواند به شخص حقوقی تبدیل شود.')
+        if doc.employee:
+            from asoud_erp.services.personnel_employee import employee_for
+
+            employee_for(doc, lock=True).check_permission("write")
+        doc = frappe.get_doc("ASOUD Party Profile", name, for_update=True)
     else:
         doc = frappe.new_doc("ASOUD Party Profile")
 
@@ -555,7 +595,7 @@ def save_party(
         previous.update(shared_values(doc, combine_given_names=True))
         try:
             require_employee_values({key: value for key, value in (
-                ("employee_gender", employee_gender), ("birth_date", birth_date)) if value == ""})
+                ("employee_gender", employee_gender), ("birth_date", birth_date)) if key in supplied_shared})
         except ValueError as exc:
             frappe.throw(str(exc))
         # An omitted value keeps the Employee's; the HR columns are edited in the file only.
@@ -615,6 +655,21 @@ def save_party(
     elif not name and national_id and frappe.db.exists("ASOUD Party Profile", {"national_id": national_id}):
         frappe.throw(_("A party with this national ID already exists"))
 
+    code_policy = None
+    if not name and party_type == "Individual" and target_company and not doc.identity_review_required:
+        from asoud_erp.services.digits import to_ascii_digits
+        from asoud_erp.services.person_policy import load
+
+        code_policy = load(target_company, lock=True)
+        if code_policy["allocation"] == "manual":
+            if not code_policy["can_assign_manual"]:
+                frappe.throw("مجوز تخصیص دستی کد شخص را ندارید.", frappe.PermissionError)
+            manual_person_code = to_ascii_digits((manual_person_code or "").strip()).upper()
+            if not manual_person_code:
+                frappe.throw("کد جامع شخص را وارد کنید.")
+        elif manual_person_code is not None:
+            frappe.throw("سیاست این شرکت تخصیص خودکار کد است.")
+
     if normalize_optional(website) != normalize_optional(doc.get("website")):
         from asoud_erp.services.office_validation import website as validate_website
 
@@ -655,9 +710,13 @@ def save_party(
         frappe.throw("نوع مانده اول دوره معتبر نیست.")
     if opening != old_opening or requested_balance_type != (doc.get("balance_type") or "None"):
         frappe.throw("مانده اول دوره باید با دوره مالی و سند حسابداری ثبت شود؛ از بخش حسابداری اقدام کنید.")
-    if credit != financial_amount(doc.get("credit_limit")) and not _may_read_bank_details():
+    may_write_bank = _may_read_bank_details(target_company, "write" if name else "create")
+    if credit != financial_amount(doc.get("credit_limit")) and not may_write_bank:
         frappe.throw("مجوز تغییر سقف اعتبار را ندارید.", frappe.PermissionError)
-    if _may_read_bank_details():
+    if linked and any(value is not None for value in (bank_name, account_holder, iban, account_number, card_number)):
+        frappe.throw("اطلاعات بانکی پرسنل را از بخش بانکی پرونده پرسنلی تغییر دهید.", frappe.PermissionError)
+    bank_values = {}
+    if may_write_bank and not linked:
         new_bank_name = doc.get("bank_name") if name and bank_name is None else normalize_optional(bank_name)
         from asoud_erp.services.bank_reference import banks
 
@@ -678,6 +737,7 @@ def save_party(
             if name and account_holder is None
             else normalize_optional(account_holder)
         )
+        bank_values = {**new_numbers, "bank_name": new_bank_name, "account_holder": new_account_holder}
     title = display_name.strip()
     doc.party_type = party_type
     doc.company = target_company
@@ -691,10 +751,6 @@ def save_party(
     doc.city = normalize_optional(city)
     doc.address_line = normalize_optional(address_line)
     doc.postal_code = normalize_numeric(postal_code)
-    if _may_read_bank_details():
-        doc.bank_name = new_bank_name
-        doc.iban = new_numbers["iban"]
-        doc.account_number = new_numbers["account_number"]
     doc.birth_date = normalize_optional(birth_date)
     doc.employee_gender = normalize_optional(employee_gender)
     if not linked:
@@ -716,9 +772,6 @@ def save_party(
     doc.credit_limit = credit
     # Preserve existing opening metadata; this form is not an accounting posting.
     doc.balance_type = requested_balance_type
-    if _may_read_bank_details():
-        doc.card_number = new_numbers["card_number"]
-        doc.account_holder = new_account_holder
     doc.region = normalize_optional(region)
     doc.neighborhood = normalize_optional(neighborhood)
     doc.plaque = normalize_optional(plaque)
@@ -743,7 +796,7 @@ def save_party(
         if doc.employee_gender and not frappe.db.exists("Gender", doc.employee_gender):
             frappe.throw("جنسیت انتخاب‌شده معتبر نیست.")
     if doc.employee:
-        update_from_general_form(doc, name_parts)
+        update_from_general_form(doc, name_parts, values={key: doc.get(key) for key in supplied_shared})
         title = doc.display_name
     elif ("Employee" in selected_roles and ready_for_employee(doc)
           and not doc.get("identity_review_required")):
@@ -756,12 +809,17 @@ def save_party(
     if prepared:
         person_identity.prepare_new_profile(doc, prepared)
     doc.save() if name else doc.insert()
+    if bank_values:
+        from asoud_erp.services.personnel_bank import store_party_bank_fields
+
+        store_party_bank_fields(doc, bank_values)
     if name:
         sync_person_title(doc.name, previous_title)
     _sync_floating_details(
         doc.name,
         title,
         selected_roles,
+        code_policy=code_policy, manual_code=manual_person_code,
         primary_role=primary_role,
         detail_group=detail_group,
         detail_groups=selected_groups,
@@ -814,7 +872,9 @@ def _saved_party_response(doc, selected_groups, replay=False, ignored_fields=())
             result["first_name"] = " ".join(filter(None, (names.first_name, names.middle_name)))
             result["last_name"] = names.last_name
     identities = person_identity.profile_identities(doc.company, [result], current=replay)
-    result["shared_person_code"] = person_identity.profile_codes(doc.company, [result], current=replay).get(doc.name)
+    codes, review_codes = person_identity.profile_code_state(doc.company, [result], current=replay)
+    result["shared_person_code"] = codes.get(doc.name)
+    result["code_review_required"] = doc.name in review_codes
     result["identity_verification_status"] = identities.get(doc.name, (None, None))[1]
     result["can_review_identity"] = doc.name in person_identity.eligible_review(doc.company, [result], identities)
     result["identity_review_required"] = bool(result.get("identity_review_required"))
@@ -825,10 +885,10 @@ def _saved_party_response(doc, selected_groups, replay=False, ignored_fields=())
 
         for field in FINANCIAL_FIELDS:
             result.pop(field, None)
-    if not _may_read_bank_details():
+    result["roles"] = json.loads(doc.roles_text or "[]")
+    if not _may_read_bank_details(doc.company) or doc.employee or "Employee" in result["roles"]:
         for field in BANK_FIELDS:
             result.pop(field, None)
-    result["roles"] = json.loads(doc.roles_text or "[]")
     result["detail_groups"] = frappe.get_all(
         "ASOUD Floating Detail",
         filters={"linked_doctype": person_identity.PARTY, "linked_document": doc.name},

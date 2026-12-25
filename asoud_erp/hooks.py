@@ -11,7 +11,8 @@ doc_events = {
     "File": {"validate": "asoud_erp.services.communication_access.guard_file",
              "on_trash": "asoud_erp.services.communication_access.guard_file"},
     "DocShare": {"validate": ["asoud_erp.services.communication_access.guard_share",
-                              "asoud_erp.services.security_record_access.guard_share"]},
+                              "asoud_erp.services.security_record_access.guard_share",
+                              "asoud_erp.services.office_permission_scope.guard_personnel_share"]},
     "Notification Log": {"before_insert": "asoud_erp.services.communication_access.notification_guard"},
     "Email Queue": {"before_insert": "asoud_erp.services.first_office_setup.block_internal_mail"},
     "*": {
@@ -20,7 +21,18 @@ doc_events = {
         "before_submit": "asoud_erp.services.office_permission_scope.guard_write",
         "before_cancel": "asoud_erp.services.office_permission_scope.guard_write",
     },
-    "Employee": {"on_update": "asoud_erp.services.personnel_employee.refresh_profile_cache"},
+    "Branch": {"validate": "asoud_erp.services.office_structure.validate_branch"},
+    "Employee": {"validate": ["asoud_erp.services.office_structure.validate_employee_branch",
+                              "asoud_erp.services.person_policy.check_employee_number",
+                              "asoud_erp.services.personnel_employee.validate_employee_profile"],
+                 "on_update": "asoud_erp.services.personnel_employee.refresh_profile_cache",
+                 "before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "ASOUD Party Profile": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Salary Slip": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Bank Account": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Bank Transaction": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Payment Entry": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Payment Request": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
     "Department": {
         "validate": "asoud_erp.services.organization_units.guard_department",
         "on_trash": "asoud_erp.services.organization_units.guard_department",
@@ -91,12 +103,15 @@ has_permission = {
     "ASOUD Workflow Task": "asoud_erp.services.request_access.task_document_permission",
     "ASOUD Workflow Activity": "asoud_erp.services.request_access.workflow_document_permission",
     "ASOUD Form Entry": "asoud_erp.services.request_access.form_entry_permission",
+    "Prepared Report": "asoud_erp.services.native_bank_reports.prepared_report_permission",
+    "Version": "asoud_erp.services.native_bank_access.protect_bank_version",
 }
 permission_query_conditions = {
     "*": "asoud_erp.services.office_permission_scope.query",
     "ASOUD Access Assignment": "asoud_erp.services.office_permission_scope.assignment_query",
     "ASOUD Security Audit": "asoud_erp.services.security_record_access.audit_query",
     "ASOUD API Request": "asoud_erp.services.security_record_access.receipt_query",
+    "Version": "asoud_erp.services.native_bank_access.bank_version_query",
     "ASOUD Role Definition": "asoud_erp.services.office_permission_scope.role_definition_query",
     "ASOUD Secretariat": "asoud_erp.services.secretariat_scope.permission_query",
     "ASOUD Secretariat Coverage": "asoud_erp.services.secretariat_scope.coverage_query",
@@ -111,8 +126,22 @@ permission_query_conditions = {
     "ASOUD Form Entry": "asoud_erp.services.request_access.form_entry_query",
 }
 
-override_doctype_class = {"File": "asoud_erp.services.private_file.ASOUDPrivateFile"}
+override_doctype_class = {
+    "File": "asoud_erp.services.private_file.ASOUDPrivateFile",
+    "Report": "asoud_erp.services.native_bank_reports.ASOUDPayrollBankReport",
+}
 override_whitelisted_methods = {
+    "frappe.client.get": "asoud_erp.services.native_bank_access.get_document",
     "frappe.desk.form.load.getdoc": "asoud_erp.services.desk_attachment_access.getdoc",
     "frappe.desk.form.load.get_docinfo": "asoud_erp.services.desk_attachment_access.get_docinfo",
+    "frappe.desk.query_report.run": "asoud_erp.services.native_bank_reports.run",
+    "frappe.desk.query_report.export_query": "asoud_erp.services.native_bank_reports.export_query",
+    "erpnext.accounts.doctype.bank_account.bank_account.get_bank_account_details":
+        "asoud_erp.services.native_bank_access.get_bank_account_details",
+    "erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry":
+        "asoud_erp.services.native_bank_access.get_payment_entry",
+    "erpnext.accounts.doctype.payment_request.payment_request.make_payment_request":
+        "asoud_erp.services.native_bank_access.make_payment_request",
+    "erpnext.accounts.doctype.payment_request.payment_request.make_payment_entry":
+        "asoud_erp.services.native_bank_access.make_payment_entry_from_request",
 }

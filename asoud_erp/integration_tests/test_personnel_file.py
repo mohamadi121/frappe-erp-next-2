@@ -448,39 +448,42 @@ class TestPersonnelFile(FrappeTestCase):
         self.assertNotIn(base64.b64decode(secret), str(hr_denied.exception).encode())
         self.assertNotIn("mine.pdf", str(hr_denied.exception))
 
+        frappe.set_user("Administrator")
         supplier = frappe.db.get_value("Supplier", {"is_transporter": 0}, "name") or ensure(
             "Supplier", "file-test-supplier", {"supplier_name": "file-test-supplier",
                                                "supplier_group": "All Supplier Groups",
                                                "supplier_type": "Company"})
-        orphan = frappe.db.get_value("Employee", {"company": self.company, "user_id": ("is", "not set")},
-                                     "name", order_by="creation desc")
-        frappe.set_user("Administrator")
+        orphan = frappe.get_doc({"doctype": "Employee", "company": self.company, "first_name": "Orphan",
+                                 "gender": "Male", "date_of_birth": "1985-01-01",
+                                 "date_of_joining": "2020-01-01"}).insert().name
         vendor_contract = self._contract({"doctype": "Contract", "party_type": "Supplier",
                                           "party_name": supplier, "start_date": "2026-01-01",
                                           "contract_terms": "vendor", "is_signed": 1,
                                           "signee": "Vendor", "signed_on": nowdate()})
-        if orphan:
-            orphan_contract = self._contract({"doctype": "Contract", "party_type": "Employee",
-                                              "party_name": orphan, "start_date": "2026-01-01",
-                                              "contract_terms": "orphan", "is_signed": 1,
-                                              "signee": orphan, "signed_on": nowdate()})
+        orphan_contract = self._contract({"doctype": "Contract", "party_type": "Employee",
+                                         "party_name": orphan, "start_date": "2026-01-01",
+                                         "contract_terms": "orphan", "is_signed": 1,
+                                         "signee": orphan, "signed_on": nowdate()}, other_secret, "orphan.pdf")
         frappe.set_user(self.user)
         with self.assertRaises(frappe.PermissionError) as vendor:
             personnel_file.get_contract_file(vendor_contract)
         self.assertIn("Not a personnel contract", str(vendor.exception))
         self.assertNotIn(base64.b64decode(secret), str(vendor.exception).encode())
         self.assertNotIn("vendor.pdf", str(vendor.exception))
-        if orphan:
-            with self.assertRaises(frappe.PermissionError) as missing:
-                personnel_file.get_contract_file(orphan_contract)
-            self.assertIn("Employee has no personnel file", str(missing.exception))
-            self.assertNotIn("orphan.pdf", str(missing.exception))
+        with self.assertRaises(frappe.PermissionError) as missing:
+            personnel_file.get_contract_file(orphan_contract)
+        # A native Employee without a Party Profile still exists. Do not disclose
+        # the existence, file name or contents of their contract to another employee.
+        self.assertEqual(str(missing.exception), str(denied.exception))
+        self.assertNotIn("orphan.pdf", str(missing.exception))
+        self.assertNotIn(base64.b64decode(other_secret), str(missing.exception).encode())
 
         frappe.set_user("Administrator")
         self.assertEqual(base64.b64decode(personnel_file.get_contract_file(own)["data"]["content_base64"]),
                          base64.b64decode(secret))
         self.assertTrue(frappe.has_permission("File", "read", own_file))
         self.assertTrue(own_file.is_downloadable())
+        self.assertEqual(personnel_file.get_contract_file(orphan_contract)["data"]["filename"], "orphan.pdf")
 
     def test_promotion_effective_dates_preserve_employee_until_submission(self):
         joining = frappe.db.get_value("Employee", self.employee.name, "date_of_joining")

@@ -104,7 +104,7 @@ def cleanup(asset, location, category, item, definition, cases, **_):
 
 
 if __name__ == '__main__':
-    bench = os.path.expanduser('~/frappe-dev/bench')
+    bench = os.environ.get("E2E_BENCH_PATH", os.path.expanduser("~/frappe-dev/bench"))
     for app in ('frappe', 'erpnext', 'hrms'):
         sys.path.insert(0, os.path.join(bench, 'apps', app))
     import frappe

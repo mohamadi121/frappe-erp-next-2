@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from uuid import UUID, uuid4
 
 IDENTITY = "ASOUD Person Identity"
@@ -148,16 +149,24 @@ def _accounting_details(company, names, current=False):
 
 def profile_codes(company, rows, current=False):
     """Expose the code only, never other offices' Party or detail metadata."""
+    return profile_code_state(company, rows, current)[0]
+
+
+def personnel_number(override, shared):
+    return str(override or "").strip() or shared or MISSING_CODE
+
+
+def profile_code_state(company, rows, current=False):
     names = {row.get("name") for row in rows
              if row.get("company") == company and row.get("name")}
     details = _accounting_details(company, names, current)
     if not details:
-        return {}
+        return {}, set()
     structure = _structure() if any(row.owner_company != company for row in details) else None
     grouped = {}
     for row in details:
         grouped.setdefault(row.profile, []).append(row)
-    return {
+    codes = {
         profile: row.detail_code
         for profile, values in grouped.items() if len(values) == 1
         for row in values
@@ -168,6 +177,7 @@ def profile_codes(company, rows, current=False):
             and organization_for(row.owner_company, *structure) == row.organization
         ))
     }
+    return codes, set(grouped) - codes.keys()
 
 
 def profile_identities(company, rows, current=False):
@@ -331,22 +341,36 @@ def employee_codes(company, employees):
     """Call with authorized same-office Employee IDs; reject ambiguous mappings."""
     import frappe
 
+    from asoud_erp.services.personnel_directory import profile_choice
+    from asoud_erp.services.personnel_employee import EMPLOYEE_PROFILE_LINK
+
     if not company or not employees or not frappe.get_meta(PARTY).has_field("person_identity"):
         return {}
+    employee_fields = ["name"]
+    if frappe.get_meta("Employee").has_field(EMPLOYEE_PROFILE_LINK):
+        employee_fields.append(EMPLOYEE_PROFILE_LINK)
     employees = frappe.get_all("Employee", filters={"company": company, "name": ["in", list(employees)]},
-                               pluck="name")
+                               fields=employee_fields)
     if not employees:
         return {}
     rows = frappe.get_all(
-        PARTY, filters={"company": company, "employee": ["in", list(employees)], "party_type": "Individual"},
+        PARTY, filters={"company": company, "employee": ["in", [row.name for row in employees]],
+                        "party_type": "Individual"},
         fields=["name", "company", "employee", "person_identity"],
     )
     by_employee = {}
     for row in rows:
         by_employee.setdefault(row.employee, []).append(row)
-    codes = profile_codes(company, rows)
-    return {employee: codes[rows[0].name] for employee, rows in by_employee.items()
-            if len(rows) == 1 and rows[0].name in codes}
+    links = {row.get(EMPLOYEE_PROFILE_LINK) for row in employees} - {None, ""}
+    valid_links = set(frappe.get_all(PARTY, filters={"company": company, "party_type": "Individual",
+                                                      "name": ["in", sorted(links)]}, pluck="name")) if links else set()
+    profiles = {}
+    for row in employees:
+        matches = [match.name for match in by_employee.get(row.name, [])]
+        direct = row.get(EMPLOYEE_PROFILE_LINK)
+        profiles[row.name] = profile_choice(matches, direct, direct if direct in valid_links else None)[0]
+    codes = profile_codes(company, [{"name": profile, "company": company} for profile in profiles.values()])
+    return {employee: codes[profile] for employee, profile in profiles.items() if profile in codes}
 
 
 def employee_code(company, employee):
@@ -357,8 +381,8 @@ def employees_matching_code(company, query):
     """Only candidate IDs; the caller must still apply its Employee filters."""
     from asoud_erp.services.party_validation import normalize_numeric
 
-    term = normalize_numeric(query) or ""
-    if not term.isascii() or not term.isdigit():
+    term = (normalize_numeric(query) or "").upper()
+    if not re.fullmatch(r"[a-zA-Z0-9-]{1,34}", term):
         return []
     return [employee for employee in accounting_code_candidates(company, term).values() if employee]
 
@@ -369,8 +393,8 @@ def accounting_code_candidates(company, term):
 
     from asoud_erp.services.party_validation import normalize_numeric
 
-    term = normalize_numeric(term) or ""
-    if not company or not term.isascii() or not term.isdigit():
+    term = (normalize_numeric(term) or "").upper()
+    if not company or not re.fullmatch(r"[a-zA-Z0-9-]{1,34}", term):
         return {}
     rows = frappe.db.sql("""
         select distinct p.name, p.company, p.employee
@@ -472,6 +496,11 @@ def review_identity(profile, source_profile=None):
         if identity.organization != organization or identity.verification_status != "Verified":
             reject()
         if target.person_identity != identity.name:
+            from asoud_erp.services.person_policy import assert_shared_code_available
+            from asoud_erp.services.personnel_employee import employment_identity
+
+            employment_identity(source, employment_identity(target, {}))
+            assert_shared_code_available(target, profile_codes(source.company, [source.as_dict()], current=True).get(source.name))
             if frappe.db.get_value(
                 PARTY, {"company": target.company, "person_identity": identity.name}, "name", for_update=True,
             ):

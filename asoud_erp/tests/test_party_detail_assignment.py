@@ -2,7 +2,7 @@ import importlib.util
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 
 def test_explicit_group_does_not_allocate_role_default_codes(monkeypatch):
@@ -13,6 +13,7 @@ def test_explicit_group_does_not_allocate_role_default_codes(monkeypatch):
     fake.db = SimpleNamespace(
         exists=lambda doctype, filters: doctype == "ASOUD Detail Group",
         get_value=Mock(return_value="unrelated-default"),
+        multisql=Mock(),
         set_value=Mock(),
     )
     profile = SimpleNamespace(name="person", company="office", party_type="Individual", identity_review_required=0)
@@ -42,7 +43,7 @@ def test_explicit_group_does_not_allocate_role_default_codes(monkeypatch):
         primary_role="Customer", detail_groups=["people"], new_person=True,
     )
 
-    allocate.assert_called_once_with("people", 5)
+    allocate.assert_called_once_with("people", 5, policy=None, manual=None, unavailable=ANY)
     fake.db.get_value.assert_called_once_with("ASOUD Detail Group", "people", "party_role")
     payload = fake.get_doc.call_args.args[0]
     assert payload["detail_code"] == "01000"

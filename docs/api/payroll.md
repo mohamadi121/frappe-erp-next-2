@@ -43,3 +43,33 @@ payslip, journal entry or payment.
 
 Example (tested): structure with `ASOUD Basic = base` and `ASOUD Insurance = base * 0.07`,
 base 30,000,000 → gross 30,000,000, deductions 2,100,000, net 27,900,000.
+# Salary and benefit records (Phase 4)
+
+`payroll.get_employee_compensation_records(company, employee, limit_start?, limit_page_length?)`
+returns an office-scoped list of the Employee's native Additional Salary records
+and the approved Salary Structure component definitions attached to their latest
+non-cancelled Salary Structure Assignment. The response includes `company_id`,
+`employee_id`, `can_edit`, `currency`, `components` for the draft picker,
+`references` for available authorized contracts and orders,
+`assignment` (current configuration, or null), `structure_components`,
+and `records`. The response identifies the native source of each amount.
+Stored formulas, conditions and payment-day rules are not evaluated. A row
+using such rules has a null amount and a `variable` definition flag.
+Each record can include recent ASOUD draft activity in `history` with `by` and
+`at` only. The response caps this activity at 250 events across the current
+page. Edits from other clients and previous amount values are outside this
+activity view.
+
+`payroll.save_employee_compensation_record(company, employee, values, request_id, name?, revision?)`
+creates or updates an Additional Salary **draft** under native write permission.
+`values` accepts `salary_component`, `amount`, `payroll_date`, `is_recurring`,
+`from_date`, `to_date`, `ref_doctype`, `ref_docname` and an optional expected `currency`. Omit a key to keep
+an existing value. A one-time entry has a payroll date. A recurring entry has
+a start and end date. Currency comes from the same company's submitted
+Salary Structure Assignment effective at that date. A currency mismatch
+requires explicit review before saving. A permitted reference pair is optional.
+Submitted and cancelled records remain read-only. Send the original request
+ID and revision when retrying, and use a new request ID after a revision
+conflict and reload. The endpoint creates no Payroll Entry or Salary Slip and
+does not submit the draft.
+

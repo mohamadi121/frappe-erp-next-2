@@ -45,6 +45,83 @@ _PROTOCOL_METHODS: frozenset[str] = frozenset({"asoud_erp.api.v1.sync.execute_mu
 
 _GENERATED_BY = "scripts/gen_api_manifest.py"
 
+# These paths describe the contents of the existing success envelope's data
+# property. The same reference keys are returned by the directory and file.
+PERSONNEL_REFERENCE = {
+    "person_id": "string | null",
+    "shared_person_code": "string | null",
+    "employee_id": "string | null",
+    "personnel_number": "string | null",
+    "effective_personnel_number": "string | null",
+    "identity_link_conflict": "boolean",
+    "company_id": "string",
+    "branch_id": "string | null",
+    "profile_id": "string | null",
+    "user_id": "string | null",
+    "revision": "string",
+    "record_state": "employee | legacy_incomplete",
+}
+
+_RESPONSE_FIELDS = {
+    "asoud_erp.api.v1.party.get_form_options": {
+        "data": {"personnel_registration": "boolean", "personnel_registration_version": "integer"},
+    },
+    "asoud_erp.api.v1.personnel_bank.get_bank_details": {
+        "data": {"verification_state": "not_recorded | incomplete | needs_review | valid_format",
+                 "revision": "string (when permitted)", "masked": "boolean"},
+        "payment_account": {"salary_mode": "string | null", "state": "string"},
+        "validation_issues[]": {"field": "string", "code": "string", "message": "string"},
+    },
+    "asoud_erp.api.v1.payroll.get_employee_compensation_records": {
+        "data": {"company_id": "string", "employee_id": "string", "currency": "string | null",
+                 "can_edit": "boolean", "next_start": "integer | null"},
+        "structure_components[]": {"salary_component": "string", "amount": "decimal string | null",
+                                   "variable": "boolean", "currency": "string"},
+        "records[]": {"name": "string", "amount": "decimal string", "docstatus": "integer",
+                      "revision": "string", "reference": "object | null", "history": "array"},
+        "records[].history[]": {"by": "string", "at": "datetime string"},
+    },
+    "asoud_erp.api.v1.payroll.save_employee_compensation_record": {
+        "data": {"company_id": "string", "employee_id": "string", "name": "string",
+                 "amount": "decimal string", "docstatus": "0", "revision": "string"},
+    },
+    "asoud_erp.api.v1.hr_onboarding.search_verified_personnel": {
+        "data[]": {
+            "profile_id": "string", "display_name": "string", "employee_id": "string | null",
+            "first_name": "string | null", "last_name": "string | null", "gender": "string | null",
+            "birth_date": "string | null",
+        },
+    },
+    "asoud_erp.api.v1.hr_onboarding.register_personnel": {
+        "data": {"personnel_number": "string | null", "effective_personnel_number": "string | null",
+                 "employment_type": "string | null"},
+    },
+    "asoud_erp.api.v1.personnel.list_personnel": {
+        "rows[]": {"id": "string", "employee_code": "string", **PERSONNEL_REFERENCE},
+        "data": {"next_cursor": "string | null"},
+    },
+    "asoud_erp.api.v1.personnel.get_personnel": {
+        "data": {**PERSONNEL_REFERENCE, "editable_fields": "string[] (native routes)"},
+        "profile": PERSONNEL_REFERENCE,
+    },
+    "asoud_erp.api.v1.personnel.update_personnel": {
+        "data": {**PERSONNEL_REFERENCE, "editable_fields": "string[] (native routes)"},
+        "profile": PERSONNEL_REFERENCE,
+    },
+    "asoud_erp.api.v1.personnel_file.get_personnel_file": {
+        "data": PERSONNEL_REFERENCE, "organization": {"employee_number": "string | null"},
+    },
+    "asoud_erp.api.v1.personnel_file.get_my_personnel_file": {"data": PERSONNEL_REFERENCE},
+}
+_INSURANCE_RESPONSE_FIELDS = {
+    "data": {"employee_id": "string", "company_id": "string", "provider_id": "string | null",
+             "provider_label": "string | null", "insurance_number": "string | null",
+             "revision": "string", "can_edit": "boolean"},
+    "providers[]": {"id": "string", "label": "string"},
+}
+_RESPONSE_FIELDS["asoud_erp.api.v1.personnel_file.get_insurance"] = _INSURANCE_RESPONSE_FIELDS
+_RESPONSE_FIELDS["asoud_erp.api.v1.personnel_file.save_insurance"] = _INSURANCE_RESPONSE_FIELDS
+
 
 def _http_methods(decorator: ast.Call) -> list[str]:
     for keyword in decorator.keywords:
@@ -145,6 +222,8 @@ def build_manifest(specs: list[dict]) -> dict:
             "description": spec["description"],
             "parameters": spec["parameters"],
         }
+        if name in _RESPONSE_FIELDS:
+            methods[name]["response_fields"] = _RESPONSE_FIELDS[name]
     return {
         "api_version": "v1",
         "generated_by": _GENERATED_BY,

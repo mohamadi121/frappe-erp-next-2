@@ -142,6 +142,7 @@ def _matches_read_rule(method: str) -> bool:
 # nor a read rule. Each entry is the *semantic* kind, with a one-line reason.
 # --------------------------------------------------------------------------- #
 EXACT: dict[str, str] = {
+    "asoud_erp.api.v1.hr_self_service.review_checkin": "write",
     "asoud_erp.api.v1.party.review_person_identity": "write",
     "asoud_erp.api.v1.personnel.remove_personnel_portrait": "write",
     # Secretariat administrative actions are online-only, not queued mutations.
@@ -190,7 +191,9 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.hiring_orders.send_hiring_order_for_review": "write",
     "asoud_erp.api.v1.hr_onboarding.bootstrap_hr_lead": "write",
     "asoud_erp.api.v1.hr_onboarding.issue_temporary_password": "write",
+    "asoud_erp.api.v1.hr_onboarding.manage_personnel_account": "write",
     "asoud_erp.api.v1.hr_onboarding.register_personnel": "write",
+    "asoud_erp.api.v1.hr_onboarding.search_verified_personnel": "read",
     "asoud_erp.api.v1.organization.reset_chart": "write",
     "asoud_erp.api.v1.personnel_introduction_letters.finalize_letter": "write",
     "asoud_erp.api.v1.pos.close_pos_session": "write",

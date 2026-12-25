@@ -39,7 +39,7 @@ function refused(result: FrappeResponse, label: string): void {
 
 test.describe.configure({ mode: 'serial' });
 
-let extra: { user: string; office: string; password: string; foreign: string; pdf: string };
+let extra: { user: string; office: string; password: string; foreign: string; pdf: string; nativeEmployee: string };
 let person = '';
 let employee = '';
 
@@ -75,6 +75,60 @@ test('get_geo_options serves office staff and refuses everyone else', async ({ a
   }
   refused(await (await api.login('outsider')).get(`${PARTY}get_geo_options`), 'employee');
   refused(await (await api.anonymous()).get(`${PARTY}get_geo_options`), 'anonymous');
+});
+
+test('employee directory shows a native Employee to office HR without a personal Employee record', async ({
+  api, baseURL,
+}) => {
+  const office = await signIn(baseURL, extra.office);
+  const directory = await office.read<{ rows: Record<string, unknown>[]; next_cursor: string | null }>(
+    `${FILE}list_personnel`, { company: state.company, search: extra.nativeEmployee, limit_page_length: 1 },
+  );
+  expect(directory.rows).toHaveLength(1);
+  expect(directory.rows[0]).toMatchObject({
+    id: extra.nativeEmployee, employee_id: extra.nativeEmployee, profile_id: null, company_id: state.company,
+  });
+  expect(directory.next_cursor).toBeNull();
+  const params = { name: extra.nativeEmployee };
+  await office.read(`${FILE}get_personnel`, params);
+  refused(await (await api.login('outsider')).get(`${FILE}get_personnel`, params), 'employee of another person');
+  refused(await office.get(`${FILE}list_personnel`, { company: state.second_company }), 'other office');
+  refused(await (await api.anonymous()).get(`${FILE}get_personnel`, params), 'anonymous');
+});
+
+test('verified person search and native insurance enforce scope over HTTP', async ({ api, baseURL }) => {
+  const search = 'asoud_erp.api.v1.hr_onboarding.search_verified_personnel';
+  const insurance = 'asoud_erp.api.v1.personnel_file.';
+  const office = await signIn(baseURL, extra.office);
+  const outsider = await api.login('outsider');
+  const query = { company: state.company, search: 'unmatched-verified-person' };
+  expect(await office.read(search, query)).toEqual([]);
+  refused(await office.get(search, { ...query, company: state.second_company }), 'other office');
+  refused(await outsider.get(search, query), 'no HR role');
+  const params = {name: extra.nativeEmployee};
+  const opened = await office.read<{ revision: string }>(`${insurance}get_insurance`, params);
+  refused(await outsider.get(`${insurance}get_insurance`, params), 'other employee insurance');
+  const saved = await office.mutate<{ insurance_number: string; employee_id: string }>(
+    `${insurance}save_insurance`, {
+      ...params, revision: opened.revision, request_id: requestId('insurance', 'save'),
+      values: { insurance_number: '۰۰۰۷' },
+    },
+  );
+  expect(saved).toMatchObject({ employee_id: extra.nativeEmployee, insurance_number: '0007' });
+});
+
+test('compensation draft list enforces document and company scope over HTTP', async ({ api, baseURL }) => {
+  const method = 'asoud_erp.api.v1.payroll.get_employee_compensation_records';
+  const admin = await api.login('admin');
+  const outsider = await api.login('outsider');
+  const office = await signIn(baseURL, extra.office);
+  const args = { company: state.company, employee: extra.nativeEmployee };
+  const report = await admin.read<{ employee_id: string; can_edit: boolean; records: unknown[] }>(method, args);
+  expect(report.employee_id).toBe(extra.nativeEmployee);
+  expect(report.records).toEqual([]);
+  expect(report.can_edit).toBe(false); // The fixture Employee has no payroll assignment.
+  refused(await outsider.get(method, args), 'no HR role');
+  refused(await office.get(method, {...args, company: state.second_company}), 'other office');
 });
 
 test('save_party checks the revision, names ignored values and keeps the office boundary', async ({ api, baseURL }) => {
@@ -166,6 +220,17 @@ test('bank details: masked by default, full only with the financial grant', asyn
   refused(await outsider.post(`${BANK}get_full_bank_details`, { name: person }), 'employee reveal');
   refused(await hr.get(`${BANK}get_bank_details`, { name: extra.foreign }), 'other office read');
   refused(await hr.post(`${BANK}get_full_bank_details`, { name: extra.foreign }), 'other office reveal');
+  const native = await hr.context.get(`/api/resource/Employee/${encodeURIComponent(employee)}`);
+  expect(native.status()).toBe(200);
+  const desk = await hr.get('frappe.desk.form.load.getdoc', { doctype: 'Employee', name: employee });
+  expect(desk.status).toBe(200);
+  for (const value of Object.values(numbers)) {
+    expect(await native.text()).not.toContain(value);
+    expect(JSON.stringify(desk.body)).not.toContain(value);
+  }
+  refused(await noGrant.get('frappe.desk.query_report.run', {
+    report_name: 'Bank Remittance', filters: JSON.stringify({ company: state.company }),
+  }), 'native bank report without grant');
 });
 
 test('get_record refuses a financial document without the grant', async ({ api, baseURL }) => {

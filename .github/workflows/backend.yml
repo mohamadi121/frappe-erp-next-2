@@ -21,9 +21,10 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+          cache-dependency-path: pyproject.toml
 
-      - name: Install quality tools
-        run: python -m pip install --upgrade pip pytest ruff
+      - name: Install app and quality tools
+        run: python -m pip install . pytest ruff
 
       - name: Validate Python syntax
         run: python -m compileall -q asoud_erp
@@ -31,5 +32,5 @@ jobs:
       - name: Lint
         run: ruff check .
 
-      - name: Test API contract
-        run: pytest -q
+      - name: Run unit and API contract tests
+        run: python -m pytest -q

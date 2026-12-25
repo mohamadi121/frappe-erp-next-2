@@ -4,6 +4,10 @@ from frappe.model.document import Document
 
 class ASOUDCompanySetup(Document):
     def validate(self):
+        previous = self.get_doc_before_save()
+        old_policy = previous.get("person_code_policy") if previous else None
+        if not self.flags.asoud_policy_write and (old_policy or "") != (self.get("person_code_policy") or ""):
+            frappe.throw("سیاست کدگذاری را از تنظیمات مجاز شرکت تغییر دهید.", frappe.PermissionError)
         if self.flags.first_office_bootstrap:
             return
         before = self.get_doc_before_save()

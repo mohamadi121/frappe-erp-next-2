@@ -6,6 +6,7 @@ from urllib.parse import unquote
 import frappe
 from frappe.desk.form import load
 
+from asoud_erp.services.native_bank_access import redact_versions
 from asoud_erp.services.request_access import guarded_file_denied
 
 
@@ -13,6 +14,7 @@ def _filter_attachments():
     info = frappe.response.get("docinfo")
     if not info:
         return
+    redact_versions(info)
     visible = []
     hidden = set()
     for row in info.get("attachments", []):

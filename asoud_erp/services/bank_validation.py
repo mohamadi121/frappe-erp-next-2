@@ -96,6 +96,27 @@ def warnings_for(values: dict, bank_name: str, banks: dict) -> list[dict]:
     return found
 
 
+def verification(values: dict, bank_name: str, banks: dict) -> tuple[str, list[dict]]:
+    """Evaluate the stored information without turning format into ownership."""
+    known = banks.get(bank_name)
+    if not any(values.values()):
+        return "not_recorded", []
+    issues = [
+        {"field": field, "code": "invalid_format", "message": message}
+        for field in NORMALIZERS
+        if values.get(field) and (message := error_for(field, values[field], known))
+    ]
+    if bank_name and not known:
+        issues.append({"field": "bank_name", "code": "bank_unknown",
+                       "message": "بانک ثبت‌شده در فهرست مرجع یافت نشد."})
+    issues.extend(warnings_for(values, bank_name, banks))
+    if issues:
+        return "needs_review", issues
+    if not (bank_name and values.get("account_holder") and (values.get("iban") or values.get("account_number"))):
+        return "incomplete", []
+    return "valid_format", []
+
+
 def mask(field: str, value: str | None) -> str:
     value = str(value or "")
     if not value:

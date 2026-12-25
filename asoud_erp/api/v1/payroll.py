@@ -132,6 +132,24 @@ def create_salary_structure_assignment(employee: str, salary_structure: str, fro
                     "docstatus": doc.docstatus})
 
 
+@frappe.whitelist(methods=["GET", "POST"])
+def get_employee_compensation_records(company: str, employee: str, limit_start: int = 0,
+                                      limit_page_length: int = 20) -> dict:
+    """Read the employee's native compensation records without running payroll."""
+    from asoud_erp.services.personnel_compensation import read
+
+    return success(read(company, employee, limit_start, limit_page_length))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_employee_compensation_record(company: str, employee: str, values, request_id: str,
+                                      name: str | None = None, revision: str | None = None) -> dict:
+    """Create or edit an authorized Additional Salary draft."""
+    from asoud_erp.services.personnel_compensation import save
+
+    return success(save(company, employee, values, request_id, name=name, revision=revision))
+
+
 # ---------------------------------------------------------------- payroll entries
 
 def serialize_payroll_entry(doc) -> dict:

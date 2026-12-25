@@ -21,23 +21,82 @@ bank numbers**.
 
 ## Reading
 
+### Insurance
+
+`GET personnel_file.get_insurance(name)` returns `employee_id`, `company_id`,
+`provider_id`, `provider_label`, `insurance_number`, `revision`, `can_edit`,
+and `providers` (an array of `{id, label}`). The source is the standard
+Employee fields `health_insurance_provider` and `health_insurance_no`, with
+provider names from Employee Health Insurance. A worker can see their own
+active Employee's insurance. Scoped HR managers with native Employee write
+permission can edit. Provider choices are available only for editors.
+
+`POST personnel_file.save_insurance(name, values, revision, request_id)`
+accepts partial `provider_id` and `insurance_number`. An explicit null or
+empty string clears a value. An omitted key keeps the stored value. The
+revision covers Desk changes, and an unchanged retry reuses its request ID.
+Insurance is read and written online through these dedicated endpoints.
+
+After the optional Iranian insurance schema is installed, an insurance snapshot
+also returns `coverage` with `coverage_type`, `coverage_status`, `coverage_start`
+and `coverage_end`. Before installation `coverage` is null, and the standard
+provider and number remain editable. Coverage status is `Active`, `Suspended`,
+`Ended` or null. ISO coverage dates follow start/end order. The update accepts
+these optional keys in the same revision-controlled patch. `coverage_history`
+projects the latest 50 matching native Employee Version rows as `date`,
+`from_status`, `to_status` without projecting the insurance number.
+
+`workplace.effective` is the recorded company or branch source with its label,
+`workshop_code` and `insurance_branch_code`. If the Employee's company-scoped
+Branch has a configured code, its two-field setting is used as a unit. Otherwise
+the Company setting is used. Neither code is stored on Employee. `workplace.settings`
+lists documents an authorized System Manager can edit, with `scope`, `target_id`
+and a revision bound to that document. `POST save_insurance_workplace(name, scope,
+values, revision, request_id)` takes `scope` of `company` or `branch` plus a partial
+object containing the two code keys. Codes are strings and retain leading zeros.
+Employee, office and target write permissions are checked again on save. This
+endpoint records settings only.
+
+### Standard education and previous work
+
+`GET get_background(name, section)` returns the online snapshot for `education`
+or `previous_work`, with `employee_id`, `company_id`, `available`, `can_edit`,
+`revision`, `rows`, and `levels` (available native education levels). Each row
+has its native child `id`. Education keys are `school`, `qualification`, `level`,
+`year_of_passing`, `major`, `grade`. Previous-work keys are `company`,
+`designation`, `experience`, `address`, `contact`. Previous salary is outside the
+API. Work contact and address are read through this scoped endpoint only.
+
+`POST save_background(name, section, change, revision, request_id)` accepts one
+operation per request. Create takes `{operation: "create", values: {...}}`.
+Update takes `{operation: "update", id: "<row>", values: {...}}`. Explicit null
+clears an optional field. Delete takes `{operation: "delete", id: "<row>"}`.
+The row must belong to this Employee and table. Other children and fields are
+preserved. The Employee controller saves the edit, and its revision rejects a
+competing request with an older snapshot. Successful retries reuse the original
+request ID and payload. Employee self-service has read access only.
+
 For employment-derived office access, an approved exit applies after its recorded last working day (inclusive, in the site's timezone). The server uses the date recorded by the completed, non-voided exit execution, not a date edited on `Employee`. This cutoff neither disables the `User` nor authorizes settlement or payment. Independent office grants remain subject to their own permissions.
 
 | Method | HTTP | Purpose |
 | --- | --- | --- |
-| `get_personnel_file(name)` | GET | the file of profile `name` (an ASOUD Party Profile id) |
-| `get_my_personnel_file()` | GET | the session user's own file («اطلاعات من»); `DoesNotExistError` until HR creates the profile |
+| `get_personnel_file(name)` | GET | file of the selected Employee or ASOUD Party Profile |
+| `get_my_personnel_file()` | GET | the session user's own file («اطلاعات من») for the authorized employment |
 | `get_attendance(name, from_date?, to_date?, start=0, page_length=50)` | GET | attendance and check-ins per day (below) |
 | `get_contract_file(contract)` | GET | `{filename, content_base64}` of a contract's signed copy |
 | `get_my_home()` | GET | the employee home screen (below) |
 | `list_announcements()` | GET | public, unexpired announcements, newest first |
 
-The HR list uses `personnel.list_personnel(company, limit_page_length, after)`.
+The HR list uses [personnel.list_personnel](personnel.md#directory-and-identifiers).
 Pass an explicit page length (up to 200) and omit `after` on the first request.
 Use the returned `next_cursor` for the next page; a null cursor ends the list.
-Every page reuses the same company and personnel access checks. Without a page
-length the API retains the legacy full-list response. The app searches and counts
-across the complete result and does not replace the offline snapshot with a partial list.
+Every page reuses the same company and personnel access checks. The default page
+length is 200. The app walks the pages before replacing its offline snapshot.
+
+The file includes the independent identifiers documented in the directory API.
+`profile_id` is null for a native-only Employee. The nested
+`organization.employee_number` retains its existing fallback from the native number
+to the shared person code and then to the display placeholder.
 
 The shared party editor reads name parts from a linked Employee. Optional
 `first_name` and `last_name` submitted with `party.save_party` must match the

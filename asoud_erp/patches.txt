@@ -17,3 +17,5 @@ asoud_erp.patches.v0_20.office_access_scope
 asoud_erp.patches.v0_21.seed_genders
 asoud_erp.patches.v0_21.seed_banks
 asoud_erp.patches.v0_21.backfill_document_versions
+asoud_erp.patches.v0_22.branch_company
+asoud_erp.patches.v0_22.person_policy

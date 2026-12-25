@@ -37,6 +37,7 @@ test_report_company_scope
 test_party_company_scope
 test_party_employee_sod
 test_person_identity
+test_arch01
 test_purchase_request_company_scope
 test_company_scope_enforced
 test_projects_timesheet
@@ -109,3 +110,12 @@ test_erpnext_base_data
 test_first_office_error
 test_personnel_documents
 test_personnel_bank
+test_personnel_background
+test_personnel_insurance_coverage
+test_personnel_representation
+test_security_record_access
+test_action_permission_race
+test_communication_access
+test_request_attachments
+test_sync_replay_pilot
+test_personnel_link_migration

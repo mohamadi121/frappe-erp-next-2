@@ -303,6 +303,7 @@ class TestFinancialFiles(PersonnelFixture):
         frappe.set_user(managed)
         # This account has no Employee read, so only the list answers for it; the rule itself is silent.
         self.assertFalse(hr_file_denied(plain))
+        self.assertFalse(plain.is_downloadable())
         self.assertTrue(self.readers(plain)[2])
         frappe.set_user(clerk)
         self.assertFalse(hr_file_denied(plain))

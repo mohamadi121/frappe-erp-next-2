@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 
 
-def next_detail_code(detail_group: str, digits: int) -> str:
+def next_detail_code(detail_group: str, digits: int, *, policy=None, manual=None, unavailable=None) -> str:
     """Use the numeric group code as the first detail code, then increment it.
 
     ``digits`` is retained for API compatibility with older ASOUD clients; the
@@ -11,8 +11,13 @@ def next_detail_code(detail_group: str, digits: int) -> str:
     # Group ranges can overlap. Serialize allocation site-wide, but preserve
     # the configured starting point and the historical codes of each group.
     from asoud_erp.services.person_identity import _lock_series
+    from asoud_erp.services.person_policy import NUMBER_LOCK
 
-    _lock_series("ASOUD-FLOATING-DETAIL-ALLOCATION")
+    _lock_series(NUMBER_LOCK)
+
+    def used(code):
+        return (frappe.db.get_value("ASOUD Floating Detail", {"detail_code": code}, "name", for_update=True)
+                or (unavailable and unavailable(code)))
     group_rows = frappe.db.sql(
         """
         select group_code
@@ -42,6 +47,23 @@ def next_detail_code(detail_group: str, digits: int) -> str:
         (detail_group,),
         as_list=True,
     )
+    if policy:
+        from asoud_erp.services.person_policy import code_format
+
+        fmt = code_format(policy, start_code)
+        if policy["allocation"] == "manual":
+            number = fmt.parse(manual) if isinstance(manual, str) and len(manual) <= 34 else None
+            if number is None or number < fmt.start:
+                frappe.throw("کد دستی با قالب یا شمارهٔ آغازین گروه سازگار نیست.")
+            if used(manual):
+                frappe.throw("این کد قبلاً استفاده شده و نیازمند بررسی است.")
+            return manual
+        if policy["prefix"] or policy["suffix"] or policy["start"] != "group_code" or policy["width"] != "group_code":
+            parsed_codes = [fmt.parse(str(row[0])) for row in existing_rows if row and row[0]]
+            candidate = max([fmt.start - 1, *(n for n in parsed_codes if n is not None)]) + 1
+            while used(fmt.render(candidate)):
+                candidate += 1
+            return fmt.render(candidate)
     numeric_codes = [
         int(str(row[0]).strip())
         for row in existing_rows
@@ -51,9 +73,7 @@ def next_detail_code(detail_group: str, digits: int) -> str:
     candidate = max([start - 1, *numeric_codes]) + 1
     while True:
         code = str(candidate).zfill(len(start_code))
-        if not frappe.db.get_value(
-            "ASOUD Floating Detail", {"detail_code": code}, "name", for_update=True,
-        ):
+        if not used(code):
             return code
         candidate += 1
 

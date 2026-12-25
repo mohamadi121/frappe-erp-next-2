@@ -36,7 +36,12 @@ class ASOUDOrganizationChart(Document):
             # client-supplied document flags do not bypass ordinary deletion.
             resetting = previous and not rows and getattr(frappe.flags, 'asoud_reset_chart', None) == self.name
             if not resetting:
-                rows = reconcile(rows, old_rows, str(now_datetime()), frappe.session.user)
+                employment = {}
+                if any(row.get("assignment_changes") for row in rows):
+                    employees = frappe.get_all("Employee", filters={"company": self.company},
+                                               fields=["name", "date_of_joining", "relieving_date"])
+                    employment = {f"employee:{row.name}": (row.date_of_joining, row.relieving_date) for row in employees}
+                rows = reconcile(rows, old_rows, str(now_datetime()), frappe.session.user, employment)
                 apply_reporting(self.company, rows, old_rows, getdate(), frappe.session.user)
         except ValueError as error:
             frappe.throw(str(error))

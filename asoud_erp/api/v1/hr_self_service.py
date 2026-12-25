@@ -7,33 +7,24 @@ approver sets the status and submits.
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate, now_datetime, nowdate
+from frappe.utils import cint, flt, getdate, nowdate
 
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services import erp_documents
 from asoud_erp.services.self_service import (
-    LOG_TYPES,
     TRAVEL_TYPES,
-    coordinates,
     date_span,
     iso_date,
     normalize_costings,
     normalize_expenses,
     normalize_itinerary,
 )
+from asoud_erp.services.self_service import (
+    active_employee as _me,
+)
 from asoud_erp.services.transaction_lines import number, paging
 
 MY_LIST_LIMIT = 50
-
-
-def _me():
-    from asoud_erp.services.form_execution.exit import ended_employees
-
-    employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user, "status": "Active"},
-                                   ["name", "company"], as_dict=True)
-    if not employee or ended_employees(employee.company, [employee.name]):
-        frappe.throw(_("No active Employee is linked to this user"), frappe.PermissionError)
-    return frappe.get_cached_doc("Employee", employee.name)
 
 
 def _validated(call):
@@ -45,15 +36,20 @@ def _validated(call):
 
 def _mine(doctype: str, fields: list[str], limit_start=0, limit_page_length=20, order_by=None):
     start, length = paging(limit_start, limit_page_length, maximum=MY_LIST_LIMIT)
-    rows = frappe.get_all(doctype, filters={"employee": _me().name}, fields=fields,
+    employee = _me()
+    filters = {"employee": employee.name}
+    if frappe.get_meta(doctype).has_field("company"):
+        filters["company"] = employee.company
+    rows = frappe.get_all(doctype, filters=filters, fields=fields,
                           order_by=order_by or "creation desc", limit_start=start,
                           limit_page_length=length)
     return success(rows, meta=erp_documents.list_meta(start, length, rows))
 
 
 def _own(doctype: str, name: str, ptype: str = "read"):
+    employee = _me()
     doc = erp_documents.load(doctype, name, ptype)
-    if doc.employee != _me().name:
+    if doc.employee != employee.name or (doc.meta.has_field("company") and doc.company != employee.company):
         frappe.throw(_("This document belongs to another employee"), frappe.PermissionError)
     return doc
 
@@ -188,27 +184,55 @@ def reject_leave_application(name: str, reason: str | None = None) -> dict:
 # ---------------------------------------------------------------- check-in
 
 @frappe.whitelist(methods=["POST"])
-def create_checkin(log_type: str, latitude=None, longitude=None, device_id: str | None = None) -> dict:
-    """Records an HRMS Employee Checkin now; attendance is derived by HRMS shift rules."""
-    if log_type not in LOG_TYPES:
-        frappe.throw(_("Log type must be IN or OUT"))
-    location = _validated(lambda: coordinates(latitude, longitude))
-    me = _me()
-    doc = frappe.new_doc("Employee Checkin")
-    doc.update({"employee": me.name, "log_type": log_type, "time": now_datetime(),
-                "device_id": (device_id or "mobile")[:140]})
-    if location:
-        doc.latitude, doc.longitude = location
-    doc.insert()
-    return success({"name": doc.name, "employee": doc.employee, "log_type": doc.log_type,
-                    "time": str(doc.time), "shift": doc.shift or "", "attendance": doc.attendance or ""})
+def create_checkin(log_type: str, latitude=None, longitude=None, device_id: str | None = None,
+                   request_id: str | None = None, occurred_at: str | None = None, offline_replay: bool = False,
+                   company: str | None = None, employee_id: str | None = None) -> dict:
+    from asoud_erp.services.attendance_capture import capture
+
+    return success(capture(log_type, latitude, longitude, device_id, request_id, occurred_at,
+                           offline_replay, company, employee_id))
+
+
+@frappe.whitelist()
+def list_my_checkin_reviews(limit_start: int = 0, limit_page_length: int = 20) -> dict:
+    from asoud_erp.services.attendance_capture import list_reviews
+
+    employee = _me()
+    start, length = paging(limit_start, limit_page_length, maximum=MY_LIST_LIMIT)
+    rows = list_reviews({"company": employee.company, "employee": employee.name,
+                         "status": ["in", ["pending_review", "rejected"]]}, start, length)
+    return success(rows, meta=erp_documents.list_meta(start, length, rows))
+
+
+@frappe.whitelist()
+def list_checkin_reviews(company: str, limit_start: int = 0, limit_page_length: int = 20) -> dict:
+    from asoud_erp.services.attendance_capture import list_reviews, review_access
+
+    review_access(company)
+    start, length = paging(limit_start, limit_page_length, maximum=MY_LIST_LIMIT)
+    visible_employees = frappe.get_list(
+        "Employee", filters={"company": company}, pluck="name", limit_page_length=0,
+    )
+    rows = list_reviews({"company": company, "status": "pending_review",
+                         "employee": ["in", visible_employees]}, start, length) if visible_employees else []
+    return success(rows, meta=erp_documents.list_meta(start, length, rows))
+
+
+@frappe.whitelist(methods=["POST"])
+def review_checkin(company: str, review_id: str, decision: str, reason: str) -> dict:
+    from asoud_erp.services.attendance_capture import decide
+
+    return success(decide(company, review_id, decision, reason))
 
 
 @frappe.whitelist()
 def list_my_checkins(from_date: str | None = None, to_date: str | None = None,
                      limit_start: int = 0, limit_page_length: int = 20) -> dict:
+    from asoud_erp.services.attendance_capture import annotate_checkins
+
     start, length = paging(limit_start, limit_page_length, maximum=MY_LIST_LIMIT)
-    filters: dict = {"employee": _me().name}
+    employee = _me().name
+    filters: dict = {"employee": employee}
     if from_date or to_date:
         low = f"{from_date} 00:00:00" if from_date else "1900-01-01 00:00:00"
         high = f"{to_date} 23:59:59" if to_date else "2999-12-31 23:59:59"
@@ -216,7 +240,7 @@ def list_my_checkins(from_date: str | None = None, to_date: str | None = None,
     rows = frappe.get_all("Employee Checkin", filters=filters,
                           fields=["name", "log_type", "time", "shift", "attendance"],
                           order_by="time desc", limit_start=start, limit_page_length=length)
-    return success(rows, meta=erp_documents.list_meta(start, length, rows))
+    return success(annotate_checkins(employee, rows), meta=erp_documents.list_meta(start, length, rows))
 
 
 # ---------------------------------------------------------------- missions (Travel Request)
@@ -323,7 +347,8 @@ def list_my_expense_claims(limit_start: int = 0, limit_page_length: int = 20) ->
 def list_my_salary_slips(limit_start: int = 0, limit_page_length: int = 12) -> dict:
     """Submitted salary slips of the session user, newest period first."""
     start, length = paging(limit_start, limit_page_length, maximum=MY_LIST_LIMIT)
-    rows = frappe.get_all("Salary Slip", filters={"employee": _me().name, "docstatus": 1},
+    employee = _me()
+    rows = frappe.get_all("Salary Slip", filters={"employee": employee.name, "company": employee.company, "docstatus": 1},
                           fields=["name", "start_date", "end_date", "posting_date", "currency", "gross_pay",
                                   "total_deduction", "net_pay", "rounded_total", "status"],
                           order_by="start_date desc", limit_start=start, limit_page_length=length)
@@ -355,7 +380,8 @@ def list_my_attendance(from_date: str, to_date: str) -> dict:
     start, end = _validated(lambda: date_span(from_date, to_date))
     if (getdate(end) - getdate(start)).days > 100:
         frappe.throw(_("The range may cover at most 100 days"))
-    rows = frappe.get_all("Attendance", filters={"employee": _me().name, "docstatus": 1,
+    employee = _me()
+    rows = frappe.get_all("Attendance", filters={"employee": employee.name, "company": employee.company, "docstatus": 1,
                                                  "attendance_date": ["between", [start, end]]},
                           fields=["name", "attendance_date", "status", "leave_type", "shift", "working_hours",
                                   "in_time", "out_time", "late_entry", "early_exit"],

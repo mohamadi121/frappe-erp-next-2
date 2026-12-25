@@ -7,7 +7,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from pypdf import PdfWriter
 
-from asoud_erp.api.v1 import personnel
+from asoud_erp.api.v1 import personnel, personnel_file, sync
 from asoud_erp.services.personnel_migration import migrate_legacy_records
 
 
@@ -144,6 +144,121 @@ class TestASOUDPersonnelNative(FrappeTestCase):
         with self.assertRaises(frappe.TimestampMismatchError):
             personnel.update_personnel(self.person.name, {"mobile": "09121111111"},
                                        before["revision"], "profile-stale-request")
+
+    def test_insurance_uses_native_fields_revision_idempotency_and_online_scope(self):
+        provider = frappe.get_doc({"doctype": "Employee Health Insurance",
+            "health_insurance_name": f"ARCH03 {frappe.generate_hash(length=8)}"}).insert()
+        initial = personnel_file.get_insurance(self.person.name)["data"]
+        values = {"provider_id": provider.name, "insurance_number": "۰۰۰۷۹"}
+        saved = personnel_file.save_insurance(self.person.name, values,
+                                               initial["revision"], "phase-three-insurance")
+        self.assertEqual(saved["data"]["insurance_number"], "00079")
+        self.assertEqual(saved["data"]["provider_id"], provider.name)
+        self.assertEqual(frappe.db.get_value("Employee", self.employee.name, "health_insurance_no"), "00079")
+        self.assertEqual(personnel_file.save_insurance(self.person.name, values,
+                         initial["revision"], "phase-three-insurance"), saved)
+        self.assertFalse(sync.execute_mutation("insurance-queue-key",
+            "asoud_erp.api.v1.personnel_file.save_insurance", values)["ok"])
+        self.employee.reload()
+        self.employee.health_insurance_no = "00089"
+        self.employee.save()
+        with self.assertRaises(frappe.TimestampMismatchError):
+            personnel_file.save_insurance(self.person.name, {"insurance_number": None},
+                                          saved["data"]["revision"], "phase-three-conflict")
+        user = frappe.get_doc({"doctype": "User", "email": "phase-three-insurance@example.invalid",
+            "first_name": "Insurance", "send_welcome_email": 0, "roles": [{"role": "Employee"}]}).insert()
+        self.employee.user_id = user.name
+        self.employee.save()
+        frappe.set_user(user.name)
+        try:
+            own = personnel_file.get_insurance(self.person.name)["data"]
+            self.assertEqual(own["insurance_number"], "00089")
+            self.assertFalse(own["can_edit"])
+            self.assertEqual(own["providers"], [])
+            with self.assertRaises(frappe.PermissionError):
+                personnel_file.save_insurance(self.person.name, {"insurance_number": None},
+                                              own["revision"], "phase-three-denied")
+        finally:
+            frappe.set_user("Administrator")
+
+    def test_directory_pages_native_and_incomplete_rows_and_filters_before_paging(self):
+        from asoud_erp.api.v1 import personnel_file
+
+        native = frappe.get_doc({"doctype": "Employee", "first_name": "Native directory search",
+            "employee_number": "778934", "company": self.company, "gender": "Male",
+            "date_of_birth": "1992-01-01", "date_of_joining": "2023-01-01", "status": "Active"}).insert()
+        legacy = frappe.get_doc({"doctype": "ASOUD Party Profile", "party_type": "Individual",
+            "display_name": "Incomplete directory search", "company": self.company,
+            "roles_text": '["Employee"]'}).insert()
+        ids = []
+        cursor = None
+        while True:
+            page = personnel.list_personnel(self.company, limit_page_length=1, after=cursor)["data"]
+            ids.extend(row["id"] for row in page["rows"])
+            cursor = page["next_cursor"]
+            if not cursor:
+                break
+            self.assertLess(len(ids), 10)
+        self.assertIn(self.person.name, ids)
+        self.assertIn(native.name, ids)
+        self.assertEqual(ids[-1], legacy.name)
+        self.assertEqual(len(ids), len(set(ids)))
+        page = personnel.list_personnel(self.company, limit_page_length=1, search="۷۷۸۹۳۴",
+                                       status="Active")["data"]
+        row, = page["rows"]
+        self.assertEqual(row["employee_id"], native.name)
+        self.assertEqual(row["personnel_number"], "778934")
+        self.assertEqual(row["record_state"], "employee")
+        self.assertIsNone(row["profile_id"])
+        self.assertIsNone(row["user_id"])
+        self.assertIsNone(page["next_cursor"])
+        file = personnel_file.get_personnel_file(native.name)["data"]
+        self.assertEqual(file["employee_id"], native.name)
+        self.assertEqual(file["organization"]["employee_number"], "778934")
+        self.assertIsNone(file["profile_id"])
+        self.assertEqual(personnel.get_personnel(legacy.name)["data"]["record_state"], "legacy_incomplete")
+        results = personnel.update_personnel(native.name, {"mobile": "09121114567"},
+                                             file["revision"], "native-standard-write")
+        self.assertEqual(results["data"]["profile"]["mobile"], "09121114567")
+        self.assertEqual(frappe.db.get_value("Employee", native.name, "employee_number"), "778934")
+
+    def test_omission_and_clear_do_not_restore_old_profile_contact(self):
+        self.employee.cell_number = "09121234567"
+        self.employee.personal_email = "phase-two-native@example.invalid"
+        self.employee.save()
+        frappe.db.set_value("ASOUD Party Profile", self.person.name, {"mobile": "09129876543"})
+        opened = personnel.get_personnel(self.person.name)["data"]
+        updated = personnel.update_personnel(self.person.name, {"father_name": "Personal extension"},
+                                              opened["revision"], "keep-native-contact")["data"]
+        self.assertEqual(updated["profile"]["mobile"], "09121234567")
+        self.assertEqual(updated["profile"]["email"], "phase-two-native@example.invalid")
+        cleared = personnel.update_personnel(self.person.name, {"mobile": None, "email": ""},
+                                              updated["revision"], "clear-native-contact")["data"]
+        self.assertEqual(cleared["profile"]["mobile"], "")
+        self.assertEqual(cleared["profile"]["email"], "")
+        self.assertFalse(frappe.db.get_value("Employee", self.employee.name, "cell_number"))
+        self.assertFalse(frappe.db.get_value("ASOUD Party Profile", self.person.name, "mobile"))
+
+    def test_secondary_employment_does_not_read_primary_records(self):
+        from asoud_erp.services.personnel_employee import EMPLOYEE_PROFILE_LINK
+
+        primary_record = self.add(self.attendance(), "primary-only-attendance")
+        secondary = frappe.get_doc({"doctype": "Employee", "first_name": "Secondary employment",
+            "company": self.company, "gender": "Male", "date_of_birth": "1990-01-01",
+            "date_of_joining": "2024-01-01", "status": "Active"}).insert()
+        frappe.db.set_value("Employee", secondary.name, EMPLOYEE_PROFILE_LINK, self.person.name)
+        native_checkin = frappe.get_doc({"doctype": "Employee Checkin", "employee": secondary.name,
+            "time": "2026-01-03 08:00", "log_type": "IN"}).insert()
+        values = personnel.get_personnel(secondary.name)["data"]
+        self.assertEqual(values["profile_id"], self.person.name)
+        self.assertEqual(values["profile"]["id"], secondary.name)
+        self.assertIn(f"native:Employee Checkin:{native_checkin.name}",
+                      {row["name"] for row in values["records"]})
+        self.assertNotIn(primary_record, {row["name"] for row in values["records"]})
+        self.assertIn("mobile", values["editable_fields"])
+        self.assertNotIn("national_id", values["editable_fields"])
+        self.assertFalse(values["can_add_portrait"])
+        self.assertTrue(personnel.get_personnel(self.person.name)["data"]["can_add_portrait"])
 
     def test_private_file_owns_bytes_and_standard_records_are_listed(self):
         writer = PdfWriter()

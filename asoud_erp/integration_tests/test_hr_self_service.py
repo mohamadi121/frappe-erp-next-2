@@ -1,7 +1,11 @@
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
 import frappe
 from frappe.utils import add_days, get_first_day, getdate, nowdate
 
 from asoud_erp.api.v1 import hr_self_service as hr
+from asoud_erp.api.v1.sync import execute_mutation
 from asoud_erp.integration_tests.fixtures import (
     ACCOUNTANT_USER,
     APPROVER_USER,
@@ -10,6 +14,7 @@ from asoud_erp.integration_tests.fixtures import (
     LEAVE_TYPE,
     APITestCase,
 )
+from asoud_erp.integration_tests.tenancy import SECOND_COMPANY, setup_tenancy
 
 
 def next_weekday(days: int) -> str:
@@ -54,6 +59,57 @@ class TestHRSelfService(APITestCase):
         with self.assertRaises(frappe.ValidationError):
             hr.create_checkin("LUNCH")
 
+    def test_out_of_order_offline_checkins_review_and_replay_original_instant(self):
+        employee = self.records["employee"]
+        moment = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=10)
+        requests = [
+            {"log_type": kind, "occurred_at": (moment + timedelta(minutes=offset)).isoformat(),
+             "request_id": str(uuid4()), "company": self.company, "employee_id": employee,
+             "offline_replay": True}
+            for kind, offset in (("OUT", 3), ("IN", 0))
+        ]
+        native_before = frappe.db.count("Employee Checkin", {"employee": employee})
+        submitted = [hr.create_checkin(**payload)["data"] for payload in requests]
+        self.assertEqual([row["status"] for row in submitted], ["pending_review", "pending_review"])
+        self.assertEqual(frappe.db.count("Employee Checkin", {"employee": employee}), native_before)
+        self.assertEqual(hr.list_my_checkin_reviews()["data"][0]["review_id"], submitted[-1]["review_id"])
+        self.assertEqual(hr.create_checkin(**requests[0])["data"]["review_id"], submitted[0]["review_id"])
+        with self.assertRaises(frappe.ValidationError):
+            hr.create_checkin(**(requests[0] | {"log_type": "IN"}))
+        bad = execute_mutation(str(uuid4()), "asoud_erp.api.v1.hr_self_service.create_checkin", {"log_type": "IN"})
+        self.assertEqual(bad["error"]["code"], "CHECKIN_REVIEW_REQUIRED")
+        with self.assertRaises(frappe.PermissionError):
+            hr.review_checkin(self.company, submitted[0]["review_id"], "approve", "بازبینی دستگاه")
+        frappe.set_user("Administrator")
+        self.assertIn(submitted[0]["review_id"], [row["name"] for row in hr.list_checkin_reviews(self.company)["data"]])
+        approved = [hr.review_checkin(self.company, row["review_id"], "approve", "بازبینی دستگاه")["data"]
+                    for row in submitted]
+        self.assertEqual([row["status"] for row in approved], ["approved", "approved"])
+        self.assertGreater(approved[0]["time"], approved[1]["time"])
+        self.assertEqual([row["occurred_at"] for row in approved], [row["occurred_at"] for row in submitted])
+        self.assertEqual([row["received_at"] for row in approved], [row["received_at"] for row in submitted])
+        frappe.set_user(EMPLOYEE_USER)
+        self.assertEqual(hr.create_checkin(**requests[0])["data"]["name"], approved[0]["name"])
+        self.assertEqual(frappe.db.count("Employee Checkin", {"employee": employee}), native_before + 2)
+
+    def test_suspicious_offline_checkin_cannot_be_approved(self):
+        employee = self.records["employee"]
+        payload = {"log_type": "IN", "company": self.company, "employee_id": employee,
+                   "request_id": str(uuid4()), "offline_replay": True}
+        with self.assertRaises(frappe.ValidationError):
+            hr.create_checkin(**payload)
+        payload["occurred_at"] = (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat()
+        pending = hr.create_checkin(**payload)["data"]
+        self.assertIn("future_device_time", pending["review_flags"])
+        frappe.set_user("Administrator")
+        with self.assertRaises(frappe.ValidationError):
+            hr.review_checkin(self.company, pending["review_id"], "approve", "بررسی دستگاه")
+        rejected = hr.review_checkin(self.company, pending["review_id"], "reject", "ساعت دستگاه نادرست است")["data"]
+        self.assertEqual(rejected["status"], "rejected")
+        self.assertIsNone(rejected["name"])
+        frappe.set_user(EMPLOYEE_USER)
+        self.assertEqual(hr.create_checkin(**payload)["data"]["status"], "rejected")
+
     def test_mission_advance_and_expense(self):
         mission = hr.create_travel_request(
             "Domestic", "ASOUD Mission",
@@ -74,6 +130,18 @@ class TestHRSelfService(APITestCase):
         frappe.set_user(ACCOUNTANT_USER)
         with self.assertRaises(frappe.PermissionError):
             hr.get_my_leave_summary()
+
+    def test_self_service_refuses_another_selected_company(self):
+        frappe.set_user("Administrator")
+        setup_tenancy()
+        frappe.get_doc({"doctype": "User Permission", "user": EMPLOYEE_USER, "allow": "Company",
+                        "for_value": SECOND_COMPANY, "apply_to_all_doctypes": 1}).insert()
+        frappe.defaults.set_user_default("company", SECOND_COMPANY, user=EMPLOYEE_USER)
+        frappe.set_user(EMPLOYEE_USER)
+        with self.assertRaises(frappe.PermissionError):
+            hr.list_my_checkins()
+        frappe.defaults.set_user_default("company", self.company, user=EMPLOYEE_USER)
+        self.assertIn("data", hr.list_my_checkins())
 
     def test_attendance_holidays_and_salary_slips(self):
         me = self.records["employee"]

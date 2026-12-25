@@ -1,10 +1,13 @@
 # ASOUD ERP API v1 — conventions
 
+[ASOUD-ARCH-01](arch01.md)
+
 Office cards and selection: [shared authorised scope and contact validation](offices.md).
 
 General request and document definitions: [batch Excel import/export](form_excel.md).
 
 Person registration and personnel code: [shared person identity](person_identity.md).
+Personnel registration and verified identity search: [HR onboarding](hr_onboarding.md).
 
 Organisation settings: [secretariat directory](secretariats.md).
 For directives, completed mutation receipts return a minimal acknowledgement only

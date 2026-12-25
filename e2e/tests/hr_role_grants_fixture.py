@@ -23,6 +23,7 @@ if __name__ == "__main__":
         raise ValueError("Invalid test reservation")
     actor = f"grant-actor-{token.lower()}@example.com"
     target = f"grant-target-{token.lower()}@example.com"
+    employee_title = f"Accountless {token}"
     codes = [token + "G", token + "O"]
     try:
         if action == "setup":
@@ -37,14 +38,24 @@ if __name__ == "__main__":
             update_password(actor, "Http-HR-Grant-42")
             frappe.get_doc({"doctype": "User Permission", "user": actor, "allow": "Company",
                 "for_value": company, "apply_to_all_doctypes": 1}).insert(ignore_permissions=True)
+            series = next(value for value in frappe.get_meta("Employee").get_field("naming_series").options.splitlines()
+                          if value)
+            employee = frappe.get_doc({
+                "doctype": "Employee", "first_name": employee_title, "company": company,
+                "naming_series": series, "status": "Active", "gender": "Female",
+                "date_of_birth": "1995-01-01", "date_of_joining": "2024-01-01",
+            }).insert()
             frappe.db.commit()
             print("@@HR_GRANT@@" + json.dumps({"actor": actor, "target": target,
-                                               "global": codes[0], "office": codes[1]}))
+                                               "global": codes[0], "office": codes[1], "employee": employee.name}))
         elif action == "cleanup":
             assignments = frappe.get_all("ASOUD Access Assignment", filters={"managed_role": ["in", codes]},
                                           pluck="native_role")
             frappe.db.delete("ASOUD Access Assignment", {"managed_role": ["in", codes]})
             frappe.db.delete("ASOUD Office Role Assignment", {"role_definition": ["in", codes]})
+            employee = frappe.db.get_value("Employee", {"company": company, "first_name": employee_title})
+            if employee:
+                frappe.delete_doc("Employee", employee, ignore_permissions=True)
             for user in (actor, target):
                 frappe.db.delete("User Permission", {"user": user})
                 if frappe.db.exists("User", user):

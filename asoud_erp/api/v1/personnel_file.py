@@ -39,7 +39,6 @@ from asoud_erp.services.personnel_employee import (
     EMPLOYEE_FIELD_LABELS,
     EMPLOYEE_FIELDS,
     employee_for,
-    profile_revision,
 )
 from asoud_erp.services.personnel_file import (
     ATTENDANCE_LABELS,
@@ -91,17 +90,9 @@ def _has(doctype: str) -> bool:
 
 
 def _my_profile() -> str:
-    from asoud_erp.services.form_execution.exit import live_employee_links
+    from asoud_erp.services.self_service import active_employee
 
-    rows = live_employee_links(frappe.session.user)
-    if len(rows) != 1:
-        frappe.throw(_("No active Employee is linked to this user"), frappe.PermissionError)
-    employee = rows[0]
-    profile = frappe.db.get_value("ASOUD Party Profile", {"employee": employee.name, "company": employee.company},
-                                  "name")
-    if not profile:
-        frappe.throw(_("HR has not created a personnel file for you yet"), frappe.DoesNotExistError)
-    return profile
+    return active_employee().name
 
 
 def _require_manager():
@@ -156,7 +147,8 @@ def _header(person, employee, row, standing):
 def _personal(employee, row):
     data = {key: row.get(key) or "" for key in (
         "national_id", "father_name", "birth_date", "employee_gender", "marital_status", "blood_group",
-        "mobile", "phone", "email", "company_email", "address_line", "province", "city", "postal_code")}
+        "mobile", "phone", "email", "company_email", "address_line", "province", "city", "postal_code",
+        "family_background")}
     data.update({key: row.get(key) or "" for key in personnel_api.PERSON_IDENTITY_EXTENSIONS if key in row})
     data["emergency"] = {"name": row.get("emergency_contact_name") or "",
                          "phone": row.get("emergency_phone") or "",
@@ -276,6 +268,8 @@ def _organization(employee, row, versions=(), include_reason=False):
                        "department_name": organization_label(
                            _label("Department", values.department, "department_name")),
                        "photo_record": _manager_photo(values.name, employee.company)}
+    from asoud_erp.services.person_identity import personnel_number
+
     history = _manager_history(employee, versions, include_reason)
     return {
         "company": employee.company,
@@ -291,7 +285,7 @@ def _organization(employee, row, versions=(), include_reason=False):
         "manager_assigned_on": manager_assignment(history, employee.reports_to),
         "manager_history": history,
         "branch": employee.branch or "",
-        "employee_number": row.get("shared_person_code") or "ثبت نشده",
+        "employee_number": personnel_number(employee.get("employee_number"), row.get("shared_person_code")),
         "reports_to": manager,
         "direct_reports": frappe.db.count("Employee", {
             "reports_to": employee.name, "company": employee.company, "status": "Active",
@@ -599,6 +593,8 @@ def _chart_history(employee):
 
 
 def _party_versions(person):
+    if person.get("native_subject"):
+        return []
     rows = frappe.get_all("Version", filters={"ref_doctype": "ASOUD Party Profile", "docname": person.name},
                           fields=["creation", "owner", "data"], order_by="creation desc",
                           limit_page_length=VERSION_LIMIT)
@@ -790,9 +786,11 @@ def _activity(person, employee):
     filters = {"party": person.name, "company": person.company}
     if not personnel_documents.can_see_financial(person.company):
         filters["document_category"] = ["!=", personnel_documents.FINANCIAL]
-    for record in frappe.get_all("ASOUD Personnel Record", filters=filters,
-                                 fields=["kind", "title", "creation", "owner"], order_by="creation desc",
-                                 limit_page_length=ACTIVITY_LIMIT):
+    records = [] if person.get("native_subject") else frappe.get_all(
+        "ASOUD Personnel Record", filters=filters, fields=["kind", "title", "creation", "owner"],
+        order_by="creation desc", limit_page_length=ACTIVITY_LIMIT,
+    )
+    for record in records:
         items.append({"date": str(record.creation), "kind": record.kind,
                       "title": RECORD_ACTIVITY.get(record.kind, "ثبت سابقه"),
                       "details": record.title or "", "by": by(record.owner)})
@@ -809,9 +807,10 @@ def _section(name, read, fallback, states):
         frappe.local.message_log = messages
         states[name] = "forbidden"
         return fallback, "not_permitted"
-    except Exception:
+    except Exception as error:
         frappe.local.message_log = messages
-        frappe.logger("asoud.personnel").warning("Could not read the personnel %s section", name, exc_info=True)
+        frappe.logger("asoud.personnel").warning("Could not read the personnel %s section (%s)",
+                                                   name, type(error).__name__)
         states[name] = "error"
         return fallback, "error"
 
@@ -928,11 +927,16 @@ def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
     else:
         cards["activity"] = count_card(len(activity), total=len(activity))
 
+    detail = personnel_api.personnel_detail(person, row) if include_detail else None
     return {
-        "profile_id": person.name,
-        **({"detail": personnel_api.personnel_detail(person, row)} if include_detail else {}),
-        "can_edit": personnel_api._manager(person.company),
-        "revision": profile_revision(person),
+        **{key: row[key] for key in ("profile_id", "employee_id", "person_id", "shared_person_code",
+                                    "personnel_number", "company_id", "branch_id", "user_id", "record_state")},
+        "effective_personnel_number": row.get("effective_personnel_number"),
+        "identity_link_conflict": bool(row.get("identity_link_conflict")),
+        **({"detail": detail} if detail is not None else {}),
+        "background_available": bool(employee),
+        "can_edit": detail["can_edit"] if detail is not None else personnel_api._manager(person.company),
+        "revision": row["revision"],
         "header": _header(person, employee, row, standing),
         "personal": _personal(employee, row),
         "organization": organization,
@@ -963,6 +967,7 @@ def _open_personnel_requests(employee):
     user = frappe.session.user
     if not company_access(employee.company, user):
         return {"state": "forbidden"}
+    messages = list(frappe.local.message_log or [])
     try:
         if employee.user_id == user:
             # The self-service request list authorizes the owner explicitly; a raw
@@ -973,17 +978,57 @@ def _open_personnel_requests(employee):
             "requester_employee": employee.name, "status_key": ["in", group_keys("pending")]},
             fields=["count(name) as total"], order_by="", limit_page_length=1)
     except frappe.PermissionError:
+        frappe.local.message_log = messages
         return {"state": "forbidden"}
-    except Exception:
-        frappe.logger("asoud.personnel").warning("Could not read the personnel request summary", exc_info=True)
+    except Exception as error:
+        frappe.local.message_log = messages
+        frappe.logger("asoud.personnel").warning("Could not read the personnel request summary (%s)",
+                                                   type(error).__name__)
         return {"state": "error"}
     return {"state": "ready", "count": int(count[0].total) if count else 0}
 
 
 @frappe.whitelist()
 def get_personnel_file(name: str) -> dict:
-    """The full personnel file of a profile (HR, or the employee themselves)."""
+    """The full personnel file by Employee or profile ID (HR, or the employee themselves)."""
     return success(build_file(name, include_detail=True))
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_background(name: str, section: str) -> dict:
+    from asoud_erp.services.personnel_background import read_background
+
+    return success(read_background(personnel_api._person(name), section))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_background(name: str, section: str, change, revision: str, request_id: str) -> dict:
+    from asoud_erp.services.personnel_background import save_background as save
+
+    return success(save(name, section, change, revision, request_id))
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_insurance(name: str) -> dict:
+    """Read standard Employee insurance within the caller's personnel scope."""
+    from asoud_erp.services.personnel_insurance import get_insurance as read
+
+    return success(read(personnel_api._person(name)))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_insurance(name: str, values, revision: str, request_id: str) -> dict:
+    """Save a partial insurance edit under an HR write grant and revision."""
+    from asoud_erp.services.personnel_insurance import save_insurance as save
+
+    return success(save(name, values, revision, request_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_insurance_workplace(name: str, scope: str, values, revision: str, request_id: str) -> dict:
+    from asoud_erp.services.personnel_insurance import save_workplace
+
+    return success(save_workplace(name, scope, values, revision, request_id))
 
 
 @frappe.whitelist()
@@ -1014,7 +1059,7 @@ def get_my_personnel_file(complete_first_office: bool = False) -> dict:
 
 def _read_only_self_file(profile):
     data = build_file(profile, include_detail=True)
-    flags = {key: False for key in ("can_edit", "can_add_portrait",
+    flags = {key: False for key in ("can_edit", "can_add_records", "can_add_portrait",
                                     "can_remove_portrait", "can_complete_employment")}
     return {**data, "can_edit": False, "detail": {**data["detail"], **flags}}
 
@@ -1215,10 +1260,7 @@ def get_contract_file(contract: str) -> dict:
     employee = frappe.db.get_value("Employee", doc.party_name, ["company", "user_id"], as_dict=True)
     if not employee:
         frappe.throw(_("Employee has no personnel file"), frappe.PermissionError)
-    profile = frappe.db.get_value("ASOUD Party Profile", {"employee": doc.party_name, "company": employee.company}, "name")
-    if not profile:
-        frappe.throw(_("Employee has no personnel file"), frappe.PermissionError)
-    personnel_api._person(profile)
+    personnel_api._employee_subject(doc.party_name)
     offices = _contract_offices(doc.name)
     if offices and offices != {employee.company}:
         frappe.throw("دفتر قرارداد و دفتر پرسنل یکسان نیستند.", frappe.PermissionError)
@@ -1407,12 +1449,12 @@ def get_my_home(company: str | None = None) -> dict:
             },
             "announcements": _announcements(),
         })
-    employee = frappe.get_doc("Employee", rows[0].name)
-    profile = frappe.db.get_value("ASOUD Party Profile", {"employee": employee.name, "company": employee.company},
-                                  "name")
-    photo = None
-    if profile:
-        photo = personnel_api._row(frappe.get_doc("ASOUD Party Profile", profile)).get("photo_record")
+    from asoud_erp.services.self_service import active_employee
+
+    employee = active_employee()
+    subject = personnel_api._employee_subject(employee.name)
+    row = personnel_api._row(subject)
+    photo = row["photo_record"]
     today = getdate()
     states: dict = {}
     leave = _leave(employee, today, states)
@@ -1427,7 +1469,8 @@ def get_my_home(company: str | None = None) -> dict:
     }
     attendance = _attendance(employee, today)
     return success({
-        "profile_id": profile,
+        "profile_id": row["profile_id"],
+        "employee_id": row["employee_id"],
         "employee": employee.name,
         "name": employee.employee_name,
         "designation": employee.designation or "",

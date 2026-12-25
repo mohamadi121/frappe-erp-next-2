@@ -9,6 +9,7 @@ with an empty list and the leak is invisible.
 import base64
 
 import frappe
+from frappe import client
 
 from asoud_erp.api.v1 import account, detail_group, floating_detail, voucher, workflow_request
 from asoud_erp.integration_tests.fixtures import APITestCase
@@ -24,6 +25,44 @@ from asoud_erp.integration_tests.tenancy import (
     coded_accounts,
     setup_tenancy,
 )
+
+
+class TestNativePersonnelCompanyScope(APITestCase):
+    def test_native_personnel_reads_respect_office_and_legacy_shares(self):
+        scope = setup_tenancy()
+        for doctype, home, foreign in (
+                ("Employee", scope["employee_a"], scope["employee_b"]),
+                ("ASOUD Party Profile", scope["party_a"], scope["party_b"])):
+            frappe.set_user("Administrator")
+            frappe.share.add(doctype, home, HR_MANAGER_USER, read=1)
+            frappe.set_user(HR_MANAGER_USER)
+            self.assertEqual(client.get(doctype, home)["name"], home)
+            with self.assertRaises(frappe.PermissionError):
+                client.get(doctype, foreign)
+            candidates = {"name": ["in", [home, foreign]]}
+            self.assertEqual(frappe.get_list(doctype, filters=candidates, pluck="name"), [home])
+
+            frappe.set_user("Administrator")
+            frappe.share.add(doctype, foreign, HR_MANAGER_USER, read=1)
+            frappe.set_user(HR_MANAGER_USER)
+            with self.assertRaises(frappe.PermissionError):
+                client.get(doctype, foreign)
+            with self.assertRaises(frappe.PermissionError):
+                frappe.get_list(doctype, filters={"name": foreign}, pluck="name")
+            self.assertEqual(client.get(doctype, home)["name"], home)
+
+    def test_shared_identity_storage_is_accessible_only_through_service_policy(self):
+        from asoud_erp.services.person_identity import IDENTITY, allocate
+
+        setup_tenancy()
+        identity = allocate(self.company)
+        with self.assertRaises(frappe.PermissionError):
+            frappe.share.add(IDENTITY, identity, HR_MANAGER_USER, read=1)
+        frappe.set_user(HR_MANAGER_USER)
+        with self.assertRaises(frappe.PermissionError):
+            client.get(IDENTITY, identity)
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_list(IDENTITY, pluck="name")
 
 
 def _linked_detail(title: str, party: str, detail_group: str = "10000") -> str:

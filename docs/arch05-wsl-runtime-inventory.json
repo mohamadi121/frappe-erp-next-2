@@ -1,0 +1,693 @@
+{
+  "apps": {
+    "frappe": {
+      "sha": "95444a13d13bfaefda943a8597e1de3cf1f2b218",
+      "version": "15.116.1",
+      "core_tracked_clean": true
+    },
+    "erpnext": {
+      "sha": "7098602dccf012a88683da862828899e245e5525",
+      "version": "15.118.3",
+      "core_tracked_clean": true
+    },
+    "hrms": {
+      "sha": "186900a6e3db4e6f927f1ee20df745bbb082638a",
+      "version": "15.64.8",
+      "core_tracked_clean": true
+    },
+    "asoud_erp": {
+      "sha": "e14c2fa93e6b3af2c9011d47ddb2edef90115290",
+      "version": "0.17.0",
+      "core_tracked_clean": null
+    }
+  },
+  "python": "3.10.12",
+  "mariadb_binary": "mariadbd  Ver 10.6.23-MariaDB-0ubuntu0.22.04.1 for debian-linux-gnu on x86_64 (Ubuntu 22.04)",
+  "package_count": 166,
+  "packages": [
+    {
+      "name": "annotated-types",
+      "version": "0.8.0"
+    },
+    {
+      "name": "asoud_erp",
+      "version": "0.17.0"
+    },
+    {
+      "name": "asttokens",
+      "version": "3.0.2"
+    },
+    {
+      "name": "async-timeout",
+      "version": "5.0.1"
+    },
+    {
+      "name": "Babel",
+      "version": "2.13.1"
+    },
+    {
+      "name": "backcall",
+      "version": "0.2.0"
+    },
+    {
+      "name": "backoff",
+      "version": "2.2.1"
+    },
+    {
+      "name": "barcodenumber",
+      "version": "0.5.0"
+    },
+    {
+      "name": "beautifulsoup4",
+      "version": "4.12.3"
+    },
+    {
+      "name": "bleach",
+      "version": "6.3.0"
+    },
+    {
+      "name": "bleach-allowlist",
+      "version": "1.0.3"
+    },
+    {
+      "name": "boto3",
+      "version": "1.34.162"
+    },
+    {
+      "name": "botocore",
+      "version": "1.34.162"
+    },
+    {
+      "name": "brotli",
+      "version": "1.2.0"
+    },
+    {
+      "name": "cachetools",
+      "version": "7.1.6"
+    },
+    {
+      "name": "cairocffi",
+      "version": "1.5.1"
+    },
+    {
+      "name": "certifi",
+      "version": "2026.7.22"
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.0"
+    },
+    {
+      "name": "chardet",
+      "version": "5.2.0"
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.4.9"
+    },
+    {
+      "name": "click",
+      "version": "8.2.1"
+    },
+    {
+      "name": "croniter",
+      "version": "6.0.0"
+    },
+    {
+      "name": "cryptography",
+      "version": "46.0.7"
+    },
+    {
+      "name": "cssselect",
+      "version": "1.5.0"
+    },
+    {
+      "name": "cssselect2",
+      "version": "0.9.0"
+    },
+    {
+      "name": "cssutils",
+      "version": "2.11.1"
+    },
+    {
+      "name": "dataclasses-json",
+      "version": "0.6.7"
+    },
+    {
+      "name": "decorator",
+      "version": "5.3.1"
+    },
+    {
+      "name": "distro",
+      "version": "1.9.0"
+    },
+    {
+      "name": "docopt",
+      "version": "0.6.2"
+    },
+    {
+      "name": "dropbox",
+      "version": "12.0.2"
+    },
+    {
+      "name": "duckdb",
+      "version": "1.4.5"
+    },
+    {
+      "name": "email-reply-parser",
+      "version": "0.5.12"
+    },
+    {
+      "name": "erpnext",
+      "version": "15.118.3"
+    },
+    {
+      "name": "et_xmlfile",
+      "version": "2.0.0"
+    },
+    {
+      "name": "exceptiongroup",
+      "version": "1.3.1"
+    },
+    {
+      "name": "executing",
+      "version": "2.2.1"
+    },
+    {
+      "name": "filelock",
+      "version": "3.20.4"
+    },
+    {
+      "name": "filetype",
+      "version": "1.2.0"
+    },
+    {
+      "name": "fonttools",
+      "version": "4.63.0"
+    },
+    {
+      "name": "frappe",
+      "version": "15.116.1"
+    },
+    {
+      "name": "gitdb",
+      "version": "4.0.12"
+    },
+    {
+      "name": "GitPython",
+      "version": "3.1.57"
+    },
+    {
+      "name": "google-api-core",
+      "version": "2.33.0"
+    },
+    {
+      "name": "google-api-python-client",
+      "version": "2.188.0"
+    },
+    {
+      "name": "google-auth",
+      "version": "2.48.0"
+    },
+    {
+      "name": "google-auth-httplib2",
+      "version": "0.4.0"
+    },
+    {
+      "name": "google-auth-oauthlib",
+      "version": "1.2.4"
+    },
+    {
+      "name": "googleapis-common-protos",
+      "version": "1.75.0"
+    },
+    {
+      "name": "googlemaps",
+      "version": "4.10.0"
+    },
+    {
+      "name": "gunicorn",
+      "version": "23.0.0"
+    },
+    {
+      "name": "hiredis",
+      "version": "2.2.3"
+    },
+    {
+      "name": "holidays",
+      "version": "0.101"
+    },
+    {
+      "name": "hrms",
+      "version": "15.64.8"
+    },
+    {
+      "name": "html5lib",
+      "version": "1.1"
+    },
+    {
+      "name": "httplib2",
+      "version": "0.32.0"
+    },
+    {
+      "name": "idna",
+      "version": "3.18"
+    },
+    {
+      "name": "iniconfig",
+      "version": "2.3.0"
+    },
+    {
+      "name": "ipython",
+      "version": "8.15.0"
+    },
+    {
+      "name": "isodate",
+      "version": "0.7.2"
+    },
+    {
+      "name": "jedi",
+      "version": "0.20.0"
+    },
+    {
+      "name": "Jinja2",
+      "version": "3.1.6"
+    },
+    {
+      "name": "jmespath",
+      "version": "1.1.0"
+    },
+    {
+      "name": "ldap3",
+      "version": "2.9.1"
+    },
+    {
+      "name": "lxml",
+      "version": "6.1.1"
+    },
+    {
+      "name": "markdown2",
+      "version": "2.5.5"
+    },
+    {
+      "name": "markdownify",
+      "version": "0.14.1"
+    },
+    {
+      "name": "MarkupSafe",
+      "version": "3.0.3"
+    },
+    {
+      "name": "marshmallow",
+      "version": "3.26.2"
+    },
+    {
+      "name": "matplotlib-inline",
+      "version": "0.2.2"
+    },
+    {
+      "name": "maxminddb",
+      "version": "3.1.1"
+    },
+    {
+      "name": "maxminddb-geolite2",
+      "version": "2018.703"
+    },
+    {
+      "name": "monotonic",
+      "version": "1.6"
+    },
+    {
+      "name": "more-itertools",
+      "version": "11.1.0"
+    },
+    {
+      "name": "mypy_extensions",
+      "version": "1.1.0"
+    },
+    {
+      "name": "num2words",
+      "version": "0.5.14"
+    },
+    {
+      "name": "oauthlib",
+      "version": "3.3.1"
+    },
+    {
+      "name": "openpyxl",
+      "version": "3.1.5"
+    },
+    {
+      "name": "packaging",
+      "version": "26.2"
+    },
+    {
+      "name": "parso",
+      "version": "0.8.7"
+    },
+    {
+      "name": "passlib",
+      "version": "1.7.4"
+    },
+    {
+      "name": "pdfkit",
+      "version": "1.0.0"
+    },
+    {
+      "name": "pexpect",
+      "version": "4.9.0"
+    },
+    {
+      "name": "phonenumbers",
+      "version": "9.0.36"
+    },
+    {
+      "name": "pickleshare",
+      "version": "0.7.5"
+    },
+    {
+      "name": "pillow",
+      "version": "12.2.0"
+    },
+    {
+      "name": "pip",
+      "version": "26.2"
+    },
+    {
+      "name": "plaid-python",
+      "version": "7.2.1"
+    },
+    {
+      "name": "pluggy",
+      "version": "1.6.0"
+    },
+    {
+      "name": "ply",
+      "version": "3.11"
+    },
+    {
+      "name": "posthog",
+      "version": "3.21.0"
+    },
+    {
+      "name": "premailer",
+      "version": "3.10.0"
+    },
+    {
+      "name": "prompt_toolkit",
+      "version": "3.0.53"
+    },
+    {
+      "name": "proto-plus",
+      "version": "1.28.2"
+    },
+    {
+      "name": "protobuf",
+      "version": "7.35.1"
+    },
+    {
+      "name": "psutil",
+      "version": "5.9.8"
+    },
+    {
+      "name": "psycopg2-binary",
+      "version": "2.9.12"
+    },
+    {
+      "name": "ptyprocess",
+      "version": "0.7.0"
+    },
+    {
+      "name": "pure_eval",
+      "version": "0.2.3"
+    },
+    {
+      "name": "pyarrow",
+      "version": "25.0.0"
+    },
+    {
+      "name": "pyasn1",
+      "version": "0.6.4"
+    },
+    {
+      "name": "pyasn1_modules",
+      "version": "0.4.2"
+    },
+    {
+      "name": "pycountry",
+      "version": "22.3.5"
+    },
+    {
+      "name": "pycparser",
+      "version": "3.0"
+    },
+    {
+      "name": "pydantic",
+      "version": "2.12.5"
+    },
+    {
+      "name": "pydantic_core",
+      "version": "2.41.5"
+    },
+    {
+      "name": "pydyf",
+      "version": "0.12.1"
+    },
+    {
+      "name": "Pygments",
+      "version": "2.20.0"
+    },
+    {
+      "name": "PyJWT",
+      "version": "2.13.0"
+    },
+    {
+      "name": "PyMySQL",
+      "version": "1.1.1"
+    },
+    {
+      "name": "pyOpenSSL",
+      "version": "26.0.0"
+    },
+    {
+      "name": "pyotp",
+      "version": "2.9.0"
+    },
+    {
+      "name": "pyparsing",
+      "version": "3.3.2"
+    },
+    {
+      "name": "pypdf",
+      "version": "6.13.3"
+    },
+    {
+      "name": "pyphen",
+      "version": "0.17.2"
+    },
+    {
+      "name": "PyPika",
+      "version": "0.48.9"
+    },
+    {
+      "name": "pypng",
+      "version": "0.20220715.0"
+    },
+    {
+      "name": "PyQRCode",
+      "version": "1.2.1"
+    },
+    {
+      "name": "pytest",
+      "version": "9.1.1"
+    },
+    {
+      "name": "python-dateutil",
+      "version": "2.9.0.post0"
+    },
+    {
+      "name": "python-stdnum",
+      "version": "2.2"
+    },
+    {
+      "name": "python-youtube",
+      "version": "0.9.9"
+    },
+    {
+      "name": "pytz",
+      "version": "2025.2"
+    },
+    {
+      "name": "PyYAML",
+      "version": "6.0.3"
+    },
+    {
+      "name": "RapidFuzz",
+      "version": "3.12.2"
+    },
+    {
+      "name": "rauth",
+      "version": "0.7.3"
+    },
+    {
+      "name": "redis",
+      "version": "4.5.5"
+    },
+    {
+      "name": "requests",
+      "version": "2.33.1"
+    },
+    {
+      "name": "requests-oauthlib",
+      "version": "1.3.1"
+    },
+    {
+      "name": "RestrictedPython",
+      "version": "8.4"
+    },
+    {
+      "name": "rq",
+      "version": "1.15.1"
+    },
+    {
+      "name": "rsa",
+      "version": "4.9.1"
+    },
+    {
+      "name": "s3transfer",
+      "version": "0.10.4"
+    },
+    {
+      "name": "semantic-version",
+      "version": "2.10.0"
+    },
+    {
+      "name": "sentry-sdk",
+      "version": "1.45.1"
+    },
+    {
+      "name": "setuptools",
+      "version": "83.0.0"
+    },
+    {
+      "name": "six",
+      "version": "1.17.0"
+    },
+    {
+      "name": "smmap",
+      "version": "5.0.3"
+    },
+    {
+      "name": "soupsieve",
+      "version": "2.9.1"
+    },
+    {
+      "name": "sql_metadata",
+      "version": "2.11.0"
+    },
+    {
+      "name": "sqlparse",
+      "version": "0.5.5"
+    },
+    {
+      "name": "stack-data",
+      "version": "0.6.3"
+    },
+    {
+      "name": "stone",
+      "version": "3.3.1"
+    },
+    {
+      "name": "tenacity",
+      "version": "8.2.3"
+    },
+    {
+      "name": "terminaltables",
+      "version": "3.1.10"
+    },
+    {
+      "name": "tinycss2",
+      "version": "1.5.1"
+    },
+    {
+      "name": "tinyhtml5",
+      "version": "2.1.0"
+    },
+    {
+      "name": "tomli",
+      "version": "2.0.2"
+    },
+    {
+      "name": "traceback-with-variables",
+      "version": "2.0.4"
+    },
+    {
+      "name": "traitlets",
+      "version": "5.16.0"
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0"
+    },
+    {
+      "name": "typing-inspect",
+      "version": "0.9.0"
+    },
+    {
+      "name": "typing-inspection",
+      "version": "0.4.2"
+    },
+    {
+      "name": "Unidecode",
+      "version": "1.3.8"
+    },
+    {
+      "name": "uritemplate",
+      "version": "4.2.0"
+    },
+    {
+      "name": "urllib3",
+      "version": "2.7.0"
+    },
+    {
+      "name": "vobject",
+      "version": "0.9.9"
+    },
+    {
+      "name": "wcwidth",
+      "version": "0.8.2"
+    },
+    {
+      "name": "weasyprint",
+      "version": "68.0"
+    },
+    {
+      "name": "webencodings",
+      "version": "0.5.1"
+    },
+    {
+      "name": "Werkzeug",
+      "version": "3.1.6"
+    },
+    {
+      "name": "wheel",
+      "version": "0.47.0"
+    },
+    {
+      "name": "Whoosh",
+      "version": "2.7.4"
+    },
+    {
+      "name": "xlrd",
+      "version": "2.0.2"
+    },
+    {
+      "name": "zopfli",
+      "version": "0.4.3"
+    },
+    {
+      "name": "zxcvbn",
+      "version": "4.4.28"
+    }
+  ]
+}

@@ -3,15 +3,22 @@ import frappe
 from asoud_erp.api.v1.detail_group import DEFAULT_GROUPS
 from asoud_erp.services.bank_reference import ensure_banks
 from asoud_erp.services.gender_seed import ensure_genders
+from asoud_erp.services.native_bank_access import ensure_native_bank_permissions
 
 
 def after_install():
+    from asoud_erp.services.insurance_metadata import ensure_insurance_fields
+    from asoud_erp.services.office_structure import ensure_branch_company
+
+    ensure_branch_company()
+    ensure_insurance_fields()
     from asoud_erp.services.organization_metadata import ensure_department_description
 
     ensure_department_description()
     ensure_security_roles()
     ensure_genders()
     ensure_banks()
+    ensure_native_bank_permissions()
     settings = frappe.get_single("ASOUD Settings")
     settings.accounting_basis = "Accrual"
     settings.display_currency = "Rial"
@@ -53,14 +60,17 @@ def ensure_security_roles():
 
 def after_migrate():
     """Keep installation and migration hooks explicitly idempotent."""
+    from asoud_erp.services.insurance_metadata import ensure_insurance_fields
     from asoud_erp.services.organization_metadata import ensure_department_description
     from asoud_erp.services.request_templates.seed import ensure_system_templates
 
     ensure_department_description()
+    ensure_insurance_fields()
     ensure_security_roles()
     ensure_genders()
     ensure_system_templates()
     ensure_banks()
+    ensure_native_bank_permissions()
     for code, title, party_role in DEFAULT_GROUPS:
         existing = frappe.db.exists("ASOUD Detail Group", code)
         if not existing:

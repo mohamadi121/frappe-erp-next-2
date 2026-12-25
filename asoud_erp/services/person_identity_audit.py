@@ -5,6 +5,24 @@ from collections import Counter, defaultdict
 from asoud_erp.services.person_identity import IDENTITY, PARTY, _structure, organization_for
 
 
+def profile_link_status(profile, employee, identity, claims, organization, link_field):
+    """Classify one existing, explicit link without using an identity signal."""
+    if not employee:
+        return "missing_employee"
+    if employee.company != profile.company:
+        return "employee_company_conflict"
+    if claims != 1:
+        return "multiple_employee_claims"
+    if profile.identity_review_required or not identity or identity.verification_status != "Verified":
+        return "identity_review_required"
+    if not organization or identity.organization != organization:
+        return "identity_scope_conflict"
+    native = employee.get(link_field)
+    if native:
+        return "already_linked" if native == profile.name else "native_link_conflict"
+    return "ready"
+
+
 def mapping_report():
     """Bench-only inventory of opaque record IDs on an authorized test copy."""
     import frappe

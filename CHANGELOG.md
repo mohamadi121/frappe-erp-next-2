@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 0.18.0
+
+- Fix concurrent personnel-registration replay under repeatable-read isolation and return a boolean denial when native personnel permissions reject a private-file download. Align integration fixtures and assertions with the saved-office, native Employee, scoped-access and partitioned-cursor contracts. No schema migration or data backfill is required.
+
+- Protect personnel bank values in native Desk and REST fields, payroll bank reports, exports, and recording of changes. Keep ERPNext payment processing standard and limit full payment data to authorized accounting roles and offices. Synchronize field permission metadata on install or migrate.
+
+- Add a test-site-only rehearsal for backfilling verified Employee profile links. The operator can inspect counts before applying eligible links. Existing profile, personnel, accounting, contract and attachment identifiers are preserved.
+
+- Preserve vacancies and dated assignment history in the organization chart. Apply confirmed department, designation and reporting changes through native Employee validation.
+- Keep offline check-in capture time and server receipt time distinct. Authorized attendance reviewers can approve eligible submissions into native Employee Checkin or reject them. Deployment syncs the empty ASOUD Checkin Review receipt DocType.
+- Edit personnel education and employment history using native Employee child tables. Add optional insurance coverage and shared Company and Branch workplace codes through install or migration. No data backfill is required.
+- Report bank format validity and the native Employee payout-account state without duplicating banking data. Keep detailed numbers and banking edits outside offline receipts. Record scoped Additional Salary drafts using standard assignments and component definitions, with recent ASOUD draft activity. No schema migration for banking or compensation.
+
+- Add HR-scoped verified person search, optional standard branch/employment type and personnel number in registration, and online editing of native Employee health insurance. Existing registrations and codes stay unchanged. These endpoints require no schema change or data migration.
+
+- Register Employee records without a User and explicitly add employment periods for existing profiles. HR can create or link accounts separately, subject to ERPNext’s active-Employee rule. Self-service follows the single active Employee in the selected office. Deployment requires the optional, indexed Employee.custom_asoud_party_profile fixture and the updated personnel operation schema. Existing rows need no backfill for this release.
+
+- List standard Employees within the caller's company alongside incomplete legacy personnel profiles. Add independent identity, employment, account and revision keys while retaining legacy personnel-number display. Employee Desk changes refresh the existing search mirror, and partial edits preserve omitted standard values. Deployment requires `bench migrate` for the optional Employee reference on ASOUD Personnel Operation. Existing receipts and personnel records require no data backfill.
+
+- Support versioned per-company person code policies on new party registrations. Run bench migrate for ASOUD Company Setup.person_code_policy. Existing codes are unchanged. Restrict native party detail reads to their company.
+
+- Add scoped native branches, code review flags and Employee number display. Run bench migrate only after approval for optional Branch.company. No data backfill.
+
 - Add online-only Excel 0.3 import/export for general request and document definitions. Imports create new drafts in one transaction. Requires the site-specific `asoud_form_excel_origin_key`; no DocType migration and no automatic publication.
 
 - Protect specialized HR templates from generic form editing, publishing, copying and status changes. Management metadata routes them to their existing designers. New introduction-letter releases record their canonical form link; existing versions are not changed. No migration is required.
