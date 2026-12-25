@@ -1,0 +1,282 @@
+"""Read native pay configuration and record Additional Salary drafts only."""
+
+import json
+from datetime import date
+from decimal import Decimal
+from re import fullmatch
+
+import frappe
+from frappe.utils import getdate
+
+from asoud_erp.services.digits import to_ascii_digits
+from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services.office_permission_scope import hr_subject_access
+from asoud_erp.services.personnel_native import fingerprint
+from asoud_erp.services.request_access import require_company
+from asoud_erp.services.transaction_lines import paging
+
+RECORD = "Additional Salary"
+ASSIGNMENT = "Salary Structure Assignment"
+ROLES = ("System Manager", "HR Manager", "HR User", "Payroll Manager")
+ORDER_TYPES = {"ASOUD Hiring Order": "حکم استخدام", "ASOUD Salary Change Order": "حکم تغییر حقوق"}
+FIELDS = {"salary_component", "amount", "payroll_date", "is_recurring", "from_date", "to_date",
+          "ref_doctype", "ref_docname", "currency"}
+RECORD_FIELDS = sorted((FIELDS - {"currency"}) | {"name", "type", "docstatus", "disabled", "modified", "currency"})
+
+
+def _subject(company, employee):
+    require_roles(ROLES, company)
+    require_company(company)
+    subject = frappe.db.get_value("Employee", {"company": company, "name": employee},
+                                  ["name", "company", "status"], as_dict=True)
+    if not subject or not frappe.has_permission("Employee", "read", doc=employee):
+        frappe.throw("پرسنل انتخاب‌شده در این شرکت در دسترس نیست.", frappe.PermissionError)
+    return subject
+
+
+def _may(subject, permission):
+    return (hr_subject_access(subject.company, subject.name, RECORD, permission)
+            and frappe.has_permission(RECORD, permission))
+
+
+def _assignment(subject, effective_date):
+    if not hr_subject_access(subject.company, subject.name, ASSIGNMENT):
+        return None
+    fields = ["name", "salary_structure", "from_date", "base", "variable", "currency"]
+    filters = {"company": subject.company, "employee": subject.name,
+               "docstatus": 1, "from_date": ["<=", effective_date]}
+    if not frappe.has_permission(ASSIGNMENT, "read"):
+        return None
+    rows = frappe.get_list(ASSIGNMENT, filters=filters, fields=fields,
+                           order_by="from_date desc, name asc", limit_page_length=2)
+    # Two effective assignments on the same day do not have a known winner.
+    if not rows or (len(rows) > 1 and rows[0].from_date == rows[1].from_date):
+        return None
+    return rows[0]
+
+
+def _definition(subject, assignment):
+    if not assignment or not frappe.has_permission("Salary Structure", "read"):
+        return None, []
+    structures = frappe.get_list("Salary Structure", filters={"name": assignment.salary_structure,
+        "company": subject.company}, fields=["name", "currency", "payroll_frequency"], limit_page_length=1)
+    if not structures:
+        return None, []
+    structure = structures[0]
+    definitions = frappe.get_all("Salary Detail", filters={"parenttype": "Salary Structure", "parent": structure.name,
+        "parentfield": ["in", ["earnings", "deductions"]]}, fields=["salary_component", "parentfield", "amount",
+        "amount_based_on_formula", "formula", "condition", "depends_on_payment_days",
+        "variable_based_on_taxable_salary", "is_flexible_benefit"], order_by="parentfield asc, idx asc",
+        limit_page_length=0)
+    components = []
+    for row in definitions:
+        variable = any(row.get(key) for key in ("amount_based_on_formula", "formula", "condition",
+                       "depends_on_payment_days", "variable_based_on_taxable_salary", "is_flexible_benefit"))
+        components.append({"salary_component": row.salary_component, "source": "Salary Detail",
+                           "type": "Earning" if row.parentfield == "earnings" else "Deduction",
+                           "amount": _amount_text(row.amount) if not variable else None,
+                           "variable": variable, "currency": structure.currency,
+                           "frequency": structure.payroll_frequency})
+    return {"name": assignment.name, "salary_structure": structure.name, "from_date": str(assignment.from_date),
+            "base": _amount_text(assignment.base), "variable": _amount_text(assignment.variable),
+            "currency": structure.currency, "frequency": structure.payroll_frequency}, components
+
+
+def _amount_text(value):
+    return format(Decimal(str(value)), "f") if value is not None else None
+
+
+def _order_reference(row, employee):
+    try:
+        data = json.loads(row.values_json or "{}")
+    except (ValueError, TypeError):
+        return None
+    person = data.get("employee") if isinstance(data, dict) else None
+    if person != employee:
+        return None
+    title = ORDER_TYPES[row.reference_doctype]
+    return {"doctype": "ASOUD Form Entry", "name": row.name,
+            "label": " · ".join(filter(None, (title, str(data.get("number") or ""))))}
+
+
+def _references(subject, *, selected=None):
+    references = []
+    if frappe.has_permission("Contract", "read") and hr_subject_access(
+        subject.company, subject.name, "Contract",
+    ):
+        filters = {"party_type": "Employee", "party_name": subject.name, "docstatus": ["<", 2]}
+        if selected and selected[0] == "Contract":
+            filters["name"] = selected[1]
+        rows = frappe.get_list("Contract", filters=filters, fields=["name", "start_date"],
+                               order_by="start_date desc, name asc", limit_page_length=60)
+        offices = {}
+        if rows:
+            for entry in frappe.get_all("ASOUD Form Entry", filters={"reference_doctype": "Contract",
+                "reference_name": ["in", [row.name for row in rows]]}, fields=["reference_name", "company"],
+                limit_page_length=0):
+                offices.setdefault(entry.reference_name, set()).add(entry.company)
+        references.extend({"doctype": "Contract", "name": row.name,
+                           "label": f"قرارداد · {row.start_date}" if row.start_date else "قرارداد"}
+                          for row in rows if offices.get(row.name, {subject.company}) == {subject.company})
+    if frappe.has_permission("ASOUD Form Entry", "read"):
+        filters = {"company": subject.company, "reference_doctype": ["in", list(ORDER_TYPES)],
+                   "values_json": ["like", f"%{subject.name}%"]}
+        if selected and selected[0] == "ASOUD Form Entry":
+            filters["name"] = selected[1]
+        rows = frappe.get_list("ASOUD Form Entry", filters=filters, fields=["name", "reference_doctype", "values_json"],
+                               order_by="modified desc, name asc", limit_page_length=120)
+        references.extend(item for row in rows if (item := _order_reference(row, subject.name)))
+    return references
+
+
+def _row(subject, row, labels, can_edit):
+    output = {key: row.get(key) for key in RECORD_FIELDS
+              if key not in {"modified", "ref_doctype", "ref_docname"}}
+    for field in ("payroll_date", "from_date", "to_date"):
+        output[field] = str(output[field]) if output[field] else None
+    reference = labels.get((row.ref_doctype, row.ref_docname))
+    return {**output, "company_id": subject.company, "employee_id": subject.name,
+            "amount": _amount_text(row.amount), "source": RECORD, "reference": reference,
+            "can_edit": bool(can_edit and row.docstatus == 0),
+            "revision": fingerprint([subject.company, subject.name, row.name, str(row.modified)])}
+
+
+def read(company, employee, limit_start, limit_page_length):
+    subject = _subject(company, employee)
+    if not _may(subject, "read"):
+        frappe.throw("برای مشاهدهٔ این اقلام حقوقی در این دفتر مجوز ندارید.", frappe.PermissionError)
+    start, length = paging(limit_start, limit_page_length, maximum=50)
+    assignment = _assignment(subject, getdate())
+    can_edit = bool(subject.status == "Active" and assignment and _may(subject, "create"))
+    can_update = subject.status == "Active" and _may(subject, "write")
+    definition, structure_rows = _definition(subject, assignment)
+    records = frappe.get_list(RECORD, filters={"company": company, "employee": employee},
+                              fields=RECORD_FIELDS, order_by="modified desc, name asc",
+                              limit_start=start, limit_page_length=length + 1)
+    references = _references(subject)
+    label_lookup = {(row["doctype"], row["name"]): row for row in references}
+    components = frappe.get_list("Salary Component", filters={"disabled": 0, "statistical_component": 0,
+                                 "is_income_tax_component": 0}, fields=["name", "type"],
+                                 order_by="name", limit_page_length=200) if (can_edit or can_update) and frappe.has_permission(
+                                     "Salary Component", "read",
+                                 ) else []
+    return {"company_id": company, "employee_id": employee, "can_edit": can_edit,
+            "currency": assignment.currency if assignment else None, "components": components,
+            "assignment": definition, "structure_components": structure_rows, "references": references,
+            "records": [_row(subject, row, label_lookup, can_update) for row in records[:length]],
+            "next_start": start + length if len(records) > length else None}
+
+
+def parse_value(values):
+    if isinstance(values, str):
+        try:
+            values = json.loads(values)
+        except ValueError as exc:
+            raise ValueError("ساختار اطلاعات حقوق معتبر نیست.") from exc
+    if not isinstance(values, dict) or not values or values.keys() - FIELDS:
+        raise ValueError("فیلدهای اطلاعات حقوق معتبر نیستند.")
+    parsed = {}
+    for field, value in values.items():
+        if field == "amount":
+            if not isinstance(value, str) or not fullmatch(r"[0-9]{1,14}(?:\.[0-9]{1,6})?", to_ascii_digits(value)):
+                raise ValueError("مبلغ باید عدد نامنفی با حداکثر چهارده رقم و شش رقم اعشار باشد.")
+            parsed[field] = to_ascii_digits(value)
+        elif field == "is_recurring":
+            if not (isinstance(value, (bool, int)) and value in (0, 1)):
+                raise ValueError("دورهٔ پرداخت معتبر نیست.")
+            parsed[field] = int(value)
+        else:
+            if value is not None and (not isinstance(value, str) or len(value) > 140):
+                raise ValueError("مقدار واردشده معتبر نیست.")
+            parsed[field] = (value.strip() or None) if value else None
+    return parsed
+
+
+def _dates(doc):
+    required = ("from_date", "to_date") if doc.is_recurring else ("payroll_date",)
+    try:
+        parsed = [date.fromisoformat(str(doc.get(field) or "")) for field in required]
+    except ValueError:
+        frappe.throw("تاریخ‌های معتبر دورهٔ پرداخت را وارد کنید.")
+    if len(parsed) == 2 and parsed[1] < parsed[0]:
+        frappe.throw("تاریخ پایان نمی‌تواند پیش از تاریخ شروع باشد.")
+    return parsed[0]
+
+
+def save(company, employee, values, request_id, name=None, revision=None):
+    subject = _subject(company, employee)
+    permission = "write" if name else "create"
+    if not _may(subject, permission):
+        frappe.throw("مجوز ثبت پیش‌نویس این قلم حقوقی را ندارید.", frappe.PermissionError)
+    if subject.status != "Active":
+        frappe.throw("ثبت قلم حقوقی فقط برای دورهٔ همکاری فعال ممکن است.")
+    if not isinstance(request_id, str) or not 8 <= len(request_id) <= 100:
+        frappe.throw("شناسهٔ درخواست معتبر نیست.")
+    try:
+        values = parse_value(values)
+    except ValueError as exc:
+        frappe.throw(str(exc))
+    if name and not frappe.db.exists(RECORD, {"name": name, "company": company, "employee": employee}):
+        frappe.throw("قلم حقوقی در پروندهٔ انتخاب‌شده یافت نشد.", frappe.DoesNotExistError)
+    if name and not frappe.has_permission(RECORD, "write", doc=name):
+        frappe.throw("مجوز ویرایش این قلم حقوقی را ندارید.", frappe.PermissionError)
+    locked = frappe.db.get_value("Employee", employee, ["company", "status"], as_dict=True, for_update=True)
+    if not locked or locked.company != company or locked.status != "Active":
+        frappe.throw("وضعیت یا دفتر پرسنل تغییر کرده است؛ پیش از ثبت، پرونده را تازه کنید.")
+    digest = fingerprint([frappe.session.user, company, employee, name, revision, values])
+    receipt = frappe.db.get_value("ASOUD Personnel Operation", {"request_id": request_id},
+                                   ["employee", "action", "fingerprint"], as_dict=True, for_update=True)
+    if receipt:
+        if receipt.employee != employee or not receipt.action.startswith("compensation:") or receipt.fingerprint != digest:
+            frappe.throw("این شناسهٔ درخواست قبلاً برای عملیات دیگری ثبت شده است.")
+        stored = receipt.action.removeprefix("compensation:")
+        if not frappe.db.exists(RECORD, {"name": stored, "company": company, "employee": employee}):
+            frappe.throw("پیش‌نویس ثبت‌شده دیگر در پروندهٔ انتخاب‌شده در دسترس نیست.")
+        doc = frappe.get_doc(RECORD, stored)
+        doc.check_permission("read")
+        return _written(subject, doc)
+    if frappe.db.exists("ASOUD Personnel Record", {"request_id": request_id}):
+        frappe.throw("این شناسهٔ درخواست قبلاً برای عملیات دیگری ثبت شده است.")
+    doc = frappe.get_doc(RECORD, name, for_update=True) if name else frappe.new_doc(RECORD)
+    if name:
+        if doc.company != company or doc.employee != employee or doc.docstatus != 0:
+            frappe.throw("فقط پیش‌نویس همین پرسنل قابل ویرایش است.")
+        if _row(subject, doc, {}, True)["revision"] != revision:
+            frappe.throw("قلم حقوقی تغییر کرده است؛ پیش از ذخیره دوباره بارگیری کنید.", frappe.TimestampMismatchError)
+    else:
+        doc.company = company
+        doc.employee = employee
+        if "amount" not in values:
+            frappe.throw("مبلغ قلم حقوقی را وارد کنید.")
+    expected_currency = values.pop("currency", None)
+    if "amount" in values:
+        values["amount"] = Decimal(values["amount"])
+    doc.update(values)
+    effective = _dates(doc)
+    assignment = _assignment(subject, effective)
+    if not assignment:
+        frappe.throw("تخصیص حقوق تأییدشده و بدون تعارض برای تاریخ این قلم یافت نشد.")
+    if expected_currency and expected_currency != assignment.currency:
+        frappe.throw(f"واحد پول تخصیص در این تاریخ «{assignment.currency}» است.")
+    doc.currency = assignment.currency
+    component = frappe.db.get_value("Salary Component", doc.salary_component or "",
+        ["type", "disabled", "statistical_component", "is_income_tax_component"], as_dict=True)
+    if not component or component.disabled or component.statistical_component or component.is_income_tax_component:
+        frappe.throw("مؤلفهٔ فعال حقوق یا مزایا را انتخاب کنید.")
+    doc.type = component.type
+    pair = (doc.ref_doctype, doc.ref_docname)
+    changed_reference = "ref_doctype" in values or "ref_docname" in values
+    if changed_reference and any(pair) and not any(
+        (ref["doctype"], ref["name"]) == pair for ref in _references(subject, selected=pair)
+    ):
+        frappe.throw("مرجع باید قرارداد یا حکم مجاز همین پرسنل باشد.")
+    doc.save() if name else doc.insert()
+    frappe.get_doc({"doctype": "ASOUD Personnel Operation", "request_id": request_id, "employee": employee,
+                    "fingerprint": digest, "action": f"compensation:{doc.name}"}).insert(ignore_permissions=True)
+    return _written(subject, doc)
+
+
+def _written(subject, doc):
+    pair = (doc.ref_doctype, doc.ref_docname)
+    labels = {(ref["doctype"], ref["name"]): ref for ref in _references(subject, selected=pair)} if all(pair) else {}
+    return _row(subject, doc, labels, subject.status == "Active" and _may(subject, "write"))

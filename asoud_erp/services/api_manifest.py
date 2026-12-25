@@ -61,6 +61,24 @@ PERSONNEL_REFERENCE = {
 }
 
 _RESPONSE_FIELDS = {
+    "asoud_erp.api.v1.personnel_bank.get_bank_details": {
+        "data": {"verification_state": "not_recorded | incomplete | needs_review | valid_format",
+                 "revision": "string (when permitted)", "masked": "boolean"},
+        "payment_account": {"salary_mode": "string | null", "state": "string"},
+        "validation_issues[]": {"field": "string", "code": "string", "message": "string"},
+    },
+    "asoud_erp.api.v1.payroll.get_employee_compensation_records": {
+        "data": {"company_id": "string", "employee_id": "string", "currency": "string | null",
+                 "can_edit": "boolean", "next_start": "integer | null"},
+        "structure_components[]": {"salary_component": "string", "amount": "decimal string | null",
+                                   "variable": "boolean", "currency": "string"},
+        "records[]": {"name": "string", "amount": "decimal string", "docstatus": "integer",
+                      "revision": "string", "reference": "object | null"},
+    },
+    "asoud_erp.api.v1.payroll.save_employee_compensation_record": {
+        "data": {"company_id": "string", "employee_id": "string", "name": "string",
+                 "amount": "decimal string", "docstatus": "0", "revision": "string"},
+    },
     "asoud_erp.api.v1.hr_onboarding.search_verified_personnel": {
         "data[]": {
             "profile_id": "string", "display_name": "string", "employee_id": "string | null",

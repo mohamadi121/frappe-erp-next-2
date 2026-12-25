@@ -117,6 +117,20 @@ test('verified person search and native insurance enforce scope over HTTP', asyn
   expect(saved).toMatchObject({ employee_id: extra.nativeEmployee, insurance_number: '0007' });
 });
 
+test('compensation draft list enforces document and company scope over HTTP', async ({ api, baseURL }) => {
+  const method = 'asoud_erp.api.v1.payroll.get_employee_compensation_records';
+  const admin = await api.login('admin');
+  const outsider = await api.login('outsider');
+  const office = await signIn(baseURL, extra.office);
+  const args = { company: state.company, employee: extra.nativeEmployee };
+  const report = await admin.read<{ employee_id: string; can_edit: boolean; records: unknown[] }>(method, args);
+  expect(report.employee_id).toBe(extra.nativeEmployee);
+  expect(report.records).toEqual([]);
+  expect(report.can_edit).toBe(false); // The fixture Employee has no payroll assignment.
+  refused(await outsider.get(method, args), 'no HR role');
+  refused(await office.get(method, {...args, company: state.second_company}), 'other office');
+});
+
 test('save_party checks the revision, names ignored values and keeps the office boundary', async ({ api, baseURL }) => {
   const office = await signIn(baseURL, extra.office); // no Employee of their own
   const form = {

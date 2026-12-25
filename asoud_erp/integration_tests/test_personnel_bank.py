@@ -149,6 +149,21 @@ class TestPersonnelBank(base.PersonnelFixture):
         self.assertEqual((saved["source"], saved["party_mismatch"]), ("party", False))
         self.assertEqual(frappe.db.get_value("ASOUD Party Profile", self.person.name, "iban"), iban("017"))
 
+    def test_native_employee_bank_flow_tracks_format_status_and_existing_payment_mode(self):
+        employee = frappe.get_doc({"doctype": "Employee", "first_name": "Native Bank",
+            "company": self.company, "gender": "Male", "date_of_birth": "1980-01-01",
+            "date_of_joining": "2018-01-01"}).insert()
+        frappe.db.set_value("Employee", employee.name, "salary_mode", "Bank")
+        original = personnel_bank.get_bank_details(employee.name)["data"]
+        self.assertEqual(original["payment_account"]["state"], "needs_review")
+        self.assertEqual(original["verification_state"], "not_recorded")
+        result = personnel_bank.save_bank_details(employee.name, bank_name=MELLI, account_holder="صاحب حساب",
+            account_number="۰۰۰۷۱۲", iban=iban("017"), revision=original["revision"])["data"]
+        self.assertEqual(result["payment_account"], {"salary_mode": "Bank", "state": "default"})
+        self.assertEqual(result["verification_state"], "valid_format")
+        self.assertEqual(frappe.db.get_value("Employee", employee.name, "bank_ac_no"), "000712")
+        self.assertNotIn("000712", json.dumps(result, ensure_ascii=False))
+
     def test_permissions(self):
         self.filled()
         system = self.office_admin("bank.system@example.com")

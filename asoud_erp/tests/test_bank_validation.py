@@ -98,3 +98,15 @@ def test_seed_data_has_unique_keys_sources_and_resolvable_mergers():
     assert data["official_source"]["status"] == "not_obtained"
     assert all(bank["source_url"] for bank in data["banks"])
     assert all(bank["merged_into"] in keys for bank in data["banks"] if bank["merged_into"])
+def test_bank_verification_separates_missing_and_invalid_payment_information():
+    from asoud_erp.services.bank_validation import verification
+
+    reference = {"Bank": {"active": True, "iban_code": "017", "card_bins": []}}
+    assert verification({}, "", reference) == ("not_recorded", [])
+    details = {"bank_name": "Bank", "account_holder": "صاحب حساب", "account_number": "00007"}
+    assert verification(details, "Bank", reference) == ("valid_format", [])
+    assert verification({**details, "account_holder": ""}, "Bank", reference) == ("incomplete", [])
+    state, issues = verification({**details, "iban": "IR123"}, "Bank", reference)
+    assert state == "needs_review"
+    assert [issue["field"] for issue in issues] == ["iban"]
+    assert "IR123" not in repr(issues)

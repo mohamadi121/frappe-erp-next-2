@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 449,
+  "method_count": 457,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -5064,7 +5064,7 @@
       "pilot": false
     },
     "asoud_erp.api.v1.hr_self_service.create_checkin": {
-      "description": "Records an HRMS Employee Checkin now; attendance is derived by HRMS shift rules.",
+      "description": null,
       "effectful": false,
       "http": [
         "POST"
@@ -5072,9 +5072,21 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.hr_self_service.create_checkin",
       "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
         "device_id": {
           "default": null,
           "name": "device_id",
+          "required": false,
+          "type": "str | None"
+        },
+        "employee_id": {
+          "default": null,
+          "name": "employee_id",
           "required": false,
           "type": "str | None"
         },
@@ -5095,6 +5107,24 @@
           "name": "longitude",
           "required": false,
           "type": null
+        },
+        "occurred_at": {
+          "default": null,
+          "name": "occurred_at",
+          "required": false,
+          "type": "str | None"
+        },
+        "offline_replay": {
+          "default": false,
+          "name": "offline_replay",
+          "required": false,
+          "type": "bool"
+        },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": false,
+          "type": "str | None"
         }
       },
       "pilot": false
@@ -5349,6 +5379,37 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.hr_self_service.list_checkin_reviews": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_self_service.list_checkin_reviews",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "limit_page_length": {
+          "default": 20,
+          "name": "limit_page_length",
+          "required": false,
+          "type": "int"
+        },
+        "limit_start": {
+          "default": 0,
+          "name": "limit_start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.hr_self_service.list_leave_approvals": {
       "description": "Open leave applications waiting for the session user as leave approver.",
       "effectful": false,
@@ -5382,6 +5443,31 @@
           "name": "to_date",
           "required": true,
           "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_self_service.list_my_checkin_reviews": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_self_service.list_my_checkin_reviews",
+      "parameters": {
+        "limit_page_length": {
+          "default": 20,
+          "name": "limit_page_length",
+          "required": false,
+          "type": "int"
+        },
+        "limit_start": {
+          "default": 0,
+          "name": "limit_start",
+          "required": false,
+          "type": "int"
         }
       },
       "pilot": false
@@ -5580,6 +5666,42 @@
           "name": "reason",
           "required": false,
           "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_self_service.review_checkin": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_self_service.review_checkin",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "decision": {
+          "default": null,
+          "name": "decision",
+          "required": true,
+          "type": "str"
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": "str"
+        },
+        "review_id": {
+          "default": null,
+          "name": "review_id",
+          "required": true,
+          "type": "str"
         }
       },
       "pilot": false
@@ -7028,6 +7150,65 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.payroll.get_employee_compensation_records": {
+      "description": "Read the employee's native compensation records without running payroll.",
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.payroll.get_employee_compensation_records",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": "str"
+        },
+        "limit_page_length": {
+          "default": 20,
+          "name": "limit_page_length",
+          "required": false,
+          "type": "int"
+        },
+        "limit_start": {
+          "default": 0,
+          "name": "limit_start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "can_edit": "boolean",
+          "company_id": "string",
+          "currency": "string | null",
+          "employee_id": "string",
+          "next_start": "integer | null"
+        },
+        "records[]": {
+          "amount": "decimal string",
+          "docstatus": "integer",
+          "name": "string",
+          "reference": "object | null",
+          "revision": "string"
+        },
+        "structure_components[]": {
+          "amount": "decimal string | null",
+          "currency": "string",
+          "salary_component": "string",
+          "variable": "boolean"
+        }
+      }
+    },
     "asoud_erp.api.v1.payroll.get_payroll_entry": {
       "description": null,
       "effectful": false,
@@ -7139,6 +7320,64 @@
         }
       },
       "pilot": false
+    },
+    "asoud_erp.api.v1.payroll.save_employee_compensation_record": {
+      "description": "Create or edit an authorized Additional Salary draft.",
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.payroll.save_employee_compensation_record",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": "str"
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": false,
+          "type": "str | None"
+        },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": true,
+          "type": "str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": false,
+          "type": "str | None"
+        },
+        "values": {
+          "default": null,
+          "name": "values",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "amount": "decimal string",
+          "company_id": "string",
+          "docstatus": "0",
+          "employee_id": "string",
+          "name": "string",
+          "revision": "string"
+        }
+      }
     },
     "asoud_erp.api.v1.payroll.submit_payroll_salary_slips": {
       "description": "Submits the draft slips of a payroll entry; HRMS books the payroll accrual journal entry.",
@@ -7517,7 +7756,23 @@
           "type": "str"
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "masked": "boolean",
+          "revision": "string (when permitted)",
+          "verification_state": "not_recorded | incomplete | needs_review | valid_format"
+        },
+        "payment_account": {
+          "salary_mode": "string | null",
+          "state": "string"
+        },
+        "validation_issues[]": {
+          "code": "string",
+          "field": "string",
+          "message": "string"
+        }
+      }
     },
     "asoud_erp.api.v1.personnel_bank.get_full_bank_details": {
       "description": null,
@@ -7761,6 +8016,31 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.personnel_file.get_background": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.personnel_file.get_background",
+      "parameters": {
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        },
+        "section": {
+          "default": null,
+          "name": "section",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.personnel_file.get_contract_file": {
       "description": "The newest private attachment of a contract, as base64, for its HR or its employee.",
       "effectful": false,
@@ -7914,6 +8194,48 @@
       "parameters": {},
       "pilot": false
     },
+    "asoud_erp.api.v1.personnel_file.save_background": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.personnel_file.save_background",
+      "parameters": {
+        "change": {
+          "default": null,
+          "name": "change",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": true,
+          "type": "str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
+        },
+        "section": {
+          "default": null,
+          "name": "section",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.personnel_file.save_contract": {
       "description": "Creates or edits (while draft) an ERPNext Contract with the employee as party.",
       "effectful": false,
@@ -8030,6 +8352,48 @@
           "label": "string"
         }
       }
+    },
+    "asoud_erp.api.v1.personnel_file.save_insurance_workplace": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.personnel_file.save_insurance_workplace",
+      "parameters": {
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": true,
+          "type": "str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
+        },
+        "scope": {
+          "default": null,
+          "name": "scope",
+          "required": true,
+          "type": "str"
+        },
+        "values": {
+          "default": null,
+          "name": "values",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
     },
     "asoud_erp.api.v1.personnel_introduction_letters.finalize_letter": {
       "description": null,

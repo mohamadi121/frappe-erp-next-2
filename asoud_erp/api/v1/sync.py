@@ -20,7 +20,12 @@ _PERSONNEL_ONLINE_ONLY = {
     "asoud_erp.api.v1.hr_onboarding.manage_personnel_account",
     "asoud_erp.api.v1.hr_onboarding.register_personnel",
     "asoud_erp.api.v1.party.review_person_identity",
+    "asoud_erp.api.v1.personnel_bank.get_full_bank_details",
+    "asoud_erp.api.v1.personnel_bank.save_bank_details",
+    "asoud_erp.api.v1.payroll.save_employee_compensation_record",
     "asoud_erp.api.v1.personnel_file.save_insurance",
+    "asoud_erp.api.v1.personnel_file.save_background",
+    "asoud_erp.api.v1.personnel_file.save_insurance_workplace",
 }
 
 
@@ -99,6 +104,9 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
         return failure("METHOD_NOT_ALLOWED", "ایجاد و ویرایش دفتر ثبت فقط در حالت برخط مجاز است.")
     if method in _PERSONNEL_ONLINE_ONLY:
         return failure("METHOD_NOT_ALLOWED", "این عملیات پرسنلی فقط در حالت برخط مجاز است.")
+    if method == _ALLOWED_PREFIX + "hr_self_service.create_checkin":
+        return failure("CHECKIN_REVIEW_REQUIRED",
+                       "زمان معتبر ثبت حضور از صف قدیمی قابل دریافت نیست؛ ثبت را با منابع انسانی بررسی کنید.")
     if (key.lower().startswith('secretariat-recovery-')
             or method == 'asoud_erp.api.v1.workflow_runtime.recover_secretariat_task'):
         return failure('METHOD_NOT_ALLOWED', 'تعیین تکلیف دبیرخانه در صف آفلاین مجاز نیست.')
@@ -134,8 +142,11 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
     if method == _ALLOWED_PREFIX + "organization.save_chart":
         chart = _payload(values.get("payload"))
         rows = chart.get("rows")
-        if isinstance(rows, list) and any(isinstance(row, dict) and row.get("reporting_changes") for row in rows):
-            return failure("METHOD_NOT_ALLOWED", "تغییر صریح مدیر مستقیم فقط برخط ثبت می‌شود.")
+        if isinstance(rows, list) and any(
+            isinstance(row, dict) and (row.get("reporting_changes") or row.get("assignment_changes"))
+            for row in rows
+        ):
+            return failure("METHOD_NOT_ALLOWED", "تغییر صریح انتساب یا مدیر مستقیم فقط برخط ثبت می‌شود.")
     if (key.lower().startswith('action-permissions-')
             or (method in {'asoud_erp.api.v1.access_profiles.save_profile',
                            'asoud_erp.api.v1.access_profiles.save_account_access'}

@@ -24,6 +24,8 @@ PARTY = {field: field for field in FIELDS}
 
 def _target(person):
     if person.employee:
+        if not frappe.db.exists("Employee", {"name": person.employee, "company": person.company}):
+            frappe.throw("دفتر پرسنل با دفتر پروندهٔ بانکی یکسان نیست.", frappe.PermissionError)
         return "Employee", person.employee, EMPLOYEE
     return "ASOUD Party Profile", person.name, PARTY
 
@@ -45,17 +47,26 @@ def _mismatch(person, values) -> list[str]:
             if person.get(field) and _comparable(field, person.get(field)) != _comparable(field, values[field])]
 
 
-def _revision(values) -> str:
+def _revision(doctype, name, values) -> str:
     from asoud_erp.services.personnel_native import fingerprint
 
-    return fingerprint(values)
+    return fingerprint([doctype, name, values])
 
 
 def _access(person) -> tuple[bool, bool]:
     """(holds the financial grant, is the person themself)"""
-    own = bool(person.employee) and frappe.db.get_value(
-        "Employee", person.employee, "user_id") == frappe.session.user
-    return can_see_financial(person.company), own
+    from asoud_erp.services.form_execution.exit import ended_employees
+    from asoud_erp.services.office_permission_scope import hr_subject_access
+
+    grant = can_see_financial(person.company)
+    if not person.employee:
+        return grant, False
+    permitted = hr_subject_access(person.company, person.employee, "Employee") and frappe.has_permission(
+        "Employee", "read", doc=person.employee,
+    )
+    own = permitted and frappe.db.exists("Employee", {"name": person.employee, "company": person.company,
+        "user_id": frappe.session.user, "status": "Active"}) and not ended_employees(person.company, [person.employee])
+    return bool(grant and permitted), bool(own)
 
 
 def _masked(values) -> dict:
@@ -63,7 +74,18 @@ def _masked(values) -> dict:
             for field, value in values.items()}
 
 
+def _payment_account(doctype, name, verification):
+    if doctype != "Employee":
+        return {"salary_mode": None, "state": "not_applicable"}
+    mode = frappe.db.get_value("Employee", name, "salary_mode") or None
+    state = "not_designated"
+    if mode == "Bank":
+        state = "default" if verification == "valid_format" else "needs_review"
+    return {"salary_mode": mode, "state": state}
+
+
 def get_details(person) -> dict:
+    doctype, name, mapping = _target(person)
     grant, own = _access(person)
     result = {"profile_id": person.name, "state": "not_permitted", "masked": True, "can_edit": False,
               "can_reveal": False}
@@ -71,23 +93,27 @@ def get_details(person) -> dict:
         return result
     from asoud_erp.api.v1.personnel import _manager
 
-    doctype, name, mapping = _target(person)
     values = _values(doctype, name, mapping)
     mismatch = _mismatch(person, values)
     normalized = {field: _comparable(field, value) for field, value in values.items()}
+    known = banks()
+    verification, issues = rules.verification(normalized, values["bank_name"], known)
+    can_write = _manager(person.company, "write") and frappe.has_permission(doctype, "write", doc=name)
     return {**result, "state": "ok" if any(values.values()) else "not_recorded",
             "source": "employee" if person.employee else "party", **_masked(values),
-            "can_edit": bool(grant and _manager(person.company, "write")), "can_reveal": grant,
-            "revision": _revision(values), "party_mismatch": bool(mismatch), "mismatch_fields": mismatch,
-            "warnings": rules.warnings_for(normalized, values["bank_name"], banks())}
+            "can_edit": bool(grant and can_write), "can_reveal": grant,
+            "revision": _revision(doctype, name, values), "party_mismatch": bool(mismatch), "mismatch_fields": mismatch,
+            "verification_state": verification, "validation_issues": issues,
+            "payment_account": _payment_account(doctype, name, verification),
+            "warnings": rules.warnings_for(normalized, values["bank_name"], known)}
 
 
 def reveal(person) -> dict:
     target = {"target_type": "ASOUD Party Profile", "target": person.name, "company": person.company}
-    if not can_see_financial(person.company):
+    doctype, name, mapping = _target(person)
+    if not _access(person)[0]:
         record("personnel.bank_reveal", result="denied", commit=True, **target)
         frappe.throw("برای مشاهدهٔ کامل اطلاعات بانکی مجوز ندارید.", frappe.PermissionError)
-    doctype, name, mapping = _target(person)
     values = _values(doctype, name, mapping)
     record("personnel.bank_reveal", strict=True, **target)
     return {"profile_id": person.name, "masked": False, "source": "employee" if person.employee else "party",
@@ -98,7 +124,7 @@ def save(person, changes: dict, revision: str | None) -> dict:
     """``changes``: only the fields to change; "" clears one. ``person`` is locked by the caller."""
     from asoud_erp.api.v1.personnel import _manager
 
-    if not can_see_financial(person.company) or not _manager(person.company, "write"):
+    if not _access(person)[0] or not _manager(person.company, "write"):
         frappe.throw("برای تغییر اطلاعات بانکی مجوز ندارید.", frappe.PermissionError)
     doctype, name, mapping = _target(person)
     stored = _values(doctype, name, mapping, lock=True)
@@ -114,7 +140,7 @@ def save(person, changes: dict, revision: str | None) -> dict:
             updates[field] = clean
     if not updates:
         return get_details(person)
-    if not revision or revision != _revision(stored):
+    if not revision or revision != _revision(doctype, name, stored):
         frappe.throw("اطلاعات بانکی تغییر کرده است؛ پیش از ذخیره دوباره بارگذاری کنید.",
                      frappe.TimestampMismatchError)
     if updates.get("bank_name") and updates["bank_name"] not in known:
@@ -139,14 +165,15 @@ def save(person, changes: dict, revision: str | None) -> dict:
                     "data": json.dumps({"changed": changed}, ensure_ascii=False)}).insert(ignore_permissions=True)
     record("personnel.bank_change", strict=True, target_type=doctype, target=name, company=person.company,
            details={"profile": person.name, "changed": changed})
-    person.reload()
     return get_details(person)
 
 
 def with_contract_iban(employee_row):
     """Adds ``iban`` to the Employee row of a contract preview or draft, for grant holders only."""
     if employee_row and can_see_financial(employee_row.get("company")):
-        employee_row["iban"] = frappe.db.get_value("Employee", employee_row.get("name"), "iban") or ""
+        employee_row["iban"] = frappe.db.get_value("Employee", {
+            "name": employee_row.get("name"), "company": employee_row.get("company"),
+        }, "iban") or ""
     return employee_row
 
 
@@ -159,7 +186,9 @@ def hide_contract_iban(company, employee, data):
 
     Stored text keeps the number it was issued with, so the current IBAN is not what to look for.
     """
-    if can_see_financial(company) or frappe.db.get_value("Employee", employee, "user_id") == frappe.session.user:
+    if can_see_financial(company) or frappe.db.get_value(
+        "Employee", {"name": employee, "company": company}, "user_id",
+    ) == frappe.session.user:
         return data
 
     def masked(match):

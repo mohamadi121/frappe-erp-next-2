@@ -59,10 +59,11 @@ using such rules has a null amount and a `variable` definition flag.
 `payroll.save_employee_compensation_record(company, employee, values, request_id, name?, revision?)`
 creates or updates an Additional Salary **draft** under native write permission.
 `values` accepts `salary_component`, `amount`, `payroll_date`, `is_recurring`,
-`from_date`, `to_date`, `ref_doctype` and `ref_docname`. Omit a key to keep
+`from_date`, `to_date`, `ref_doctype`, `ref_docname` and an optional expected `currency`. Omit a key to keep
 an existing value. A one-time entry has a payroll date. A recurring entry has
-a start and end date. Currency comes from the employee's company and native
-component type is read by HRMS. A permitted reference pair is optional.
+a start and end date. Currency comes from the same company's submitted
+Salary Structure Assignment effective at that date. A currency mismatch
+requires explicit review before saving. A permitted reference pair is optional.
 Submitted and cancelled records remain read-only. Send the original request
 ID and revision when retrying, and use a new request ID after a revision
 conflict and reload. The endpoint creates no Payroll Entry or Salary Slip and

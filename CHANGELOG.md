@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report format validity and the native Employee payout-account state without copying banking data. Keep detailed numbers and banking edits outside offline receipts. Add a scoped, recording-only Additional Salary draft editor using standard assignments and component definitions. Existing confirmed payroll and document flows remain separate. No schema migration for banking or compensation.
+
 - Add HR-scoped verified person search, optional standard branch/employment type and personnel number in registration, and online editing of native Employee health insurance. Existing registrations and codes stay unchanged. These endpoints require no schema change or data migration.
 
 - Register Employee records without a User and explicitly add employment periods for existing profiles. HR can create or link accounts separately, subject to ERPNext’s active-Employee rule. Self-service follows the single active Employee in the selected office. Deployment requires the optional, indexed Employee.custom_asoud_party_profile fixture and the updated personnel operation schema. Existing rows need no backfill for this release.

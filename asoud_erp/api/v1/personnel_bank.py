@@ -37,8 +37,10 @@ def get_full_bank_details(name: str) -> dict:
 def save_bank_details(name: str, bank_name: str | None = None, account_holder: str | None = None,
                       iban: str | None = None, account_number: str | None = None, card_number: str | None = None,
                       revision: str | None = None, **extra) -> dict:
-    if any(str(key).lower() in FORBIDDEN for key in extra):
+    if any(str(key).strip().lower() in FORBIDDEN for key in extra):
         frappe.throw("CVV2، رمز کارت، رمز پویا و تاریخ انقضای کارت دریافت و ذخیره نمی‌شوند.")
+    if extra:
+        frappe.throw("فقط فیلدهای اطلاعات بانکی قابل ذخیره هستند.")
     personnel_api._person(name, write=True)
     person = personnel_api._lock_person(name)
     values = dict(zip(service.FIELDS, (bank_name, account_holder, iban, account_number, card_number)))
