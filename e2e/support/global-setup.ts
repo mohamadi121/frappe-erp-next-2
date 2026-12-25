@@ -1,10 +1,10 @@
 /**
  * Site preparation, run once before the whole suite.
  *
- * 1. `bench add-user` / `bench set-password` create the E2E logins (bench only,
- *    never real data) and give the three shared fixture users a known password.
- * 2. `support/py/site_prep.py ensure` runs the integration fixtures, adds the
- *    Employee records the E2E-only logins need and creates a second company.
+ * 1. `bench add-user` creates the E2E-only logins (bench only).
+ * 2. `support/py/site_prep.py ensure` creates shared fixture users, links the
+ *    Employee records and creates the second company. Set test passwords once
+ *    all users exist so setup also works on a fresh site.
  * 3. The request type `requests.spec.ts` and `permissions.spec.ts` use is
  *    designed here through the real `workflow.*` endpoints as a System Manager
  *    over HTTP. Only the native Frappe Workflow link that no API exposes is
@@ -40,7 +40,10 @@ function bench(args: string[]): void {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // An existing user is not a failure: set-password below fixes the password.
-    if (!/DuplicateEntryError|already exists/i.test(message)) throw error;
+    if (!/DuplicateEntryError|already exists/i.test(message)) {
+      const sanitized = Object.values(USERS).reduce((detail, user) => detail.split(user.password).join('[redacted]'), message);
+      throw new Error(sanitized);
+    }
   }
 }
 
@@ -194,10 +197,12 @@ export default async function globalSetup(): Promise<void> {
       const role = key === 'admin' ? 'System Manager' : key === 'accounts' ? 'Accounts Manager' : 'Employee';  // hr gets HR Manager in site_prep
       bench(['add-user', user.email, '--first-name', `E2E ${key}`, '--password', user.password, '--add-role', role]);
     }
-    bench(['set-password', user.email, user.password]);
   }
 
   const state = sitePrep('ensure');
+  for (const user of Object.values(USERS)) {
+    bench(['set-password', user.email, user.password]);
+  }
   if (!state.second_company) throw new Error('site_prep did not create the second company');
 
   const apiRequest = await request.newContext({
