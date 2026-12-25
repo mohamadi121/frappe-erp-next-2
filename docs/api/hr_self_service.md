@@ -1,8 +1,11 @@
 # HR self-service — `asoud_erp.api.v1.hr_self_service`
 
 Employee requests on HRMS documents. Every method acts for the **active
-Employee linked to the session user**; there is no `employee` argument. A user
-without an active Employee gets `PermissionError`. HRMS keeps its own rules
+Employee linked to the session user**; there is no `employee` argument. The
+Employee must belong to a company the session can access and must match the
+session's selected office when one is set. A user without exactly one eligible
+active Employee gets `PermissionError`. Document operations also check the
+document company when present. HRMS keeps its own rules
 (leave balances, holidays, approvers, accounting of advances and claims).
 
 ## Leave (مرخصی) — Leave Application
