@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add online-only Excel 0.2 import/export for general request definitions. Imports create new drafts in one transaction. Requires the site-specific `asoud_form_excel_origin_key`; no DocType migration and no automatic publication.
+
+- Protect specialized HR templates from generic form editing, publishing, copying and status changes. Management metadata routes them to their existing designers. New introduction-letter releases record their canonical form link; existing versions are not changed. No migration is required.
+
 - Expose secretariat summary counts and separate permission to prepare numbering inputs from permission to save an official period.
 
 - Use a stable continuation cursor in My Requests, align standalone tracking labels with saved revisions, and offer authorized private form attachments through the existing download endpoint.

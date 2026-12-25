@@ -181,6 +181,8 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.employment_contracts.finalize_contract": "write",
     "asoud_erp.api.v1.employment_contracts.send_contract_for_review": "write",
     "asoud_erp.api.v1.first_office_setup.complete": "write",
+    "asoud_erp.api.v1.form_excel.commit_workbook": "write",
+    "asoud_erp.api.v1.form_excel.export_workbook": "read",
     "asoud_erp.api.v1.forms.copy_form": "write",
     "asoud_erp.api.v1.forms.open_builtin": "write",
     "asoud_erp.api.v1.forms.remove_builtin": "write",

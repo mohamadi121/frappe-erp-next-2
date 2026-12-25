@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import re
 from typing import Any
@@ -11,10 +10,11 @@ from typing import Any
 import frappe
 from frappe import _
 from frappe.model.naming import make_autoname
-from frappe.utils import getdate
+from frappe.utils import getdate, now_datetime
 
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services.hr_template_identity import template_name
 from asoud_erp.services.jalali import gregorian_to_jalali
 from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
 from asoud_erp.services.personnel_introduction_letter_workflow import validate_workflow, workflow_options
@@ -39,7 +39,7 @@ def _is_designer() -> bool:
 
 
 def _template_name(company: str) -> str:
-    return hashlib.sha256(f"asoud-personnel-introduction-template:{company}".encode()).hexdigest()[:32]
+    return template_name("introduction", company)
 
 
 def _format_jalali(d: Any) -> str:
@@ -302,9 +302,11 @@ def publish_template(company: str, revision: int = 0) -> dict:
 
     rev_doc = frappe.get_doc({
         "doctype": "ASOUD Form Revision",
-        "parent_form": doc.name,
+        "form": doc.name,
         "version": new_rev_num,
         "schema_json": schema_encoded,
+        "published_by": frappe.session.user,
+        "published_on": now_datetime(),
     })
     rev_doc.flags.form_service = True
     rev_doc.flags.ignore_permissions = True

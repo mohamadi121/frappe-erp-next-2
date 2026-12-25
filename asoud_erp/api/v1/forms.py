@@ -25,6 +25,7 @@ from asoud_erp.services.form_schema import (
     validate_schema,
     validate_values,
 )
+from asoud_erp.services.hr_template_identity import SPECIALTY_MODULES, template_family
 from asoud_erp.services.record_labels import LABELS
 from asoud_erp.services.request_access import require_company
 
@@ -33,6 +34,20 @@ NATIVE = {'Journal Entry': {'voucher_type', 'posting_date', 'user_remark', 'acco
           'Material Request': {'material_request_type', 'schedule_date', 'items'}}
 CHILDREN = {'accounts': {'account', 'party_type', 'party', 'cost_center', 'project', 'debit_in_account_currency', 'credit_in_account_currency'},
             'items': {'item_code', 'qty', 'uom', 'warehouse', 'schedule_date', 'description'}}
+HR_TEMPLATE_ERROR = 'این قالب تخصصی منابع انسانی است؛ از طراح اختصاصی سند استفاده کنید.'
+
+
+def _generic_template(company, name, module_key=None):
+    if template_family(company, name, module_key):
+        fail(HR_TEMPLATE_ERROR)
+
+
+def _ambiguous_hr_templates(company):
+    """The existing module-based designer cannot select a specific duplicate."""
+    groups = frappe.get_all('ASOUD Form', filters={'company': company,
+        'module_key': ['in', list(SPECIALTY_MODULES)]}, fields=['module_key', 'count(*) as total'],
+        group_by='module_key', limit_page_length=0)
+    return {SPECIALTY_MODULES[row.module_key] for row in groups if row.total > 1}
 
 
 def designer():
@@ -150,8 +165,18 @@ def _builtin_key(company, name):
     return hr_key(company, name) or stage_key(company, name)
 
 
-def row(doc, schema=False):
-    active = revision(doc) if doc.active_revision else None
+def row(doc, schema=False, ambiguous_hr=None):
+    family = template_family(doc.company, doc.name, doc.module_key)
+    active = None
+    if doc.active_revision:
+        if family == 'introduction':
+            # Older introduction releases omitted the reverse form link.
+            # Read that legacy pointer for management metadata only.
+            active = frappe.get_doc('ASOUD Form Revision', doc.active_revision)
+            if active.form and active.form != doc.name:
+                fail('نسخه متعلق به این فرم نیست.')
+        else:
+            active = revision(doc)
     result = {key: doc.get(key) for key in ('name', 'title', 'company', 'kind', 'module_key', 'draft_version', 'active_revision', 'disabled', 'pending_review')}
     result['status'] = 'Inactive' if doc.disabled else 'Pending' if doc.pending_review else 'Published' if active else 'Draft'
     result['version'] = active.version if active else 0
@@ -159,7 +184,12 @@ def row(doc, schema=False):
     key = _builtin_key(doc.company, doc.name)
     if key:
         result['builtin_key'] = key
-    if schema:
+    if family:
+        result['template_family'] = family
+        if ambiguous_hr is None:
+            ambiguous_hr = _ambiguous_hr_templates(doc.company) if family in SPECIALTY_MODULES.values() else ()
+        result['template_design_blocked'] = family in ambiguous_hr
+    elif schema:
         result['schema'] = migrate_schema(json.loads(doc.draft_json)) if doc.draft_json else {}
         if doc.kind == 'Stage':
             result.update(usage=result['schema'].get('usage', ''), description=result['schema'].get('description', ''),
@@ -173,6 +203,7 @@ def list_forms(company, kind='Request', manage=0):
     manage = bool(int(manage))
     if manage:
         require_roles(DESIGNERS)
+    ambiguous_hr = _ambiguous_hr_templates(company) if manage and kind == 'Document' else ()
     result = []
     defaults = []
     special_routes = _special_documents(company) if kind == 'Document' and not manage else []
@@ -204,7 +235,7 @@ def list_forms(company, kind='Request', manage=0):
         if key and doc.disabled:
             continue
         if manage:
-            result.append(row(doc, schema=True))
+            result.append(row(doc, schema=True, ambiguous_hr=ambiguous_hr))
         elif not doc.disabled and doc.active_revision:
             rev = revision(doc)
             schema = migrate_schema(json.loads(rev.schema_json))
@@ -226,6 +257,10 @@ def list_forms(company, kind='Request', manage=0):
                     item.update(usage=schema.get('usage', ''), description=schema.get('description', ''),
                                 color=schema.get('color', ''), icon=schema.get('icon', ''))
                 result.append(item)
+    if manage and kind in ('Request', 'Document'):
+        from asoud_erp.api.v1.form_excel import available_for_catalog
+
+        return success([*result, *defaults], meta={'bulk_excel_available': available_for_catalog(company)})
     if manage or kind == 'Stage':
         return success([*result, *defaults])
     can_register = bool(result or defaults)
@@ -275,6 +310,7 @@ def copy_form(company, name, title=None):
     source = load(name, edit=True, lock=True)
     if source.company != company:
         fail('فرم باید متعلق به همین دفتر باشد.')
+    _generic_template(source.company, source.name, source.module_key)
     if not source.active_revision:
         fail('فرم هنوز منتشر نشده است.')
     rev = revision(source)
@@ -297,6 +333,8 @@ def copy_form(company, name, title=None):
 @frappe.whitelist()
 def get_form(name, manage=0, revision_name=None):
     doc = load(name, edit=bool(int(manage)))
+    if int(manage) and template_family(doc.company, doc.name, doc.module_key):
+        return success(row(doc))
     if int(manage) and not revision_name:
         return success(row(doc, schema=True))
     rev = revision(doc, revision_name)
@@ -328,6 +366,7 @@ def save_form(company, schema, name=None, expected_version=0, client_id=None):
     require_roles(DESIGNERS)
     require_company(company)
     schema = parse(schema)
+    _generic_template(company, name, schema.get('module'))
     schema_version = schema.get('schema_version', 1)
     # Existing v1 designs used choice labels in their payload.  Upgrade only v1
     # before validating so v2 still requires its stable client-side identifiers.
@@ -346,6 +385,7 @@ def save_form(company, schema, name=None, expected_version=0, client_id=None):
         doc = load(name, edit=True, lock=True)
         if doc.company != company:
             fail('دفتر فرم قابل تغییر نیست.')
+        _generic_template(doc.company, doc.name, doc.module_key)
         if doc.draft_json == encoded:
             return success(row(doc, True))
         if int(expected_version) != doc.draft_version:
@@ -482,6 +522,7 @@ def transition(name, action, expected_version, note=''):
 
 def _transition(name, action, expected_version, note=''):
     doc = load(name, edit=True, lock=True)
+    _generic_template(doc.company, doc.name, doc.module_key)
     if int(expected_version) != doc.draft_version:
         fail('نسخه فرم تغییر کرده است؛ دوباره دریافت کنید.')
     if action == 'review':

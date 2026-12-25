@@ -3,7 +3,7 @@ name = "asoud_erp"
 version = "0.17.0"
 description = "Iranian accounting extensions for ERPNext"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["openpyxl>=3.1,<4"]
 
 [build-system]
 requires = ["flit_core>=3.4,<4"]

@@ -2,6 +2,8 @@
 
 Office cards and selection: [shared authorised scope and contact validation](offices.md).
 
+General request and document definitions: [batch Excel import/export](form_excel.md).
+
 Person registration and personnel code: [shared person identity](person_identity.md).
 
 Organisation settings: [secretariat directory](secretariats.md).

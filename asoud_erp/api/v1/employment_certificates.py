@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 from typing import Any
 
@@ -22,6 +21,7 @@ from asoud_erp.services.employment_certificates import (
     validate_template,
 )
 from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services.hr_template_identity import template_name
 from asoud_erp.services.jalali import gregorian_to_jalali
 from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
 from asoud_erp.services.request_access import require_company
@@ -51,7 +51,7 @@ def _has_payroll_permission(company: str) -> bool:
 
 
 def _template_name(company: str) -> str:
-    return hashlib.sha256(f"asoud-employment-certificate-template:{company}".encode()).hexdigest()[:32]
+    return template_name("certificate", company)
 
 
 def _format_jalali(d: Any) -> str:

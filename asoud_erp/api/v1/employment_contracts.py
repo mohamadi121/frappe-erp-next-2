@@ -32,6 +32,7 @@ from asoud_erp.services.employment_contract import (
     visible_contract_terms,
 )
 from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services.hr_template_identity import template_name
 from asoud_erp.services.jalali import gregorian_to_jalali
 from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
 from asoud_erp.services.request_access import require_company
@@ -75,7 +76,7 @@ def _contract_salary_source(company, employee, effective):
 
 
 def _template_name(company: str) -> str:
-    return hashlib.sha256(f"asoud-contract-template:{company}".encode()).hexdigest()[:32]
+    return template_name("contract", company)
 
 
 def _format_jalali(d: Any) -> str:

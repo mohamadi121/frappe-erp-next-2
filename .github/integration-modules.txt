@@ -43,6 +43,7 @@ test_demo_seed
 test_account_ops
 test_persian_digits
 test_forms
+test_hr_template_guard
 test_stage_forms
 test_form_execution
 test_form_standalone_optional_workflow
@@ -100,3 +101,4 @@ test_security_audit_agent
 test_ai_assistant
 test_phase_c_regression
 test_deferred_runtime_checks
+test_form_excel

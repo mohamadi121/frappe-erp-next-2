@@ -123,3 +123,18 @@ test('a requester starts the existing workflow through an owned request only', a
   expect(request.name).toMatch(/^REQ-\d+$/);
   expect(request.workflow_instance.length).toBeGreaterThan(0);
 });
+
+test('form management routes an introduction template without exposing generic edit actions', async ({ api }) => {
+  const admin = await api.login('admin');
+  const employee = await api.login('employee');
+  const generic = 'asoud_erp.api.v1.forms.';
+  type DesignRow = { name: string; draft_version: number; template_family: string; active_revision: string | null };
+  const draft = await admin.mutate<{ name: string }>(prefix + 'save_template_draft', { company: state.company });
+  const before = await admin.read<DesignRow>(generic + 'get_form', { name: draft.name, manage: 1 });
+  expect(before.template_family).toBe('introduction');
+  expect(before).not.toHaveProperty('schema');
+  const publish = { name: draft.name, action: 'publish', expected_version: before.draft_version };
+  expect((await employee.post(generic + 'transition', publish)).status).toBe(403);
+  expect((await admin.post(generic + 'transition', publish)).status).toBe(417);
+  expect(await admin.read<DesignRow>(generic + 'get_form', { name: draft.name, manage: 1 })).toEqual(before);
+});

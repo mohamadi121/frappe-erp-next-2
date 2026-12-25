@@ -8,6 +8,15 @@ Manager`) use `save_form`, `get_validation`, `get_options`, `get_history`, and
 `transition`. Only a System Manager may publish, enable, or disable a form.
 Every call takes or resolves the form's company and checks company access.
 
+Management rows for specialized HR document templates carry `template_family`
+(`contract`, `hiring`, `certificate`, `introduction`, or `salary`) and
+`template_design_blocked` when more than one template uses the same reserved
+office/module identity. Their specialized design and issue APIs remain authoritative.
+Generic `save_form`, `transition`, and `copy_form` reject specialized targets
+with «این قالب تخصصی منابع انسانی است؛ از طراح اختصاصی سند استفاده کنید.»
+The two specialty module identifiers are reserved, not public schema targets.
+Ordinary HR forms using module `HR` keep the existing schema and lifecycle.
+
 ## Request submission workflow selection
 
 An optional `workflow_mode` in a Request schema is retained in `draft_json` and
