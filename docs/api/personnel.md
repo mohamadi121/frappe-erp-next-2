@@ -26,6 +26,12 @@ display name, Employee ID, native personnel number, or permitted shared person c
 no native branch or status. Use the same filters and `next_cursor` as the next
 `after` value until it is null. A page is capped at 200 rows.
 
+The incomplete segment includes profiles whose Employee link is empty. A
+non-empty historical link to a missing Employee or an Employee in another
+company requires a data review. Identify it by comparing the profile's
+`employee` and `company` with the Employee master. Resolve these exceptions
+through the approved migration review.
+
 The row's `id` remains the primary profile ID for linked and legacy profiles,
 and is the Employee ID for native-only or additional employments. Use it as the
 `name` argument. `employee_code` remains the legacy display alias.

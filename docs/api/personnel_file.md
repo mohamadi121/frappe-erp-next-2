@@ -21,6 +21,22 @@ bank numbers**.
 
 ## Reading
 
+### Insurance
+
+`GET personnel_file.get_insurance(name)` returns `employee_id`, `company_id`,
+`provider_id`, `provider_label`, `insurance_number`, `revision`, `can_edit`,
+and `providers` (an array of `{id, label}`). The source is the standard
+Employee fields `health_insurance_provider` and `health_insurance_no`, with
+provider names from Employee Health Insurance. A worker can see their own
+active Employee's insurance. Scoped HR managers with native Employee write
+permission can edit. Provider choices are available only for editors.
+
+`POST personnel_file.save_insurance(name, values, revision, request_id)`
+accepts partial `provider_id` and `insurance_number`. An explicit null or
+empty string clears a value. An omitted key keeps the stored value. The
+revision covers Desk changes, and an unchanged retry reuses its request ID.
+Insurance is read and written online through these dedicated endpoints.
+
 For employment-derived office access, an approved exit applies after its recorded last working day (inclusive, in the site's timezone). The server uses the date recorded by the completed, non-voided exit execution, not a date edited on `Employee`. This cutoff neither disables the `User` nor authorizes settlement or payment. Independent office grants remain subject to their own permissions.
 
 | Method | HTTP | Purpose |
