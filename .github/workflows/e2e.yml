@@ -17,7 +17,6 @@ jobs:
     timeout-minutes: 45
     env:
       E2E_SITE: test.localhost
-      E2E_BENCH_PATH: ${{ runner.temp }}/frappe-bench
     services:
       mariadb:
         image: mariadb:10.6
@@ -49,6 +48,9 @@ jobs:
           node-version: '18'
           cache: npm
           cache-dependency-path: e2e/package-lock.json
+
+      - name: Choose an isolated Bench path
+        run: printf 'E2E_BENCH_PATH=%s/frappe-bench\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Install Bench prerequisites
         run: |
