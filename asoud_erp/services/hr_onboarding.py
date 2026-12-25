@@ -61,6 +61,8 @@ def _profile_for_registration(profile_id, company):
     if not frappe.db.exists(PROFILE, {"name": profile_id, "company": company}):
         frappe.throw("پروندهٔ شخص در این دفتر قابل دسترسی نیست.", frappe.PermissionError)
     profile = frappe.get_doc(PROFILE, profile_id, for_update=True)
+    if profile.company != company:
+        frappe.throw("پروندهٔ شخص در این دفتر قابل دسترسی نیست.", frappe.PermissionError)
     profile.check_permission("read")
     if profile.party_type != "Individual" or profile.disabled or profile.identity_review_required:
         frappe.throw("برای ثبت همکاری، پروندهٔ معتبر شخص در این دفتر را انتخاب کنید.")
