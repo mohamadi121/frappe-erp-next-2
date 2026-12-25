@@ -59,7 +59,9 @@ additional employment, the shared identity extension can still appear in the
 display. Uploading an ASOUD compatibility record or managing a compatibility
 portrait requires that employment's own primary profile. Use
 `can_add_records`, `can_add_portrait`, and `can_remove_portrait` to show these
-actions. The primary profile retains its existing documents, edits and history.
+actions. The detail response also includes `editable_fields` on these native
+routes so clients can show only supported Employee edits. The primary profile
+retains its existing documents, edits and history.
 
 In a profile row the text fields are strings (`""` when empty). Exceptions:
 

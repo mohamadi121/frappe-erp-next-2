@@ -219,6 +219,8 @@ class TestASOUDPersonnelNative(FrappeTestCase):
         self.assertIn(f"native:Employee Checkin:{native_checkin.name}",
                       {row["name"] for row in values["records"]})
         self.assertNotIn(primary_record, {row["name"] for row in values["records"]})
+        self.assertIn("mobile", values["editable_fields"])
+        self.assertNotIn("national_id", values["editable_fields"])
         self.assertFalse(values["can_add_portrait"])
         self.assertTrue(personnel.get_personnel(self.person.name)["data"]["can_add_portrait"])
 

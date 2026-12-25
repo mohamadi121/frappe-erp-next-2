@@ -925,11 +925,12 @@ def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
     else:
         cards["activity"] = count_card(len(activity), total=len(activity))
 
+    detail = personnel_api.personnel_detail(person, row) if include_detail else None
     return {
         **{key: row[key] for key in ("profile_id", "employee_id", "person_id", "shared_person_code",
                                     "personnel_number", "company_id", "branch_id", "user_id", "record_state")},
-        **({"detail": personnel_api.personnel_detail(person, row)} if include_detail else {}),
-        "can_edit": personnel_api._manager(person.company),
+        **({"detail": detail} if detail is not None else {}),
+        "can_edit": detail["can_edit"] if detail is not None else personnel_api._manager(person.company),
         "revision": row["revision"],
         "header": _header(person, employee, row, standing),
         "personal": _personal(employee, row),

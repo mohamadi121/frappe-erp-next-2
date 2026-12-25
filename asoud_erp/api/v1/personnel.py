@@ -347,7 +347,8 @@ def get_personnel(name):
 
 def personnel_detail(doc, profile=None):
     from asoud_erp.services import personnel_documents
-    from asoud_erp.services.personnel_employee import can_link_employee
+    from asoud_erp.services.office_permission_scope import hr_subject_access
+    from asoud_erp.services.personnel_employee import EMPLOYEE_FIELDS, can_link_employee
     from asoud_erp.services.personnel_native import NATIVE_TYPES, external_records, read_record, record_access
 
     records = []
@@ -408,10 +409,15 @@ def personnel_detail(doc, profile=None):
             profile["legacy_position_title"] = assignment["title"]
     writable = _manager(doc.company)
     compatibility_records = not doc.get("native_subject")
+    if not compatibility_records:
+        writable = (writable and hr_subject_access(doc.company, doc.employee, "Employee", "write")
+                    and frappe.has_permission("Employee", "write", doc=doc.employee))
     revision = profile["revision"]
     return {**{key: profile[key] for key in ("profile_id", "employee_id", "person_id", "shared_person_code",
                                           "personnel_number", "company_id", "branch_id", "user_id", "record_state")},
             "profile": profile, "records": records, "can_edit": writable,
+            **({"editable_fields": sorted(PERSONAL_FIELDS & EMPLOYEE_FIELDS.keys())}
+               if not compatibility_records else {}),
             "can_add_records": writable and compatibility_records,
             "can_complete_employment": bool(writable and can_link_employee(doc)),
             "can_add_portrait": writable and compatibility_records and record_access(doc, "File", "create"),

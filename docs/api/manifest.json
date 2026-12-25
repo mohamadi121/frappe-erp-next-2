@@ -7144,6 +7144,7 @@
         "data": {
           "branch_id": "string | null",
           "company_id": "string",
+          "editable_fields": "string[] (native routes)",
           "employee_id": "string | null",
           "person_id": "string | null",
           "personnel_number": "string | null",
@@ -7367,6 +7368,7 @@
         "data": {
           "branch_id": "string | null",
           "company_id": "string",
+          "editable_fields": "string[] (native routes)",
           "employee_id": "string | null",
           "person_id": "string | null",
           "personnel_number": "string | null",

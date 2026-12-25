@@ -65,8 +65,14 @@ _RESPONSE_FIELDS = {
         "rows[]": {"id": "string", "employee_code": "string", **PERSONNEL_REFERENCE},
         "data": {"next_cursor": "string | null"},
     },
-    "asoud_erp.api.v1.personnel.get_personnel": {"data": PERSONNEL_REFERENCE, "profile": PERSONNEL_REFERENCE},
-    "asoud_erp.api.v1.personnel.update_personnel": {"data": PERSONNEL_REFERENCE, "profile": PERSONNEL_REFERENCE},
+    "asoud_erp.api.v1.personnel.get_personnel": {
+        "data": {**PERSONNEL_REFERENCE, "editable_fields": "string[] (native routes)"},
+        "profile": PERSONNEL_REFERENCE,
+    },
+    "asoud_erp.api.v1.personnel.update_personnel": {
+        "data": {**PERSONNEL_REFERENCE, "editable_fields": "string[] (native routes)"},
+        "profile": PERSONNEL_REFERENCE,
+    },
     "asoud_erp.api.v1.personnel_file.get_personnel_file": {
         "data": PERSONNEL_REFERENCE, "organization": {"employee_number": "string | null"},
     },
