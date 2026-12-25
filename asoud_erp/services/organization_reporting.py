@@ -27,6 +27,22 @@ def validate_reports(edges, changed):
             node = edges[node]
 
 
+def reporting_save_order(edges, changed):
+    """Apply new parents first so a valid final graph is valid at each native save."""
+    seen = set()
+    order = []
+
+    for employee in sorted(changed):
+        path = []
+        node = employee
+        while node and node in edges and node not in seen:
+            seen.add(node)
+            path.append(node)
+            node = edges[node]
+        order.extend(node for node in reversed(path) if node in changed)
+    return order
+
+
 def _entries(rows):
     return {employee_id(item["employee"]): (row, item) for row in rows
             for item in row.get("assignment_history", []) if not item.get("ended_at")}
@@ -158,7 +174,7 @@ def apply_reporting(company, rows, previous, today, actor):
     if not entries and not before:
         return
     people = {row.name: row for row in frappe.db.sql(
-        """select name, user_id, reports_to, status, date_of_joining, relieving_date
+        """select name, user_id, reports_to, status, date_of_joining, relieving_date, designation, department
            from tabEmployee where company=%s order by name for update""", (company,), as_dict=True,
     )}
     active = {name for name, row in people.items() if row.status == "Active"}
@@ -254,23 +270,19 @@ def apply_reporting(company, rows, previous, today, actor):
                         "effective_date": str(today), "actor": actor, "reason": "پایان انتساب سازمانی",
                     })
                     break
-    validate_reports(edges | changes, changes)
-    if changes:
-        _update_running_workflows(frappe, company, people, changes)
-    for employee, manager in changes.items():
-        # The chart gate and the complete server-side graph validation above
-        # authorize this mirror; no user roles are changed.
-        frappe.db.set_value("Employee", employee, "reports_to", manager)
+    final_edges = edges | changes
+    validate_reports(final_edges, changes)
+    updates = {employee: {"reports_to": manager} for employee, manager in changes.items()}
     for employee, (row, item) in entries.items():
         old_row = preceding_positions.get(employee, {})
         values = {native: row[field] for native, field in
                   (("designation", "designation_id"), ("department", "department_id"))
                   if row.get(field) and (row["code"] != old_row.get("code") or row[field] != old_row.get(field))}
         if values and employee in active:
-            old_values = frappe.db.get_value("Employee", employee, list(values), as_dict=True, for_update=True)
+            old_values = people[employee]
             changed = {key: value for key, value in values.items() if old_values.get(key) != value}
             if changed:
-                frappe.db.set_value("Employee", employee, changed)
+                updates.setdefault(employee, {}).update(changed)
                 command = commands.get(employee) or {}
                 if command.get("effective_date", "") > str(today):
                     command = {}
@@ -280,3 +292,11 @@ def apply_reporting(company, rows, previous, today, actor):
                     "effective_date": command.get("effective_date") or str(today), "actor": actor,
                     "reason": str(command.get("reason") or "").strip() or "هماهنگی با انتساب سازمانی",
                 })
+    for employee in reporting_save_order(final_edges, updates):
+        doc = frappe.get_doc("Employee", employee)
+        if doc.company != company:
+            frappe.throw("پرسنل به دفتر انتخاب‌شده تعلق ندارد.", frappe.PermissionError)
+        doc.update(updates[employee])
+        doc.save()
+    if changes:
+        _update_running_workflows(frappe, company, people, changes)

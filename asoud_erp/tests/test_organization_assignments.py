@@ -42,6 +42,21 @@ def test_history_cannot_be_forged_or_erased_on_save():
         reconcile([{"code": "P", "employee": ""}], first, "later", "other")
 
 
+def test_promotion_retains_recorded_and_effective_assignment_boundaries():
+    first = reconcile([row(occupants=["employee:E"]), {"code": "Q", "occupants": []}],
+                      [], "2026-03-01 10:00", "issuer")
+    current = [row(), {"code": "Q", "occupants": ["employee:E"], "assignment_changes": [{
+        "employee": "employee:E", "kind": "promotion", "effective_date": "2026-03-10", "reason": "ارتقای مصوب",
+    }]}]
+    changed = reconcile(current, first, "2026-03-12 10:00", "hr")
+    old, new = (entry["assignment_history"][0] for entry in changed)
+    assert old["ended_at"] == "2026-03-12 10:00"
+    assert old["effective_end"] == new["effective_start"] == "2026-03-10"
+    assert new["start_movement"]["from_position"] == "P"
+    assert new["start_movement"]["movement_kind"] == "promotion"
+    assert "assignment_changes" not in changed[1]
+
+
 def test_legacy_removal_requires_explicit_history_conversion():
     with pytest.raises(ValueError):
         reconcile([{"code": "P", "employee": ""}], [{"code": "P", "employee": "E"}], "now", "hr")

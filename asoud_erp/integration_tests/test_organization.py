@@ -11,6 +11,32 @@ from asoud_erp.integration_tests.tenancy import setup_tenancy
 
 
 class TestOrganization(APITestCase):
+    def test_dated_promotion_keeps_the_source_vacant_and_retains_native_scope(self):
+        employee = frappe.get_doc({"doctype": "Employee", "first_name": "Dated placement", "gender": "Male",
+                                   "date_of_birth": "1990-01-01", "date_of_joining": "2020-01-01",
+                                   "company": self.company}).insert()
+        prefix = frappe.generate_hash(length=7)
+        saved = organization.get_chart(self.company)["data"]
+        rows = [*saved["rows"], {"code": prefix + "A", "title": "عنوان مشترک",
+                                "occupants": ["employee:" + employee.name]},
+                {"code": prefix + "B", "title": "عنوان مشترک", "occupants": []}]
+        saved = organization.save_chart({"company": self.company, "revision": saved["revision"],
+                                         "rows": rows})["data"]
+        old, new = [next(row for row in saved["rows"] if row["code"] == prefix + letter) for letter in "AB"]
+        old["occupants"] = []
+        new["occupants"] = ["employee:" + employee.name]
+        new["assignment_changes"] = [{"employee": "employee:" + employee.name, "kind": "promotion",
+                                      "effective_date": nowdate(), "reason": "ارتقای مصوب"}]
+        result = organization.save_chart({"company": self.company, "revision": saved["revision"],
+                                          "rows": saved["rows"]})["data"]
+        old, new = [next(row for row in result["rows"] if row["code"] == prefix + letter) for letter in "AB"]
+        self.assertEqual(old["occupants"], [])
+        self.assertEqual(old["assignment_history"][0]["effective_end"], nowdate())
+        self.assertEqual(new["assignment_history"][0]["effective_start"], nowdate())
+        self.assertEqual(new["assignment_history"][0]["start_movement"]["movement_kind"], "promotion")
+        self.assertEqual(frappe.db.get_value("Employee", employee.name, "company"), self.company)
+        self.assertEqual(frappe.db.get_value("Employee", employee.name, "branch"), employee.branch)
+
     def test_reporting_policy_follows_codes_and_preserves_manual_history(self):
         foreign = setup_tenancy()["employee_b"]
         prefix = frappe.generate_hash(length=7)

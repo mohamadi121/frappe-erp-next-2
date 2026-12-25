@@ -26,6 +26,12 @@ def validate_rows(rows):
             if not isinstance(changes, list) or len(changes) > 50 or any(not isinstance(value, dict) for value in changes):
                 raise ValueError("درخواست تغییر مدیر معتبر نیست.")
             row["reporting_changes"] = changes
+        if "assignment_changes" in source:
+            changes = source["assignment_changes"]
+            if not isinstance(changes, list) or len(changes) > 50 or any(not isinstance(value, dict) for value in changes):
+                raise ValueError("درخواست تغییر انتساب معتبر نیست.")
+            if changes:
+                row["assignment_changes"] = changes
         if "occupants" in source:
             occupants = source["occupants"]
             if not isinstance(occupants, list) or any(not isinstance(x, str) or not x.strip() for x in occupants):
