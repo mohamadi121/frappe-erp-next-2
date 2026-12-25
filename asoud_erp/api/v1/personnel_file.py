@@ -276,6 +276,8 @@ def _organization(employee, row, versions=(), include_reason=False):
                        "department_name": organization_label(
                            _label("Department", values.department, "department_name")),
                        "photo_record": _manager_photo(values.name, employee.company)}
+    from asoud_erp.services.person_identity import personnel_number
+
     history = _manager_history(employee, versions, include_reason)
     return {
         "company": employee.company,
@@ -291,7 +293,7 @@ def _organization(employee, row, versions=(), include_reason=False):
         "manager_assigned_on": manager_assignment(history, employee.reports_to),
         "manager_history": history,
         "branch": employee.branch or "",
-        "employee_number": row.get("shared_person_code") or "ثبت نشده",
+        "employee_number": personnel_number(employee.get("employee_number"), row.get("shared_person_code")),
         "reports_to": manager,
         "direct_reports": frappe.db.count("Employee", {
             "reports_to": employee.name, "company": employee.company, "status": "Active",

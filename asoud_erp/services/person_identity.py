@@ -148,16 +148,24 @@ def _accounting_details(company, names, current=False):
 
 def profile_codes(company, rows, current=False):
     """Expose the code only, never other offices' Party or detail metadata."""
+    return profile_code_state(company, rows, current)[0]
+
+
+def personnel_number(override, shared):
+    return str(override or "").strip() or shared or MISSING_CODE
+
+
+def profile_code_state(company, rows, current=False):
     names = {row.get("name") for row in rows
              if row.get("company") == company and row.get("name")}
     details = _accounting_details(company, names, current)
     if not details:
-        return {}
+        return {}, set()
     structure = _structure() if any(row.owner_company != company for row in details) else None
     grouped = {}
     for row in details:
         grouped.setdefault(row.profile, []).append(row)
-    return {
+    codes = {
         profile: row.detail_code
         for profile, values in grouped.items() if len(values) == 1
         for row in values
@@ -168,6 +176,7 @@ def profile_codes(company, rows, current=False):
             and organization_for(row.owner_company, *structure) == row.organization
         ))
     }
+    return codes, set(grouped) - codes.keys()
 
 
 def profile_identities(company, rows, current=False):

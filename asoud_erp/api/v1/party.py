@@ -366,7 +366,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
 
     revisions = profile_revisions(rows)
     identities = person_identity.profile_identities(company, rows)
-    codes = person_identity.profile_codes(company, rows)
+    codes, review_codes = person_identity.profile_code_state(company, rows)
     can_review = person_identity.eligible_review(company, rows, identities)
     detail_rows = frappe.get_all(
         "ASOUD Floating Detail",
@@ -392,6 +392,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
         row["latitude"], row["longitude"] = coordinates(row.latitude, row.longitude)
         row["operational_roles"] = operational_roles(row.operational_roles, row.employee_roles)
         row["shared_person_code"] = codes.get(row.name)
+        row["code_review_required"] = row.name in review_codes
         row["identity_verification_status"] = identities.get(row.name, (None, None))[1]
         row["can_review_identity"] = row.name in can_review
         row["identity_review_required"] = bool(row.identity_review_required)
@@ -814,7 +815,9 @@ def _saved_party_response(doc, selected_groups, replay=False, ignored_fields=())
             result["first_name"] = " ".join(filter(None, (names.first_name, names.middle_name)))
             result["last_name"] = names.last_name
     identities = person_identity.profile_identities(doc.company, [result], current=replay)
-    result["shared_person_code"] = person_identity.profile_codes(doc.company, [result], current=replay).get(doc.name)
+    codes, review_codes = person_identity.profile_code_state(doc.company, [result], current=replay)
+    result["shared_person_code"] = codes.get(doc.name)
+    result["code_review_required"] = doc.name in review_codes
     result["identity_verification_status"] = identities.get(doc.name, (None, None))[1]
     result["can_review_identity"] = doc.name in person_identity.eligible_review(doc.company, [result], identities)
     result["identity_review_required"] = bool(result.get("identity_review_required"))

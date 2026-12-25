@@ -327,6 +327,7 @@ class TestPersonIdentity(APITestCase):
         frappe.set_user(MANAGER_USER)
         row = party.list_parties(self.company, search=self.payload["display_name"])["data"][0]
         self.assertIsNone(row["shared_person_code"])
+        self.assertTrue(row["code_review_required"])
         details = frappe.get_all("ASOUD Floating Detail", filters={"linked_doctype": person_identity.PARTY,
                                                                  "linked_document": first["name"]},
                                  fields=["detail_group", "detail_code"])

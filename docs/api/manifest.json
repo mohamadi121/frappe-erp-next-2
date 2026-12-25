@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 443,
+  "method_count": 444,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -11338,6 +11338,30 @@
         "reason": {
           "default": null,
           "name": "reason",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.setup.create_branch": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.setup.create_branch",
+      "parameters": {
+        "branch": {
+          "default": null,
+          "name": "branch",
+          "required": true,
+          "type": "str"
+        },
+        "company": {
+          "default": null,
+          "name": "company",
           "required": true,
           "type": "str"
         }

@@ -47,9 +47,12 @@ def _office_scoped_manager_or_user(company: str) -> bool:
 
 
 def _serialize_setup(doc) -> dict:
+    from asoud_erp.services.office_structure import coding_policy
+
     roles = json.loads(doc.enabled_roles_json or "[]")
     return {
         "company": doc.company,
+        "coding_policy": coding_policy(),
         "office_type": doc.office_type,
         "national_id": doc.national_id or "",
         "economic_code": doc.economic_code or "",
@@ -104,8 +107,22 @@ def list_offices() -> dict:
     rows = frappe.get_all('ASOUD Company Setup', filters={'company': ['in', allowed or ['']]},
                           fields=['*'], order_by='modified desc', limit_page_length=0)
     selected = preferred_office(user, allowed) or (allowed[0] if len(allowed) == 1 else None)
-    return success({'offices': [_office_card(row) for row in rows],
+    from asoud_erp.services.office_structure import metadata_for
+
+    metadata = metadata_for(allowed)
+    return success({'offices': [{**_office_card(row), **metadata[row.company]} for row in rows],
                     'selected_office': selected})
+
+
+@frappe.whitelist(methods=["POST"])
+def create_branch(company: str, branch: str) -> dict:
+    require_roles(("System Manager",))
+    require_company(company)
+    if "System Manager" not in frappe.get_roles() or not frappe.has_permission("Branch", "create"):
+        frappe.throw("مجوز ایجاد شعبه ندارید.", frappe.PermissionError)
+    from asoud_erp.services.office_structure import create_native_branch
+
+    return success(create_native_branch(company, branch))
 
 
 @frappe.whitelist()
@@ -185,6 +202,7 @@ def save_office(
     creator_only = False
     if company:
         require_roles(("System Manager", "Accounts Manager"), company=company)
+        require_company(company)
         if not frappe.has_permission("Company", ptype="write", doc=company):
             if not _office_scoped_manager(company):
                 frappe.throw(_("You cannot edit this company"), frappe.PermissionError)
@@ -307,7 +325,14 @@ def save_office(
     security_audit.record("office.update" if setup_exists else "office.create", target_type="Company",
                           target=company_doc.name, company=company_doc.name,
                           details={"office_type": office_type, "created_by_creator_role": creator_only})
-    return success(_serialize_setup(setup))
+    from asoud_erp.services.office_structure import metadata_for
+
+    data = _serialize_setup(setup)
+    data.update(metadata_for([setup.company])[setup.company])
+    parent = company_doc.get("parent_company")
+    if parent and company_access(parent) and frappe.has_permission("Company", "read", doc=parent):
+        data["parent_company"] = parent
+    return success(data)
 
 
 @frappe.whitelist()

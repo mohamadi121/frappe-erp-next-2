@@ -43,3 +43,14 @@ test('keyed person registration and review honor the real HTTP office and role g
     });
   }
 });
+
+test('branch gates enforce office access before validating the name', async ({ api }) => {
+  const { company, second_company } = loadState();
+  const method = 'asoud_erp.api.v1.setup.create_branch';
+  const admin = await api.login('admin');
+  const employee = await api.login('employee');
+  const accounts = await api.login('accounts');
+  expect((await employee.post(method, { company, branch: ' ' })).status).toBe(403);
+  expect((await accounts.post(method, { company: second_company, branch: ' ' })).status).toBe(403);
+  expect((await admin.post(method, { company, branch: ' ' })).status).toBe(417);
+});

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add scoped native branches, code review flags and Employee number display. Run bench migrate only after approval for optional Branch.company. No data backfill.
+
 - Add online-only Excel 0.3 import/export for general request and document definitions. Imports create new drafts in one transaction. Requires the site-specific `asoud_form_excel_origin_key`; no DocType migration and no automatic publication.
 
 - Protect specialized HR templates from generic form editing, publishing, copying and status changes. Management metadata routes them to their existing designers. New introduction-letter releases record their canonical form link; existing versions are not changed. No migration is required.
