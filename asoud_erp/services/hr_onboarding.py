@@ -212,7 +212,10 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
                 frappe.throw("این شناسه درخواست قبلاً با اطلاعات دیگری ثبت شده است.")
             operation_profile = done.party
             if done.employee:
-                employment = frappe.get_doc("Employee", done.employee)
+                # The receipt is a current read after the registration lock. Use
+                # the same semantics for its Employee: an earlier repeatable-read
+                # snapshot may predate the concurrent registration's commit.
+                employment = frappe.get_doc("Employee", done.employee, for_update=True)
                 if employment.company == company:
                     operation_profile = _linked_profile(employment, company)
             return replay(operation_profile, company, employee_id=done.employee)
@@ -420,7 +423,7 @@ def _result(company, employee, profile=None):
 
 def _linked_profile(employee, company):
     return employee.get(EMPLOYEE_PROFILE) or frappe.db.get_value(
-        PROFILE, {"employee": employee.name, "company": company}, "name",
+        PROFILE, {"employee": employee.name, "company": company}, "name", for_update=True,
     )
 
 
