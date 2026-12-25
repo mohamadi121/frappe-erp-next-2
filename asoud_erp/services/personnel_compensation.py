@@ -141,6 +141,22 @@ def _row(subject, row, labels, can_edit):
             "revision": fingerprint([subject.company, subject.name, row.name, str(row.modified)])}
 
 
+def _record_history(subject, names):
+    history = {name: [] for name in names}
+    if not history:
+        return history
+    operations = frappe.get_all(
+        "ASOUD Personnel Operation",
+        filters={"employee": subject.name, "action": ["in", [f"compensation:{name}" for name in names]]},
+        fields=["action", "owner", "creation"], order_by="creation desc, name desc", limit_page_length=250,
+    )
+    for operation in operations:
+        history[operation.action.removeprefix("compensation:")].append({
+            "by": operation.owner, "at": str(operation.creation),
+        })
+    return history
+
+
 def read(company, employee, limit_start, limit_page_length):
     subject = _subject(company, employee)
     if not _may(subject, "read"):
@@ -153,6 +169,7 @@ def read(company, employee, limit_start, limit_page_length):
     records = frappe.get_list(RECORD, filters={"company": company, "employee": employee},
                               fields=RECORD_FIELDS, order_by="modified desc, name asc",
                               limit_start=start, limit_page_length=length + 1)
+    history = _record_history(subject, [row.name for row in records[:length]])
     references = _references(subject)
     label_lookup = {(row["doctype"], row["name"]): row for row in references}
     components = frappe.get_list("Salary Component", filters={"disabled": 0, "statistical_component": 0,
@@ -163,7 +180,8 @@ def read(company, employee, limit_start, limit_page_length):
     return {"company_id": company, "employee_id": employee, "can_edit": can_edit,
             "currency": assignment.currency if assignment else None, "components": components,
             "assignment": definition, "structure_components": structure_rows, "references": references,
-            "records": [_row(subject, row, label_lookup, can_update) for row in records[:length]],
+            "records": [{**_row(subject, row, label_lookup, can_update), "history": history[row.name]}
+                        for row in records[:length]],
             "next_start": start + length if len(records) > length else None}
 
 

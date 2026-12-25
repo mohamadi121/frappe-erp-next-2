@@ -49,6 +49,11 @@ class TestPersonnelCompensation(APITestCase):
         self.assertIsNone(updated["payroll_date"])
         self.assertEqual(updated["from_date"], nowdate())
         self.assertEqual(float(updated["amount"]), 16)
+        listed = payroll.get_employee_compensation_records(self.company, self.employee)["data"]["records"]
+        history = next(row["history"] for row in listed if row["name"] == native.name)
+        self.assertEqual(len(history), 2)
+        self.assertEqual({event["by"] for event in history}, {"Administrator"})
+        self.assertTrue(all(set(event) == {"at", "by"} for event in history))
         self.assertEqual(baseline, {doctype: frappe.db.count(doctype) for doctype in baseline})
         denied = sync.execute_mutation("compensation-offline-test",
             "asoud_erp.api.v1.payroll.save_employee_compensation_record", request)

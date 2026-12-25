@@ -55,6 +55,10 @@ non-cancelled Salary Structure Assignment. The response includes `company_id`,
 and `records`. The response identifies the native source of each amount.
 Stored formulas, conditions and payment-day rules are not evaluated. A row
 using such rules has a null amount and a `variable` definition flag.
+Each record can include recent ASOUD draft activity in `history` with `by` and
+`at` only. The response caps this activity at 250 events across the current
+page. Edits from other clients and previous amount values are outside this
+activity view.
 
 `payroll.save_employee_compensation_record(company, employee, values, request_id, name?, revision?)`
 creates or updates an Additional Salary **draft** under native write permission.

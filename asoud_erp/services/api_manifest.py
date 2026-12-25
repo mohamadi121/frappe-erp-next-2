@@ -73,7 +73,8 @@ _RESPONSE_FIELDS = {
         "structure_components[]": {"salary_component": "string", "amount": "decimal string | null",
                                    "variable": "boolean", "currency": "string"},
         "records[]": {"name": "string", "amount": "decimal string", "docstatus": "integer",
-                      "revision": "string", "reference": "object | null"},
+                      "revision": "string", "reference": "object | null", "history": "array"},
+        "records[].history[]": {"by": "string", "at": "datetime string"},
     },
     "asoud_erp.api.v1.payroll.save_employee_compensation_record": {
         "data": {"company_id": "string", "employee_id": "string", "name": "string",

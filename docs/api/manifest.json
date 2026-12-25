@@ -7197,9 +7197,14 @@
         "records[]": {
           "amount": "decimal string",
           "docstatus": "integer",
+          "history": "array",
           "name": "string",
           "reference": "object | null",
           "revision": "string"
+        },
+        "records[].history[]": {
+          "at": "datetime string",
+          "by": "string"
         },
         "structure_components[]": {
           "amount": "decimal string | null",
