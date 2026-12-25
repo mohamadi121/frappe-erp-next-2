@@ -151,13 +151,15 @@ jobs:
         run: |
           failed_modules=()
           index=0
-          while read -r module; do
-            [ -z "$module" ] && continue
-            if [ $((index % SHARDS)) -ne "$SHARD" ]; then
-              index=$((index + 1))
+          selected=0
+          while IFS= read -r module || [ -n "$module" ]; do
+            [[ -z "$module" || "$module" == \#* ]] && continue
+            module_shard=$((index % SHARDS))
+            index=$((index + 1))
+            if [ "$module_shard" -ne "$SHARD" ]; then
               continue
             fi
-            index=$((index + 1))
+            selected=$((selected + 1))
             echo "::group::$module"
             if bench --site test.localhost run-tests --app asoud_erp --skip-test-records \
                 --module asoud_erp.integration_tests.$module; then
@@ -172,6 +174,10 @@ jobs:
             fi
             echo "::endgroup::"
           done < "$GITHUB_WORKSPACE/.github/integration-modules.txt"
+          if ((selected == 0)); then
+            echo '::error::No integration test module was assigned to this shard'
+            exit 1
+          fi
           if ((${#failed_modules[@]})); then
             printf 'Failed integration module: %s\n' "${failed_modules[@]}"
             exit 1

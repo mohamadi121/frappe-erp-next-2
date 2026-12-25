@@ -47,10 +47,9 @@ export default defineConfig({
       testMatch: /desk\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
-        channel: 'chrome',
-        launchOptions: {
-          executablePath: process.env.PLAYWRIGHT_CHROME_PATH ?? '/usr/bin/google-chrome',
-        },
+        launchOptions: process.env.PLAYWRIGHT_CHROME_PATH
+          ? { executablePath: process.env.PLAYWRIGHT_CHROME_PATH }
+          : undefined,
         viewport: { width: 1440, height: 900 },
       },
     },
