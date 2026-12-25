@@ -61,6 +61,16 @@ PERSONNEL_REFERENCE = {
 }
 
 _RESPONSE_FIELDS = {
+    "asoud_erp.api.v1.hr_onboarding.search_verified_personnel": {
+        "data[]": {
+            "profile_id": "string", "display_name": "string", "employee_id": "string | null",
+            "first_name": "string | null", "last_name": "string | null", "gender": "string | null",
+            "birth_date": "string | null",
+        },
+    },
+    "asoud_erp.api.v1.hr_onboarding.register_personnel": {
+        "data": {"personnel_number": "string | null", "employment_type": "string | null"},
+    },
     "asoud_erp.api.v1.personnel.list_personnel": {
         "rows[]": {"id": "string", "employee_code": "string", **PERSONNEL_REFERENCE},
         "data": {"next_cursor": "string | null"},
@@ -78,6 +88,14 @@ _RESPONSE_FIELDS = {
     },
     "asoud_erp.api.v1.personnel_file.get_my_personnel_file": {"data": PERSONNEL_REFERENCE},
 }
+_INSURANCE_RESPONSE_FIELDS = {
+    "data": {"employee_id": "string", "company_id": "string", "provider_id": "string | null",
+             "provider_label": "string | null", "insurance_number": "string | null",
+             "revision": "string", "can_edit": "boolean"},
+    "providers[]": {"id": "string", "label": "string"},
+}
+_RESPONSE_FIELDS["asoud_erp.api.v1.personnel_file.get_insurance"] = _INSURANCE_RESPONSE_FIELDS
+_RESPONSE_FIELDS["asoud_erp.api.v1.personnel_file.save_insurance"] = _INSURANCE_RESPONSE_FIELDS
 
 
 def _http_methods(decorator: ast.Call) -> list[str]:

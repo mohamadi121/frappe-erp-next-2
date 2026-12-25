@@ -1024,6 +1024,36 @@ class TestHrOnboarding(LoginOnboardingBase):
                              first["profile_id"])
             self.assertFalse(result["user_id"])
 
+    def test_registration_accepts_scoped_branch_type_and_string_personnel_number(self):
+        self.login("Administrator")
+        kind = frappe.get_doc({"doctype": "Employment Type", "employee_type_name": f"ARCH03 {uuid4().hex[:8]}"}).insert()
+        branch = frappe.get_doc({"doctype": "Branch", "branch": f"ARCH03 {uuid4().hex[:8]}",
+                                 "company": self.company}).insert()
+        self.login(HR_USER)
+        params = dict(account_mode="none", email=None, mobile=None,
+                      personnel_number="۰۰۰۷-I", employment_type=kind.name, branch=branch.name,
+                      identity_request_id=str(uuid4()))
+        created = self.register(**params)
+        self.assertEqual(created["personnel_number"], "0007-I")
+        self.assertEqual(created["employment_type"], kind.name)
+        self.assertEqual(created["branch_id"], branch.name)
+        self.assertEqual(self.register(**params)["employee_id"], created["employee_id"])
+        with self.assertRaises(frappe.ValidationError):
+            self.register(**(params | {"personnel_number": "0008-I"}))
+        self.assertNotIn(created["profile_id"], {row["profile_id"] for row in
+                         hr_onboarding.search_verified_personnel(self.company, "سارا")["data"]})
+        self.login("Administrator")
+        party.review_person_identity(created["profile_id"])
+        self.login(HR_USER)
+        found = hr_onboarding.search_verified_personnel(self.company, "سارا")["data"]
+        row = next(item for item in found if item["profile_id"] == created["profile_id"])
+        self.assertEqual(row["employee_id"], created["employee_id"])
+        self.assertNotIn("national_id", row)
+        self.assertNotIn("email", row)
+        self.login(PLAIN)
+        with self.assertRaises(frappe.PermissionError):
+            hr_onboarding.search_verified_personnel(self.company, "سارا")
+
     def test_existing_user_link_is_independent_of_employee_contacts(self):
         target = fresh_user("asoud.lo-existing-account@example.com", ["Sales User"])
         self.login(HR_USER)

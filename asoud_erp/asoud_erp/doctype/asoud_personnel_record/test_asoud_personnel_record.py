@@ -7,7 +7,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from pypdf import PdfWriter
 
-from asoud_erp.api.v1 import personnel
+from asoud_erp.api.v1 import personnel, personnel_file, sync
 from asoud_erp.services.personnel_migration import migrate_legacy_records
 
 
@@ -144,6 +144,42 @@ class TestASOUDPersonnelNative(FrappeTestCase):
         with self.assertRaises(frappe.TimestampMismatchError):
             personnel.update_personnel(self.person.name, {"mobile": "09121111111"},
                                        before["revision"], "profile-stale-request")
+
+    def test_insurance_uses_native_fields_revision_idempotency_and_online_scope(self):
+        provider = frappe.get_doc({"doctype": "Employee Health Insurance",
+            "health_insurance_name": f"ARCH03 {frappe.generate_hash(length=8)}"}).insert()
+        initial = personnel_file.get_insurance(self.person.name)["data"]
+        values = {"provider_id": provider.name, "insurance_number": "۰۰۰۷۹"}
+        saved = personnel_file.save_insurance(self.person.name, values,
+                                               initial["revision"], "phase-three-insurance")
+        self.assertEqual(saved["data"]["insurance_number"], "00079")
+        self.assertEqual(saved["data"]["provider_id"], provider.name)
+        self.assertEqual(frappe.db.get_value("Employee", self.employee.name, "health_insurance_no"), "00079")
+        self.assertEqual(personnel_file.save_insurance(self.person.name, values,
+                         initial["revision"], "phase-three-insurance"), saved)
+        self.assertFalse(sync.execute_mutation("insurance-queue-key",
+            "asoud_erp.api.v1.personnel_file.save_insurance", values)["ok"])
+        self.employee.reload()
+        self.employee.health_insurance_no = "00089"
+        self.employee.save()
+        with self.assertRaises(frappe.TimestampMismatchError):
+            personnel_file.save_insurance(self.person.name, {"insurance_number": None},
+                                          saved["data"]["revision"], "phase-three-conflict")
+        user = frappe.get_doc({"doctype": "User", "email": "phase-three-insurance@example.invalid",
+            "first_name": "Insurance", "send_welcome_email": 0, "roles": [{"role": "Employee"}]}).insert()
+        self.employee.user_id = user.name
+        self.employee.save()
+        frappe.set_user(user.name)
+        try:
+            own = personnel_file.get_insurance(self.person.name)["data"]
+            self.assertEqual(own["insurance_number"], "00089")
+            self.assertFalse(own["can_edit"])
+            self.assertEqual(own["providers"], [])
+            with self.assertRaises(frappe.PermissionError):
+                personnel_file.save_insurance(self.person.name, {"insurance_number": None},
+                                              own["revision"], "phase-three-denied")
+        finally:
+            frappe.set_user("Administrator")
 
     def test_directory_pages_native_and_incomplete_rows_and_filters_before_paging(self):
         from asoud_erp.api.v1 import personnel_file

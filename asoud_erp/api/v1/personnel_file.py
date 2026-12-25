@@ -985,6 +985,22 @@ def get_personnel_file(name: str) -> dict:
     return success(build_file(name, include_detail=True))
 
 
+@frappe.whitelist(methods=["GET", "POST"])
+def get_insurance(name: str) -> dict:
+    """Read standard Employee insurance within the caller's personnel scope."""
+    from asoud_erp.services.personnel_insurance import get_insurance as read
+
+    return success(read(personnel_api._person(name)))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_insurance(name: str, values, revision: str, request_id: str) -> dict:
+    """Save a partial insurance edit under an HR write grant and revision."""
+    from asoud_erp.services.personnel_insurance import save_insurance as save
+
+    return success(save(name, values, revision, request_id))
+
+
 @frappe.whitelist()
 def get_my_personnel_file(complete_first_office: bool = False) -> dict:
     """Read-only own dossier. Retain the old parameter for client compatibility."""

@@ -5,8 +5,21 @@ import pytest
 from asoud_erp.services.employment_certificates import validate_template as validate_cert_template
 from asoud_erp.services.employment_contract import validate_contract_template
 from asoud_erp.services.hiring_orders import validate_template as validate_hiring_template
+from asoud_erp.services.personnel_insurance import parse_changes as parse_insurance_changes
 from asoud_erp.services.personnel_introduction_letters import validate_template as validate_intro_template
 from asoud_erp.services.salary_change_orders import validate_template as validate_salary_template
+
+
+@pytest.mark.parametrize("value", ['{', [], {"health_insurance_no": "0002"}, {"insurance_number": 2},
+                                  {"insurance_number": "123\n456"}, {"provider_id": "x" * 141}])
+def test_insurance_rejects_malformed_changes(value):
+    with pytest.raises(ValueError):
+        parse_insurance_changes(value)
+
+
+def test_insurance_preserves_zeroes_and_explicit_clear():
+    assert parse_insurance_changes({"insurance_number": "۰۰۰۱۷"}) == {"insurance_number": "00017"}
+    assert parse_insurance_changes({"provider_id": ""}) == {"provider_id": None}
 
 
 # 1. Employment Contracts malformed input matrix

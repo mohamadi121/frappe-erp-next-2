@@ -240,7 +240,8 @@ def get_form_options(company):
     require_company(company)
     from asoud_erp.services.person_policy import load
 
-    result = dict(can_edit_financial=_may_read_bank_details(), warnings=[], coding_policy=load(company))
+    result = dict(can_edit_financial=_may_read_bank_details(), warnings=[], coding_policy=load(company),
+                  personnel_registration=True)
     from asoud_erp.services.personnel_employee import assignable_departments, chart_jobs
 
     may_see_chart = bool({"System Manager", "HR Manager", "HR User"}.intersection(frappe.get_roles()))

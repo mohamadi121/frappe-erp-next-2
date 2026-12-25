@@ -49,7 +49,11 @@ def api(monkeypatch):
     fake.get_doc = Mock(return_value=SimpleNamespace(company="office", employee="EMP1", roles_text='["Employee"]'))
     monkeypatch.setitem(sys.modules, "frappe", fake)
     access = ModuleType("asoud_erp.services.request_access")
-    access.require_company = Mock()
+    def require_company(company):
+        if not fake.get_list("Company", filters={"name": company}, pluck="name"):
+            fake.throw("به این دفتر دسترسی ندارید.")
+
+    access.require_company = require_company
     monkeypatch.setitem(sys.modules, access.__name__, access)
     exits = ModuleType("asoud_erp.services.form_execution.exit")
     exits.live_employee_links = lambda user, company: (

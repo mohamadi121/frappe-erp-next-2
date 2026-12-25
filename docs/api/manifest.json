@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 446,
+  "method_count": 449,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -4862,6 +4862,12 @@
           "required": false,
           "type": "str | None"
         },
+        "branch": {
+          "default": null,
+          "name": "branch",
+          "required": false,
+          "type": "str | None"
+        },
         "company": {
           "default": null,
           "name": "company",
@@ -4889,6 +4895,12 @@
         "email": {
           "default": null,
           "name": "email",
+          "required": false,
+          "type": "str | None"
+        },
+        "employment_type": {
+          "default": null,
+          "name": "employment_type",
           "required": false,
           "type": "str | None"
         },
@@ -4922,6 +4934,12 @@
           "required": false,
           "type": "str | None"
         },
+        "manual_person_code": {
+          "default": null,
+          "name": "manual_person_code",
+          "required": false,
+          "type": "str | None"
+        },
         "mobile": {
           "default": null,
           "name": "mobile",
@@ -4939,6 +4957,12 @@
           "name": "new_employment",
           "required": false,
           "type": "bool"
+        },
+        "personnel_number": {
+          "default": null,
+          "name": "personnel_number",
+          "required": false,
+          "type": "str | None"
         },
         "profile_id": {
           "default": null,
@@ -4959,7 +4983,49 @@
           "type": "str | list | None"
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "employment_type": "string | null",
+          "personnel_number": "string | null"
+        }
+      }
+    },
+    "asoud_erp.api.v1.hr_onboarding.search_verified_personnel": {
+      "description": "Verified company-local profiles for a caller who can register personnel.",
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_onboarding.search_verified_personnel",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "search": {
+          "default": null,
+          "name": "search",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data[]": {
+          "birth_date": "string | null",
+          "display_name": "string",
+          "employee_id": "string | null",
+          "first_name": "string | null",
+          "gender": "string | null",
+          "last_name": "string | null",
+          "profile_id": "string"
+        }
+      }
     },
     "asoud_erp.api.v1.hr_self_service.approve_leave_application": {
       "description": null,
@@ -7714,6 +7780,40 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.personnel_file.get_insurance": {
+      "description": "Read standard Employee insurance within the caller's personnel scope.",
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.personnel_file.get_insurance",
+      "parameters": {
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "can_edit": "boolean",
+          "company_id": "string",
+          "employee_id": "string",
+          "insurance_number": "string | null",
+          "provider_id": "string | null",
+          "provider_label": "string | null",
+          "revision": "string"
+        },
+        "providers[]": {
+          "id": "string",
+          "label": "string"
+        }
+      }
+    },
     "asoud_erp.api.v1.personnel_file.get_my_home": {
       "description": "Everything the employee's home screen shows: greeting, counts and announcements.",
       "effectful": false,
@@ -7879,6 +7979,57 @@
         }
       },
       "pilot": false
+    },
+    "asoud_erp.api.v1.personnel_file.save_insurance": {
+      "description": "Save a partial insurance edit under an HR write grant and revision.",
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.personnel_file.save_insurance",
+      "parameters": {
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": true,
+          "type": "str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
+        },
+        "values": {
+          "default": null,
+          "name": "values",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "can_edit": "boolean",
+          "company_id": "string",
+          "employee_id": "string",
+          "insurance_number": "string | null",
+          "provider_id": "string | null",
+          "provider_label": "string | null",
+          "revision": "string"
+        },
+        "providers[]": {
+          "id": "string",
+          "label": "string"
+        }
+      }
     },
     "asoud_erp.api.v1.personnel_introduction_letters.finalize_letter": {
       "description": null,

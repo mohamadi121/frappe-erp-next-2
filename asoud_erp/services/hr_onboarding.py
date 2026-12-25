@@ -1,5 +1,6 @@
 """Register ERPNext employments and optionally manage their Frappe login links."""
 
+import re
 import secrets
 import string
 
@@ -13,6 +14,7 @@ from asoud_erp.services.credential_policy import (
     normalize_national_id,
 )
 from asoud_erp.services.delegation import DELEGATE_ROLE
+from asoud_erp.services.digits import to_ascii_digits
 from asoud_erp.services.system_admin import is_system_admin
 
 TEMP_PASSWORD_HOURS = 72
@@ -57,6 +59,67 @@ def _register_gate(company: str) -> None:
         frappe.throw("دفتر یافت نشد.")
 
 
+def search_verified_personnel(company, search):
+    from asoud_erp.services.office_permission_scope import has_grant, managed
+
+    _register_gate(company)
+    user = frappe.session.user
+    if managed(user) and not has_grant(user, company, PROFILE, "read"):
+        frappe.throw("مجوز جست‌وجوی پروندهٔ شخص در این دفتر وجود ندارد.", frappe.PermissionError)
+    if not isinstance(search, str) or not 1 <= len(search.strip()) <= 140:
+        frappe.throw("عبارت جست‌وجو معتبر نیست.")
+    if not (organization := person_identity.organization_for(company, *person_identity._structure())):
+        return []
+    search = search.strip()
+    pattern = "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+    candidates = frappe.db.sql("""
+        select p.name from `tabASOUD Party Profile` p
+        join `tabASOUD Person Identity` i on i.name=p.person_identity
+        where p.company=%s and p.party_type='Individual' and coalesce(p.disabled, 0)=0
+          and coalesce(p.identity_review_required, 0)=0
+          and i.organization=%s and i.verification_status='Verified'
+          and (p.display_name like %s escape '!' or p.national_id=%s)
+    """, (company, organization, pattern, to_ascii_digits(search)), pluck=True)
+    if not candidates:
+        return []
+    rows = frappe.get_list(PROFILE, filters={"company": company, "name": ["in", candidates]},
+        fields=["name", "display_name", "employee", "employee_gender", "birth_date"],
+        order_by="display_name asc, name asc", limit_page_length=30)
+    employee_names = [row.employee for row in rows if row.employee]
+    employees = {row.name: row for row in frappe.get_all(
+        "Employee", filters={"name": ["in", employee_names], "company": company},
+        fields=["name", "first_name", "last_name", "gender", "date_of_birth"], limit_page_length=0,
+    )} if employee_names else {}
+    return [{
+        "profile_id": row.name, "display_name": row.display_name, "employee_id": employee and employee.name,
+        "first_name": employee and employee.first_name, "last_name": employee and employee.last_name,
+        "gender": (employee.gender if employee else row.employee_gender) or None,
+        "birth_date": str(birth_date) if (birth_date := employee.date_of_birth if employee else row.birth_date) else None,
+    } for row in rows for employee in (employees.get(row.employee),)]
+
+
+def _employment_fields(company, branch, employment_type, personnel_number):
+    from asoud_erp.services.person_policy import load
+    from asoud_erp.services.personnel_employee import resolve_link
+
+    fields = {}
+    for key, value in (("branch", branch), ("employment_type", employment_type)):
+        if value is not None:
+            if not isinstance(value, str) or not value.strip() or len(value) > 140:
+                frappe.throw("شعبه یا نوع استخدام معتبر را انتخاب کنید.")
+            fields[key] = resolve_link(key, value.strip(), company)
+    if personnel_number is not None:
+        if not isinstance(personnel_number, str):
+            frappe.throw("شمارهٔ پرسنلی اختصاصی باید متن باشد.")
+        number = to_ascii_digits(personnel_number.strip())
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", number):
+            frappe.throw("شمارهٔ پرسنلی باید ۱ تا ۴۰ حرف لاتین، رقم، خط تیره یا زیرخط باشد.")
+        if not load(company)["allow_override"]:
+            frappe.throw("شمارهٔ پرسنلی اختصاصی در این شرکت مجاز نیست.")
+        fields["employee_number"] = number
+    return fields
+
+
 def _profile_for_registration(profile_id, company):
     if not frappe.db.exists(PROFILE, {"name": profile_id, "company": company}):
         frappe.throw("پروندهٔ شخص در این دفتر قابل دسترسی نیست.", frappe.PermissionError)
@@ -92,7 +155,8 @@ def _receipt_key(actor, request_id, identity_request_id):
 def register(company, first_name, last_name=None, mobile=None, email=None, *, national_id=None, gender=None,
              birth_date=None, date_of_joining=None, job_title=None, department=None, roles=None,
              activation="invite", detail_groups=None, hr_lead=False, request_id=None,
-             identity_request_id=None, account_mode=None, profile_id=None, new_employment=False) -> dict:
+             identity_request_id=None, account_mode=None, profile_id=None, new_employment=False, branch=None,
+             employment_type=None, personnel_number=None, manual_person_code=None) -> dict:
     """Create one Employee with optional backward-compatible account provisioning."""
     from asoud_erp.api.v1 import auth, party
     from asoud_erp.api.v1.role_management import _lock_definitions
@@ -134,6 +198,10 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
                department, roles, activation, detail_groups, hr_lead]
     if not (legacy_mode and with_account and not profile_id and not new_employment):
         payload += [account_mode, profile_id, new_employment]
+    additions = {key: value for key, value in (("branch", branch), ("employment_type", employment_type),
+                 ("personnel_number", personnel_number), ("manual_person_code", manual_person_code)) if value is not None}
+    if additions:
+        payload.append(additions)
     receipt_key = _receipt_key(actor, request_id, identity_request_id)
     digest = person_identity.fingerprint([company, payload])
     if receipt_key:
@@ -148,7 +216,7 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
                 if employment.company == company:
                     operation_profile = _linked_profile(employment, company)
             return replay(operation_profile, company, employee_id=done.employee)
-    if request_id and legacy_mode and with_account:
+    if request_id and legacy_mode and with_account and not additions:
         done = frappe.db.get_value("ASOUD Personnel Operation", {"request_id": request_id},
                                    ["party", "action"], as_dict=True, for_update=True)
         if done and done.action == "register_personnel":
@@ -161,6 +229,7 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
 
     existing_user = frappe.db.get_value("User", mail, "name", for_update=True) if with_account else None
     person = profile_id or find_person(nid, existing_user, company)
+    employment_fields = _employment_fields(company, branch, employment_type, personnel_number)
     prepared = None
     if person:
         profile = _profile_for_registration(person, company)
@@ -181,6 +250,18 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
                         "mobile": mobile_n, "email": mail, "national_id": nid, "roles_text": '["Employee"]',
                         "employee_gender": gender, "birth_date": birth_date, "date_of_joining": date_of_joining,
                         "job_title": job_title, "department": department})
+
+    from asoud_erp.services.person_policy import load
+
+    code_policy = load(company, lock=True) if not person and not (prepared and prepared[2]) else None
+    if code_policy and code_policy["allocation"] == "manual":
+        if not code_policy["can_assign_manual"]:
+            frappe.throw("مجوز تخصیص دستی کد شخص را ندارید.", frappe.PermissionError)
+        if not isinstance(manual_person_code, str) or not 1 <= len(manual_person_code.strip()) <= 140:
+            frappe.throw("کد جامع شخص را وارد کنید.")
+        manual_person_code = to_ascii_digits(manual_person_code.strip()).upper()
+    elif manual_person_code is not None:
+        frappe.throw("کد جامع دستی فقط برای شخص جدید در سیاست تخصیص دستی مجاز است.")
 
     for code in roles or []:
         precheck(code, company)
@@ -204,7 +285,7 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
         if not profile.identity_review_required:
             employee_name = _register_employment(
                 party, profile, new_employment, (first, last), gender, birth_date, date_of_joining,
-                mobile_n, mail, job_title, department,
+                mobile_n, mail, job_title, department, employment_fields,
             )
             if with_account:
                 employee = frappe.get_doc("Employee", employee_name)
@@ -225,10 +306,12 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
                     account_created = True
             groups = list(detail_groups or [])
             if groups:
-                _tafsili(party, profile, title, groups, new_person=new_profile)
+                _tafsili(party, profile, title, groups, new_person=new_profile,
+                         code_policy=code_policy, manual_code=manual_person_code)
             elif new_profile:
                 party._sync_floating_details(profile.name, title, ["Employee"], primary_role="Employee",
-                                             new_person=True, internal_registration=True)
+                                             new_person=True, internal_registration=True,
+                                             code_policy=code_policy, manual_code=manual_person_code)
         if receipt_key:
             frappe.get_doc({"doctype": "ASOUD Personnel Operation", "employee": employee_name,
                             "party": None if employee_name else profile.name,
@@ -252,7 +335,7 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
 
 
 def _register_employment(party, profile, new_employment, names, gender, birth_date, joining, mobile, email,
-                         job_title, department):
+                         job_title, department, employment_fields):
     from asoud_erp.services.personnel_employee import resolve_link, validate_job_pair
 
     primary = frappe.get_doc("Employee", profile.employee, for_update=True) if profile.employee else None
@@ -260,6 +343,8 @@ def _register_employment(party, profile, new_employment, names, gender, birth_da
         frappe.throw("دفتر پرونده با دفتر پرسنل یکسان نیست.", frappe.PermissionError)
     if primary and not new_employment:
         _open_employee(primary, profile.company)
+        if any(primary.get(key) != value for key, value in employment_fields.items()):
+            frappe.throw("برای تغییر اطلاعات همکاری موجود، از فرم پروندهٔ پرسنلی استفاده کنید.")
         return primary.name
     if not primary:
         profile.check_permission("write")
@@ -273,10 +358,11 @@ def _register_employment(party, profile, new_employment, names, gender, birth_da
         birth_date or (primary.date_of_birth if primary else profile.birth_date),
         joining or (None if new_employment else profile.date_of_joining), mobile, email, name_parts=names,
     )
-    if job_title or department:
+    if job_title or department or employment_fields:
         document = frappe.get_doc("Employee", employee)
         document.designation = resolve_link("job_title", job_title, profile.company) if job_title else None
         document.department = resolve_link("department", department, profile.company) if department else None
+        document.update(employment_fields)
         validate_job_pair(profile.company, document.department, document.designation)
         document.save()
     frappe.db.set_value("Employee", employee, EMPLOYEE_PROFILE, profile.name)
@@ -306,7 +392,8 @@ def replay(person: str, company: str, replayed=True, *, employee_id=None, legacy
         frappe.throw("درخواست قبلی به این پرونده و دفتر تعلق ندارد.", frappe.PermissionError)
     employee_id = profile.employee if employee_id is None else employee_id
     employee = frappe.db.get_value("Employee", {"name": employee_id, "company": company},
-                                   ["name", "user_id", "branch"], as_dict=True, for_update=True) if employee_id else None
+                                   ["name", "user_id", "branch", "employee_number", "employment_type"],
+                                   as_dict=True, for_update=True) if employee_id else None
     if employee_id and not employee:
         frappe.throw("رابطهٔ استخدامی درخواست در این دفتر یافت نشد.", frappe.PermissionError)
     return _result(company, employee, profile) | {
@@ -324,6 +411,8 @@ def _result(company, employee, profile=None):
             "profile_id": profile_id, "person_id": profile.get("person_identity") if profile else None,
             "employee_id": employee_id, "user_id": user, "company_id": company,
             "branch_id": employee.get("branch") if employee else None,
+            "personnel_number": (employee.get("employee_number") or None) if employee else None,
+            "employment_type": (employee.get("employment_type") or None) if employee else None,
             "shared_person_code": person_identity.profile_codes(
                 company, [profile_row], current=True,
             ).get(profile_id) if profile else None}
@@ -396,13 +485,14 @@ def _grant_native(user: str, role: str) -> None:
         doc.save(ignore_permissions=True)
 
 
-def _tafsili(party, profile, title, groups, *, new_person=False) -> None:
+def _tafsili(party, profile, title, groups, *, new_person=False, code_policy=None, manual_code=None) -> None:
     allowed = {"System Manager", "Accounts Manager", "Accounts User"}
     if not allowed & set(frappe.get_roles()):
         frappe.throw("ایجاد کد تفصیلی نیازمند دسترسی حسابداری است.", frappe.PermissionError)
     groups = party._parse_detail_groups(groups)
     party._sync_floating_details(profile.name, title, ["Employee"], primary_role="Employee",
-                                 detail_groups=groups, new_person=new_person)
+                                 detail_groups=groups, new_person=new_person, code_policy=code_policy,
+                                 manual_code=manual_code)
 
 
 def _activate(user: str, mail: str, method: str, *, include_login: bool = False, company: str | None = None) -> dict:

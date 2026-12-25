@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add HR-scoped verified person search, optional standard branch/employment type and personnel number in registration, and online editing of native Employee health insurance. Existing registrations and codes stay unchanged. These endpoints require no schema change or data migration.
+
 - Register Employee records without a User and explicitly add employment periods for existing profiles. HR can create or link accounts separately, subject to ERPNext’s active-Employee rule. Self-service follows the single active Employee in the selected office. Deployment requires the optional, indexed Employee.custom_asoud_party_profile fixture and the updated personnel operation schema. Existing rows need no backfill for this release.
 
 - List standard Employees within the caller's company alongside incomplete legacy personnel profiles. Add independent identity, employment, account and revision keys while retaining legacy personnel-number display. Employee Desk changes refresh the existing search mirror, and partial edits preserve omitted standard values. Deployment requires `bench migrate` for the optional Employee reference on ASOUD Personnel Operation. Existing receipts and personnel records require no data backfill.

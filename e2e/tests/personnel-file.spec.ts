@@ -96,6 +96,27 @@ test('employee directory shows a native Employee to office HR without a personal
   refused(await (await api.anonymous()).get(`${FILE}get_personnel`, params), 'anonymous');
 });
 
+test('verified person search and native insurance enforce scope over HTTP', async ({ api, baseURL }) => {
+  const search = 'asoud_erp.api.v1.hr_onboarding.search_verified_personnel';
+  const insurance = 'asoud_erp.api.v1.personnel_file.';
+  const office = await signIn(baseURL, extra.office);
+  const outsider = await api.login('outsider');
+  const query = { company: state.company, search: 'unmatched-verified-person' };
+  expect(await office.read(search, query)).toEqual([]);
+  refused(await office.get(search, { ...query, company: state.second_company }), 'other office');
+  refused(await outsider.get(search, query), 'no HR role');
+  const params = {name: extra.nativeEmployee};
+  const opened = await office.read<{ revision: string }>(`${insurance}get_insurance`, params);
+  refused(await outsider.get(`${insurance}get_insurance`, params), 'other employee insurance');
+  const saved = await office.mutate<{ insurance_number: string; employee_id: string }>(
+    `${insurance}save_insurance`, {
+      ...params, revision: opened.revision, request_id: requestId('insurance', 'save'),
+      values: { insurance_number: '۰۰۰۷' },
+    },
+  );
+  expect(saved).toMatchObject({ employee_id: extra.nativeEmployee, insurance_number: '0007' });
+});
+
 test('save_party checks the revision, names ignored values and keeps the office boundary', async ({ api, baseURL }) => {
   const office = await signIn(baseURL, extra.office); // no Employee of their own
   const form = {

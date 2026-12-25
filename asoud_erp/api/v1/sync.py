@@ -16,6 +16,12 @@ _REGISTER_ONLINE_ONLY = {
     "asoud_erp.api.v1.secretariat_registers.update_secretariat_register",
     "asoud_erp.api.v1.secretariat_registers.save_secretariat_numbering_settings",
 }
+_PERSONNEL_ONLINE_ONLY = {
+    "asoud_erp.api.v1.hr_onboarding.manage_personnel_account",
+    "asoud_erp.api.v1.hr_onboarding.register_personnel",
+    "asoud_erp.api.v1.party.review_person_identity",
+    "asoud_erp.api.v1.personnel_file.save_insurance",
+}
 
 
 def _keyed_person_registration(method, values):
@@ -91,6 +97,8 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
         return failure("INVALID_REQUEST_KEY", "شناسه یکتای درخواست معتبر نیست.")
     if key.lower().startswith("secretariat-register-") or method in _REGISTER_ONLINE_ONLY:
         return failure("METHOD_NOT_ALLOWED", "ایجاد و ویرایش دفتر ثبت فقط در حالت برخط مجاز است.")
+    if method in _PERSONNEL_ONLINE_ONLY:
+        return failure("METHOD_NOT_ALLOWED", "این عملیات پرسنلی فقط در حالت برخط مجاز است.")
     if (key.lower().startswith('secretariat-recovery-')
             or method == 'asoud_erp.api.v1.workflow_runtime.recover_secretariat_task'):
         return failure('METHOD_NOT_ALLOWED', 'تعیین تکلیف دبیرخانه در صف آفلاین مجاز نیست.')
@@ -115,6 +123,10 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
             frappe.throw("این عملیات امنیتی در حالت نمایندگی مجاز نیست.", frappe.PermissionError)
 
     values = _payload(payload)
+    if method == _PARTY_SAVE and values.get("manual_person_code") is not None:
+        return failure("METHOD_NOT_ALLOWED", "تخصیص دستی کد جامع فقط در حالت برخط مجاز است.")
+    if method == _PARTY_SAVE and any(values.get(field) is not None for field in ("iban", "account_number", "card_number")):
+        return failure("METHOD_NOT_ALLOWED", "ویرایش شماره‌های بانکی فقط در حالت برخط مجاز است.")
     if method == _ALLOWED_PREFIX + "personnel_file.add_promotion" and (
         values.get("position_code") or values.get("manager_mode") or values.get("employment_type")
     ):

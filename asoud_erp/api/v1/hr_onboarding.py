@@ -15,14 +15,23 @@ def register_personnel(company: str, first_name: str, last_name: str | None = No
                        roles: str | list | None = None, activation: str = "invite",
                        detail_groups: str | list | None = None, request_id: str | None = None,
                        identity_request_id: str | None = None, account_mode: str | None = None,
-                       profile_id: str | None = None, new_employment: bool = False) -> dict:
+                       profile_id: str | None = None, new_employment: bool = False, branch: str | None = None,
+                       employment_type: str | None = None, personnel_number: str | None = None,
+                       manual_person_code: str | None = None) -> dict:
     """Register an employment; older clients can still request the bundled account flow."""
     return success(service.register(
         company, first_name, last_name, mobile, email, national_id=national_id, gender=gender,
         birth_date=birth_date, date_of_joining=date_of_joining, job_title=job_title, department=department,
         roles=_list(roles), activation=activation, detail_groups=_list(detail_groups), request_id=request_id,
         identity_request_id=identity_request_id, account_mode=account_mode, profile_id=profile_id,
-        new_employment=new_employment))
+        new_employment=new_employment, branch=branch, employment_type=employment_type,
+        personnel_number=personnel_number, manual_person_code=manual_person_code))
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def search_verified_personnel(company: str, search: str) -> dict:
+    """Verified company-local profiles for a caller who can register personnel."""
+    return success(service.search_verified_personnel(company, search))
 
 
 @frappe.whitelist(methods=["POST"])

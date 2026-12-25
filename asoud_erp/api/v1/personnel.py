@@ -69,10 +69,13 @@ def can_read_personnel_contract(company, employee_user=None):
 
 
 def _company(company):
+    from asoud_erp.services.request_access import require_company
+
     if frappe.session.user == "Guest":
         frappe.throw("برای ادامه وارد حساب خود شوید.", frappe.PermissionError)
-    if not frappe.get_list("Company", filters={"name": company}, pluck="name"):
-        frappe.throw("به این دفتر دسترسی ندارید.", frappe.PermissionError)
+    if not isinstance(company, str) or not company.strip():
+        frappe.throw("دفتر پرسنلی معتبر را انتخاب کنید.")
+    require_company(company)
 
 
 def _person(name, write=False):
@@ -99,13 +102,8 @@ def _person(name, write=False):
             frappe.throw("به پروندهٔ پرسنلی این فرد دسترسی ندارید.", frappe.PermissionError)
         if not hr_subject_access(doc.company, doc.employee, 'ASOUD Party Profile'):
             frappe.throw("به پروندهٔ پرسنلی این فرد دسترسی ندارید.", frappe.PermissionError)
-    if doc.employee:
-        if write:
-            _employee_permission(doc.employee, doc.company, write=True)
-        else:
-            from asoud_erp.services.request_access import require_company
-
-            require_company(doc.company)
+    if doc.employee and write:
+        _employee_permission(doc.employee, doc.company, write=True)
     return doc
 
 
@@ -125,13 +123,10 @@ def _employee_permission(name, company, *, write=False, employee=None):
 def _employee_subject(name, *, write=False):
     from asoud_erp.services.form_execution.exit import live_employee_links
     from asoud_erp.services.personnel_directory import employee_profile, native_subject
-    from asoud_erp.services.request_access import require_company
-
     company = frappe.db.get_value("Employee", name, "company")
     if not company:
         frappe.throw("پروندهٔ پرسنلی یافت نشد.", frappe.DoesNotExistError)
     _company(company)
-    require_company(company)
     employee = frappe.get_doc("Employee", name)
     profile, primary = employee_profile(employee)
     if primary:
@@ -286,11 +281,9 @@ def list_personnel(company, limit_page_length=None, after=None, search=None, bra
     from asoud_erp.services.form_execution.exit import live_employee_links
     from asoud_erp.services.office_permission_scope import hr_subject_access
     from asoud_erp.services.personnel_directory import directory_page, page_lookups
-    from asoud_erp.services.request_access import require_company
     from asoud_erp.services.transaction_lines import paging
 
     _company(company)
-    require_company(company)
     if any(value is not None and (not isinstance(value, str) or len(value) > 140)
            for value in (search, branch, status, department)):
         frappe.throw("فیلترهای فهرست پرسنل معتبر نیستند.")
