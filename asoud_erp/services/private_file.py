@@ -61,4 +61,11 @@ class ASOUDPrivateFile(File):
                 if (file_access(row) is False
                         or directive_file_permission(row, permission_type="read") is False):
                     return False
-        return super().is_downloadable() if permission is None else permission
+        if permission is not None:
+            return permission
+        try:
+            return super().is_downloadable()
+        except frappe.PermissionError:
+            # Linked personnel controllers raise to prevent native share fallback.
+            # The download predicate must still answer a boolean denial.
+            return False
