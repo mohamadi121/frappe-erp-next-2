@@ -6,7 +6,8 @@
 بستهٔ اول خوانده شد. نسخه‌ها Frappe **15.116.1**، ERPNext **15.118.3** و HRMS
 **15.64.8** بودند. «الزامی» در جدول از `reqd` فراداده می‌آید. اعتبارسنجی
 اجرایی ERPNext، از جمله قواعد تاریخ‌ها و وضعیت، علاوه بر این جدول اعمال
-می‌شود. فهرست کامل فیلدهای فرم و API در فرهنگ دادهٔ بستهٔ دوم آمده است.
+می‌شود. فهرست کامل فیلدهای فرم و API در `docs/arch02-dictionary.md` در
+مخزن Flutter آمده است.
 
 | فیلد در Employee | نوع و مقصد Link | الزامی | مرجع مقدار |
 | --- | --- | --- | --- |
@@ -54,9 +55,9 @@
 ```mermaid
 erDiagram
     Company ||--o{ Employee : employer
-    Company ||--o{ Branch : company
+    Company o|--o{ Branch : company
     Company ||--o{ Department : company
-    Company ||--o{ PartyProfile : scope
+    Company o|--o{ PartyProfile : scope
     Branch o|--o{ Employee : location
     Department o|--o{ Employee : unit
     Designation o|--o{ Employee : title
@@ -110,5 +111,23 @@ erDiagram
 
 بستهٔ دوم فقط تعریف پیوند اختیاری افزونه را برای استقرار آینده اضافه
 می‌کند. روی داده‌های واقعی هیچ مهاجرتی در این بسته اجرا نشده است.
+
+## اعتبارسنجی بک‌اند
+
+| بررسی | نتیجه |
+| --- | --- |
+| `ruff check .` | عبور |
+| `python -X utf8 -m pytest -q` | ۲۱۵۱ موفق، ۱ مورد اجرا نشد (skip) |
+| `test_personnel.py`، `test_personnel_file.py` و `test_hr_malformed_inputs.py` | ۸۷ موفق |
+| فرادادهٔ Employee روی Site ایزوله | تمام ۲۸ فیلد درخواستی و فیلدهای اختیاری `employee_number` و `user_id` یافت شدند |
+| `TestASOUDPersonnelNative` روی Site ایزوله | ۱۴ موفق، از جمله نمایش Employee بدون پروفایل، تعارض revision، پاک کردن عمدی، و دسترسی مستقل دوره‌های استخدام |
+| `TestHrOnboarding` روی Site ایزوله | ۱۴ سناریوی موفق در دو اجرا، از جمله ثبت بدون User، پیوند حساب موجود، دورهٔ دوم و ایجاد حساب همراه با تکرار امن درخواست |
+| `TestHRSelfService` روی Site ایزوله | ۷ موفق، از جمله رد عملیات در دفتر انتخاب‌شدهٔ دیگر |
+| `TestAccountOps` روی Site ایزوله | ۱۲ موفق، شامل سازگاری دسترسی قبلی، دعوت و تکرار درخواست |
+| Playwright HTTP با نشست واقعی و CSRF | پیوند حساب توسط مدیر منابع انسانی بدون Employee موفق بود (`200`)؛ کاربر فاقد نقش و دفتر دیگر رد شدند (`403`) |
+
+آزمون ثبت بدون User روی نسخهٔ اولیه به دلیل اجباری بودن موبایل شکست
+خورد و پس از تغییر عبور کرد. روی Site آزمایشی فقط ساختار فیلدهای مورد
+نیاز آزمون نصب شد. ارسال ایمیل واقعی به مقصد خارجی در این Site غیرفعال بود.
 
 [قرارداد ثبت پرسنل و حساب کاربری](api/login-onboarding.md)
