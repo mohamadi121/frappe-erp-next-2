@@ -21,7 +21,12 @@ Accounts User, Employee. Row keys: `id`, `label`, `key`, `name_en`, `iban_code`,
 | linked to an Employee | `Employee.bank_name`, `iban`, `bank_ac_no`, `asoud_card_number`, `asoud_account_holder` (the last two at permlevel 1) |
 | not linked | Party Profile `bank_name`, `iban`, `account_number`, `card_number`, `account_holder` |
 
-Party values are never copied to the Employee. `salary_mode` is not touched.
+Party values are never copied to the Employee. The form's Employee bank fields
+represent its single existing payout account. `salary_mode` is read as context
+and is not changed. The read response exposes `payment_account` with
+`salary_mode` and `state` (`not_applicable`, `not_designated`,
+`needs_review`, or `default`). A `default` means native Bank mode and a
+format-valid selected account, not proof of ownership or proof of payment.
 
 | Caller | `get_bank_details` | `get_full_bank_details` | `save_bank_details` |
 | --- | --- | --- | --- |
@@ -34,6 +39,9 @@ Party values are never copied to the Employee. `salary_mode` is not touched.
   `can_edit`, `can_reveal`; and, unless `not_permitted`: `source` (`employee` | `party`), `bank_name`,
   `account_holder`, `iban`, `account_number`, `card_number`, `revision`, `party_mismatch`, `mismatch_fields`,
   `warnings` (`{field, code, message}`; codes `iban_bank_mismatch`, `card_bank_mismatch`, `bank_inactive`).
+  `verification_state` reports `not_recorded`, `incomplete`, `needs_review`
+  or `valid_format`. Formatting errors include only `field`, `code` and
+  `message`. The masked response contains no full account numbers.
 - `get_full_bank_details(name)` (POST) — full values. Each call writes `ASOUD Security Audit`
   `personnel.bank_reveal`; a refusal is written with result `denied`.
 - `save_bank_details(name, bank_name, account_holder, iban, account_number, card_number, revision)` (POST) —
@@ -48,4 +56,6 @@ Only changed values are validated. None of this proves who owns the account.
 
 Changes write a `Version` row and an audit row `personnel.bank_change` with masked values only.
 
-Do not queue `save_bank_details` in an offline outbox: the request holds full numbers.
+Bank writes and full-number reveals require a live request. The mutation
+dispatcher refuses these calls, preventing banking data from entering the
+generic replay receipts. The app does not cache bank details on disk.
