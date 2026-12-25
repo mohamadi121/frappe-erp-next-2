@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a test-site-only rehearsal for backfilling verified Employee profile links. The operator can inspect counts before applying eligible links. Existing profile, personnel, accounting, contract and attachment identifiers are preserved.
+
 - Preserve vacancies and dated assignment history in the organization chart. Apply confirmed department, designation and reporting changes through native Employee validation.
 - Keep offline check-in capture time and server receipt time distinct. Authorized attendance reviewers can approve eligible submissions into native Employee Checkin or reject them. Deployment syncs the empty ASOUD Checkin Review receipt DocType.
 - Edit personnel education and employment history using native Employee child tables. Add optional insurance coverage and shared Company and Branch workplace codes through install or migration. No data backfill is required.

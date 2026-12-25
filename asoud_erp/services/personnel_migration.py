@@ -7,11 +7,14 @@ Pass evaluation_cycles={legacy_record_name: existing_cycle_name} for appraisals.
 No source rows are deleted and no Employee is created or matched by display name.
 """
 import json
+from collections import Counter
 
 import frappe
 
+from asoud_erp.services.person_identity import IDENTITY, PARTY, _structure, organization_for
+from asoud_erp.services.person_identity_audit import profile_link_status
 from asoud_erp.services.personnel_contract import validate_record
-from asoud_erp.services.personnel_employee import employee_for
+from asoud_erp.services.personnel_employee import EMPLOYEE_PROFILE_LINK, employee_for
 from asoud_erp.services.personnel_native import (
     create_native,
     evaluation_context,
@@ -19,6 +22,64 @@ from asoud_erp.services.personnel_native import (
     link_record,
     require_hrms,
 )
+
+
+def backfill_employee_profile_links(company, dry_run=True, include_ids=False):
+    """Populate the optional native pointer from unambiguous verified legacy links."""
+    if not frappe.conf.allow_tests or frappe.session.user != "Administrator":
+        frappe.throw("بازبینی پیوند پرسنلی فقط در نسخهٔ آزمایشی مجاز است.", frappe.PermissionError)
+    if not isinstance(dry_run, bool) or not isinstance(include_ids, bool):
+        raise ValueError("dry_run and include_ids must be JSON booleans")
+    if not company or not frappe.db.exists("Company", company):
+        raise ValueError("A valid company is required")
+    if not frappe.get_meta("Employee").has_field(EMPLOYEE_PROFILE_LINK):
+        raise ValueError("Run the schema migration on the authorized test site before checking links")
+
+    organization = organization_for(company, *_structure())
+    profile_fields = ["name", "company", "party_type", "employee", "person_identity", "identity_review_required"]
+    profiles = frappe.get_all(PARTY, filters={"company": company, "party_type": "Individual",
+                             "employee": ["is", "set"]}, fields=profile_fields, order_by="name asc")
+    employee_fields = ["name", "company", EMPLOYEE_PROFILE_LINK]
+    identity_fields = ["name", "organization", "verification_status"]
+
+    def keyed(doctype, names, fields):
+        if not names:
+            return {}
+        rows = frappe.get_all(doctype, filters={"name": ["in", names]}, fields=fields)
+        return {row.name: row for row in rows}
+
+    employee_ids = sorted({row.employee for row in profiles})
+    employees = keyed("Employee", employee_ids, employee_fields)
+    identities = keyed(IDENTITY, sorted({row.person_identity for row in profiles if row.person_identity}), identity_fields)
+    claims = Counter()
+    if employee_ids:
+        claims.update(frappe.get_all(PARTY, filters={"employee": ["in", employee_ids]}, pluck="employee"))
+
+    counts = Counter()
+    records = []
+    for profile in profiles:
+        status = profile_link_status(profile, employees.get(profile.employee), identities.get(profile.person_identity),
+                                     claims[profile.employee], organization, EMPLOYEE_PROFILE_LINK)
+        if status == "ready" and not dry_run:
+            # Match the existing profile-to-Employee lock order and recheck current rows.
+            current = frappe.db.get_value(PARTY, profile.name, profile_fields, as_dict=True, for_update=True)
+            if not current or current != profile:
+                status = "source_changed"
+            else:
+                employee = frappe.db.get_value("Employee", profile.employee, employee_fields,
+                                               as_dict=True, for_update=True)
+                identity = frappe.db.get_value(IDENTITY, profile.person_identity, identity_fields,
+                                               as_dict=True, for_update=True)
+                owners = frappe.db.get_values(PARTY, {"employee": profile.employee}, "name", for_update=True)
+                status = profile_link_status(current, employee, identity, len(owners), organization, EMPLOYEE_PROFILE_LINK)
+                if status == "ready":
+                    frappe.db.set_value("Employee", employee.name, EMPLOYEE_PROFILE_LINK, profile.name)
+                    status = "linked"
+        counts[status] += 1
+        if include_ids:
+            records.append({"profile_id": profile.name, "employee_id": profile.employee, "status": status})
+    return {"dry_run": dry_run, "total": len(profiles), "counts": dict(counts),
+            **({"records": records} if include_ids else {})}
 
 
 def migrate_legacy_records(company, dry_run=True, evaluation_cycles=None):
