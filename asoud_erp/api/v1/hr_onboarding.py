@@ -42,7 +42,7 @@ def bootstrap_hr_lead(company: str, first_name: str, last_name: str, mobile: str
     return success(service.register(
         company, first_name, last_name, mobile, email, national_id=national_id, activation=activation,
         gender=gender, birth_date=birth_date, date_of_joining=date_of_joining,
-        hr_lead=True, request_id=request_id, identity_request_id=identity_request_id, account_mode="create"))
+        hr_lead=True, request_id=request_id, identity_request_id=identity_request_id))
 
 
 @frappe.whitelist(methods=["POST"])

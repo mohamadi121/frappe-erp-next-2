@@ -112,7 +112,7 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
     except ValueError as exc:
         frappe.throw(str(exc), frappe.ValidationError)
     legacy_mode = account_mode is None
-    account_mode = account_mode or ("create" if mail else "none")
+    account_mode = account_mode or ("create" if mail or hr_lead else "none")
     if account_mode not in ("none", "create"):
         frappe.throw("روش ثبت حساب کاربری معتبر نیست.")
     with_account = account_mode == "create"
