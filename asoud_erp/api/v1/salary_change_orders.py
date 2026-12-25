@@ -352,19 +352,27 @@ def list_salary_change_orders(
     application_status: str = "",
     limit_start: int = 0,
     limit_page_length: int = 20,
+    employee: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
 ) -> dict:
     erp_documents.require_roles(VIEW_ROLES, company)
     require_company(company)
     start, length = paging(limit_start, limit_page_length, maximum=100)
+    if employee:
+        _require_order_employee(company, employee)
+    from asoud_erp.services.personnel_contract import dossier_date_range
 
+    start_date, end_date = dossier_date_range(from_date, to_date)
+
+    filters = {"company": company, "reference_doctype": "ASOUD Salary Change Order"}
+    if employee:
+        filters["values_json"] = ["like", f"%{employee}%"]
     entries = frappe.get_all(
         "ASOUD Form Entry",
-        filters={
-            "company": company,
-            "reference_doctype": "ASOUD Salary Change Order",
-        },
-        fields=["name", "values_json", "modified"],
-        order_by="modified desc",
+        filters=filters,
+        fields=["name", "values_json", "modified", "subject"],
+        order_by="modified desc, name asc",
     )
 
     items = []
@@ -373,6 +381,12 @@ def list_salary_change_orders(
         try:
             data = json.loads(entry.values_json or "{}")
         except Exception:
+            continue
+        if not isinstance(data, dict) or (employee and data.get("employee") != employee):
+            continue
+        effective = str(data.get("effective_date") or "")
+        if ((start_date or end_date) and not effective
+                or start_date and effective < start_date or end_date and effective > end_date):
             continue
 
         order_status = data.get("status") or "draft"
@@ -389,7 +403,8 @@ def list_salary_change_orders(
         name = entry.name
 
         if needle:
-            haystack = normalize_search(f"{emp_name} {emp_num} {order_num} {name}")
+            haystack = normalize_search(f"{emp_name} {emp_num} {order_num} {entry.subject or ''} "
+                                        f"{data.get('description') or ''} {name}")
             if needle not in haystack:
                 continue
 
@@ -435,7 +450,7 @@ def list_salary_change_orders(
 
 
 @frappe.whitelist()
-def get_salary_change_order(name: str) -> dict:
+def get_salary_change_order(name: str, employee: str | None = None) -> dict:
     if not frappe.db.exists("ASOUD Form Entry", name):
         frappe.throw(_("حکم مورد نظر یافت نشد."), frappe.DoesNotExistError)
     entry = frappe.get_doc("ASOUD Form Entry", name)
@@ -444,6 +459,10 @@ def get_salary_change_order(name: str) -> dict:
         frappe.throw(_("نوع سند برای این عملیات معتبر نیست."))
     erp_documents.require_roles(VIEW_ROLES, entry.company)
     data = json.loads(entry.values_json or "{}")
+    if employee:
+        _require_order_employee(entry.company, employee)
+        if data.get("employee") != employee:
+            frappe.throw(_("این حکم به پرسنل انتخاب‌شده تعلق ندارد."), frappe.PermissionError)
     try:
         erp_documents.require_roles(PAYROLL_ROLES, entry.company)
     except frappe.PermissionError:
@@ -454,6 +473,14 @@ def get_salary_change_order(name: str) -> dict:
     data["name"] = entry.name
     data["company"] = entry.company
     return success(data)
+
+
+def _require_order_employee(company, employee):
+    from asoud_erp.services.office_permission_scope import hr_subject_access
+
+    if (not frappe.db.exists("Employee", {"company": company, "name": employee})
+            or not hr_subject_access(company, employee, "Employee")):
+        frappe.throw(_("پرسنل انتخاب‌شده در این شرکت در دسترس نیست."), frappe.PermissionError)
 
 
 @frappe.whitelist()
@@ -470,9 +497,17 @@ def save_salary_change_order(
     drafted_on: str | None = None,
     values: Any = None,
     comparison_rows: Any = None,
+    scope_employee: str | None = None,
+    amends: str | None = None,
 ) -> dict:
     erp_documents.require_roles(HR_ROLES, company)
     require_company(company)
+    if scope_employee:
+        _require_order_employee(company, scope_employee)
+        if employee != scope_employee:
+            frappe.throw(_("پرسنل انتخاب‌شده در مسیر پرونده قابل تغییر نیست."), frappe.PermissionError)
+    if not frappe.db.get_value("Employee", {"company": company, "name": employee}, "name", for_update=True):
+        frappe.throw(_("پرسنل انتخاب‌شده در این شرکت در دسترس نیست."), frappe.PermissionError)
 
     # Idempotency check with request_id
     if request_id and not order:
@@ -483,10 +518,10 @@ def save_salary_change_order(
                 "company": company,
                 "reference_doctype": "ASOUD Salary Change Order",
             },
-            "name",
+            "name", for_update=True,
         )
         if existing:
-            return get_salary_change_order(existing)
+            return get_salary_change_order(existing, employee=employee)
 
     emp = frappe.db.get_value(
         "Employee",
@@ -499,8 +534,35 @@ def save_salary_change_order(
             _("پرسنل انتخاب‌شده در این شرکت یافت نشد."), frappe.DoesNotExistError
         )
 
+    entry = frappe.get_doc("ASOUD Form Entry", order, for_update=True) if order else None
+    prev_data = {}
+    if entry:
+        if entry.company != company or entry.reference_doctype != "ASOUD Salary Change Order":
+            frappe.throw(_("این حکم متعلق به شرکت انتخاب‌شده نیست."), frappe.PermissionError)
+        prev_data = json.loads(entry.values_json or "{}")
+        if prev_data.get("employee") != employee:
+            frappe.throw(_("پرسنل حکم موجود قابل تغییر نیست."), frappe.PermissionError)
+        if not revision or int(revision) <= 0 or prev_data.get("revision") != int(revision):
+            frappe.throw(_("این حکم تغییر کرده است. اطلاعات را تازه‌سازی کنید."))
+        if prev_data.get("status") != "draft":
+            frappe.throw(_("فقط پیش‌نویس حکم قابل ویرایش است."))
+        if amends and amends != prev_data.get("amends"):
+            frappe.throw(_("مرجع اصلاحیهٔ ثبت‌شده قابل تغییر نیست."))
+        amends = prev_data.get("amends")
+    amendment_base = {}
+    if amends:
+        source = frappe.db.get_value("ASOUD Form Entry",
+            {"name": amends, "company": company, "reference_doctype": "ASOUD Salary Change Order"},
+            "values_json", for_update=True)
+        amendment_base = json.loads(source or "{}")
+        if amendment_base.get("employee") != employee or amendment_base.get("status") != "final":
+            frappe.throw(_("مرجع اصلاحیه باید حکم نهایی همین پرسنل باشد."), frappe.PermissionError)
+
     t_name = _template_form_name(company)
-    if t_name and frappe.db.exists("ASOUD Form", t_name):
+    retained = (prev_data or amendment_base).get("template_snapshot")
+    if isinstance(retained, dict) and retained:
+        template_snapshot = retained
+    elif t_name and frappe.db.exists("ASOUD Form", t_name):
         form_doc = frappe.get_doc("ASOUD Form", t_name)
         if form_doc.active_revision:
             rev_doc = frappe.get_doc("ASOUD Form Revision", form_doc.active_revision)
@@ -614,23 +676,6 @@ def save_salary_change_order(
     today_jalali = _format_jalali(nowdate())
 
     if order:
-        if not frappe.db.exists("ASOUD Form Entry", order):
-            frappe.throw(_("حکم مورد نظر یافت نشد."), frappe.DoesNotExistError)
-        entry = frappe.get_doc("ASOUD Form Entry", order)
-        if entry.company != company or entry.reference_doctype != "ASOUD Salary Change Order":
-            frappe.throw(
-                _("این حکم متعلق به شرکت یا نوع سند انتخاب‌شده نیست."),
-                frappe.PermissionError,
-            )
-        prev_data = json.loads(entry.values_json or "{}")
-        if not revision or int(revision) <= 0 or prev_data.get("revision") != int(revision):
-            frappe.throw(
-                _("این حکم توسط کاربر دیگری تغییر کرده است؛ اطلاعات را تازه کنید.")
-            )
-        if prev_data.get("status") in ("final", "pending") or prev_data.get("status") != "draft":
-            frappe.throw(
-                _("ویرایش حکم در وضعیت نهایی یا در جریان گردش‌کار مجاز نیست.")
-            )
         current_rev = prev_data.get("revision", 1) + 1
         status = prev_data.get("status", "draft")
         app_status = prev_data.get("application_status", "not_applied")
@@ -654,6 +699,7 @@ def save_salary_change_order(
     }
 
     order_data = {
+        **({"amends": amends} if amends else {}),
         "company": company,
         "company_name": frappe.db.get_value("Company", company, "company_name")
         or company,

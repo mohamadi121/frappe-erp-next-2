@@ -68,6 +68,13 @@ QUEUED_EXACT: frozenset[str] = frozenset(
 )
 
 
+DOSSIER_ONLINE_ONLY = frozenset({
+    "asoud_erp.api.v1.personnel_file.save_personnel_catalog",
+    "asoud_erp.api.v1.personnel_file.create_manual_checkins",
+    "asoud_erp.api.v1.organization.save_designation",
+})
+
+
 def is_queued_mutation(method: str) -> bool:
     """Whether ``sync.execute_mutation`` accepts ``method`` into the offline outbox.
 
@@ -75,7 +82,7 @@ def is_queued_mutation(method: str) -> bool:
     prefix, or one of the exact names in :data:`QUEUED_EXACT`.
     """
     action = method.rsplit(".", 1)[-1]
-    return method in QUEUED_EXACT or action.startswith(WRITE_PREFIXES)
+    return method not in DOSSIER_ONLINE_ONLY and (method in QUEUED_EXACT or action.startswith(WRITE_PREFIXES))
 
 
 # --------------------------------------------------------------------------- #
@@ -194,6 +201,10 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.hr_onboarding.manage_personnel_account": "write",
     "asoud_erp.api.v1.hr_onboarding.register_personnel": "write",
     "asoud_erp.api.v1.hr_onboarding.search_verified_personnel": "read",
+    "asoud_erp.api.v1.organization.save_designation": "write",
+    "asoud_erp.api.v1.personnel_file.get_personnel_catalog": "read",
+    "asoud_erp.api.v1.personnel_file.save_personnel_catalog": "write",
+    "asoud_erp.api.v1.personnel_file.create_manual_checkins": "write",
     "asoud_erp.api.v1.organization.reset_chart": "write",
     "asoud_erp.api.v1.personnel_introduction_letters.finalize_letter": "write",
     "asoud_erp.api.v1.pos.close_pos_session": "write",

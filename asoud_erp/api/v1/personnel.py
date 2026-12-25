@@ -604,7 +604,8 @@ def update_personnel(name, values, revision, request_id=None):
     will_link = bool(merged.keys() & data.keys()) and ready_for_employee(merged) and can_link_employee(person)
     if not (person.employee or will_link) and any(data.get(key) not in (None, "") for key in (
         "reports_to", "final_confirmation_date", "contract_end_date", "notice_number_of_days",
-        "company_email", "permanent_address", "relieving_date", "scheduled_confirmation_date", "family_background",
+        "company_email", "permanent_address", "relieving_date", "scheduled_confirmation_date", "planned_end_date",
+        "family_background",
     )):
         frappe.throw("برای ذخیرهٔ این فیلد، ابتدا تکمیل اطلاعات استخدامی و اتصال پرونده به پرسنل لازم است.")
     try:
@@ -614,6 +615,9 @@ def update_personnel(name, values, revision, request_id=None):
         if person.employee:
             stored.update(shared_values(person))
             require_employee_values(data)
+            if ("employment_type" in data and stored.get("employment_type")
+                    and (data["employment_type"] or "") != stored["employment_type"]):
+                raise ValueError("تغییر نوع همکاری را از مسیر ثبت تغییر استخدامی انجام دهید.")
         if data.get("mobile") and data["mobile"] != stored.get("mobile"):
             data["mobile"] = canonical_mobile(data["mobile"])
         validate_profile_update(data, stored)

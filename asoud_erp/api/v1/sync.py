@@ -5,7 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import frappe
 
-from .registry import is_queued_mutation
+from .registry import DOSSIER_ONLINE_ONLY, is_queued_mutation
 from .responses import failure, success
 
 _ALLOWED_PREFIX = "asoud_erp.api.v1."
@@ -26,7 +26,7 @@ _PERSONNEL_ONLINE_ONLY = {
     "asoud_erp.api.v1.personnel_file.save_insurance",
     "asoud_erp.api.v1.personnel_file.save_background",
     "asoud_erp.api.v1.personnel_file.save_insurance_workplace",
-}
+} | DOSSIER_ONLINE_ONLY
 
 
 def _keyed_person_registration(method, values):

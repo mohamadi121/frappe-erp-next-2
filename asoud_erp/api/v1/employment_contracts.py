@@ -431,12 +431,17 @@ def prepare_contract(company: str, employee: str, template_version: int | None =
 
 @frappe.whitelist()
 def list_contracts(company: str, search: str | None = None, status: str | None = None,
-                   start: int = 0, page_length: int = 20) -> dict:
+                   start: int = 0, page_length: int = 20, employee: str | None = None,
+                   from_date: str | None = None, to_date: str | None = None) -> dict:
     require_company(company)
     require_roles(HR_OPERATIONAL_ROLES, company=company)
-    _require_contract_read(company)
+    if employee and not frappe.db.exists("Employee", {"company": company, "name": employee}):
+        frappe.throw(_("پرسنل انتخاب‌شده در این شرکت در دسترس نیست."), frappe.PermissionError)
+    _require_contract_read(company, employee)
+    from asoud_erp.services.personnel_contract import dossier_date_range
 
-    company_employees = frappe.get_all("Employee", filters={"company": company}, pluck="name")
+    lower, upper = dossier_date_range(from_date, to_date)
+    company_employees = [employee] if employee else frappe.get_all("Employee", filters={"company": company}, pluck="name")
     if not company_employees:
         return success([], meta={"total": 0, "start": int(start), "page_length": int(page_length)})
 
@@ -454,27 +459,41 @@ def list_contracts(company: str, search: str | None = None, status: str | None =
         filters["status"] = "In Progress"
     elif status_str in {"final", "نهایی"}:
         filters["docstatus"] = 1
-    else:
+    elif status_str in {"rejected", "ردشده"}:
+        filters["docstatus"] = 0
+        filters["status"] = "Rejected"
+    elif status_str == "cancelled":
+        filters["docstatus"] = 2
+    elif not employee:
         filters["docstatus"] = ["<", 2]
+    if upper:
+        filters["start_date"] = ["<=", upper]
 
+    contract_meta = frappe.get_meta("Contract")
+    optional_fields = [field for field in ("custom_asoud_external_number", "custom_asoud_physical_signature")
+                       if contract_meta.has_field(field)]
     contracts = frappe.get_all(
         "Contract",
         filters=filters,
+        or_filters=[["end_date", ">=", lower], ["end_date", "is", "not set"]] if lower else None,
         fields=["name", "party_name", "party_full_name", "start_date", "end_date",
-                "status", "is_signed", "docstatus", "creation"],
+                "status", "is_signed", "signed_on", "docstatus", "creation", *optional_fields],
         order_by="creation desc",
     )
 
     # Link each contract with its snapshot in ASOUD Form Entry if available
     contract_names = [c.name for c in contracts]
-    entries = {}
+    entries, entry_offices = {}, {}
     if contract_names:
         raw_entries = frappe.get_all(
             "ASOUD Form Entry",
-            filters={"company": company, "reference_doctype": "Contract", "reference_name": ["in", contract_names]},
-            fields=["reference_name", "values_json", "revision"],
+            filters={"reference_doctype": "Contract", "reference_name": ["in", contract_names]},
+            fields=["company", "reference_name", "values_json", "revision"],
         )
         for e in raw_entries:
+            entry_offices.setdefault(e.reference_name, set()).add(e.company)
+            if e.company != company:
+                continue
             try:
                 entries[e.reference_name] = json.loads(e.values_json)
             except Exception:
@@ -485,8 +504,10 @@ def list_contracts(company: str, search: str | None = None, status: str | None =
 
     rows = []
     for c in contracts:
+        if entry_offices.get(c.name, {company}) != {company}:
+            continue
         snap = entries.get(c.name, {})
-        contract_number = snap.get("contract_number") or c.name
+        contract_number = c.get("custom_asoud_external_number") or snap.get("contract_number") or c.name
 
         employee_id = c.party_name or ""
         emp_code = codes.get(employee_id) or ""
@@ -502,9 +523,15 @@ def list_contracts(company: str, search: str | None = None, status: str | None =
         if c.docstatus == 1:
             status_label = "نهایی"
             status_code = "final"
+        elif c.docstatus == 2:
+            status_label = "لغوشده"
+            status_code = "cancelled"
         elif c.status == "In Progress":
             status_label = "در جریان"
             status_code = "in_progress"
+        elif c.status == "Rejected":
+            status_label = "ردشده"
+            status_code = "rejected"
 
         rows.append({
             "name": contract_number,
@@ -521,6 +548,9 @@ def list_contracts(company: str, search: str | None = None, status: str | None =
             "status_code": status_code,
             "docstatus": c.docstatus,
             "is_signed": cint(c.is_signed),
+            "signed_on": str(c.signed_on or ""),
+            "signature_method": "physical" if c.get("custom_asoud_physical_signature") else None,
+            "external_record": c.name not in entries,
             "renewed_from": snap.get("renewed_from"),
             "can_renew": c.docstatus == 1 and bool(c.is_signed and c.end_date and snap.get("status") == "final" and not snap.get("addendum")),
             "can_addendum": c.docstatus == 1 and bool(c.is_signed and snap.get("status") == "final" and not snap.get("addendum")),
@@ -931,12 +961,23 @@ def get_contract(contract_id: str) -> dict:
     related_view = [{key: row.get(key) for key in ("id", "number", "registered_on", "effective_date", "status_label")}
                     for row in sorted(related, key=lambda row: (row["effective_date"], row["id"]))]
     clauses = addendum_clauses(amendment, can_payroll) if amendment else snapshot.get("rendered_clauses", [])
+    external_terms = None
+    if not entry:
+        from frappe.utils import strip_html
+
+        external_text = strip_html(contract.contract_terms or "")
+        masked = personnel_bank.hide_contract_iban(emp_company, contract.party_name, external_text)
+        if masked:
+            clauses = [{"title": "شرح قرارداد ثبت‌شده", "body": masked}]
+        if contract.docstatus == 0 and masked == external_text and frappe.has_permission("Contract", "write", doc=contract):
+            external_terms = external_text
 
     is_draft = contract.docstatus == 0
     from asoud_erp.services.hr_document_print import final_letterhead
 
     head, missing = final_letterhead(snapshot, "letterhead_snapshot", "letterhead_html") if not is_draft else (_letterhead(emp_company), False)
-    contract_number = snapshot.get("contract_number") if not is_draft else "پیش‌نویس"
+    contract_number = contract.get("custom_asoud_external_number") or (
+        snapshot.get("contract_number") if not is_draft else "پیش‌نویس")
 
     print_payload = generate_contract_print_data(
         is_draft=is_draft,
@@ -979,6 +1020,11 @@ def get_contract(contract_id: str) -> dict:
         "status": "نهایی" if contract.docstatus == 1 else (snapshot.get("status_label") or ("در جریان" if contract.status == "In Progress" else ("ردشده" if contract.status == "Rejected" else "پیش‌نویس"))),
         "docstatus": contract.docstatus,
         "is_signed": cint(contract.is_signed),
+        "signed_on": str(contract.signed_on or ""),
+        "signature_method": "physical" if contract.get("custom_asoud_physical_signature") else None,
+        "external_record": not bool(entry),
+        "external_terms": external_terms,
+        "external_revision": str(contract.modified) if external_terms is not None else None,
         "revision": snapshot.get("revision", 1),
         "template_version": snapshot.get("template_version", 1),
         "rendered_clauses": clauses,

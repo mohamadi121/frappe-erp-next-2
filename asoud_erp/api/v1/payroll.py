@@ -38,27 +38,45 @@ def _existing_assignment(company, employee, *, lock=False):
 
 
 @frappe.whitelist()
-def payroll_options(company: str, initial_employee: str | None = None) -> dict:
+def payroll_options(company: str, initial_employee: str | None = None, resume_draft: int = 0) -> dict:
     erp_documents.require_roles(ASSIGNMENT_ROLES)
     require_company(company)
     values = frappe.get_cached_value("Company", company, ["default_payroll_payable_account", "cost_center",
                                                          "default_currency"], as_dict=True)
+    structure_filters = {"company": company, "docstatus": 1, "is_active": "Yes"}
+    can_read_structure = frappe.has_permission("Salary Structure", "read")
+    structures = frappe.get_list("Salary Structure", filters=structure_filters,
+                                 fields=["name", "payroll_frequency", "currency"], order_by="name asc",
+                                 limit_page_length=0) if can_read_structure else []
+    hidden_structure = not structures and can_read_structure and frappe.db.exists("Salary Structure", structure_filters)
     data = {
         "currency": values.default_currency,
         "payroll_payable_account": values.default_payroll_payable_account,
         "cost_center": values.cost_center,
         "frequencies": sorted(FREQUENCIES),
-        "salary_structures": frappe.get_list("Salary Structure",
-                                             filters={"company": company, "docstatus": 1, "is_active": "Yes"},
-                                             fields=["name", "payroll_frequency", "currency"],
-                                             order_by="name asc"),
+        "salary_structures": structures,
+        "salary_structure_state": ("not_permitted" if not can_read_structure or hidden_structure else
+                                   "ready" if structures else "not_configured"),
+        "can_manage_structures": frappe.has_permission("Salary Structure", "write") and
+                                 frappe.has_permission("Salary Component", "write"),
     }
     if initial_employee:
         employee = frappe.db.get_value("Employee", {"name": initial_employee, "company": company},
                                        ["name", "status", "date_of_joining"], as_dict=True)
-        if not can_start_initial_assignment(company, employee):
+        if not employee or employee.status != "Active":
             frappe.throw(_("مجوز تخصیص اولیه حقوق برای این پرسنل وجود ندارد."), frappe.PermissionError)
-        if _existing_assignment(company, initial_employee) is not None:
+        rows = frappe.db.get_values(ASSIGNMENT, {"company": company, "employee": initial_employee, "docstatus": ["<", 2]},
+            ["name", "docstatus"], as_dict=True, limit=2)
+        if (len(rows) == 1 and rows[0].docstatus == 0 and cint(resume_draft)
+                and hr_subject_access(company, initial_employee, ASSIGNMENT, "write")
+                and frappe.has_permission(ASSIGNMENT, "write", doc=rows[0].name)):
+            draft = frappe.db.get_value(ASSIGNMENT, rows[0].name,
+                ["name", "salary_structure", "from_date", "base", "variable", "modified"], as_dict=True)
+            data["assignment_draft"] = {**draft, "from_date": str(draft.from_date), "revision": str(draft.modified)}
+            data["assignment_draft"].pop("modified", None)
+        elif not can_start_initial_assignment(company, employee):
+            frappe.throw(_("مجوز تخصیص اولیه حقوق برای این پرسنل وجود ندارد."), frappe.PermissionError)
+        elif rows:
             frappe.throw(_("برای این پرسنل قبلاً تخصیص حقوق یا پیش‌نویس ثبت شده است."))
         joining = employee.date_of_joining
         data["minimum_date"] = str(joining) if joining else None
@@ -86,7 +104,8 @@ def list_salary_structure_assignments(company: str, employee: str | None = None,
 @frappe.whitelist(methods=["POST"])
 def create_salary_structure_assignment(employee: str, salary_structure: str, from_date: str, base,
                                        variable=0, payroll_payable_account: str | None = None,
-                                       submit: int = 1, initial_only: int = 0) -> dict:
+                                       submit: int = 1, initial_only: int = 0,
+                                       draft: str | None = None, revision: str | None = None) -> dict:
     """Gives an employee a salary structure from a date, with its base (and variable) pay.
 
     Payroll entries pick employees by this payable account (default: the company's).
@@ -96,12 +115,27 @@ def create_salary_structure_assignment(employee: str, salary_structure: str, fro
     if not company:
         frappe.throw(_("Employee {0} does not exist").format(employee), frappe.DoesNotExistError)
     require_company(company)
+    if draft and not cint(initial_only):
+        frappe.throw(_("ویرایش پیش‌نویس فقط از مسیر تخصیص اولیه مجاز است."))
+    existing = None
     if cint(initial_only):
         target = frappe.db.get_value("Employee", {"name": employee, "company": company},
                                      ["name", "status", "date_of_joining"], as_dict=True, for_update=True)
-        if not can_start_initial_assignment(company, target):
+        if draft and target and target.status == "Active":
+            if not hr_subject_access(company, employee, ASSIGNMENT, "write"):
+                frappe.throw(_("مجوز ویرایش پیش‌نویس تخصیص حقوق را ندارید."), frappe.PermissionError)
+            existing = frappe.get_doc(ASSIGNMENT, draft, for_update=True)
+            if existing.company != company or existing.employee != employee or existing.docstatus != 0:
+                frappe.throw(_("پیش‌نویس تخصیص برای این پرسنل در دسترس نیست."), frappe.PermissionError)
+            existing.check_permission("write")
+            if not revision or str(existing.modified) != revision:
+                frappe.throw(_("پیش‌نویس تخصیص تغییر کرده است. آن را دوباره بارگیری کنید."), frappe.TimestampMismatchError)
+            if frappe.db.get_value(ASSIGNMENT, {"company": company, "employee": employee,
+                "name": ["!=", draft], "docstatus": ["<", 2]}, "name", for_update=True):
+                frappe.throw(_("تخصیص دیگری برای این پرسنل ثبت شده است."))
+        elif not can_start_initial_assignment(company, target):
             frappe.throw(_("مجوز تخصیص اولیه حقوق برای این پرسنل وجود ندارد."), frappe.PermissionError)
-        if _existing_assignment(company, employee, lock=True) is not None:
+        if not existing and _existing_assignment(company, employee, lock=True) is not None:
             frappe.throw(_("برای این پرسنل قبلاً تخصیص حقوق یا پیش‌نویس ثبت شده است."))
         try:
             effective = date.fromisoformat(from_date)
@@ -110,7 +144,9 @@ def create_salary_structure_assignment(employee: str, salary_structure: str, fro
         if target.date_of_joining and effective < getdate(target.date_of_joining):
             frappe.throw(_("تاریخ اثر تخصیص باید مشخص و بعد از شروع همکاری یا برابر آن باشد."))
         if not frappe.db.exists("Salary Structure", {"name": salary_structure, "company": company,
-                                                      "docstatus": 1, "is_active": "Yes"}):
+                                                      "docstatus": 1, "is_active": "Yes"}) or not frappe.has_permission(
+            "Salary Structure", "read", doc=salary_structure,
+        ):
             frappe.throw(_("ساختار حقوق تأییدشدهٔ همین دفتر را انتخاب کنید."))
         submit = 0
         payroll_payable_account = None
@@ -119,14 +155,21 @@ def create_salary_structure_assignment(employee: str, salary_structure: str, fro
         variable_pay = number(variable or 0, "Variable", minimum=0)
     except ValueError as error:
         frappe.throw(_(str(error)))
-    doc = frappe.get_doc({
+    fields = {
         "doctype": "Salary Structure Assignment", "employee": employee, "company": company,
         "salary_structure": salary_structure, "from_date": getdate(from_date), "base": base_pay,
         "variable": variable_pay, "currency": frappe.db.get_value("Salary Structure", salary_structure, "currency"),
         "payroll_payable_account": payroll_payable_account
         or frappe.get_cached_value("Company", company, "default_payroll_payable_account"),
-    })
-    erp_documents.insert(doc, submit_now=cint(submit))
+    }
+    if existing:
+        doc = existing
+        fields.pop("doctype")
+        doc.update(fields)
+        doc.save()
+    else:
+        doc = frappe.get_doc(fields)
+        erp_documents.insert(doc, submit_now=cint(submit))
     return success({"name": doc.name, "employee": doc.employee, "salary_structure": doc.salary_structure,
                     "from_date": str(doc.from_date), "base": flt(doc.base), "variable": flt(doc.variable),
                     "docstatus": doc.docstatus})
@@ -143,11 +186,12 @@ def get_employee_compensation_records(company: str, employee: str, limit_start: 
 
 @frappe.whitelist(methods=["POST"])
 def save_employee_compensation_record(company: str, employee: str, values, request_id: str,
-                                      name: str | None = None, revision: str | None = None) -> dict:
+                                      name: str | None = None, revision: str | None = None,
+                                      reason: str | None = None) -> dict:
     """Create or edit an authorized Additional Salary draft."""
     from asoud_erp.services.personnel_compensation import save
 
-    return success(save(company, employee, values, request_id, name=name, revision=revision))
+    return success(save(company, employee, values, request_id, name=name, revision=revision, reason=reason))
 
 
 # ---------------------------------------------------------------- payroll entries

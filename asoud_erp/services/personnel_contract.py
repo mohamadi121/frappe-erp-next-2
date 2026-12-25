@@ -16,13 +16,25 @@ PERSONAL_FIELDS = {
     "marital_status", "blood_group", "emergency_contact_name", "emergency_phone",
     "emergency_relation", "company_email", "branch", "reports_to",
     "final_confirmation_date", "contract_end_date", "notice_number_of_days",
-    "scheduled_confirmation_date", "relieving_date", "family_background",
+    "scheduled_confirmation_date", "relieving_date", "planned_end_date", "family_background",
 }
 
 #: Personal details kept on the profile until the Employee exists.
 PRE_EMPLOYMENT_PERSONAL = {
     "marital_status", "blood_group", "emergency_contact_name", "emergency_phone", "emergency_relation",
 }
+
+
+def dossier_date_range(from_date, to_date):
+    import frappe
+
+    try:
+        start, end = [date.fromisoformat(value).isoformat() if value else None for value in (from_date, to_date)]
+    except (TypeError, ValueError):
+        frappe.throw("بازهٔ تاریخ معتبر نیست.")
+    if start and end and start > end:
+        frappe.throw("پایان بازه نمی‌تواند پیش از آغاز آن باشد.")
+    return start, end
 
 # Bank details stay on the ERPNext Employee form; this API neither edits nor returns them.
 
@@ -224,13 +236,23 @@ def validate_profile_update(data, previous):
     background = data.get("family_background")
     if background is not None and (not isinstance(background, str) or len(background) > 1000 or "\0" in background):
         raise ValueError("توضیحات خانوادگی باید متن معتبر و حداکثر ۱۰۰۰ نویسه باشد.")
-    for field in ("date_of_joining", "scheduled_confirmation_date", "final_confirmation_date",
-                  "contract_end_date", "relieving_date"):
-        if data.get(field):
-            try:
-                date.fromisoformat(data[field])
-            except (TypeError, ValueError) as exc:
-                raise ValueError("تاریخ معتبر را از تقویم انتخاب کنید.") from exc
+    fields = ("date_of_joining", "scheduled_confirmation_date", "final_confirmation_date",
+              "contract_end_date", "planned_end_date", "relieving_date")
+    changed = {key for key in fields if key in data and str(data[key] or "") != str(previous.get(key) or "")}
+    if changed:
+        try:
+            dates = {key: date.fromisoformat(str(value)) if value else None
+                     for key in fields if (value := data.get(key, previous.get(key))) or key in changed}
+        except (TypeError, ValueError) as exc:
+            raise ValueError("تاریخ معتبر را از تقویم انتخاب کنید.") from exc
+        joining = dates.get("date_of_joining")
+        for key in fields[1:]:
+            value = dates.get(key)
+            if value and joining and (key in changed or "date_of_joining" in changed) and value < joining:
+                raise ValueError("تاریخ استخدامی نمی‌تواند پیش از شروع همکاری باشد.")
+        for key in ("final_confirmation_date", "relieving_date"):
+            if key in changed and dates.get(key) and dates[key] > date.today():
+                raise ValueError("تاریخ واقعی نمی‌تواند در آینده باشد.")
 
 
 def _validate_location(data, previous):

@@ -21,6 +21,7 @@ ROLES = ("System Manager", "HR Manager", "HR User", "Payroll Manager")
 ORDER_TYPES = {"ASOUD Hiring Order": "حکم استخدام", "ASOUD Salary Change Order": "حکم تغییر حقوق"}
 FIELDS = {"salary_component", "amount", "payroll_date", "is_recurring", "from_date", "to_date",
           "ref_doctype", "ref_docname", "currency"}
+AUDITED_FIELDS = ("salary_component", "amount", "currency", "is_recurring", "payroll_date", "from_date", "to_date")
 RECORD_FIELDS = sorted((FIELDS - {"currency"}) | {"name", "type", "docstatus", "disabled", "modified", "currency"})
 
 
@@ -157,6 +158,24 @@ def _record_history(subject, names):
     return history
 
 
+def _record_versions(names):
+    history = {name: [] for name in names}
+    if not history:
+        return history
+    for event in frappe.get_all("Version", filters={"ref_doctype": RECORD, "docname": ["in", names]},
+                                fields=["docname", "owner", "creation", "data"], order_by="creation desc, name desc",
+                                limit_page_length=250):
+        try:
+            data = json.loads(event.data or "{}")
+        except (ValueError, TypeError):
+            continue
+        if isinstance(data, dict) and "asoud_change_reason" in data:
+            history[event.docname].append({"by": event.owner, "at": str(event.creation),
+                "reason": data["asoud_change_reason"],
+                "changes": [row for row in data.get("changed", []) if len(row) == 3 and row[0] in AUDITED_FIELDS]})
+    return history
+
+
 def read(company, employee, limit_start, limit_page_length):
     subject = _subject(company, employee)
     if not _may(subject, "read"):
@@ -170,6 +189,7 @@ def read(company, employee, limit_start, limit_page_length):
                               fields=RECORD_FIELDS, order_by="modified desc, name asc",
                               limit_start=start, limit_page_length=length + 1)
     history = _record_history(subject, [row.name for row in records[:length]])
+    versions = _record_versions([row.name for row in records[:length]])
     references = _references(subject)
     label_lookup = {(row["doctype"], row["name"]): row for row in references}
     components = frappe.get_list("Salary Component", filters={"disabled": 0, "statistical_component": 0,
@@ -180,7 +200,8 @@ def read(company, employee, limit_start, limit_page_length):
     return {"company_id": company, "employee_id": employee, "can_edit": can_edit,
             "currency": assignment.currency if assignment else None, "components": components,
             "assignment": definition, "structure_components": structure_rows, "references": references,
-            "records": [{**_row(subject, row, label_lookup, can_update), "history": history[row.name]}
+            "records": [{**_row(subject, row, label_lookup, can_update), "history": history[row.name],
+                         "change_history": versions[row.name]}
                         for row in records[:length]],
             "next_start": start + length if len(records) > length else None}
 
@@ -221,7 +242,7 @@ def _dates(doc):
     return parsed[0]
 
 
-def save(company, employee, values, request_id, name=None, revision=None):
+def save(company, employee, values, request_id, name=None, revision=None, reason=None):
     subject = _subject(company, employee)
     permission = "write" if name else "create"
     if not _may(subject, permission):
@@ -241,7 +262,10 @@ def save(company, employee, values, request_id, name=None, revision=None):
     locked = frappe.db.get_value("Employee", employee, ["company", "status"], as_dict=True, for_update=True)
     if not locked or locked.company != company or locked.status != "Active":
         frappe.throw("وضعیت یا دفتر پرسنل تغییر کرده است؛ پیش از ثبت، پرونده را تازه کنید.")
-    digest = fingerprint([frappe.session.user, company, employee, name, revision, values])
+    if reason is not None and (not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500):
+        frappe.throw("دلیل تغییر را در حداکثر ۵۰۰ نویسه وارد کنید.")
+    reason = reason.strip() if reason else None
+    digest = fingerprint([frappe.session.user, company, employee, name, revision, values, *([reason] if reason else [])])
     receipt = frappe.db.get_value("ASOUD Personnel Operation", {"request_id": request_id},
                                    ["employee", "action", "fingerprint"], as_dict=True, for_update=True)
     if receipt:
@@ -256,6 +280,7 @@ def save(company, employee, values, request_id, name=None, revision=None):
     if frappe.db.exists("ASOUD Personnel Record", {"request_id": request_id}):
         frappe.throw("این شناسهٔ درخواست قبلاً برای عملیات دیگری ثبت شده است.")
     doc = frappe.get_doc(RECORD, name, for_update=True) if name else frappe.new_doc(RECORD)
+    before = {field: str(doc.get(field)) if doc.get(field) is not None else None for field in AUDITED_FIELDS} if name else {}
     if name:
         if doc.company != company or doc.employee != employee or doc.docstatus != 0:
             frappe.throw("فقط پیش‌نویس همین پرسنل قابل ویرایش است.")
@@ -288,7 +313,15 @@ def save(company, employee, values, request_id, name=None, revision=None):
         (ref["doctype"], ref["name"]) == pair for ref in _references(subject, selected=pair)
     ):
         frappe.throw("مرجع باید قرارداد یا حکم مجاز همین پرسنل باشد.")
-    doc.save() if name else doc.insert()
+    doc.save(ignore_version=True) if name and reason else doc.save() if name else doc.insert()
+    if reason:
+        changes = [[field, before.get(field), after]
+                   for field in AUDITED_FIELDS if before.get(field) !=
+                   (after := str(doc.get(field)) if doc.get(field) is not None else None)]
+        if changes:
+            frappe.get_doc({"doctype": "Version", "ref_doctype": RECORD, "docname": doc.name,
+                "data": json.dumps({"changed": changes, "asoud_change_reason": reason}, ensure_ascii=False),
+            }).insert(ignore_permissions=True)
     frappe.get_doc({"doctype": "ASOUD Personnel Operation", "request_id": request_id, "employee": employee,
                     "fingerprint": digest, "action": f"compensation:{doc.name}"}).insert(ignore_permissions=True)
     return _written(subject, doc)

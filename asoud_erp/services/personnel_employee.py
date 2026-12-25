@@ -45,6 +45,7 @@ EMPLOYEE_FIELDS = {
     "contract_end_date": "contract_end_date", "notice_number_of_days": "notice_number_of_days",
     "permanent_address": "permanent_address", "relieving_date": "relieving_date",
     "scheduled_confirmation_date": "scheduled_confirmation_date", "family_background": "family_background",
+    "planned_end_date": "custom_asoud_planned_end_date",
 }
 
 # Persian labels of Employee fields, for change history. Values are never exposed.
@@ -58,6 +59,7 @@ EMPLOYEE_FIELD_LABELS = {
     "relation": "نسبت تماس اضطراری", "company_email": "ایمیل سازمانی", "branch": "شعبه",
     "reports_to": "مدیر مستقیم", "final_confirmation_date": "پایان دوره آزمایشی",
     "scheduled_confirmation_date": "تاریخ برنامه‌ریزی‌شدهٔ تأیید", "family_background": "اطلاعات خانوادگی",
+    "custom_asoud_planned_end_date": "پایان برنامه‌ریزی‌شدهٔ همکاری",
     "contract_end_date": "پایان قرارداد", "notice_number_of_days": "مهلت اعلام",
     "bank_name": "اطلاعات بانکی", "bank_ac_no": "اطلاعات بانکی", "iban": "اطلاعات بانکی",
     "status": "وضعیت همکاری", "relieving_date": "تاریخ پایان همکاری", "image": "تصویر",
@@ -140,6 +142,10 @@ def validate_job_pair(company, department, designation):
 
 
 def _assignable_filters(key, company):
+    if key == "job_title":
+        from asoud_erp.services.organization_designations import options
+
+        return {"name": ["in", [row.name for row in options(company)]]}
     if key == "department":
         return {"company": company, "disabled": 0, "name": ["in", assignable_departments(company)]}
     if key == "reports_to":
@@ -178,12 +184,16 @@ def resolve_link(key, value, company):
 
 
 def profile_options(company):
+    from asoud_erp.services.organization_designations import options
     from asoud_erp.services.person_identity import employee_codes
 
     result = {}
     chart = chart_jobs(company)
     for key, (doctype, label) in LINK_FIELDS.items():
         if key == "reports_to":
+            continue
+        if key == "job_title":
+            result[key] = [{"name": row.name, "label": row.designation_name} for row in options(company)]
             continue
         filters = _assignable_filters(key, company)
         result[key] = [

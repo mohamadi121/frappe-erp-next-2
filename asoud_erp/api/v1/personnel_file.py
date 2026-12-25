@@ -333,6 +333,8 @@ def _employment(person, employee, row, today, standing, versions=()):
             "scheduled_confirmation_date": str(employee.scheduled_confirmation_date or ""),
             "final_confirmation_date": str(employee.final_confirmation_date or ""),
             "contract_end_date": str(employee.contract_end_date or ""),
+            "planned_end_date": str(employee.get("custom_asoud_planned_end_date") or ""),
+            "employment_type_changes": _employment_type_history(employee),
             "notice_number_of_days": cint(employee.notice_number_of_days),
             "relieving_date": str(employee.relieving_date or ""),
             "status_changed_at": status_changed_at,
@@ -373,9 +375,12 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
     filters = {"party_type": "Employee", "party_name": employee.name, "docstatus": ["<=", 2 if include_cancelled else 1]}
     if detail_name:
         filters["name"] = detail_name
+    meta = frappe.get_meta("Contract")
+    optional = [field for field in ("custom_asoud_external_number", "custom_asoud_physical_signature")
+                if meta.has_field(field)]
     rows = frappe.get_all("Contract", filters=filters,
                           fields=["name", "start_date", "end_date", "status", "is_signed", "signed_on",
-                                  "docstatus", "contract_terms", "creation", "modified"],
+                                  "docstatus", "contract_terms", "creation", "modified", *optional],
                           order_by="start_date desc, creation desc")
     snapshots = {}
     if rows:
@@ -396,7 +401,10 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
         "name": row.name, "start_date": str(row.start_date or ""), "end_date": str(row.end_date or ""),
         "status": row.status, "is_signed": cint(row.is_signed), "signed_on": str(row.signed_on or ""),
         "docstatus": row.docstatus,
-        "number": snapshots.get(row.name, {}).get("contract_number") if row.docstatus in (1, 2) else None,
+        "number": row.get("custom_asoud_external_number") or (
+            snapshots.get(row.name, {}).get("contract_number") if row.docstatus in (1, 2) else None),
+        "signature_method": "physical" if row.get("custom_asoud_physical_signature") else None,
+        "external_record": row.name not in snapshots,
         "registered_on": snapshots.get(row.name, {}).get("registered_on"),
         "creation": str(row.creation), "modified": str(row.modified),
         "issued_on": snapshots.get(row.name, {}).get("finalized_on") if row.docstatus in (1, 2) else None,
@@ -429,6 +437,34 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
         row["addenda"] = [other["name"] for other in live if other["addendum_of"] == row["name"]]
         row["renewals"] = [other["name"] for other in live if other["renewed_from"] == row["name"]]
     return result
+
+
+def _employment_type_history(employee):
+    from asoud_erp.services.office_permission_scope import hr_subject_access
+
+    doctype = "Employee Promotion"
+    if not frappe.has_permission(doctype, "read") or not hr_subject_access(employee.company, employee.name, doctype):
+        return []
+    promotions = frappe.get_list(doctype,
+        filters={"employee": employee.name, "company": employee.company},
+        fields=["name", "owner", "promotion_date", "docstatus"],
+        order_by="promotion_date desc, creation desc", limit_page_length=70)
+    if not promotions:
+        return []
+    ids = [row.name for row in promotions]
+    changes = {row.parent: row for row in frappe.get_all("Employee Property History",
+        filters={"parenttype": doctype, "parent": ["in", ids], "fieldname": "employment_type"},
+        fields=["parent", "current", "new"])}
+    reasons = {}
+    if changes:
+        for comment in frappe.get_all("Comment", filters={"reference_doctype": doctype,
+            "reference_name": ["in", list(changes)], "comment_type": "Comment"},
+            fields=["reference_name", "content"], order_by="creation asc, name asc"):
+            reasons.setdefault(comment.reference_name, html.unescape(frappe.utils.strip_html(comment.content or "")))
+    return [{"name": row.name, "by": row.owner, "effective_date": str(row.promotion_date),
+             "docstatus": row.docstatus, "from": changes[row.name].current,
+             "to": changes[row.name].new, "reason": reasons.get(row.name)}
+            for row in promotions if row.name in changes]
 
 
 def _salary(employee, row, manager, today):
@@ -927,6 +963,8 @@ def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
     else:
         cards["activity"] = count_card(len(activity), total=len(activity))
 
+    from asoud_erp.services.personnel_dossier_metadata import FAMILY_FIELD
+
     detail = personnel_api.personnel_detail(person, row) if include_detail else None
     return {
         **{key: row[key] for key in ("profile_id", "employee_id", "person_id", "shared_person_code",
@@ -935,6 +973,7 @@ def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
         "identity_link_conflict": bool(row.get("identity_link_conflict")),
         **({"detail": detail} if detail is not None else {}),
         "background_available": bool(employee),
+        "family_available": bool(employee and employee.meta.has_field(FAMILY_FIELD)),
         "can_edit": detail["can_edit"] if detail is not None else personnel_api._manager(person.company),
         "revision": row["revision"],
         "header": _header(person, employee, row, standing),
@@ -1016,6 +1055,20 @@ def get_insurance(name: str) -> dict:
     return success(read(personnel_api._person(name)))
 
 
+@frappe.whitelist(methods=["GET", "POST"])
+def get_personnel_catalog(company: str, kind: str, search=None, start=0) -> dict:
+    from asoud_erp.services.personnel_catalog import list_catalog
+
+    return success(list_catalog(company, kind, search, start))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_personnel_catalog(company: str, kind: str, label: str, name=None, native_level=None, rank=None) -> dict:
+    from asoud_erp.services.personnel_catalog import save_option
+
+    return success(save_option(company, kind, label, name, native_level, rank))
+
+
 @frappe.whitelist(methods=["POST"])
 def save_insurance(name: str, values, revision: str, request_id: str) -> dict:
     """Save a partial insurance edit under an HR write grant and revision."""
@@ -1068,10 +1121,11 @@ def _read_only_self_file(profile):
 
 @frappe.whitelist()
 def get_attendance(name: str, from_date: str | None = None, to_date: str | None = None, start: int = 0,
-                   page_length: int = 50) -> dict:
+                   page_length: int = 50, query: str | None = None) -> dict:
     """Attendance and check-ins of one person per day, newest first, in a bounded date range."""
     from asoud_erp.services.jalali import gregorian_to_jalali, jalali_to_gregorian
     from asoud_erp.services.office_permission_scope import hr_subject_access
+    from asoud_erp.services.personnel_attendance import REASONS, audit_for, can_create, shift_assignments
 
     person = personnel_api._person(name)
     today = getdate()
@@ -1098,6 +1152,12 @@ def get_attendance(name: str, from_date: str | None = None, to_date: str | None 
                for doctype in ("Attendance", "Employee Checkin")):
         return success({**result, "state": "not_permitted"})
     employee = employee_for(person)
+    if can_create(employee):
+        result["manual_reasons"] = REASONS
+    result["company"] = employee.company
+    result["workplace"] = _label("Branch", employee.branch, "branch") or employee.company
+    result["default_shift"] = employee.get("default_shift")
+    result["shifts"] = shift_assignments(employee, first, last)
     attendance = frappe.get_all(
         "Attendance", filters={"employee": employee.name, "company": employee.company, "docstatus": 1,
                                "attendance_date": ["between", [first, last]]},
@@ -1116,16 +1176,36 @@ def get_attendance(name: str, from_date: str | None = None, to_date: str | None 
             late_entry=bool(row.late_entry), early_exit=bool(row.early_exit),
             in_time=str(row.in_time) if row.in_time else None,
             out_time=str(row.out_time) if row.out_time else None, working_hours=flt(row.working_hours))
-    for row in frappe.get_all(
+    checkins = frappe.get_all(
             "Employee Checkin", filters=[["employee", "=", employee.name], ["time", ">=", first],
                                          ["time", "<", last + timedelta(days=1)]],
-            fields=["time", "log_type"], order_by="time asc", limit_page_length=0):
+            fields=["name", "time", "log_type", "shift", "device_id", "creation"],
+            order_by="time asc", limit_page_length=0)
+    audit = audit_for(employee, checkins)
+    for row in checkins:
         day(row.time.date())["checkins"].append({
             "time": str(row.time), "log_type": row.log_type,
-            "log_type_label": LOG_TYPE_LABELS.get(row.log_type, "تردد")})
+            "log_type_label": LOG_TYPE_LABELS.get(row.log_type, "تردد"),
+            "shift": row.shift, "recorded_at": str(row.creation),
+            **({"source": "ثبت دستی", **audit[row.name]} if row.name in audit else {}),
+        })
     statuses = [row.status for row in attendance]
+    search = str(query or "").strip().casefold()[:120]
+    matching = []
+    for key in sorted(days, reverse=True):
+        row = days[key]
+        jalali = gregorian_to_jalali(getdate(key))
+        date_text = f"{jalali[0]:04d}/{jalali[1]:02d}/{jalali[2]:02d}"
+        haystack = " ".join(str(value or "") for value in [
+            row["date"], date_text, row["status_label"],
+            "تأخیر" if row["late_entry"] else "",
+            "خروج زودهنگام" if row["early_exit"] else "",
+            *(f"{event['log_type_label']} {event['time']} {event['shift'] or ''}" for event in row["checkins"]),
+        ])
+        if not search or search in haystack.casefold():
+            matching.append(row)
     result.update(
-        rows=[days[key] for key in sorted(days, reverse=True)][start:start + length], total=len(days),
+        rows=matching[start:start + length], total=len(matching),
         state="ok" if days else "not_recorded",
         summary={"present": statuses.count("Present") + statuses.count("Work From Home"),
                  "absent": statuses.count("Absent"), "on_leave": statuses.count("On Leave"),
@@ -1134,6 +1214,14 @@ def get_attendance(name: str, from_date: str | None = None, to_date: str | None 
                  "early_exits": sum(1 for row in attendance if row.early_exit),
                  "unprocessed_days": sum(1 for row in days.values() if row["status"] is None)} if days else None)
     return success(result)
+
+
+@frappe.whitelist(methods=["POST"])
+def create_manual_checkins(name: str, values, request_id: str) -> dict:
+    from asoud_erp.services.personnel_attendance import create
+
+    _person, employee = _employee_of(name)
+    return success(create(employee, values, request_id))
 
 
 # ---------------------------------------------------------------- HR writes
@@ -1184,7 +1272,8 @@ def _reject_duplicate(employee: str, start, end, current: str) -> None:
 @frappe.whitelist(methods=["POST"])
 def save_contract(name: str, start_date: str, terms: str, end_date: str | None = None, contract: str | None = None,
                   is_signed: int = 0, file: str | None = None, filename: str | None = None,
-                  submit: int = 0) -> dict:
+                  submit: int = 0, external_number: str | None = None, signed_on: str | None = None,
+                  external_revision: str | None = None) -> dict:
     """Creates or edits (while draft) an ERPNext Contract with the employee as party.
 
     ``file`` is an optional base64 PDF/PNG/JPEG of the signed contract, stored privately.
@@ -1213,16 +1302,36 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
             frappe.throw(_("This contract belongs to another party"), frappe.PermissionError)
         if doc.docstatus != 0:
             frappe.throw(_("A submitted contract cannot be edited; cancel and amend it in ERPNext"))
+        if external_revision is not None and external_revision != str(doc.modified):
+            frappe.throw("پیش‌نویس قرارداد تغییر کرده است. آن را دوباره بارگیری کنید.", frappe.TimestampMismatchError)
         existing = frappe.db.get_value("ASOUD Form Entry", {"company": employee.company,
             "reference_doctype": "Contract", "reference_name": doc.name}, "values_json")
         snapshot = json.loads(existing or "{}")
-        if snapshot.get("addendum"):
-            frappe.throw(_("پیش‌نویس الحاقیه را از فرم صدور قرارداد ویرایش کنید."))
-        if snapshot.get("renewed_from"):
-            frappe.throw(_("پیش‌نویس تمدید را از فرم صدور قرارداد ویرایش کنید."))
+        if snapshot:
+            frappe.throw(_("پیش‌نویس این سند را از فرم صدور قرارداد ویرایش کنید."))
     else:
         doc = frappe.new_doc("Contract")
         doc.update({"party_type": "Employee", "party_name": employee.name})
+    if external_number is not None:
+        external_number = external_number.strip()
+        if not external_number or len(external_number) > 140 or not doc.meta.has_field("custom_asoud_external_number"):
+            frappe.throw("شمارهٔ قرارداد خارجی معتبر نیست یا فیلد آن هنوز نصب نشده است.")
+        if frappe.db.get_value("Contract", {"party_type": "Employee", "party_name": employee.name,
+            "custom_asoud_external_number": external_number, "docstatus": ["<", 2], "name": ["!=", contract or ""]},
+            "name", for_update=True):
+            frappe.throw("این شمارهٔ قرارداد خارجی برای همین پرسنل قبلاً ثبت شده است.")
+        doc.custom_asoud_external_number = external_number
+    if signed_on is not None or (external_number is not None and cint(is_signed)):
+        if not cint(is_signed) or not signed_on or not doc.meta.has_field("custom_asoud_physical_signature"):
+            frappe.throw("تاریخ واقعی امضای فیزیکی را ثبت کنید.")
+        try:
+            actual_date = as_date(signed_on)
+        except (ValueError, TypeError):
+            actual_date = None
+        if not actual_date or actual_date > getdate():
+            frappe.throw("تاریخ واقعی امضا معتبر نیست یا در آینده است.")
+        doc.custom_asoud_physical_signature = 1
+        doc.signed_on = actual_date
     # Editing other text of an existing record must not be blocked by older duplicates.
     if not contract or (as_date(doc.start_date), as_date(doc.end_date)) != (start, end):
         _reject_duplicate(employee.name, start, end, contract or "")
@@ -1231,9 +1340,9 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
         "contract_terms": html.escape(terms.strip()).replace("\n", "<br>"),
         "is_signed": cint(is_signed), "party_full_name": employee.employee_name,
     })
-    if cint(is_signed) and not doc.signee:
-        doc.signee = employee.employee_name
-        doc.signed_on = frappe.utils.now_datetime()
+    if cint(is_signed):
+        doc.signee = doc.signee or employee.employee_name
+        doc.signed_on = doc.signed_on or frappe.utils.now_datetime()
     doc.save()
     if file:
         _attach("Contract", doc.name, file, filename)

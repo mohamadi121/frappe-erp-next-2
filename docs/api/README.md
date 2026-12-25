@@ -53,6 +53,8 @@ Module references: [module map](../backend-roadmap.md) ·
 
 ## Calling a method
 
+See [personnel dossier integration](personnel-dossier.md) for employment, external contracts, and salary drafts.
+
 ```
 POST /api/method/asoud_erp.api.v1.<module>.<method>
 Content-Type: application/json

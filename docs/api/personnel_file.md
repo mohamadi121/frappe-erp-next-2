@@ -337,3 +337,17 @@ Home quick actions map to: درخواست‌ها → `workflow_request` / [reque
 حضور و غیاب → `hr_self_service.create_checkin` / `list_my_attendance`, گزارش کار →
 `hr.save_report`, مکاتبات → `hr.list_communications`, اطلاعات من →
 `get_my_personnel_file`, مدارک → `get_my_personnel_file().documents`.
+# تکمیل پرونده و مراجع پرسنلی
+
+`get_background` و `save_background` علاوه بر بخش‌های قبلی، کلیدهای `family` و `supplementary_insurance` را برای جداول فرزند Employee می‌پذیرند. همان محدودیت شرکت، مجوز Employee، شناسهٔ ردیف، نسخهٔ پرونده و رسید درخواست برقرار است. اطلاعات خانوادگی در فهرست عمومی پرسنل قرار نمی‌گیرد. `family` تعداد فرزندان و افراد تحت تکفل را از ردیف‌های ثبت‌شده استخراج می‌کند. حذف عضو دارای پیوند پوشش رد می‌شود. در جداول تکمیلی حذف به معنی بایگانی است. شناسهٔ افراد تحت پوشش فقط از اعضای همان Employee پذیرفته می‌شود.
+
+بخش `education` فیلدهای اختیاری `start_year`، `study_status`، `grade_scale` و `document_id` را اضافه می‌کند. سال‌های جدید شمسی هستند و سال‌های قدیمی بدون تبدیل حفظ می‌شوند. گزینهٔ مقطع، `qualification` و `level` استاندارد را بدون تعویض ردیف پر می‌کند. `document_id` فقط سند قابل خواندن همان Employee است و فایل دوباره ذخیره نمی‌شود. بالاترین مدرک از ردیف‌های تکمیل‌شدهٔ قابل رتبه‌بندی مشتق می‌شود.
+
+`get_personnel_catalog(company, kind, search?, start?)` گزینه‌های مراجع مجاز و صفحه‌بندی‌شده را می‌دهد. `save_personnel_catalog(company, kind, label, name?, native_level?, rank?)` گزینهٔ شرکت را ایجاد یا ویرایش می‌کند. `kind` یکی از `qualification`، `field_of_study`، `institution`، `insurance_type` یا `insurance_provider` است. ایجاد و ویرایش مراجع به مجوز مدیریت شرکت و بیمه‌گر به مجوز بومی DocType Employee Health Insurance نیاز دارند. بیمه‌گر به‌صورت مرجع استاندارد مشترک ذخیره می‌شود. هیچ قالبی خودکار ثبت نمی‌شود.
+
+`get_insurance` بدنهٔ سازگار را با `provider_access` و `coverage.coverage_reason` توسعه می‌دهد. شمارهٔ بیمه همچنان رشته است و اطلاعات کارگاه طبق اولویت شعبه و شرکت خوانده می‌شود.
+
+محاسبهٔ کارکرد ماهانه و روزانه در مرحلهٔ بعد به تقویم و شیفت مصوب، نسبت‌دادن
+تردد شب به روز کاری، قواعد استراحت، تطبیق Attendance با درخواست‌های تأییدشده
+و سیاست‌های جداگانهٔ حدمجاز و گردکردن اضافه‌کاری نیاز دارد. اکنون فقط
+`Attendance.working_hours` موجود به نمایش درمی‌آید.

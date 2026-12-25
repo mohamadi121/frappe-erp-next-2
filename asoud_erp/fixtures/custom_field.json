@@ -79,6 +79,40 @@
   },
   {
     "doctype": "Custom Field",
+    "name": "Contract-custom_asoud_external_number",
+    "dt": "Contract",
+    "module": "ASOUD ERP",
+    "fieldname": "custom_asoud_external_number",
+    "label": "External Contract Number",
+    "fieldtype": "Data",
+    "insert_after": "end_date",
+    "search_index": 1,
+    "no_copy": 1
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "Contract-custom_asoud_physical_signature",
+    "dt": "Contract",
+    "module": "ASOUD ERP",
+    "fieldname": "custom_asoud_physical_signature",
+    "label": "Physical Signature Recorded",
+    "fieldtype": "Check",
+    "insert_after": "signed_on",
+    "no_copy": 1
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "Employee-custom_asoud_planned_end_date",
+    "dt": "Employee",
+    "module": "ASOUD ERP",
+    "fieldname": "custom_asoud_planned_end_date",
+    "label": "Planned Employment End Date",
+    "fieldtype": "Date",
+    "insert_after": "contract_end_date",
+    "no_copy": 1
+  },
+  {
+    "doctype": "Custom Field",
     "name": "Leave Application-asoud_request",
     "dt": "Leave Application",
     "module": "ASOUD ERP",

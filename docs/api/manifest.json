@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 457,
+  "method_count": 461,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -2797,6 +2797,18 @@
           "required": true,
           "type": "str"
         },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": false,
+          "type": "str | None"
+        },
+        "from_date": {
+          "default": null,
+          "name": "from_date",
+          "required": false,
+          "type": "str | None"
+        },
         "page_length": {
           "default": 20,
           "name": "page_length",
@@ -2820,9 +2832,23 @@
           "name": "status",
           "required": false,
           "type": "str | None"
+        },
+        "to_date": {
+          "default": null,
+          "name": "to_date",
+          "required": false,
+          "type": "str | None"
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data[]": {
+          "employee": "string",
+          "external_record": "boolean",
+          "signature_method": "physical | null",
+          "signed_on": "string"
+        }
+      }
     },
     "asoud_erp.api.v1.employment_contracts.prepare_contract": {
       "description": null,
@@ -5868,6 +5894,18 @@
           "required": false,
           "type": "str | None"
         },
+        "insurance_branch_code": {
+          "default": null,
+          "name": "insurance_branch_code",
+          "required": false,
+          "type": "str | None"
+        },
+        "is_group": {
+          "default": null,
+          "name": "is_group",
+          "required": false,
+          "type": "bool | None"
+        },
         "landline": {
           "default": null,
           "name": "landline",
@@ -5879,6 +5917,12 @@
           "name": "national_id",
           "required": false,
           "type": "str | None"
+        },
+        "new_branches": {
+          "default": null,
+          "name": "new_branches",
+          "required": false,
+          "type": "list | str | None"
         },
         "office_type": {
           "default": null,
@@ -5925,6 +5969,12 @@
         "website": {
           "default": null,
           "name": "website",
+          "required": false,
+          "type": "str | None"
+        },
+        "workshop_code": {
+          "default": null,
+          "name": "workshop_code",
           "required": false,
           "type": "str | None"
         }
@@ -6286,6 +6336,36 @@
         }
       },
       "pilot": false
+    },
+    "asoud_erp.api.v1.organization.save_designation": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.organization.save_designation",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "title": {
+          "default": null,
+          "name": "title",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "designation_name": "string",
+          "name": "string"
+        }
+      }
     },
     "asoud_erp.api.v1.organization.save_unit": {
       "description": null,
@@ -7112,6 +7192,12 @@
           "required": true,
           "type": null
         },
+        "draft": {
+          "default": null,
+          "name": "draft",
+          "required": false,
+          "type": "str | None"
+        },
         "employee": {
           "default": null,
           "name": "employee",
@@ -7133,6 +7219,12 @@
         "payroll_payable_account": {
           "default": null,
           "name": "payroll_payable_account",
+          "required": false,
+          "type": "str | None"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
           "required": false,
           "type": "str | None"
         },
@@ -7208,6 +7300,12 @@
           "name": "string",
           "reference": "object | null",
           "revision": "string"
+        },
+        "records[].change_history[]": {
+          "at": "datetime string",
+          "by": "string",
+          "changes": "array",
+          "reason": "string"
         },
         "records[].history[]": {
           "at": "datetime string",
@@ -7329,9 +7427,27 @@
           "name": "initial_employee",
           "required": false,
           "type": "str | None"
+        },
+        "resume_draft": {
+          "default": 0,
+          "name": "resume_draft",
+          "required": false,
+          "type": "int"
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "assignment_draft": "object (when resumable)",
+          "can_manage_structures": "boolean",
+          "salary_structure_state": "ready | not_configured | not_permitted"
+        },
+        "salary_structures[]": {
+          "currency": "string",
+          "name": "string",
+          "payroll_frequency": "string"
+        }
+      }
     },
     "asoud_erp.api.v1.payroll.save_employee_compensation_record": {
       "description": "Create or edit an authorized Additional Salary draft.",
@@ -7357,6 +7473,12 @@
         "name": {
           "default": null,
           "name": "name",
+          "required": false,
+          "type": "str | None"
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
           "required": false,
           "type": "str | None"
         },
@@ -7995,6 +8117,42 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.personnel_file.create_manual_checkins": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.personnel_file.create_manual_checkins",
+      "parameters": {
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": true,
+          "type": "str"
+        },
+        "values": {
+          "default": null,
+          "name": "values",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "replayed": "boolean",
+          "saved": "boolean"
+        }
+      }
+    },
     "asoud_erp.api.v1.personnel_file.get_attendance": {
       "description": "Attendance and check-ins of one person per day, newest first, in a bounded date range.",
       "effectful": false,
@@ -8022,6 +8180,12 @@
           "name": "page_length",
           "required": false,
           "type": "int"
+        },
+        "query": {
+          "default": null,
+          "name": "query",
+          "required": false,
+          "type": "str | None"
         },
         "start": {
           "default": 0,
@@ -8170,6 +8334,57 @@
         }
       }
     },
+    "asoud_erp.api.v1.personnel_file.get_personnel_catalog": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.personnel_file.get_personnel_catalog",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "kind": {
+          "default": null,
+          "name": "kind",
+          "required": true,
+          "type": "str"
+        },
+        "search": {
+          "default": null,
+          "name": "search",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "can_create": "boolean",
+          "next_start": "integer | null",
+          "presets": "array",
+          "state": "string"
+        },
+        "rows[]": {
+          "id": "string",
+          "label": "string",
+          "native_level": "string | null",
+          "rank": "integer | null"
+        }
+      }
+    },
     "asoud_erp.api.v1.personnel_file.get_personnel_file": {
       "description": "The full personnel file by Employee or profile ID (HR, or the employee themselves).",
       "effectful": false,
@@ -8202,6 +8417,10 @@
           "revision": "string",
           "shared_person_code": "string | null",
           "user_id": "string | null"
+        },
+        "employment": {
+          "employment_type_changes": "array",
+          "planned_end_date": "string"
         },
         "organization": {
           "employee_number": "string | null"
@@ -8283,6 +8502,18 @@
           "required": false,
           "type": "str | None"
         },
+        "external_number": {
+          "default": null,
+          "name": "external_number",
+          "required": false,
+          "type": "str | None"
+        },
+        "external_revision": {
+          "default": null,
+          "name": "external_revision",
+          "required": false,
+          "type": "str | None"
+        },
         "file": {
           "default": null,
           "name": "file",
@@ -8306,6 +8537,12 @@
           "name": "name",
           "required": true,
           "type": "str"
+        },
+        "signed_on": {
+          "default": null,
+          "name": "signed_on",
+          "required": false,
+          "type": "str | None"
         },
         "start_date": {
           "default": null,
@@ -8420,6 +8657,62 @@
         }
       },
       "pilot": false
+    },
+    "asoud_erp.api.v1.personnel_file.save_personnel_catalog": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.personnel_file.save_personnel_catalog",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "kind": {
+          "default": null,
+          "name": "kind",
+          "required": true,
+          "type": "str"
+        },
+        "label": {
+          "default": null,
+          "name": "label",
+          "required": true,
+          "type": "str"
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": false,
+          "type": null
+        },
+        "native_level": {
+          "default": null,
+          "name": "native_level",
+          "required": false,
+          "type": null
+        },
+        "rank": {
+          "default": null,
+          "name": "rank",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "id": "string",
+          "label": "string",
+          "native_level": "string | null",
+          "rank": "integer | null"
+        }
+      }
     },
     "asoud_erp.api.v1.personnel_introduction_letters.finalize_letter": {
       "description": null,
@@ -9692,6 +9985,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.salary_change_orders.get_salary_change_order",
       "parameters": {
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": false,
+          "type": "str | None"
+        },
         "name": {
           "default": null,
           "name": "name",
@@ -9810,6 +10109,18 @@
           "required": true,
           "type": "str"
         },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": false,
+          "type": "str | None"
+        },
+        "from_date": {
+          "default": null,
+          "name": "from_date",
+          "required": false,
+          "type": "str | None"
+        },
         "limit_page_length": {
           "default": 20,
           "name": "limit_page_length",
@@ -9833,6 +10144,12 @@
           "name": "status",
           "required": false,
           "type": "str"
+        },
+        "to_date": {
+          "default": null,
+          "name": "to_date",
+          "required": false,
+          "type": "str | None"
         }
       },
       "pilot": false
@@ -9922,6 +10239,12 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.salary_change_orders.save_salary_change_order",
       "parameters": {
+        "amends": {
+          "default": null,
+          "name": "amends",
+          "required": false,
+          "type": "str | None"
+        },
         "company": {
           "default": null,
           "name": "company",
@@ -9987,6 +10310,12 @@
           "name": "revision",
           "required": false,
           "type": "int"
+        },
+        "scope_employee": {
+          "default": null,
+          "name": "scope_employee",
+          "required": false,
+          "type": "str | None"
         },
         "values": {
           "default": null,
@@ -12105,6 +12434,24 @@
           "name": "company",
           "required": true,
           "type": "str"
+        },
+        "insurance_branch_code": {
+          "default": null,
+          "name": "insurance_branch_code",
+          "required": false,
+          "type": "str | None"
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": false,
+          "type": "str | None"
+        },
+        "workshop_code": {
+          "default": null,
+          "name": "workshop_code",
+          "required": false,
+          "type": "str | None"
         }
       },
       "pilot": false
@@ -12357,6 +12704,18 @@
           "required": false,
           "type": "str | None"
         },
+        "insurance_branch_code": {
+          "default": null,
+          "name": "insurance_branch_code",
+          "required": false,
+          "type": "str | None"
+        },
+        "is_group": {
+          "default": null,
+          "name": "is_group",
+          "required": false,
+          "type": "bool | None"
+        },
         "landline": {
           "default": null,
           "name": "landline",
@@ -12368,6 +12727,12 @@
           "name": "national_id",
           "required": false,
           "type": "str | None"
+        },
+        "new_branches": {
+          "default": null,
+          "name": "new_branches",
+          "required": false,
+          "type": "list | str | None"
         },
         "office_type": {
           "default": null,
@@ -12420,6 +12785,12 @@
         "website": {
           "default": null,
           "name": "website",
+          "required": false,
+          "type": "str | None"
+        },
+        "workshop_code": {
+          "default": null,
+          "name": "workshop_code",
           "required": false,
           "type": "str | None"
         }

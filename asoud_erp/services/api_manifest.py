@@ -63,6 +63,24 @@ PERSONNEL_REFERENCE = {
 }
 
 _RESPONSE_FIELDS = {
+    "asoud_erp.api.v1.organization.save_designation": {"data": {"name": "string", "designation_name": "string"}},
+    "asoud_erp.api.v1.personnel_file.get_personnel_catalog": {
+        "data": {"next_start": "integer | null", "can_create": "boolean", "state": "string", "presets": "array"},
+        "rows[]": {"id": "string", "label": "string", "native_level": "string | null", "rank": "integer | null"},
+    },
+    "asoud_erp.api.v1.personnel_file.save_personnel_catalog": {
+        "data": {"id": "string", "label": "string", "native_level": "string | null", "rank": "integer | null"},
+    },
+    "asoud_erp.api.v1.personnel_file.create_manual_checkins": {"data": {"saved": "boolean", "replayed": "boolean"}},
+    "asoud_erp.api.v1.payroll.payroll_options": {
+        "data": {"salary_structure_state": "ready | not_configured | not_permitted",
+                 "can_manage_structures": "boolean", "assignment_draft": "object (when resumable)"},
+        "salary_structures[]": {"name": "string", "payroll_frequency": "string", "currency": "string"},
+    },
+    "asoud_erp.api.v1.employment_contracts.list_contracts": {
+        "data[]": {"employee": "string", "external_record": "boolean", "signed_on": "string",
+                   "signature_method": "physical | null"},
+    },
     "asoud_erp.api.v1.party.get_form_options": {
         "data": {"personnel_registration": "boolean", "personnel_registration_version": "integer"},
     },
@@ -80,6 +98,7 @@ _RESPONSE_FIELDS = {
         "records[]": {"name": "string", "amount": "decimal string", "docstatus": "integer",
                       "revision": "string", "reference": "object | null", "history": "array"},
         "records[].history[]": {"by": "string", "at": "datetime string"},
+        "records[].change_history[]": {"by": "string", "at": "datetime string", "reason": "string", "changes": "array"},
     },
     "asoud_erp.api.v1.payroll.save_employee_compensation_record": {
         "data": {"company_id": "string", "employee_id": "string", "name": "string",
@@ -110,6 +129,7 @@ _RESPONSE_FIELDS = {
     },
     "asoud_erp.api.v1.personnel_file.get_personnel_file": {
         "data": PERSONNEL_REFERENCE, "organization": {"employee_number": "string | null"},
+        "employment": {"planned_end_date": "string", "employment_type_changes": "array"},
     },
     "asoud_erp.api.v1.personnel_file.get_my_personnel_file": {"data": PERSONNEL_REFERENCE},
 }
