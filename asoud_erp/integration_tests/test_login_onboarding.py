@@ -341,7 +341,7 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         managed_file = personnel_file.get_personnel_file(profile)["data"]
         self.assertTrue(managed_file["can_edit"])
         self.assertFalse(file["can_edit"])
-        flags = {key: False for key in ("can_edit", "can_add_portrait",
+        flags = {key: False for key in ("can_edit", "can_add_records", "can_add_portrait",
                                         "can_remove_portrait", "can_complete_employment")}
         self.assertEqual({**managed_file, "can_edit": False, "detail": {**managed_file["detail"], **flags}}, file)
         with self.assertRaises(frappe.ValidationError):
@@ -1026,14 +1026,26 @@ class TestHrOnboarding(LoginOnboardingBase):
 
     def test_registration_accepts_scoped_branch_type_and_string_personnel_number(self):
         self.login("Administrator")
+        if not frappe.db.exists("ASOUD Company Setup", self.company):
+            frappe.get_doc({"doctype": "ASOUD Company Setup", "company": self.company,
+                            "office_type": "Legal"}).insert()
         kind = frappe.get_doc({"doctype": "Employment Type", "employee_type_name": f"ARCH03 {uuid4().hex[:8]}"}).insert()
         branch = frappe.get_doc({"doctype": "Branch", "branch": f"ARCH03 {uuid4().hex[:8]}",
                                  "company": self.company}).insert()
         self.login(HR_USER)
-        params = dict(account_mode="none", email=None, mobile=None,
+        # A fresh identity keeps this branch/type test independent of committed
+        # registrations from earlier modules and their duplicate-review signals.
+        suffix = uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
+        digits = f"{uuid4().int % 10**9:09d}"
+        remainder = sum(int(value) * (10 - index) for index, value in enumerate(digits)) % 11
+        national_id = digits + str(remainder if remainder < 2 else 11 - remainder)
+        params = dict(account_mode="none", email=None, mobile=None, national_id=national_id,
+                      last_name=f"محمدی {suffix}",
                       personnel_number="۰۰۰۷-I", employment_type=kind.name, branch=branch.name,
                       identity_request_id=str(uuid4()))
         created = self.register(**params)
+        self.assertFalse(created["identity_review_required"])
+        self.assertTrue(created["employee_id"])
         self.assertEqual(created["personnel_number"], "0007-I")
         self.assertEqual(created["employment_type"], kind.name)
         self.assertEqual(created["branch_id"], branch.name)

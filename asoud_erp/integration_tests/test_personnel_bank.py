@@ -190,9 +190,11 @@ class TestPersonnelBank(base.PersonnelFixture):
         hidden = self.details()
         self.assertEqual(hidden["state"], "not_permitted")
         self.assertFalse({"iban", "card_number", "account_number", "bank_name"} & set(hidden))
-        # Record the upstream metadata policy separately from the audited ASOUD API.
+        # A managed account without an Employee grant cannot use native Desk
+        # access, even though its global HR Manager role has base DocPerms.
         native = frappe.get_doc("Employee", self.employee.name)
-        native.check_permission("read")
+        with self.assertRaises(frappe.PermissionError):
+            native.check_permission("read")
         for field in ("iban", "bank_ac_no"):
             self.assertEqual(int(native.meta.get_field(field).permlevel or 0), 0)
         with self.assertRaises(frappe.PermissionError):

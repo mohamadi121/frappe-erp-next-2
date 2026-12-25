@@ -473,7 +473,9 @@ class TestPersonnelFile(FrappeTestCase):
         if orphan:
             with self.assertRaises(frappe.PermissionError) as missing:
                 personnel_file.get_contract_file(orphan_contract)
-            self.assertIn("Employee has no personnel file", str(missing.exception))
+            # Native Employees can have a personnel file without a Party profile;
+            # this caller must still be denied another employee's contract.
+            self.assertIn("به پروندهٔ پرسنلی این فرد دسترسی ندارید.", str(missing.exception))
             self.assertNotIn("orphan.pdf", str(missing.exception))
 
         frappe.set_user("Administrator")

@@ -52,9 +52,10 @@ class TestNativePersonnelCompanyScope(APITestCase):
             self.assertEqual(client.get(doctype, home)["name"], home)
 
     def test_shared_identity_storage_is_accessible_only_through_service_policy(self):
+        from asoud_erp.services.person_identity import allocate
+
         setup_tenancy()
-        identity = frappe.get_doc(doctype="ASOUD Person Identity", organization=self.company,
-                                  person_code="QA5-TECHNICAL-IDENTITY").insert(ignore_permissions=True)
+        identity = frappe.get_doc("ASOUD Person Identity", allocate(self.company))
         with self.assertRaises(frappe.PermissionError):
             frappe.share.add(identity.doctype, identity.name, HR_MANAGER_USER, read=1)
         frappe.set_user(HR_MANAGER_USER)

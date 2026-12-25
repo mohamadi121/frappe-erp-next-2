@@ -29,6 +29,11 @@ class TestSyncReplayPilot(APITestCase):
     def prepare_draft(self):
         from asoud_erp.api.v1.setup import set_default_office
 
+        if not frappe.db.exists("ASOUD Company Setup", self.company):
+            frappe.get_doc({"doctype": "ASOUD Company Setup", "company": self.company,
+                            "office_type": "Legal", "office_saved": 1}).insert()
+        else:
+            frappe.db.set_value("ASOUD Company Setup", self.company, "office_saved", 1)
         frappe.get_doc('User', ACCOUNTANT_USER).add_roles('Accounts Manager')
         frappe.set_user(ACCOUNTANT_USER)
         set_default_office(self.company)

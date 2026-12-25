@@ -84,9 +84,10 @@ class TestPersonIdentity(APITestCase):
             })["data"]["name"]
             for _ in range(3)
         ]
-        expected = sorted(row["id"] for row in personnel.list_personnel(self.company)["data"]["rows"])
+        expected = [row["id"] for row in personnel.list_personnel(self.company)["data"]["rows"]]
         ids = []
         cursor = None
+        cursors = set()
         for _ in range(len(expected) + 1):
             page = personnel.list_personnel(self.company, limit_page_length=2, after=cursor)["data"]
             self.assertLessEqual(len(page["rows"]), 2)
@@ -94,9 +95,15 @@ class TestPersonIdentity(APITestCase):
             cursor = page["next_cursor"]
             if cursor is None:
                 break
-            self.assertEqual(cursor, ids[-1])
+            self.assertNotIn(cursor, cursors)
+            cursors.add(cursor)
+            source, key = cursor.split(":", 1)
+            self.assertIn(source, {"employee", "legacy"})
+            last = page["rows"][-1]
+            self.assertEqual(key, last["employee_id"] if source == "employee" else last["profile_id"])
         self.assertIsNone(cursor)
         self.assertEqual(ids, expected)
+        self.assertEqual(len(ids), len(set(ids)))
         self.assertTrue(set(created).issubset(ids))
 
     def test_completing_personnel_copies_personal_fields_and_keeps_code(self):
