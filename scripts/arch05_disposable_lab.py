@@ -24,22 +24,46 @@ def command(args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
-def start_lab(root, bench, processes):
+def start_lab(root, bench, processes, *, resume=False):
     sites, database, apps, logs = (root / part for part in ("sites", "database", "apps", "logs"))
-    for path in (sites, database, apps, logs, sites / "assets"):
-        path.mkdir()
-    for app in APPS:
-        (apps / app).symlink_to(BACKEND if app == "asoud_erp" else (bench / "apps" / app).resolve(strict=True))
-    (sites / "apps.txt").write_text("\n".join(APPS) + "\n")
     db_socket, redis_socket = root / "db.sock", root / "redis.sock"
     redis = f"unix://{redis_socket}"
-    (sites / "common_site_config.json").write_text(json.dumps({
+    common = {
         "redis_cache": redis, "redis_queue": redis, "redis_socketio": redis,
         "allow_tests": True, "pause_scheduler": 1, "mute_emails": 1,
-    }))
-    with (logs / "db-setup.log").open("wb") as stream:
-        command(["mariadb-install-db", "--no-defaults", f"--datadir={database}",
-                 "--auth-root-authentication-method=normal", "--skip-test-db"], stdout=stream, stderr=subprocess.STDOUT)
+    }
+    db_user = "root"
+    db_env = {key: value for key, value in os.environ.items() if key != "MYSQL_PWD"}
+    if resume:
+        if (not root.name.startswith("asoud-arch05-") or root.parent != Path.home().resolve()
+                or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077
+                or any(not item.is_dir() or item.is_symlink() for item in (sites, database, logs))
+                or json.loads((sites / "common_site_config.json").read_text()) != common
+                or (sites / "apps.txt").read_text().splitlines() != list(APPS)
+                or db_socket.exists() or redis_socket.exists()):
+            raise RuntimeError("Resume requires an inactive, private Phase 5 laboratory")
+        for app in APPS:
+            expected = BACKEND if app == "asoud_erp" else bench / "apps" / app
+            if (apps / app).resolve(strict=True) != expected.resolve(strict=True):
+                raise RuntimeError("Unexpected application source in the private lab")
+        for site, name in DATABASES.items():
+            path = sites / site
+            metadata = json.loads((path / "site_config.json").read_text())
+            if path.is_symlink() or metadata.get("db_socket") != str(db_socket) or metadata.get("db_name") != name:
+                raise RuntimeError("Unexpected restored site configuration")
+            if site == RESTORE:
+                db_user = metadata.get("db_user") or name
+                db_env["MYSQL_PWD"] = metadata["db_password"]
+    else:
+        for path in (sites, database, apps, logs, sites / "assets"):
+            path.mkdir()
+        for app in APPS:
+            (apps / app).symlink_to(BACKEND if app == "asoud_erp" else (bench / "apps" / app).resolve(strict=True))
+        (sites / "apps.txt").write_text("\n".join(APPS) + "\n")
+        (sites / "common_site_config.json").write_text(json.dumps(common))
+        with (logs / "db-setup.log").open("wb") as stream:
+            command(["mariadb-install-db", "--no-defaults", f"--datadir={database}",
+                     "--auth-root-authentication-method=normal", "--skip-test-db"], stdout=stream, stderr=subprocess.STDOUT)
     commands = {
         "mariadb": ["mariadbd", "--no-defaults", f"--datadir={database}", f"--socket={db_socket}",
                     f"--pid-file={root / 'db.pid'}", "--skip-networking", "--innodb-buffer-pool-size=128M",
@@ -52,9 +76,20 @@ def start_lab(root, bench, processes):
             processes.append(subprocess.Popen(args, stdout=stream, stderr=subprocess.STDOUT))
     for _ in range(60):
         if db_socket.exists() and redis_socket.exists() and subprocess.run(
-            ["mariadb-admin", "--no-defaults", f"--socket={db_socket}", "--protocol=socket", "-uroot", "ping"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            ["mariadb-admin", "--no-defaults", f"--socket={db_socket}", "--protocol=socket", f"-u{db_user}", "ping"],
+            env=db_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         ).returncode == 0:
+            settings = command(
+                ["mariadb", "--no-defaults", f"--socket={db_socket}", "--protocol=socket", f"-u{db_user}", "-N", "-B",
+                 "-e", "select @@datadir, @@socket, @@skip_networking"], env=db_env, capture_output=True, text=True,
+            ).stdout.strip().split("\t")
+            redis_port = command(["redis-cli", "-s", str(redis_socket), "--raw", "config", "get", "port"],
+                                 capture_output=True, text=True).stdout.splitlines()
+            if ([Path(settings[0]).resolve(), Path(settings[1]).resolve(), settings[2]] !=
+                    [database.resolve(), db_socket.resolve(), "1"] or redis_port != ["port", "0"]
+                    or root.stat().st_mode & 0o077 or any(path.is_symlink() for path in (sites, database))):
+                raise RuntimeError("Private database, Redis, or file isolation check failed")
+            print("PASS verified private database, socket-only Redis and files before site creation", flush=True)
             return sites, db_socket
         time.sleep(0.5)
     raise RuntimeError("Private local sockets failed to start")
@@ -263,18 +298,32 @@ def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--bench", required=True, type=Path)
     args.add_argument("--approved-test-sites", required=True, choices=[f"{SOURCE},{RESTORE}"])
+    args.add_argument("--resume-lab", type=Path)
+    args.add_argument("--migrate-restored", action="store_true")
     args.add_argument("modules", nargs="*")
     options = args.parse_args()
+    if options.migrate_restored and not options.resume_lab:
+        args.error("--migrate-restored requires --resume-lab")
     bench = options.bench.resolve(strict=True)
-    root = Path(tempfile.mkdtemp(prefix="asoud-arch05-"))
+    root = (options.resume_lab.resolve(strict=True) if options.resume_lab
+            else Path(tempfile.mkdtemp(prefix="asoud-arch05-", dir=Path.home())))
     processes = []
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     sys.path[0:0] = [str(BACKEND), *(str(bench / "apps" / app) for app in APPS[:-1])]
     print(f"Private disposable lab {root}", flush=True)
     try:
-        sites, socket = start_lab(root, bench, processes)
+        sites, socket = start_lab(root, bench, processes, resume=bool(options.resume_lab))
         os.chdir(sites)
+        if options.resume_lab:
+            if options.migrate_restored:
+                from frappe.migrate import SiteMigration
+
+                with connection(RESTORE):
+                    pass
+                SiteMigration().run(RESTORE)
+            run_modules(options.modules)
+            return
         root_password = secrets.token_hex(24)
         command(["mariadb", "--no-defaults", f"--socket={socket}", "--protocol=socket", "-uroot"],
                 input=f"ALTER USER 'root'@'localhost' IDENTIFIED BY '{root_password}';\n".encode(),
