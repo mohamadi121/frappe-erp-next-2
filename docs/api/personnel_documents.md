@@ -18,6 +18,10 @@ Replaced Files are kept and listed in the record's `versions_json`, not as separ
 
 ## Financial documents
 
+The private File download predicate returns `False` when a native linked-record permission check
+raises `PermissionError`. Other errors still propagate. This preserves the office boundary and
+the boolean download contract; it does not grant access through a shared File alias.
+
 Category `Financial` requires the personnel file's financial grant (the person themself does not have it): they
 are left out of `documents` and `detail.records`, and `get_record` (also `native:File:` of any version) refuses
 them. A managed account without the grant cannot create one. The same rule applies to the File itself: native

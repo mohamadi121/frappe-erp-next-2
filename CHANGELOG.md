@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix concurrent personnel-registration replay under repeatable-read isolation and return a boolean denial when native personnel permissions reject a private-file download. Align integration fixtures and assertions with the saved-office, native Employee, scoped-access and partitioned-cursor contracts. No schema migration or data backfill is required.
+
 - Add a test-site-only rehearsal for backfilling verified Employee profile links. The operator can inspect counts before applying eligible links. Existing profile, personnel, accounting, contract and attachment identifiers are preserved.
 
 - Preserve vacancies and dated assignment history in the organization chart. Apply confirmed department, designation and reporting changes through native Employee validation.

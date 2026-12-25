@@ -195,6 +195,8 @@ An authorized caller can pass `profile_id` for an existing individual in the com
 profile and employment-only mode to create an additional relationship. The original Employee and its documents are
 preserved. Use the same `identity_request_id` or `request_id` on retries. Mobile alone never identifies an existing person.
 Uncertain identity matches go through identity review.
+Concurrent retries read the committed Employee and profile links with current, locking reads after
+the registration lock; a transaction's earlier read snapshot must not hide a completed registration.
 
 The existing `person`, `employee`, `user`, `company`, `reused_person`, `account_created`, `roles`, `activation` and
 `hr_lead` keys remain available. Additive keys include `profile_id`, `person_id` (shared identity), `employee_id`, `user_id`,
