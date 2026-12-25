@@ -9,6 +9,7 @@ from asoud_erp.services import office_validation, security_audit
 from asoud_erp.services.delegation import OFFICE_CREATOR_ROLE
 from asoud_erp.services.digits import normalize_numeric_text
 from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services.erpnext_base_data import ensure_erpnext_base_data
 from asoud_erp.services.jalali import jalali_fiscal_period
 from asoud_erp.services.person_identity import _structure, organization_for
 from asoud_erp.services.request_access import company_access, require_company
@@ -247,6 +248,9 @@ def save_office(
             abbreviation = unique_abbreviation(title, lambda value: bool(frappe.db.exists("Company", {"abbr": value})))
         except ValueError as exc:
             frappe.throw(_(str(exc)))
+        # A site whose ERPNext setup wizard never ran has no base data (Warehouse Type,
+        # UOMs, Item Groups); the Company insert below needs it.
+        ensure_erpnext_base_data()
         company_doc = frappe.get_doc(
             {
                 "doctype": "Company",

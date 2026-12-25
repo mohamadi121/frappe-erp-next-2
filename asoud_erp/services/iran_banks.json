@@ -1,0 +1,1943 @@
+{
+ "retrieved": "2026-12-23",
+ "official_source": {
+  "url": "https://cbi.ir/BanksInstitutions/BankInstitute.aspx",
+  "status": "not_obtained",
+  "detail": "HTTP 200 'Request Rejected' page from the site firewall; no list was read. Web Archive was offline."
+ },
+ "caveats": [
+  "No value is confirmed by an official publication.",
+  "multi_source means two or more public lists agree; the lists are community or commercial pages and may copy each other.",
+  "Banks were enumerated from these lists, not from the official list."
+ ],
+ "bin_overrides": [
+  {
+   "prefix": "62198618",
+   "bank": "saman",
+   "label": "بلوبانک",
+   "sources": [
+    "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+    "https://github.com/masoudv/iranbanks/blob/master/banks.js"
+   ]
+  },
+  {
+   "prefix": "62198619",
+   "bank": "saman",
+   "label": "بلوبانک",
+   "sources": [
+    "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+    "https://github.com/masoudv/iranbanks/blob/master/banks.js"
+   ]
+  }
+ ],
+ "banks": [
+  {
+   "key": "markazi",
+   "name_fa": "بانک مرکزی جمهوری اسلامی ایران",
+   "name_en": "Central Bank of Iran",
+   "iban_code": {
+    "value": "010",
+    "confidence": "multi_source",
+    "source_count": 4,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "636795",
+     "confidence": "multi_source",
+     "source_count": 3,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "636797",
+     "confidence": "multi_source",
+     "source_count": 2,
+     "sources": [
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "melli",
+   "name_fa": "بانک ملی ایران",
+   "name_en": "Bank Melli Iran",
+   "iban_code": {
+    "value": "017",
+    "confidence": "multi_source",
+    "source_count": 6,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "603799",
+     "confidence": "multi_source",
+     "source_count": 6,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "170019",
+     "confidence": "multi_source",
+     "source_count": 3,
+     "sources": [
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "sepah",
+   "name_fa": "بانک سپه",
+   "name_en": "Bank Sepah",
+   "iban_code": {
+    "value": "015",
+    "confidence": "multi_source",
+    "source_count": 6,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "589210",
+     "confidence": "multi_source",
+     "source_count": 6,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "504172",
+     "confidence": "single_source",
+     "source_count": 1,
+     "sources": [
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+     ],
+     "conflicting_owners": {
+      "resalat": 6
+     },
+     "use_for_detection": false
+    },
+    {
+     "value": "627381",
+     "confidence": "single_source",
+     "source_count": 1,
+     "sources": [
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+     ],
+     "conflicting_owners": {
+      "ansar": 3
+     },
+     "use_for_detection": false
+    },
+    {
+     "value": "627760",
+     "confidence": "single_source",
+     "source_count": 1,
+     "sources": [
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+     ],
+     "conflicting_owners": {
+      "post": 5
+     },
+     "use_for_detection": false
+    },
+    {
+     "value": "639599",
+     "confidence": "single_source",
+     "source_count": 1,
+     "sources": [
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+     ],
+     "conflicting_owners": {
+      "ghavamin": 3
+     },
+     "use_for_detection": false
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "saderat",
+   "name_fa": "بانک صادرات ایران",
+   "name_en": "Bank Saderat Iran",
+   "iban_code": {
+    "value": "019",
+    "confidence": "multi_source",
+    "source_count": 6,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "603769",
+     "confidence": "multi_source",
+     "source_count": 6,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "903769",
+     "confidence": "multi_source",
+     "source_count": 2,
+     "sources": [
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "mellat",
+   "name_fa": "بانک ملت",
+   "name_en": "Bank Mellat",
+   "iban_code": {
+    "value": "012",
+    "confidence": "multi_source",
+    "source_count": 6,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "610433",
+     "confidence": "multi_source",
+     "source_count": 6,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "991975",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "tejarat",
+   "name_fa": "بانک تجارت",
+   "name_en": "Tejarat Bank",
+   "iban_code": {
+    "value": "018",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "627353",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "585983",
+     "confidence": "multi_source",
+     "source_count": 4,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "maskan",
+   "name_fa": "بانک مسکن",
+   "name_en": "Bank Maskan",
+   "iban_code": {
+    "value": "014",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "628023",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "keshavarzi",
+   "name_fa": "بانک کشاورزی",
+   "name_en": "Bank Keshavarzi",
+   "iban_code": {
+    "value": "016",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "603770",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "639217",
+     "confidence": "multi_source",
+     "source_count": 4,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "refah",
+   "name_fa": "بانک رفاه کارگران",
+   "name_en": "Refah Kargaran Bank",
+   "iban_code": {
+    "value": "013",
+    "confidence": "multi_source",
+    "source_count": 4,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "589463",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "post",
+   "name_fa": "پست بانک ایران",
+   "name_en": "Post Bank of Iran",
+   "iban_code": {
+    "value": "021",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "627760",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": {
+      "sepah": 1
+     },
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "tosee_taavon",
+   "name_fa": "بانک توسعه تعاون",
+   "name_en": "Tosee Taavon Bank",
+   "iban_code": {
+    "value": "022",
+    "confidence": "multi_source",
+    "source_count": 3,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": [
+    {
+     "value": "051",
+     "confidence": "single_source",
+     "source_count": 1,
+     "sources": [
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+     ]
+    }
+   ],
+   "card_bins": [
+    {
+     "value": "502908",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "tosee_saderat",
+   "name_fa": "بانک توسعه صادرات ایران",
+   "name_en": "Export Development Bank of Iran",
+   "iban_code": {
+    "value": "020",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "627648",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "207177",
+     "confidence": "multi_source",
+     "source_count": 4,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "sanat_madan",
+   "name_fa": "بانک صنعت و معدن",
+   "name_en": "Bank of Industry and Mine",
+   "iban_code": {
+    "value": "011",
+    "confidence": "multi_source",
+    "source_count": 3,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": [
+    {
+     "value": "022",
+     "confidence": "single_source",
+     "source_count": 1,
+     "sources": [
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+     ]
+    }
+   ],
+   "card_bins": [
+    {
+     "value": "627961",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "mehr_iran",
+   "name_fa": "بانک قرض‌الحسنه مهر ایران",
+   "name_en": "Mehr Iran Gharzolhasaneh Bank",
+   "iban_code": {
+    "value": "060",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": [
+    {
+     "value": "090",
+     "confidence": "single_source",
+     "source_count": 1,
+     "sources": [
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ]
+    }
+   ],
+   "card_bins": [
+    {
+     "value": "606373",
+     "confidence": "multi_source",
+     "source_count": 6,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "resalat",
+   "name_fa": "بانک قرض‌الحسنه رسالت",
+   "name_en": "Resalat Gharzolhasaneh Bank",
+   "iban_code": {
+    "value": "070",
+    "confidence": "multi_source",
+    "source_count": 6,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "504172",
+     "confidence": "multi_source",
+     "source_count": 6,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": {
+      "sepah": 1
+     },
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "parsian",
+   "name_fa": "بانک پارسیان",
+   "name_en": "Parsian Bank",
+   "iban_code": {
+    "value": "054",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "622106",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "639194",
+     "confidence": "multi_source",
+     "source_count": 4,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "627884",
+     "confidence": "multi_source",
+     "source_count": 3,
+     "sources": [
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "627847",
+     "confidence": "single_source",
+     "source_count": 1,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": false
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "pasargad",
+   "name_fa": "بانک پاسارگاد",
+   "name_en": "Bank Pasargad",
+   "iban_code": {
+    "value": "057",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "502229",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "639347",
+     "confidence": "multi_source",
+     "source_count": 4,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "saman",
+   "name_fa": "بانک سامان",
+   "name_en": "Saman Bank",
+   "iban_code": {
+    "value": "056",
+    "confidence": "multi_source",
+    "source_count": 6,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "621986",
+     "confidence": "multi_source",
+     "source_count": 6,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "eghtesad_novin",
+   "name_fa": "بانک اقتصاد نوین",
+   "name_en": "Eghtesad Novin Bank",
+   "iban_code": {
+    "value": "055",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "627412",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "shahr",
+   "name_fa": "بانک شهر",
+   "name_en": "Shahr Bank",
+   "iban_code": {
+    "value": "061",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "504706",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "502806",
+     "confidence": "multi_source",
+     "source_count": 4,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "day",
+   "name_fa": "بانک دی",
+   "name_en": "Day Bank",
+   "iban_code": {
+    "value": "066",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "502938",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "sina",
+   "name_fa": "بانک سینا",
+   "name_en": "Sina Bank",
+   "iban_code": {
+    "value": "059",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "639346",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "sarmayeh",
+   "name_fa": "بانک سرمایه",
+   "name_en": "Sarmayeh Bank",
+   "iban_code": {
+    "value": "058",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "639607",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "gardeshgari",
+   "name_fa": "بانک گردشگری",
+   "name_en": "Tourism Bank",
+   "iban_code": {
+    "value": "064",
+    "confidence": "multi_source",
+    "source_count": 4,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "505416",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "505426",
+     "confidence": "multi_source",
+     "source_count": 3,
+     "sources": [
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "iran_zamin",
+   "name_fa": "بانک ایران زمین",
+   "name_en": "Iran Zamin Bank",
+   "iban_code": {
+    "value": "069",
+    "confidence": "multi_source",
+    "source_count": 4,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "505785",
+     "confidence": "multi_source",
+     "source_count": 4,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "karafarin",
+   "name_fa": "بانک کارآفرین",
+   "name_en": "Karafarin Bank",
+   "iban_code": {
+    "value": "053",
+    "confidence": "multi_source",
+    "source_count": 4,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "627488",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "502910",
+     "confidence": "multi_source",
+     "source_count": 4,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "khavarmianeh",
+   "name_fa": "بانک خاورمیانه",
+   "name_en": "Middle East Bank",
+   "iban_code": {
+    "value": "078",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "585947",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    },
+    {
+     "value": "505809",
+     "confidence": "multi_source",
+     "source_count": 2,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "melal",
+   "name_fa": "موسسه اعتباری ملل",
+   "name_en": "Melal Credit Institution",
+   "iban_code": {
+    "value": "075",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "606256",
+     "confidence": "multi_source",
+     "source_count": 5,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": [
+    "عسگریه"
+   ],
+   "former_names_sources": [
+    "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+    "https://logito.ir/blog/sheba-code-of-iranian-banks/"
+   ],
+   "active": true,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "iran_venezuela",
+   "name_fa": "بانک مشترک ایران و ونزوئلا",
+   "name_en": "Iran-Venezuela Bi-National Bank",
+   "iban_code": {
+    "value": "095",
+    "confidence": "multi_source",
+    "source_count": 3,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "581874",
+     "confidence": "single_source",
+     "source_count": 1,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": false
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": null,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "tosee_credit",
+   "name_fa": "موسسه اعتباری توسعه",
+   "name_en": "Tosee Credit Institution",
+   "iban_code": {
+    "value": "051",
+    "confidence": "multi_source",
+    "source_count": 3,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory",
+     "https://www.rade.ir/sheba/"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "628157",
+     "confidence": "multi_source",
+     "source_count": 4,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": null,
+   "merged_into": null,
+   "merger_sources": null,
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "ayandeh",
+   "name_fa": "بانک آینده",
+   "name_en": "Ayandeh Bank",
+   "iban_code": {
+    "value": "062",
+    "confidence": "multi_source",
+    "source_count": 5,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+     "https://logito.ir/blog/sheba-code-of-iranian-banks/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "636214",
+     "confidence": "multi_source",
+     "source_count": 6,
+     "sources": [
+      "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": false,
+   "merged_into": "melli",
+   "merger_sources": [
+    "https://www.sarpoosh.com/economy/bank-insurance/bank-insurance1404071776.html",
+    "https://bank.khanesarmaye.com/blog/bank-sheba-codes/"
+   ],
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "noor",
+   "name_fa": "موسسه اعتباری نور",
+   "name_en": "Noor Credit Institution",
+   "iban_code": {
+    "value": "080",
+    "confidence": "multi_source",
+    "source_count": 3,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "507677",
+     "confidence": "multi_source",
+     "source_count": 4,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": false,
+   "merged_into": "melli",
+   "merger_sources": [
+    "https://github.com/amirhossein7/iran-bankit/blob/main/src/banks.js",
+    "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+    "https://pishkhanak.com/tools/iran-banks-directory"
+   ],
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "ansar",
+   "name_fa": "بانک انصار",
+   "name_en": "Ansar Bank",
+   "iban_code": {
+    "value": "063",
+    "confidence": "multi_source",
+    "source_count": 2,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "627381",
+     "confidence": "multi_source",
+     "source_count": 3,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": {
+      "sepah": 1
+     },
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": false,
+   "merged_into": "sepah",
+   "merger_sources": [
+    "http://atmiran.com/cbi-military-banks-merge/",
+    "https://github.com/amirhossein7/iran-bankit/blob/main/src/banks.js",
+    "https://pishkhanak.com/tools/iran-banks-directory"
+   ],
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "ghavamin",
+   "name_fa": "بانک قوامین",
+   "name_en": "Ghavamin Bank",
+   "iban_code": {
+    "value": "052",
+    "confidence": "multi_source",
+    "source_count": 2,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "639599",
+     "confidence": "multi_source",
+     "source_count": 3,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": {
+      "sepah": 1
+     },
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": false,
+   "merged_into": "sepah",
+   "merger_sources": [
+    "http://atmiran.com/cbi-military-banks-merge/",
+    "https://github.com/amirhossein7/iran-bankit/blob/main/src/banks.js",
+    "https://pishkhanak.com/tools/iran-banks-directory"
+   ],
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "hekmat",
+   "name_fa": "بانک حکمت ایرانیان",
+   "name_en": "Hekmat Iranian Bank",
+   "iban_code": {
+    "value": "065",
+    "confidence": "multi_source",
+    "source_count": 2,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "636949",
+     "confidence": "multi_source",
+     "source_count": 3,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": false,
+   "merged_into": "sepah",
+   "merger_sources": [
+    "http://atmiran.com/cbi-military-banks-merge/",
+    "https://github.com/amirhossein7/iran-bankit/blob/main/src/banks.js",
+    "https://pishkhanak.com/tools/iran-banks-directory"
+   ],
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "mehr_eghtesad",
+   "name_fa": "بانک مهر اقتصاد",
+   "name_en": "Mehr Eghtesad Bank",
+   "iban_code": {
+    "value": "079",
+    "confidence": "multi_source",
+    "source_count": 2,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "639370",
+     "confidence": "multi_source",
+     "source_count": 2,
+     "sources": [
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": false,
+   "merged_into": "sepah",
+   "merger_sources": [
+    "http://atmiran.com/cbi-military-banks-merge/",
+    "https://github.com/amirhossein7/iran-bankit/blob/main/src/banks.js",
+    "https://pishkhanak.com/tools/iran-banks-directory"
+   ],
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  },
+  {
+   "key": "kosar",
+   "name_fa": "موسسه اعتباری کوثر",
+   "name_en": "Kosar Credit Institution",
+   "iban_code": {
+    "value": "073",
+    "confidence": "multi_source",
+    "source_count": 2,
+    "sources": [
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   },
+   "iban_code_alternatives": null,
+   "card_bins": [
+    {
+     "value": "505801",
+     "confidence": "multi_source",
+     "source_count": 3,
+     "sources": [
+      "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+      "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ],
+     "conflicting_owners": null,
+     "use_for_detection": true
+    }
+   ],
+   "former_names": null,
+   "former_names_sources": null,
+   "active": false,
+   "merged_into": "sepah",
+   "merger_sources": [
+    "http://atmiran.com/cbi-military-banks-merge/",
+    "https://github.com/amirhossein7/iran-bankit/blob/main/src/banks.js",
+    "https://pishkhanak.com/tools/iran-banks-directory"
+   ],
+   "account_number_lengths": null,
+   "source_url": "https://pishkhanak.com/tools/iran-banks-directory"
+  }
+ ],
+ "conflicts": [
+  {
+   "type": "bin_owner",
+   "value": "504172",
+   "claims": {
+    "sepah": [
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+    ],
+    "resalat": [
+     "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+     "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   }
+  },
+  {
+   "type": "bin_owner",
+   "value": "627381",
+   "claims": {
+    "sepah": [
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+    ],
+    "ansar": [
+     "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   }
+  },
+  {
+   "type": "bin_owner",
+   "value": "627760",
+   "claims": {
+    "sepah": [
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+    ],
+    "post": [
+     "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+     "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   }
+  },
+  {
+   "type": "bin_owner",
+   "value": "639599",
+   "claims": {
+    "sepah": [
+     "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+    ],
+    "ghavamin": [
+     "https://gist.github.com/ahbanavi/7bc6dff01b13d7c718209a5785e6c495",
+     "https://github.com/mehdirzfx/irvalidate/blob/main/src/irvalidate/banks.py",
+     "https://pishkhanak.com/tools/iran-banks-directory"
+    ]
+   }
+  },
+  {
+   "type": "iban_code",
+   "bank": "tosee_taavon",
+   "chosen": "022",
+   "others": [
+    [
+     "051",
+     [
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+     ]
+    ]
+   ]
+  },
+  {
+   "type": "iban_code",
+   "bank": "sanat_madan",
+   "chosen": "011",
+   "others": [
+    [
+     "022",
+     [
+      "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+     ]
+    ]
+   ]
+  },
+  {
+   "type": "iban_code",
+   "bank": "mehr_iran",
+   "chosen": "060",
+   "others": [
+    [
+     "090",
+     [
+      "https://pishkhanak.com/tools/iran-banks-directory"
+     ]
+    ]
+   ]
+  },
+  {
+   "type": "bin_value",
+   "bank": "parsian",
+   "note": "627847 (ekhtebar only) against 627884 (other lists); 627847 kept single_source and not used for detection",
+   "sources": [
+    "https://www.ekhtebar.ir/%D9%BE%DB%8C%D8%B4%E2%80%8C%D8%B4%D9%85%D8%A7%D8%B1%D9%87-%DA%A9%D8%A7%D8%B1%D8%AA%E2%80%8C%D9%87%D8%A7%DB%8C-%D8%B9%D8%A7%D8%A8%D8%B1-%D8%A8%D8%A7%D9%86%DA%A9/",
+    "https://pishkhanak.com/tools/iran-banks-directory"
+   ]
+  },
+  {
+   "type": "bin_owner_neobank",
+   "value": "505785",
+   "note": "mehrnet also assigns it to Bankino (Middle East Bank); others assign Iran Zamin",
+   "sources": [
+    "https://github.com/mehrnet/IranianBanks/blob/main/data/banks.json"
+   ]
+  },
+  {
+   "type": "status",
+   "bank": "tosee_credit",
+   "note": "khanesarmaye says dissolved at the end of 1400; pishkhanak lists it as active",
+   "sources": [
+    "https://bank.khanesarmaye.com/blog/bank-sheba-codes/",
+    "https://pishkhanak.com/tools/iran-banks-directory"
+   ]
+  }
+ ]
+}

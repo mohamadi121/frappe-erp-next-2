@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 437,
+  "method_count": 443,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -6093,6 +6093,18 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.party.get_geo_options": {
+      "description": "Iranian provinces and their cities for the address pickers.",
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.party.get_geo_options",
+      "parameters": {},
+      "pilot": false
+    },
     "asoud_erp.api.v1.party.get_identity_review_options": {
       "description": null,
       "effectful": false,
@@ -6415,6 +6427,12 @@
           "required": false,
           "type": "str | float | None"
         },
+        "operational_roles": {
+          "default": null,
+          "name": "operational_roles",
+          "required": false,
+          "type": "str | list[str] | None"
+        },
         "party_type": {
           "default": null,
           "name": "party_type",
@@ -6466,6 +6484,12 @@
         "registration_number": {
           "default": null,
           "name": "registration_number",
+          "required": false,
+          "type": "str | None"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
           "required": false,
           "type": "str | None"
         },
@@ -7241,6 +7265,122 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.personnel_bank.get_bank_details": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.personnel_bank.get_bank_details",
+      "parameters": {
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.personnel_bank.get_full_bank_details": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.personnel_bank.get_full_bank_details",
+      "parameters": {
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.personnel_bank.list_banks": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.personnel_bank.list_banks",
+      "parameters": {
+        "include_inactive": {
+          "default": 1,
+          "name": "include_inactive",
+          "required": false,
+          "type": "int"
+        },
+        "search": {
+          "default": null,
+          "name": "search",
+          "required": false,
+          "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.personnel_bank.save_bank_details": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.personnel_bank.save_bank_details",
+      "parameters": {
+        "account_holder": {
+          "default": null,
+          "name": "account_holder",
+          "required": false,
+          "type": "str | None"
+        },
+        "account_number": {
+          "default": null,
+          "name": "account_number",
+          "required": false,
+          "type": "str | None"
+        },
+        "bank_name": {
+          "default": null,
+          "name": "bank_name",
+          "required": false,
+          "type": "str | None"
+        },
+        "card_number": {
+          "default": null,
+          "name": "card_number",
+          "required": false,
+          "type": "str | None"
+        },
+        "iban": {
+          "default": null,
+          "name": "iban",
+          "required": false,
+          "type": "str | None"
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": false,
+          "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.personnel_file.add_promotion": {
       "description": "Records an HRMS Employee Promotion; when it is due (today or earlier) it is",
       "effectful": false,
@@ -7339,6 +7479,49 @@
           "name": "title",
           "required": true,
           "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.personnel_file.get_attendance": {
+      "description": "Attendance and check-ins of one person per day, newest first, in a bounded date range.",
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.personnel_file.get_attendance",
+      "parameters": {
+        "from_date": {
+          "default": null,
+          "name": "from_date",
+          "required": false,
+          "type": "str | None"
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        },
+        "page_length": {
+          "default": 50,
+          "name": "page_length",
+          "required": false,
+          "type": "int"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        },
+        "to_date": {
+          "default": null,
+          "name": "to_date",
+          "required": false,
+          "type": "str | None"
         }
       },
       "pilot": false

@@ -1,0 +1,189 @@
+/**
+ * The general person form and the personnel file over HTTP: geo options, revision
+ * check, the file's new fields, banks, and the financial grant. Numbers are synthetic.
+ */
+
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { request, type APIRequestContext } from 'playwright';
+import { ApiSession, errorText, type FrappeResponse } from '../support/api';
+import { PYTHON, RUN_ID, requestId } from '../support/config';
+import { expect, test } from '../support/fixtures';
+import { loadState } from '../support/state';
+
+const state = loadState();
+const FIXTURE = `${__dirname}/../support/py/personnel_file_fixture.py`;
+const PARTY = 'asoud_erp.api.v1.party.';
+const FILE = 'asoud_erp.api.v1.personnel.';
+const BANK = 'asoud_erp.api.v1.personnel_bank.';
+const BANK_NAME = 'بانک ملی ایران';
+
+function iban(code: string): string {
+  const bban = `${code}0000000000000000123`;
+  const check = 98n - (BigInt(`${bban}182700`) % 97n);
+  return `IR${String(check).padStart(2, '0')}${bban}`;
+}
+
+function card(prefix: string): string {
+  const body = prefix.padEnd(15, '0');
+  const total = [...body].reduce((sum, digit, index) => {
+    const value = Number(digit) * (index % 2 === 0 ? 2 : 1);
+    return sum + Math.floor(value / 10) + (value % 10);
+  }, 0);
+  return body + String((10 - (total % 10)) % 10);
+}
+
+function refused(result: FrappeResponse, label: string): void {
+  expect(result.status, `${label}: ${errorText(result)}`).toBe(403);
+}
+
+test.describe.configure({ mode: 'serial' });
+
+let extra: { user: string; office: string; password: string; foreign: string; pdf: string };
+let person = '';
+let employee = '';
+
+test.beforeAll(() => {
+  const output = execFileSync(PYTHON, [FIXTURE, 'setup', state.company, state.second_company, RUN_ID],
+    { encoding: 'utf8', env: process.env });
+  const line = output.split('\n').find(value => value.startsWith('@@PERSONNEL_JSON@@'));
+  if (!line) throw new Error(`fixture printed no state:\n${output}`);
+  extra = JSON.parse(line.slice('@@PERSONNEL_JSON@@'.length));
+});
+
+test.afterAll(() => {
+  if (extra) execFileSync(PYTHON, [FIXTURE, 'cleanup', extra.user, extra.office], { encoding: 'utf8', env: process.env });
+});
+
+const contexts: APIRequestContext[] = [];
+
+/** A session of one of this file's own logins. */
+async function signIn(baseURL: string | undefined, email: string): Promise<ApiSession> {
+  const context = await request.newContext({ baseURL });
+  contexts.push(context);
+  return ApiSession.login(context, email, extra.password);
+}
+
+test.afterEach(async () => {
+  for (const context of contexts.splice(0)) await context.dispose();
+});
+
+test('get_geo_options serves office staff and refuses everyone else', async ({ api }) => {
+  for (const key of ['admin', 'accounts', 'hr'] as const) {
+    const geo = await (await api.login(key)).read<{ provinces: unknown[] }>(`${PARTY}get_geo_options`);
+    expect(geo.provinces, key).toHaveLength(31);
+  }
+  refused(await (await api.login('outsider')).get(`${PARTY}get_geo_options`), 'employee');
+  refused(await (await api.anonymous()).get(`${PARTY}get_geo_options`), 'anonymous');
+});
+
+test('save_party checks the revision, names ignored values and keeps the office boundary', async ({ api, baseURL }) => {
+  const office = await signIn(baseURL, extra.office); // no Employee of their own
+  const form = {
+    company: state.company, party_type: 'Individual', roles: ['Employee'],
+    display_name: `E2E- پرسنل ${RUN_ID}`,
+  };
+  const created = await office.mutate<Record<string, any>>(`${PARTY}save_party`, {
+    ...form, identity_request_id: randomUUID(), employee_gender: 'Male',
+    birth_date: '1990-01-01', date_of_joining: '2025-01-01', mobile: '09121111111',
+  });
+  person = created.name;
+  employee = created.employee;
+  expect(employee).toBeTruthy();
+  expect(created.ignored_fields).toEqual([]);
+
+  const fresh = await office.mutate<Record<string, any>>(`${PARTY}save_party`, {
+    ...form, name: person, revision: created.profile_revision, mobile: '09122222222',
+    date_of_joining: '2025-01-01',
+  });
+  expect(fresh.ignored_fields).toEqual([]);
+  expect(fresh.mobile).toBe('09122222222');
+
+  const stale = await office.post(`${PARTY}save_party`, {
+    ...form, name: person, revision: created.profile_revision, mobile: '09129999999',
+  });
+  expect(stale.status, errorText(stale)).not.toBe(200);
+  expect(errorText(stale)).toContain('پس از باز شدن فرم');
+
+  const unticked = await office.mutate<Record<string, any>>(`${PARTY}save_party`, {
+    ...form, name: person, revision: fresh.profile_revision, roles: ['Other'], mobile: '09122222222',
+    date_of_joining: '2020-01-01',
+  });
+  expect(unticked.ignored_fields).toEqual(['date_of_joining', 'roles']);
+  expect(unticked.roles).toContain('Employee');
+
+  const edit = { ...form, name: person };
+  refused(await (await api.login('outsider')).post(`${PARTY}save_party`, edit), 'employee');
+  refused(await (await api.login('hr')).post(`${PARTY}save_party`, edit), 'HR Manager');
+  refused(await office.post(`${PARTY}save_party`, {
+    ...form, name: extra.foreign, company: state.second_company,
+  }), 'other office');
+});
+
+test('update_personnel stores the new fields for the office HR only', async ({ api }) => {
+  const hr = await api.login('hr');
+  const opened = await hr.read<{ revision: string }>(`${FILE}get_personnel`, { name: person });
+  const values = {
+    secondary_phone: '09123333333', region: 'منطقه ۳', neighborhood: 'محله', plaque: '12', unit: '4',
+    latitude: 35.7, longitude: 51.4, operational_roles: ['صندوق'],
+  };
+  const form = { name: person, values, revision: opened.revision, request_id: requestId('person', 'update') };
+  refused(await (await api.login('outsider')).post(`${FILE}update_personnel`, form), 'employee');
+  refused(await hr.post(`${FILE}update_personnel`, { ...form, name: extra.foreign }), 'other office');
+  const saved = await hr.mutate<{ profile: Record<string, any> }>(`${FILE}update_personnel`, form);
+  for (const [key, value] of Object.entries(values)) expect(saved.profile[key], key).toEqual(value);
+});
+
+test('bank details: masked by default, full only with the financial grant', async ({ api, baseURL }) => {
+  const hr = await api.login('hr');
+  const noGrant = await signIn(baseURL, extra.user);
+  const outsider = await api.login('outsider');
+
+  const banks = await hr.read<{ id: string }[]>(`${BANK}list_banks`);
+  expect(banks.map(row => row.id)).toContain(BANK_NAME);
+  refused(await (await api.anonymous()).get(`${BANK}list_banks`), 'anonymous');
+
+  const numbers = { iban: iban('017'), card_number: card('603799'), account_number: '0012345' };
+  const empty = await hr.read<{ revision: string; state: string }>(`${BANK}get_bank_details`, { name: person });
+  expect(empty.state).toBe('not_recorded');
+  const form = { name: person, bank_name: BANK_NAME, revision: empty.revision, ...numbers };
+  refused(await noGrant.post(`${BANK}save_bank_details`, form), 'no grant save');
+  refused(await outsider.post(`${BANK}save_bank_details`, form), 'employee save');
+  await hr.mutate(`${BANK}save_bank_details`, form);
+
+  const masked = await hr.read<Record<string, any>>(`${BANK}get_bank_details`, { name: person });
+  expect(masked.masked).toBe(true);
+  expect(JSON.stringify(masked)).not.toContain(numbers.iban);
+  expect(JSON.stringify(masked)).not.toContain(numbers.card_number);
+  const full = await hr.mutate<Record<string, any>>(`${BANK}get_full_bank_details`, { name: person });
+  expect(full).toMatchObject({ masked: false, ...numbers });
+
+  const hidden = await noGrant.read<Record<string, any>>(`${BANK}get_bank_details`, { name: person });
+  expect(hidden.state).toBe('not_permitted');
+  expect(hidden.iban).toBeUndefined();
+  refused(await noGrant.post(`${BANK}get_full_bank_details`, { name: person }), 'no grant reveal');
+  refused(await outsider.get(`${BANK}get_bank_details`, { name: person }), 'employee read');
+  refused(await outsider.post(`${BANK}get_full_bank_details`, { name: person }), 'employee reveal');
+  refused(await hr.get(`${BANK}get_bank_details`, { name: extra.foreign }), 'other office read');
+  refused(await hr.post(`${BANK}get_full_bank_details`, { name: extra.foreign }), 'other office reveal');
+});
+
+test('get_record refuses a financial document without the grant', async ({ api, baseURL }) => {
+  const hr = await api.login('hr');
+  const add = (category: string, key: string) => hr.mutate<{ id: string }>(`${FILE}add_record`, {
+    name: person,
+    payload: {
+      kind: 'document', title: `E2E- مدرک ${key}`, date: '2026-01-02', document_category: category,
+      file: extra.pdf, filename: `${key}-${RUN_ID}.pdf`,
+    },
+    request_id: requestId('document', key),
+  });
+  const financial = await add('Financial', 'financial');
+  const ordinary = await add('Other', 'ordinary');
+  const noGrant = await signIn(baseURL, extra.user);
+  await hr.read(`${FILE}get_record`, { name: financial.id });
+  // The same user reads an ordinary document, so the refusal is the grant.
+  await noGrant.read(`${FILE}get_record`, { name: ordinary.id });
+  refused(await noGrant.get(`${FILE}get_record`, { name: financial.id }), 'no grant');
+  refused(await (await api.login('outsider')).get(`${FILE}get_record`, { name: financial.id }), 'employee');
+});

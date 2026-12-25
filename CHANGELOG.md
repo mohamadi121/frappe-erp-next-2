@@ -2,9 +2,26 @@
 
 ## Unreleased
 
-- Add online-only Excel 0.2 import/export for general request definitions. Imports create new drafts in one transaction. Requires the site-specific `asoud_form_excel_origin_key`; no DocType migration and no automatic publication.
+- Add online-only Excel 0.3 import/export for general request and document definitions. Imports create new drafts in one transaction. Requires the site-specific `asoud_form_excel_origin_key`; no DocType migration and no automatic publication.
 
 - Protect specialized HR templates from generic form editing, publishing, copying and status changes. Management metadata routes them to their existing designers. New introduction-letter releases record their canonical form link; existing versions are not changed. No migration is required.
+
+- General person form and personnel file share one Employee creation/linking service and one validation. `save_party` accepts `revision` and refuses a stale save; for a linked person it no longer writes unit, job title, employment type or joining date; a profile waiting for identity review never gets an Employee. The response lists `ignored_fields`, and a linked person keeps the `Employee` role when it is unticked. Refusals of the personnel endpoints are now Persian. `save_party` checks changed bank numbers, including the account number, with the same rules as the bank form. `update_personnel` creates the Employee when an edit completes gender, birth date and joining date. A rename updates the person's own floating detail title.
+- Personnel profile edits secondary phone, website, address details, coordinates (`null` when unset) and additive `operational_roles`; access roles are unchanged. Persian country labels and employment type labels, `party.get_geo_options` (31 provinces and cities, MIT source named in the data file), organisation label for standalone offices, units with positions are selectable.
+- Financial documents are refused by `get_record` and left out of `detail.records` without the financial grant; record endpoints accept `document_type`, `issue_date`, category `Training` and metadata edits without a file.
+- Deploy: run `bench migrate` (new field `ASOUD Party Profile.operational_roles`; patch `v0_21.seed_genders` seeds Male/Female/Other only when the Gender table is empty). Iranian mobile spellings are stored as `09xxxxxxxxx` when changed.
+
+- Personnel documents: document type, issue date, «آموزشی» category, version chain (a replacement keeps the old File out of the main list; a metadata edit needs no new upload), uploader, dates, expiry state and access level; contracts, orders, certificates, letters and payslips appear as read-only references. «مالی» documents are now withheld by the server from callers without the financial grant, including the person themself. Deployment: `bench migrate` (new fields on ASOUD Personnel Record, patch `v0_21.backfill_document_versions`).
+- Bank reference and bank details: ERPNext `Bank` is seeded with Iranian banks (public lists, not centrally confirmed) without renaming existing rows; new `personnel_bank` endpoints validate, mask, audit and store a person's bank details. Deployment: `bench migrate` (custom fields on Bank and Employee, patch `v0_21.seed_banks`).
+
+- Personnel file: each overview card has a `state` that separates zero, not recorded, unavailable, not permitted and not configured; a section that fails to load says so. New additive keys: collaboration status, tenure over employment periods, probation/notice/last status change, missing employment fields, manager source/date/history, salary conflicts and employment status, and a bounded change history with old and new values. New read `personnel_file.get_attendance` with a date range. No schema change.
+- Personnel file, changed values: `service_length` is `null` for an unlinked profile; unit and job display names are Persian; an unscored appraisal has `score: null`; attendance record titles are Persian; `list_contracts` returns `contract_type: null` instead of inventing one.
+- Financial data: IBANs in contract text (every IBAN-shaped value, current or old) are masked for readers without the financial grant other than the person; Files of «مالی» documents are refused on download and left out of File lists; the activity feed omits «مالی» records without the grant.
+- Personnel file, new refusals: a second contract with identical dates, and a designation/department pair that the organization chart places elsewhere.
+
+- Creating an office now installs the missing ERPNext setup-wizard base data (Warehouse Type, units of measure, item groups) once, so a site that never ran the setup wizard no longer fails with «Could not find Warehouse Type: Transit».
+
+- An unexpected non-Persian failure of `onboarding.create_first_office` is written to the Error Log and answered with a Persian sentence carrying its log name.
 
 - Expose secretariat summary counts and separate permission to prepare numbering inputs from permission to save an official period.
 

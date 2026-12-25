@@ -104,6 +104,17 @@ is created and the answer is `{created: false, already_exists: true, office}`; o
 Records `first_office_company/created_by/created_on` in `ASOUD Settings` and `office_admin` on the office.
 Non-admins: `PermissionError`, audited as `onboarding.denied`.
 
+Before a **new** Company is created, `setup.save_office` (which `onboarding.create_first_office` delegates to)
+makes sure the ERPNext base data exists: the setup-wizard fixtures such as the Warehouse Type `Transit`, the
+units of measure and the item groups. When they are missing it installs them once; when they are present
+nothing runs. A site that never ran the ERPNext setup wizard therefore no longer fails with 417
+«Could not find Warehouse Type: Transit».
+
+*Added with the error-reporting change.* When `onboarding.create_first_office` fails with an unexpected error
+whose message is not Persian, the server writes an `Error Log` row titled `create_first_office` and answers
+417 with «ساخت دفتر انجام نشد. خطای سرور ثبت شد؛ کد پیگیری: <Error Log name>». Persian business errors and
+permission errors are unchanged.
+
 ### `onboarding.get_admin_profile()` — GET / `onboarding.save_admin_profile(first_name, last_name, mobile?, national_id?, email?, identity_request_id?)` — POST
 First and last names are sufficient. This attaches one individual Party profile to the existing account;
 it never creates a User, Employee, role or employment record. With a valid office and no identity

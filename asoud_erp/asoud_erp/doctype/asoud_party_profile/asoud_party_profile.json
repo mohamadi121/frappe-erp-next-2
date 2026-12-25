@@ -70,6 +70,7 @@
     "net_salary",
     "access_permissions",
     "employee_roles",
+    "operational_roles",
     "description",
     "roles_text",
     "customer",
@@ -369,6 +370,11 @@
     {
       "fieldname": "employee_roles",
       "label": "Employee Roles JSON",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "operational_roles",
+      "label": "Operational Roles JSON",
       "fieldtype": "Small Text"
     },
     {

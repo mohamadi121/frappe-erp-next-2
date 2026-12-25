@@ -14,6 +14,7 @@ never returned (they stay on the ERPNext Employee form).
 import base64
 import html
 import json
+from datetime import timedelta
 from pathlib import PurePosixPath
 
 import frappe
@@ -22,21 +23,60 @@ from frappe.utils import cint, flt, getdate, strip_html
 
 from asoud_erp.api.v1 import personnel as personnel_api
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import personnel_bank, personnel_documents
+from asoud_erp.services.employment_periods import (
+    collaboration_status,
+    employee_periods,
+    notice_period,
+    probation,
+    tenure,
+)
+from asoud_erp.services.geo import country_label
 from asoud_erp.services.onboarding import own_admin_person
-from asoud_erp.services.personnel_employee import EMPLOYEE_FIELD_LABELS, employee_for, profile_revision
+from asoud_erp.services.organization_labels import organization_label
+from asoud_erp.services.personnel_contract import employment_type_label
+from asoud_erp.services.personnel_employee import (
+    EMPLOYEE_FIELD_LABELS,
+    EMPLOYEE_FIELDS,
+    employee_for,
+    profile_revision,
+)
 from asoud_erp.services.personnel_file import (
+    ATTENDANCE_LABELS,
+    CONTRACT_STATE_LABELS,
+    CORE_FIELD_LABELS,
+    HISTORY_FIELD_LABELS,
+    HISTORY_FIELDS,
+    HISTORY_LIMIT,
     HISTORY_TITLES,
+    LOG_TYPE_LABELS,
+    VALUE_LABELS,
     as_date,
+    attendance_card,
+    contract_card,
     contract_state,
+    count_card,
+    current_salary,
     days_remaining,
-    document_status,
+    failed_card,
+    leave_card,
+    manager_assignment,
+    missing_employment_fields,
+    overlapping_contracts,
+    pair_contradicts,
     promotion_rows,
-    service_length,
     sort_history,
+    tenure_card,
 )
 
 ACTIVITY_LIMIT = 15
 ANNOUNCEMENT_LIMIT = 5
+VERSION_LIMIT = 200
+ATTENDANCE_MAX_DAYS = 366
+BANK_NUMBER_LABELS = {"iban": "شماره شبا", "bank_ac_no": "شماره حساب", "account_number": "شماره حساب",
+                      "asoud_card_number": "شماره کارت", "card_number": "شماره کارت",
+                      "asoud_account_holder": "نام صاحب حساب", "account_holder": "نام صاحب حساب",
+                      "bank_name": "بانک"}
 MAX_FILE_BYTES = 5 * 1024 * 1024
 
 
@@ -71,23 +111,44 @@ def _require_manager():
 
 # ---------------------------------------------------------------- sections
 
-def _header(person, employee, row, today):
+def _standing(person, employee, row, today):
+    """Status and tenure, computed once for every part of the file."""
+    exit_ended = False
+    if employee:
+        from asoud_erp.services.form_execution.exit import ended_employees
+
+        exit_ended = employee.name in ended_employees(person.company, [employee.name])
+    status = collaboration_status(employee.status if employee else "", linked=bool(employee),
+                                  exit_ended=exit_ended)
+    periods, reason = employee_periods(
+        row.get("date_of_joining"), employee.relieving_date, employee.status, today, exit_ended=exit_ended,
+    ) if employee else ([], "not_linked")
+    return {"status": status, "reason": reason, "length": None if reason else tenure(periods, today),
+            "periods": [{"start": str(item["start"]), "end": str(item["end"] or ""),
+                         "current": item["end"] is None or item["end"] >= today} for item in periods]}
+
+
+def _header(person, employee, row, standing):
+    designation_label = organization_label(row.get("job_title_label"))
     return {
         "name": row.get("display_name") or person.get("display_name") or "",
         "employee_code": employee.name if employee else None,
         "shared_person_code": row.get("shared_person_code"),
         "designation": row.get("job_title") or "",
-        "designation_label": row.get("job_title_label") or "",
+        "designation_label": designation_label,
+        "position_label": row.get("position_label") or "",
+        "job_label": designation_label or organization_label(row.get("position_label")),
         "department": row.get("department") or "",
-        "department_name": row.get("department_label") or "",
+        "department_name": organization_label(row.get("department_label")),
         "company": person.company,
         "status": employee.status if employee else "",
+        "collaboration_status": standing["status"],
         "photo_record": row.get("photo_record"),
         "employment_type": row.get("employment_type") or "",
+        "employment_type_label": employment_type_label(row.get("employment_type")),
         "date_of_joining": row.get("date_of_joining") or "",
-        "service_length": service_length(row.get("date_of_joining"), today,
-                                         employee.relieving_date if employee else None,
-                                         status=employee.status if employee else None),
+        "service_length": standing["length"],
+        "periods": standing["periods"],
         "linked": bool(employee),
     }
 
@@ -129,9 +190,68 @@ def _manager_photo(employee: str, company: str):
     return personnel_api.photo_record(manager_profile, employee)
 
 
-def _organization(employee, row):
+def _employee_versions(employee):
+    """Newest native change records of the Employee, as ``(creation, owner, changes)``."""
     if not employee:
-        return {"department": row.get("department") or "", "designation": row.get("job_title") or ""}
+        return []
+    rows = frappe.get_all("Version", filters={"ref_doctype": "Employee", "docname": employee.name},
+                          fields=["creation", "owner", "data"], order_by="creation desc",
+                          limit_page_length=VERSION_LIMIT)
+    return [(str(row.creation), row.owner, _changes(row.data)) for row in rows]
+
+
+def _changes(data):
+    return [change for change in (frappe.parse_json(data or "{}").get("changed") or [])
+            if isinstance(change, list) and len(change) == 3 and str(change[1] or "") != str(change[2] or "")]
+
+
+def _chart_entries(employee):
+    """Every assignment the organization chart has recorded for this Employee."""
+    raw = frappe.db.get_value("ASOUD Organization Chart", {"company": employee.company}, "structure_json")
+    key = f"employee:{employee.name}"
+    return [(position, item) for position in json.loads(raw or "[]")
+            for item in position.get("assignment_history") or [] if item.get("employee") == key]
+
+
+def _names(doctype, field, values, company=None):
+    values = sorted({value for value in values if value})
+    if not values:
+        return {}
+    filters = {"name": ["in", values]}
+    if company:
+        filters["company"] = company
+    return {row.name: row.get(field) or row.name for row in frappe.get_all(
+        doctype, filters=filters, fields=["name", field], limit_page_length=0)}
+
+
+def _manager_history(employee, versions, include_reason):
+    """Recorded manager changes, newest first; nothing is inferred from the current value."""
+    entries = []
+    for _position, item in _chart_entries(employee):
+        for change in item.get("reporting_history") or []:
+            if change.get("status") == "applied" and change.get("before_manager") != change.get("manager"):
+                entries.append({"date": change.get("effective_date"), "manager": change.get("manager"),
+                                "previous": change.get("before_manager"), "source": "chart",
+                                "actor": change.get("actor"), "reason": change.get("reason") or ""})
+    entries.reverse()
+    for creation, owner, changes in versions:
+        entries += [{"date": creation[:10], "manager": new or None, "previous": old or None, "source": "record",
+                     "actor": owner, "reason": ""} for field, old, new in changes if field == "reports_to"]
+    entries.sort(key=lambda row: row["date"] or "", reverse=True)
+    entries = entries[:HISTORY_LIMIT]
+    names = _names("Employee", "employee_name",
+                   [row[key] for row in entries for key in ("manager", "previous")], employee.company)
+    return [{"date": row["date"], "manager": row["manager"], "manager_name": names.get(row["manager"]),
+             "previous": row["previous"], "previous_name": names.get(row["previous"]), "source": row["source"],
+             "by": frappe.utils.get_fullname(row["actor"]) if row["actor"] else "",
+             "reason": row["reason"] if include_reason else ""} for row in entries]
+
+
+def _organization(employee, row, versions=(), include_reason=False):
+    if not employee:
+        return {"department": row.get("department") or "", "designation": row.get("job_title") or "",
+                "manager_source": None, "manager_editable": False, "manager_assigned_on": None,
+                "manager_history": []}
     from asoud_erp.services.personnel_employee import chart_assignment
 
     assigned = chart_assignment(employee.company, employee.name) or {}
@@ -144,7 +264,7 @@ def _organization(employee, row):
         if not values:
             break
         if values.department_name != "All Departments":
-            path.insert(0, values.department_name)
+            path.insert(0, organization_label(values.department_name))
         current = values.parent_department
     manager = None
     if employee.reports_to:
@@ -153,17 +273,23 @@ def _organization(employee, row):
         if values:
             manager = {"employee": values.name, "name": values.employee_name,
                        "designation": values.designation or "",
-                       "department_name": _label("Department", values.department, "department_name"),
+                       "department_name": organization_label(
+                           _label("Department", values.department, "department_name")),
                        "photo_record": _manager_photo(values.name, employee.company)}
+    history = _manager_history(employee, versions, include_reason)
     return {
         "company": employee.company,
         "department": department or "",
-        "department_name": _label("Department", department, "department_name") or "",
+        "department_name": organization_label(_label("Department", department, "department_name")),
         "department_path": path,
         "designation": assigned.get("designation") or employee.designation or "",
         "position_id": assigned.get("position_id"),
         "position_label": assigned.get("title"),
         "manager_mode": assigned.get("manager_mode"),
+        "manager_source": "chart" if assigned else "manual" if employee.reports_to else None,
+        "manager_editable": not assigned,
+        "manager_assigned_on": manager_assignment(history, employee.reports_to),
+        "manager_history": history,
         "branch": employee.branch or "",
         "employee_number": row.get("shared_person_code") or "ثبت نشده",
         "reports_to": manager,
@@ -173,29 +299,25 @@ def _organization(employee, row):
     }
 
 
-def _employment(employee, row, today):
+def _employment(person, employee, row, today, standing, versions=()):
+    values = {"office": person.company, "employee_link": person.employee, **{
+        key: row.get(key) for key in ("employee_gender", "birth_date", "date_of_joining", "national_id",
+                                      "department", "job_title", "employment_type")}}
     data = {
         "employment_type": row.get("employment_type") or "",
+        "employment_type_label": employment_type_label(row.get("employment_type")),
         "date_of_joining": row.get("date_of_joining") or "",
         "status": employee.status if employee else "",
-        "service_length": service_length(row.get("date_of_joining"), today,
-                                         employee.relieving_date if employee else None,
-                                         status=employee.status if employee else None),
+        "collaboration_status": standing["status"],
+        "service_length": standing["length"],
+        "missing_fields": missing_employment_fields(values),
     }
     if employee:
         from asoud_erp.services.office_permission_scope import hr_subject_access
 
-        versions = frappe.get_all(
-            "Version", filters={"ref_doctype": "Employee", "docname": employee.name,
-                                "data": ["like", '%"status"%']},
-            fields=["creation", "data"], order_by="creation desc", limit_page_length=50,
-        )
-        status_changed_at = next((str(version.creation)[:10] for version in versions
-                                  if any(isinstance(change, list) and len(change) == 3
-                                         and change[0] == "status" and change[2] == employee.status
-                                         and change[1] != change[2]
-                                         for change in (frappe.parse_json(version.data or "{}").get("changed") or []))),
-                                 "")
+        changed = next(((creation[:10], old, new) for creation, _owner, changes in versions
+                        for field, old, new in changes if field == "status" and new == employee.status), None)
+        status_changed_at = changed[0] if changed else ""
         settlement = None
         ended = employee.status in ("Left", "Retired")
         if ((ended or personnel_api._manager(employee.company, "read")) and _has("Full and Final Statement")
@@ -220,6 +342,15 @@ def _employment(employee, row, today):
             "notice_number_of_days": cint(employee.notice_number_of_days),
             "relieving_date": str(employee.relieving_date or ""),
             "status_changed_at": status_changed_at,
+            "last_status_change": {
+                "state": "ok" if changed else "not_recorded",
+                "date": changed[0] if changed else None,
+                "from": collaboration_status(changed[1])["label"] if changed else None,
+                "to": collaboration_status(changed[2])["label"] if changed else None,
+            },
+            "probation": probation(employee.scheduled_confirmation_date, employee.final_confirmation_date,
+                                   employee.status, today),
+            "notice": notice_period(cint(employee.notice_number_of_days), employee.status),
             "relieving_reason": (employee.get("reason_for_leaving") or "")
                                 if employee.status in ("Left", "Retired") else "",
             "settlement": settlement,
@@ -250,7 +381,7 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
         filters["name"] = detail_name
     rows = frappe.get_all("Contract", filters=filters,
                           fields=["name", "start_date", "end_date", "status", "is_signed", "signed_on",
-                                  "docstatus", "contract_terms", "creation"],
+                                  "docstatus", "contract_terms", "creation", "modified"],
                           order_by="start_date desc, creation desc")
     snapshots = {}
     if rows:
@@ -264,14 +395,16 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
                 continue
             if isinstance(data, dict):
                 snapshots[entry.reference_name] = {**data, "registered_on": str(entry.creation)[:10]}
-    renewed = {data.get("renewed_from") for data in snapshots.values() if data.get("status") != "rejected"}
-    return [{
+    cancelled = {row.name for row in rows if row.docstatus == 2}
+    renewed = {data.get("renewed_from") for name, data in snapshots.items()
+               if data.get("status") != "rejected" and name not in cancelled}
+    result = [{
         "name": row.name, "start_date": str(row.start_date or ""), "end_date": str(row.end_date or ""),
         "status": row.status, "is_signed": cint(row.is_signed), "signed_on": str(row.signed_on or ""),
         "docstatus": row.docstatus,
         "number": snapshots.get(row.name, {}).get("contract_number") if row.docstatus in (1, 2) else None,
         "registered_on": snapshots.get(row.name, {}).get("registered_on"),
-        "creation": str(row.creation),
+        "creation": str(row.creation), "modified": str(row.modified),
         "issued_on": snapshots.get(row.name, {}).get("finalized_on") if row.docstatus in (1, 2) else None,
         "issuance_state": snapshots.get(row.name, {}).get("status"),
         **({"workflow_request": snapshots.get(row.name, {}).get("workflow_request")} if detail_name else {}),
@@ -289,9 +422,19 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
         "state": ("addendum" if snapshots.get(row.name, {}).get("addendum") else
                   contract_state(row.start_date, row.end_date, row.docstatus, cint(row.is_signed), today)),
         "days_remaining": days_remaining(row.end_date, today),
-        "terms": strip_html(row.contract_terms or "")[:500],
+        # Mask before cutting, or half a number stays at the edge.
+        "terms": personnel_bank.hide_contract_iban(
+            employee.company, employee.name, strip_html(row.contract_terms or ""))[:500],
         "file": _contract_file(row.name),
     } for row in rows]
+    overlaps = overlapping_contracts(result)
+    for row in result:
+        row["status_label"] = CONTRACT_STATE_LABELS[row["state"]]
+        row["overlaps"] = overlaps.get(row["name"], [])
+        live = [other for other in result if other["docstatus"] != 2]
+        row["addenda"] = [other["name"] for other in live if other["addendum_of"] == row["name"]]
+        row["renewals"] = [other["name"] for other in live if other["renewed_from"] == row["name"]]
+    return result
 
 
 def _salary(employee, row, manager, today):
@@ -302,13 +445,15 @@ def _salary(employee, row, manager, today):
     user = frappe.session.user
     scoped = user != "Administrator" and managed(user) and employee and employee.user_id != user
     if scoped and not has_grant(user, employee.company, "Salary Structure Assignment", "read"):
-        return {**result, "visible": False}
+        return {**result, "visible": False, "state": "not_permitted"}
+    result.update(state="unavailable" if not employee else "not_configured", conflict=False,
+                  conflict_date=None, conflicts=[])
     if manager and not employee:
         result["legacy"] = {key: row.get(key) for key in personnel_api.FINANCIAL_FIELDS}
     if not employee or not _has("Salary Structure Assignment"):
         return result
     if not frappe.has_permission("Salary Structure Assignment", "read") and employee.user_id != user:
-        return {**result, "visible": False}
+        return {**result, "visible": False, "state": "not_permitted"}
     result["currency"] = frappe.get_cached_value("Company", employee.company, "default_currency")
     assignments = frappe.get_all("Salary Structure Assignment",
                                  filters={"employee": employee.name, "company": employee.company, "docstatus": 1},
@@ -316,8 +461,16 @@ def _salary(employee, row, manager, today):
                                  order_by="from_date desc, creation desc")
     history = [{"name": a.name, "salary_structure": a.salary_structure, "from_date": str(a.from_date),
                 "base": flt(a.base), "variable": flt(a.variable), "currency": a.currency} for a in assignments]
+    dates = [a["from_date"] for a in history]
+    for assignment in history:
+        assignment["conflict"] = dates.count(assignment["from_date"]) > 1
     result["history"] = history
-    result["current"] = next((a for a in history if as_date(a["from_date"]) <= today), None)
+    result["current"], conflicting = current_salary(history, today)
+    result["state"] = "ok" if result["current"] else "not_recorded"
+    if conflicting:
+        result.update(state="unavailable", conflict=True, conflict_date=conflicting[0]["from_date"],
+                      conflicts=[{key: a[key] for key in ("name", "salary_structure", "from_date")}
+                                 for a in conflicting])
     if manager and not history:
         from asoud_erp.api.v1.payroll import _existing_assignment, can_start_initial_assignment
 
@@ -346,82 +499,203 @@ def _salary(employee, row, manager, today):
 
 
 def _documents(person, employee, today):
-    rows = []
-    records = frappe.get_all(
-        "ASOUD Personnel Record",
-        filters={"party": person.name, "company": person.company, "kind": "document"},
-        fields=["name", "title", "record_date", "document_category", "document_number",
-                "expiry_date", "native_doctype", "native_name"],
-        order_by="record_date desc, creation desc",
-        limit_page_length=0,
-    )
-    linked = {record.native_name for record in records if record.native_doctype == "File" and record.native_name}
-    filenames = {row.name: row.file_name for row in frappe.get_all(
-        "File", filters={"name": ["in", sorted(linked)]}, fields=["name", "file_name"], limit_page_length=0,
-    )} if linked else {}
-    for record in records:
-        filename = filenames.get(record.native_name, "") if record.native_doctype == "File" else ""
-        rows.append({"id": record.name, "title": record.title, "category": record.document_category or "",
-                     "document_number": record.document_number or "", "issue_date": str(record.record_date or ""),
-                     "expiry_date": str(record.expiry_date or ""),
-                     "status": document_status(record.expiry_date, today), "filename": filename})
-    if employee:
-        image = employee.image
-        for file in frappe.get_all("File", filters={"attached_to_doctype": "Employee",
-                                                    "attached_to_name": employee.name, "is_private": 1},
-                                   fields=["name", "file_name", "file_url", "attached_to_field", "creation"],
-                                   order_by="creation desc"):
-            if file.name in linked or file.attached_to_field == "image" or file.file_url == image:
-                continue
-            rows.append({"id": f"native:File:{file.name}", "title": file.file_name, "category": "",
-                         "document_number": "", "issue_date": str(file.creation)[:10], "expiry_date": "",
-                         "status": "no_expiry", "filename": file.file_name})
-    return rows
+    from asoud_erp.services.personnel_documents import list_documents
+
+    return list_documents(person, employee, today)
 
 
-def _history(employee, salary_visible, today):
-    if not employee:
-        return []
+def _history_values(company, pairs):
+    """Persian display of the old and new values of ``(field, value)`` pairs."""
+    wanted: dict = {}
+    for field, value in pairs:
+        wanted.setdefault(field, set()).add(value)
+    units = _names("Department", "department_name", wanted.get("department", set()), company)
+    titles = _names("Designation", "designation_name",
+                    wanted.get("designation", set()) | wanted.get("job_title", set()))
+    people = _names("Employee", "employee_name", wanted.get("reports_to", set()), company)
+
+    def display(field, value):
+        if value in (None, ""):
+            return None
+        if field == "department":
+            return organization_label(units.get(value, value))
+        if field in {"designation", "job_title"}:
+            return organization_label(titles.get(value, value))
+        if field == "reports_to":
+            return people.get(value, value)
+        if field == "employment_type":
+            return employment_type_label(value)
+        if field == "status":
+            return collaboration_status(value)["label"]
+        if field == "is_signed":
+            return "امضاشده" if cint(value) else "امضانشده"
+        if field in {"nationality", "residence_country"}:
+            return country_label(value)
+        return VALUE_LABELS.get(str(value), str(value))
+
+    return display
+
+
+def _change(field, label, old=None, new=None):
+    return {"field": field, "label": label, "old": old, "new": new}
+
+
+def _event(kind, day, changes=(), *, details=None, order=0, reference=None, by=""):
+    if details is None:
+        details = "، ".join(
+            f"{c['label']}: {c['old'] or '—'} ← {c['new'] or '—'}" if c["old"] or c["new"] else c["label"]
+            for c in changes)
+    return {"kind": kind, "title": HISTORY_TITLES[kind], "date": str(day)[:10], "details": details,
+            "order": order, "reference": reference, "changes": list(changes), "by": by}
+
+
+def _version_events(company, versions, labels, *, bank_visible, skip=frozenset()):
+    """One event per change record and kind. ``labels`` are the fields that may be shown."""
+    shown = [(creation, owner, [c for c in changes if c[0] in labels and (c[0], str(c[2] or "")) not in skip])
+             for creation, owner, changes in versions]
+    display = _history_values(company, [(field, value) for _, _, changes in shown
+                                        for field, old, new in changes for value in (old, new)])
     events = []
+    for creation, owner, changes in shown:
+        groups: dict = {}
+        for field, old, new in changes:
+            kind = HISTORY_FIELDS.get(field, "core")
+            if field in BANK_NUMBER_LABELS:
+                if not bank_visible:
+                    continue
+                # Numbers are never copied; only the bank's own name is a value worth showing.
+                old, new = (old, new) if field == "bank_name" else (None, None)
+                kind = "bank"
+            row = _change(field, labels[field], display(field, old), display(field, new))
+            if row not in groups.setdefault(kind, []):
+                groups[kind].append(row)
+        by = frappe.utils.get_fullname(owner) if owner else ""
+        events += [_event(kind, creation, rows, order=4, by=by) for kind, rows in groups.items()]
+    return events
 
-    def add(kind, day, details="", order=0, reference=None):
+
+def _chart_history(employee):
+    events, entries = [], _chart_entries(employee)
+    ordered = sorted(entries, key=lambda entry: str(entry[1].get("started_at") or ""))
+    previous = None
+    for position, item in ordered:
+        title = organization_label(position.get("title"))
+        if item.get("started_at"):
+            events.append(_event("position", item["started_at"],
+                                 [_change("position", "جایگاه", previous, title)], order=3))
+        previous = title
+    changes = [change for _position, item in entries for change in item.get("organization_history") or []]
+    display = _history_values(employee.company, [
+        (field, side.get(field)) for change in changes for side in (change.get("before") or {},
+                                                                   change.get("after") or {})
+        for field in ("department", "designation")])
+    for change in changes:
+        for field, new in (change.get("after") or {}).items():
+            if field in {"department", "designation"}:
+                events.append(_event(HISTORY_FIELDS[field], change.get("effective_date"), [_change(
+                    field, HISTORY_FIELD_LABELS[field], display(field, (change.get("before") or {}).get(field)),
+                    display(field, new))], order=3))
+    return events
+
+
+def _party_versions(person):
+    rows = frappe.get_all("Version", filters={"ref_doctype": "ASOUD Party Profile", "docname": person.name},
+                          fields=["creation", "owner", "data"], order_by="creation desc",
+                          limit_page_length=VERSION_LIMIT)
+    return [(str(row.creation), row.owner, _changes(row.data)) for row in rows]
+
+
+def _history(person, employee, salary_visible, today, *, contracts=(), versions=(), versions_visible=False,
+             bank_visible=False):
+    """Newest first. Returns ``(events, truncated)``; only recorded changes, never inferred ones."""
+    labels = {**CORE_FIELD_LABELS, **HISTORY_FIELD_LABELS,
+              **(BANK_NUMBER_LABELS if bank_visible else {})}
+    events, promoted = [], set()
+    truncated = len(versions) >= VERSION_LIMIT
+    if versions_visible:
+        party = _party_versions(person)
+        truncated = truncated or len(party) >= VERSION_LIMIT
+        # Shared fields of a linked person are recorded on the Employee.
+        allowed = {key: label for key, label in labels.items() if not employee or key not in EMPLOYEE_FIELDS}
+        events += _version_events(person.company, party, allowed, bank_visible=bank_visible)
+    if not employee:
+        events = sort_history(events)
+        return _public(events), truncated or len(events) > HISTORY_LIMIT
+
+    def add(kind, day, details="", order=0, reference=None, changes=()):
         if day:
-            events.append({"kind": kind, "title": HISTORY_TITLES[kind], "date": str(day)[:10],
-                           "details": details, "order": order, "reference": reference})
+            events.append(_event(kind, day, changes, details=details, order=order, reference=reference))
 
     add("joining", employee.date_of_joining, " · ".join(filter(None, [
-        employee.designation, _label("Department", employee.department, "department_name")])))
+        organization_label(employee.designation),
+        organization_label(_label("Department", employee.department, "department_name"))])))
     for row in employee.internal_work_history:
         add("internal", row.from_date, " · ".join(filter(None, [
-            row.designation, _label("Department", row.department, "department_name"), row.branch])), order=1)
+            organization_label(row.designation),
+            organization_label(_label("Department", row.department, "department_name")), row.branch])), order=1)
     if _has("Employee Promotion"):
-        for promotion in frappe.get_all("Employee Promotion", filters={"employee": employee.name, "docstatus": 1},
-                                        fields=["name", "promotion_date"]):
-            details = frappe.get_all("Employee Property History",
-                                     filters={"parent": promotion.name, "parenttype": "Employee Promotion"},
-                                     fields=["property", "current", "new"], order_by="idx asc")
+        promotions = frappe.get_all("Employee Promotion", filters={"employee": employee.name, "docstatus": 1},
+                                    fields=["name", "promotion_date"])
+        details = frappe.get_all(
+            "Employee Property History",
+            filters={"parent": ["in", [row.name for row in promotions]], "parenttype": "Employee Promotion"},
+            fields=["parent", "fieldname", "property", "current", "new"], order_by="parent asc, idx asc",
+        ) if promotions else []
+        display = _history_values(employee.company, [
+            (row.fieldname, value) for row in details for value in (row.current, row.new)])
+        for promotion in promotions:
+            changes = [_change(row.fieldname, HISTORY_FIELD_LABELS.get(row.fieldname, row.property),
+                               display(row.fieldname, row.current), display(row.fieldname, row.new))
+                       for row in details if row.parent == promotion.name]
+            promoted.update((row.fieldname, str(row.new or "")) for row in details if row.parent == promotion.name)
             add("promotion", promotion.promotion_date,
-                "، ".join(f"{d.property}: {d.current or '—'} ← {d.new}" for d in details), 2, promotion.name)
+                "، ".join(f"{c['label']}: {c['old'] or '—'} ← {c['new']}" for c in changes), 2,
+                promotion.name, changes)
     if _has("Employee Transfer"):
         for transfer in frappe.get_all("Employee Transfer", filters={"employee": employee.name, "docstatus": 1},
                                        fields=["name", "transfer_date", "new_company"]):
             add("transfer", transfer.transfer_date, transfer.new_company or "", 2, transfer.name)
-    for contract in frappe.get_all("Contract", filters={"party_type": "Employee", "party_name": employee.name,
-                                                        "docstatus": 1},
-                                   fields=["name", "start_date", "end_date"]):
-        add("contract", contract.start_date,
-            f"{contract.start_date or ''} تا {contract.end_date or 'نامحدود'}", 3, contract.name)
+    for contract in contracts:
+        prefix = "الحاقیه: " if contract["amendment"] else "تمدید: " if contract["renewal"] else ""
+        span = f"{contract['start_date']} تا {contract['end_date'] or 'نامحدود'}"
+        if contract["docstatus"] == 1:
+            add("contract", contract["start_date"], prefix + span, 3, contract["name"])
+        elif contract["docstatus"] == 2:
+            add("contract_change", contract["modified"], f"{prefix}ابطال قرارداد {span}", 3, contract["name"])
+    if contracts:
+        names = [contract["name"] for contract in contracts]
+        for row in frappe.get_all("Version", filters={"ref_doctype": "Contract", "docname": ["in", names]},
+                                  fields=["docname", "creation", "owner", "data"], order_by="creation desc",
+                                  limit_page_length=VERSION_LIMIT):
+            changes = [_change(field, HISTORY_FIELD_LABELS[field],
+                               *((("امضاشده" if cint(v) else "امضانشده") if field == "is_signed" else str(v or "") or None)
+                                 for v in (old, new)))
+                       for field, old, new in _changes(row.data) if field in {"start_date", "end_date", "is_signed"}]
+            if changes:
+                events.append(_event("contract_change", row.creation, changes, order=4, reference=row.docname,
+                                     by=frappe.utils.get_fullname(row.owner)))
     if _has("Salary Structure Assignment"):
-        for assignment in frappe.get_all("Salary Structure Assignment",
-                                         filters={"employee": employee.name, "company": employee.company, "docstatus": 1},
-                                         fields=["name", "from_date", "salary_structure", "base"]):
+        assignments = frappe.get_all("Salary Structure Assignment",
+                                     filters={"employee": employee.name, "company": employee.company,
+                                              "docstatus": 1},
+                                     fields=["name", "from_date", "salary_structure", "base"])
+        dates = [assignment.from_date for assignment in assignments]
+        for assignment in assignments:
             details = assignment.salary_structure
-            if salary_visible:
+            if salary_visible and dates.count(assignment.from_date) == 1:
                 details += f" · {flt(assignment.base):,.0f}"
             add("salary", assignment.from_date, details, 4, assignment.name)
     add("relieving" if employee.status in ("Left", "Retired") else "planned_exit",
         employee.relieving_date, order=5)
-    return [{key: value for key, value in row.items() if key != "order"} for row in sort_history(events)]
+    if versions_visible:
+        events += _version_events(employee.company, versions, labels, bank_visible=bank_visible, skip=promoted)
+    events += _chart_history(employee)
+    events = sort_history(events)
+    return _public(events), truncated or len(events) > HISTORY_LIMIT
+
+
+def _public(events):
+    return [{key: value for key, value in row.items() if key != "order"} for row in events[:HISTORY_LIMIT]]
 
 
 def _attendance(employee, today):
@@ -434,13 +708,15 @@ def _attendance(employee, today):
     rows = frappe.get_all("Attendance", filters={"employee": employee.name, "docstatus": 1,
                                                  "attendance_date": ["between", [start, today]]},
                           fields=["status", "late_entry", "early_exit"])
+    checkins = frappe.db.count("Employee Checkin", {
+        "employee": employee.name, "time": ["between", [start, today]]}) if _has("Employee Checkin") else 0
     counts: dict = {}
     for row in rows:
         counts[row.status] = counts.get(row.status, 0) + 1
     last = frappe.get_all("Employee Checkin", filters={"employee": employee.name}, fields=["time", "log_type"],
                           order_by="time desc", limit_page_length=1) if _has("Employee Checkin") else []
     return {
-        "from_date": str(start), "to_date": str(today), "by_status": counts,
+        "from_date": str(start), "to_date": str(today), "by_status": counts, "checkins": checkins,
         "present": counts.get("Present", 0) + counts.get("Work From Home", 0),
         "absent": counts.get("Absent", 0), "on_leave": counts.get("On Leave", 0),
         "half_day": counts.get("Half Day", 0),
@@ -511,7 +787,10 @@ def _activity(person, employee):
                                        order_by="creation desc", limit_page_length=ACTIVITY_LIMIT):
             items.append({"date": str(contract.creation), "kind": "contract", "title": "ثبت قرارداد",
                           "details": str(contract.start_date or ""), "by": by(contract.owner)})
-    for record in frappe.get_all("ASOUD Personnel Record", filters={"party": person.name, "company": person.company},
+    filters = {"party": person.name, "company": person.company}
+    if not personnel_documents.can_see_financial(person.company):
+        filters["document_category"] = ["!=", personnel_documents.FINANCIAL]
+    for record in frappe.get_all("ASOUD Personnel Record", filters=filters,
                                  fields=["kind", "title", "creation", "owner"], order_by="creation desc",
                                  limit_page_length=ACTIVITY_LIMIT):
         items.append({"date": str(record.creation), "kind": record.kind,
@@ -519,6 +798,28 @@ def _activity(person, employee):
                       "details": record.title or "", "by": by(record.owner)})
     items.sort(key=lambda item: item["date"], reverse=True)
     return items[:ACTIVITY_LIMIT]
+
+
+def _section(name, read, fallback, states):
+    """A section that cannot be read says so instead of looking empty."""
+    messages = list(frappe.local.message_log or [])
+    try:
+        return read(), None
+    except frappe.PermissionError:
+        frappe.local.message_log = messages
+        states[name] = "forbidden"
+        return fallback, "not_permitted"
+    except Exception:
+        frappe.local.message_log = messages
+        frappe.logger("asoud.personnel").warning("Could not read the personnel %s section", name, exc_info=True)
+        states[name] = "error"
+        return fallback, "error"
+
+
+def _failed(failure):
+    if failure == "not_permitted":
+        return failed_card("not_permitted")
+    return failed_card("unavailable", "error")
 
 
 def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
@@ -530,49 +831,125 @@ def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
     employee = employee_for(person) if person.get("employee") else None
     row = personnel_api._row(person, include_financial=manager)
     today = getdate()
+
     def can_read(doctype):
         return hr_subject_access(person.company, person.employee, doctype)
 
     documents_read = can_read('ASOUD Personnel Record')
     attendance_read = can_read('Attendance') and can_read('Employee Checkin')
     leave_read = can_read('Leave Application')
-    section_states = {
+    requests_read = can_read('ASOUD Workflow Request')
+    contracts_visible = personnel_api.can_read_personnel_contract(person.company, employee.user_id if employee else None)
+    versions_visible = record_access(person, "Version", linked=False)
+    states = {
         "documents": "ready" if documents_read else "forbidden",
         "attendance": "unavailable" if not employee else "ready" if attendance_read else "forbidden",
         "leave": "unavailable" if not employee else "ready" if leave_read else "forbidden",
+        "contracts": "forbidden" if not contracts_visible else "ready" if employee else "unavailable",
     }
-    documents = _documents(person, employee, today) if documents_read else []
-    leave = _leave(employee, today, section_states) if leave_read else []
-    salary = _salary(employee, row, manager, today)
-    contracts_visible = personnel_api.can_read_personnel_contract(person.company, employee.user_id if employee else None)
-    employment = _employment(employee, row, today)
+    standing = _standing(person, employee, row, today)
+    versions = _employee_versions(employee)
+
+    documents, documents_failure = _section(
+        "documents", lambda: _documents(person, employee, today), [], states
+    ) if documents_read else ([], "not_permitted")
+    leave, leave_failure = _section(
+        "leave", lambda: _leave(employee, today, states), [], states) if leave_read else ([], "not_permitted")
+    attendance, attendance_failure = _section(
+        "attendance", lambda: _attendance(employee, today), None, states
+    ) if attendance_read else (None, "not_permitted")
+    contracts, contracts_failure = _section(
+        "contracts", lambda: _contracts(employee, today, include_cancelled=True), [], states
+    ) if contracts_visible else ([], "not_permitted")
+    salary, _ = _section("salary", lambda: _salary(employee, row, manager, today), {
+        "visible": True, "currency": None, "current": None, "history": [], "latest_slip": None,
+        "legacy": None, "state": "unavailable", "conflict": False, "conflict_date": None, "conflicts": []}, states)
+    salary["employment_status"] = standing["status"]
+    employment = _employment(person, employee, row, today, standing, versions)
     if not contracts_visible:
         employment.pop("contract_end_date", None)
-    history = _history(employee, manager and salary["visible"], today)
+    organization, _ = _section("organization", lambda: _organization(
+        employee, row, versions if versions_visible else (), personnel_api._manager(person.company, "read")),
+        {"state": "unavailable"}, states)
+    history_result, history_failure = _section("history", lambda: _history(
+        person, employee, manager and salary["visible"], today, contracts=contracts, versions=versions,
+        versions_visible=versions_visible, bank_visible=manager), ([], False), states)
+    history, history_truncated = history_result
+    if contracts_failure == "error" and not history_failure:
+        states["history"] = "partial"
+    history = [event for event in history
+               if (contracts_visible or event["kind"] not in {"contract", "contract_change"})
+               and (salary["visible"] or event["kind"] != "salary")]
+    contracts = [contract for contract in contracts if contract["docstatus"] < 2]
+
     activity_visibility = {kind: record_access(person, resource) for kind, resource in NATIVE_TYPES.items()}
+    activity, activity_failure = _section("activity", lambda: [
+        event for event in _activity(person, employee)
+        if (contracts_visible or event['kind'] != 'contract')
+        and activity_visibility.get(event['kind'], True)], [], states)
+    if requests_read:
+        requests, _failure = _section(
+            "open_requests", lambda: _open_personnel_requests(employee), {"state": "error"}, states)
+    else:
+        requests = {"state": "forbidden"}
+    followup = sum(item["status"] in {"expiring", "expired"} for item in documents)
+
+    cards = {"tenure": tenure_card(standing["length"], standing["reason"])}
+    if not contracts_visible or contracts_failure:
+        cards["contract_end"] = _failed(contracts_failure)
+    elif not employee:
+        cards["contract_end"] = failed_card("unavailable", "not_linked")
+    else:
+        cards["contract_end"] = contract_card(contracts, employment.get("contract_end_date"), today)
+    for name, doctype, allowed, failure in (("attendance", "Attendance", attendance_read, attendance_failure),
+                                            ("leave", "Leave Application", leave_read, leave_failure)):
+        if not employee:
+            cards[name] = failed_card("unavailable", "not_linked")
+        elif not _has(doctype) or (name == "leave" and not frappe.db.count("Leave Type")):
+            cards[name] = failed_card("not_configured")
+        elif not allowed or states[name] == "forbidden":
+            cards[name] = failed_card("not_permitted")
+        elif failure or states[name] == "error":
+            cards[name] = failed_card("unavailable", "error")
+        else:
+            cards[name] = attendance_card(attendance) if name == "attendance" else leave_card(leave)
+    if requests["state"] == "ready":
+        cards["open_requests"] = count_card(requests["count"])
+    elif requests["state"] == "forbidden":
+        cards["open_requests"] = failed_card("not_permitted")
+    else:
+        cards["open_requests"] = failed_card("unavailable", "not_linked" if not employee else "error")
+    cards["documents_followup"] = (_failed(documents_failure) if documents_failure
+                                   else count_card(followup, total=len(documents)))
+    if activity_failure:
+        cards["activity"] = _failed(activity_failure)
+    elif not activity and not versions_visible:
+        cards["activity"] = failed_card("not_permitted")
+    else:
+        cards["activity"] = count_card(len(activity), total=len(activity))
+
     return {
         "profile_id": person.name,
         **({"detail": personnel_api.personnel_detail(person, row)} if include_detail else {}),
         "can_edit": personnel_api._manager(person.company),
         "revision": profile_revision(person),
-        "header": _header(person, employee, row, today),
+        "header": _header(person, employee, row, standing),
         "personal": _personal(employee, row),
-        "organization": _organization(employee, row),
+        "organization": organization,
         "employment": employment,
-        "contracts": _contracts(employee, today) if contracts_visible else [],
+        "contracts": contracts,
         "contracts_visible": contracts_visible,
         "salary": salary,
         "documents": documents,
-        "section_states": section_states,
-        "document_followup_count": sum(item["status"] in {"expiring", "expired"} for item in documents),
-        "open_requests": _open_personnel_requests(employee) if can_read('ASOUD Workflow Request') else {"state": "forbidden"},
-        "history": [event for event in history
-                    if (contracts_visible or event["kind"] != "contract") and (salary["visible"] or event["kind"] != "salary")],
-        "attendance": _attendance(employee, today) if attendance_read else None,
+        "section_states": states,
+        "cards": cards,
+        "document_followup_count": followup,
+        "open_requests": requests,
+        "history": history,
+        "history_truncated": history_truncated,
+        "attendance": attendance,
         "leave": leave,
-        "activity": [event for event in _activity(person, employee)
-                     if (contracts_visible or event['kind'] != 'contract')
-                     and activity_visibility.get(event['kind'], True)],
+        "activity": activity,
     }
 
 
@@ -642,6 +1019,78 @@ def _read_only_self_file(profile):
     return {**data, "can_edit": False, "detail": {**data["detail"], **flags}}
 
 
+# ---------------------------------------------------------------- attendance
+
+@frappe.whitelist()
+def get_attendance(name: str, from_date: str | None = None, to_date: str | None = None, start: int = 0,
+                   page_length: int = 50) -> dict:
+    """Attendance and check-ins of one person per day, newest first, in a bounded date range."""
+    from asoud_erp.services.jalali import gregorian_to_jalali, jalali_to_gregorian
+    from asoud_erp.services.office_permission_scope import hr_subject_access
+
+    person = personnel_api._person(name)
+    today = getdate()
+    year, month, _day = gregorian_to_jalali(today)
+    try:
+        first = as_date(from_date) or jalali_to_gregorian(year, month, 1)
+        last = as_date(to_date) or today
+    except (TypeError, ValueError):
+        frappe.throw("تاریخ بازه معتبر نیست.")
+    if last < first:
+        frappe.throw("تاریخ پایان بازه نباید قبل از تاریخ شروع باشد.")
+    if (last - first).days >= ATTENDANCE_MAX_DAYS:
+        frappe.throw("بازهٔ تاریخ نباید بیشتر از یک سال باشد.")
+    start, length = max(cint(start), 0), min(max(cint(page_length), 1), 100)
+    result = {"state": "ok", "from_date": str(first), "to_date": str(last), "rows": [], "total": 0,
+              "start": start, "page_length": length, "summary": None,
+              # HRMS v15 has no overtime record, so none is calculated.
+              "overtime": {"state": "not_configured", "value": None}}
+    if not person.get("employee"):
+        return success({**result, "state": "unavailable"})
+    if not _has("Attendance") or not _has("Employee Checkin"):
+        return success({**result, "state": "not_configured"})
+    if not all(hr_subject_access(person.company, person.employee, doctype)
+               for doctype in ("Attendance", "Employee Checkin")):
+        return success({**result, "state": "not_permitted"})
+    employee = employee_for(person)
+    attendance = frappe.get_all(
+        "Attendance", filters={"employee": employee.name, "company": employee.company, "docstatus": 1,
+                               "attendance_date": ["between", [first, last]]},
+        fields=["attendance_date", "status", "late_entry", "early_exit", "in_time", "out_time", "working_hours"],
+        limit_page_length=0)
+    days: dict = {}
+
+    def day(value):
+        return days.setdefault(str(value), {
+            "date": str(value), "status": None, "status_label": "پردازش‌نشده", "late_entry": None,
+            "early_exit": None, "in_time": None, "out_time": None, "working_hours": None, "checkins": []})
+
+    for row in attendance:
+        day(row.attendance_date).update(
+            status=row.status, status_label=ATTENDANCE_LABELS.get(row.status, row.status),
+            late_entry=bool(row.late_entry), early_exit=bool(row.early_exit),
+            in_time=str(row.in_time) if row.in_time else None,
+            out_time=str(row.out_time) if row.out_time else None, working_hours=flt(row.working_hours))
+    for row in frappe.get_all(
+            "Employee Checkin", filters=[["employee", "=", employee.name], ["time", ">=", first],
+                                         ["time", "<", last + timedelta(days=1)]],
+            fields=["time", "log_type"], order_by="time asc", limit_page_length=0):
+        day(row.time.date())["checkins"].append({
+            "time": str(row.time), "log_type": row.log_type,
+            "log_type_label": LOG_TYPE_LABELS.get(row.log_type, "تردد")})
+    statuses = [row.status for row in attendance]
+    result.update(
+        rows=[days[key] for key in sorted(days, reverse=True)][start:start + length], total=len(days),
+        state="ok" if days else "not_recorded",
+        summary={"present": statuses.count("Present") + statuses.count("Work From Home"),
+                 "absent": statuses.count("Absent"), "on_leave": statuses.count("On Leave"),
+                 "half_day": statuses.count("Half Day"),
+                 "late_entries": sum(1 for row in attendance if row.late_entry),
+                 "early_exits": sum(1 for row in attendance if row.early_exit),
+                 "unprocessed_days": sum(1 for row in days.values() if row["status"] is None)} if days else None)
+    return success(result)
+
+
 # ---------------------------------------------------------------- HR writes
 
 def _employee_of(profile_name: str):
@@ -670,6 +1119,23 @@ def _attach(doctype: str, name: str, content_base64: str, filename: str | None):
                            "attached_to_doctype": doctype, "attached_to_name": name}).insert(ignore_permissions=True)
 
 
+def _reject_duplicate(employee: str, start, end, current: str) -> None:
+    """Called under the Employee lock; the locking read also sees a contract committed meanwhile."""
+    names = frappe.db.sql(
+        """select name from `tabContract` where party_type='Employee' and party_name=%s and docstatus<2
+           and start_date=%s and end_date<=>%s and name!=%s order by name for update""",
+        (employee, start, end, current), pluck=True)
+    if not names:
+        return
+    addenda = set()
+    for entry in frappe.get_all("ASOUD Form Entry", filters={"reference_doctype": "Contract",
+                                "reference_name": ["in", names]}, fields=["reference_name", "values_json"]):
+        if (frappe.parse_json(entry.values_json or "{}") or {}).get("addendum"):
+            addenda.add(entry.reference_name)
+    if set(names) - addenda:
+        frappe.throw("برای این پرسنل قراردادی با همین تاریخ شروع و پایان ثبت شده است.")
+
+
 @frappe.whitelist(methods=["POST"])
 def save_contract(name: str, start_date: str, terms: str, end_date: str | None = None, contract: str | None = None,
                   is_signed: int = 0, file: str | None = None, filename: str | None = None,
@@ -682,7 +1148,11 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
     _require_manager()
     person = personnel_api._person(name, write=True)
     if not person.get("employee"):
-        frappe.throw("برای ثبت قرارداد، ابتدا پرونده پرسنلی را تکمیل کنید تا به پرونده استخدامی متصل شود.")
+        values = personnel_api._row(person)
+        missing = missing_employment_fields({"office": person.company, "employee_link": person.employee, **{
+            key: values.get(key) for key in ("employee_gender", "birth_date", "date_of_joining")}})
+        frappe.throw("برای ثبت قرارداد، ابتدا پرونده پرسنلی را تکمیل کنید تا به پرونده استخدامی متصل شود. "
+                     "موارد ناقص: " + "، ".join(row["label"] for row in missing))
     employee = employee_for(person, lock=True)
     if not (terms or "").strip():
         frappe.throw("شرح قرارداد الزامی است.")
@@ -693,7 +1163,7 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
     if end and end < start:
         frappe.throw("تاریخ پایان قرارداد نباید قبل از تاریخ شروع باشد.")
     if contract:
-        doc = frappe.get_doc("Contract", contract)
+        doc = frappe.get_doc("Contract", contract, for_update=True)
         if doc.party_type != "Employee" or doc.party_name != employee.name:
             frappe.throw(_("This contract belongs to another party"), frappe.PermissionError)
         if doc.docstatus != 0:
@@ -708,6 +1178,9 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
     else:
         doc = frappe.new_doc("Contract")
         doc.update({"party_type": "Employee", "party_name": employee.name})
+    # Editing other text of an existing record must not be blocked by older duplicates.
+    if not contract or (as_date(doc.start_date), as_date(doc.end_date)) != (start, end):
+        _reject_duplicate(employee.name, start, end, contract or "")
     doc.update({
         "start_date": start, "end_date": end,
         "contract_terms": html.escape(terms.strip()).replace("\n", "<br>"),
@@ -727,7 +1200,10 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
         current = next((row for row in contracts if row["state"] == "active"), None)
         if current and current["end_date"] and str(employee.contract_end_date or "") != current["end_date"]:
             frappe.db.set_value("Employee", employee.name, "contract_end_date", current["end_date"])
-    return success(contracts)
+    overlaps = next((row["overlaps"] for row in contracts if row["name"] == doc.name), [])
+    warnings = [{"code": "contract_overlap", "message": "بازهٔ این قرارداد با قرارداد دیگری هم‌پوشانی دارد.",
+                 "contracts": overlaps}] if overlaps else []
+    return success(contracts, meta={"warnings": warnings} if warnings else None)
 
 
 @frappe.whitelist()
@@ -766,7 +1242,7 @@ def add_promotion(name: str, promotion_date: str, designation: str | None = None
                   manager_mode: str | None = None, manager: str | None = None, employment_type: str | None = None) -> dict:
     """Records an HRMS Employee Promotion; when it is due (today or earlier) it is
     submitted and HRMS applies the new designation/department/branch to the Employee."""
-    from asoud_erp.services.personnel_employee import chart_assignment, resolve_link
+    from asoud_erp.services.personnel_employee import chart_assignment, chart_jobs, resolve_link
 
     _require_manager()
     scoped = personnel_api._person(name, write=True)
@@ -798,6 +1274,10 @@ def add_promotion(name: str, promotion_date: str, designation: str | None = None
             frappe.throw("برای تغییر واحد یا جایگاه این پرسنل از مدیریت انتساب در ساختار سازمانی استفاده کنید.")
         designation = resolve_link("job_title", designation, employee.company)
         department = resolve_link("department", department, employee.company)
+    unit, title = department or employee.department, designation or employee.designation
+    if ((department and department != employee.department) or (designation and designation != employee.designation)) \
+            and pair_contradicts(chart_jobs(employee.company), title, unit):
+        frappe.throw("این سمت در ساختار سازمانی برای واحد انتخاب‌شده تعریف نشده است.")
     if branch:
         branch = resolve_link("branch", branch, employee.company)
     changes = {key: value for key, value in {"designation": designation, "department": department,
@@ -934,7 +1414,8 @@ def get_my_home(company: str | None = None) -> dict:
     if profile:
         photo = personnel_api._row(frappe.get_doc("ASOUD Party Profile", profile)).get("photo_record")
     today = getdate()
-    leave = _leave(employee, today)
+    states: dict = {}
+    leave = _leave(employee, today, states)
     counts = {
         "open_requests": frappe.db.count("ASOUD Workflow Instance", {"started_by": user, "status": "Running"}),
         "open_tasks": frappe.db.count("ASOUD Workflow Task", {"assigned_to": user, "status": "Open"}),
@@ -950,7 +1431,10 @@ def get_my_home(company: str | None = None) -> dict:
         "employee": employee.name,
         "name": employee.employee_name,
         "designation": employee.designation or "",
-        "department_name": _label("Department", employee.department, "department_name"),
+        "department_name": organization_label(_label("Department", employee.department, "department_name")),
+        "designation_label": organization_label(employee.designation),
+        "leave_state": {"forbidden": "not_permitted", "unavailable": "unavailable",
+                        "error": "unavailable"}.get(states.get("leave")) or leave_card(leave)["state"],
         "company": employee.company,
         "photo_record": photo,
         "date": str(today),

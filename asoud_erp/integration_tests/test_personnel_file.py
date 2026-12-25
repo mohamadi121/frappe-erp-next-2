@@ -412,14 +412,14 @@ class TestPersonnelFile(FrappeTestCase):
         self.assertEqual(base64.b64decode(downloaded["content_base64"]), base64.b64decode(secret))
         with self.assertRaises(frappe.PermissionError) as denied:
             personnel_file.get_contract_file(other)
-        self.assertIn("Personnel access denied", str(denied.exception))
+        self.assertIn("به پروندهٔ پرسنلی این فرد دسترسی ندارید.", str(denied.exception))
         self.assertNotIn(base64.b64decode(other_secret), str(denied.exception).encode())
         self.assertNotIn("other.pdf", str(denied.exception))
 
         frappe.set_user(other_user)
         with self.assertRaises(frappe.PermissionError) as reversed_denial:
             personnel_file.get_contract_file(own)
-        self.assertIn("Personnel access denied", str(reversed_denial.exception))
+        self.assertIn("به پروندهٔ پرسنلی این فرد دسترسی ندارید.", str(reversed_denial.exception))
         self.assertNotIn(base64.b64decode(secret), str(reversed_denial.exception).encode())
         self.assertNotIn("mine.pdf", str(reversed_denial.exception))
         other_file = frappe.get_doc("File", frappe.db.get_value("File", {"attached_to_doctype": "Contract",

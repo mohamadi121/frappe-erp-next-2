@@ -15,6 +15,9 @@ test_pos
 test_dashboard_support_sync
 test_api_contract
 test_personnel_file
+test_personnel_file_sections
+test_personnel_identity_forms
+test_personnel_document_access
 test_document_templates
 test_workflow_templates
 test_workflow_card_actions
@@ -102,3 +105,7 @@ test_ai_assistant
 test_phase_c_regression
 test_deferred_runtime_checks
 test_form_excel
+test_erpnext_base_data
+test_first_office_error
+test_personnel_documents
+test_personnel_bank
