@@ -295,6 +295,8 @@ def employee_exists_for(user: str, *, exclude: str | None = None) -> bool:
 
 
 def replay(person: str, company: str, replayed=True, *, employee_id=None, legacy_email=None) -> dict:
+    if not person:
+        frappe.throw("درخواست قبلی به این پرونده و دفتر تعلق ندارد.", frappe.PermissionError)
     profile = frappe.db.get_value(PROFILE, person,
                                   ["name", "employee", "user", "company", "email",
                                    "person_identity", "identity_review_required"], as_dict=True, for_update=True)
