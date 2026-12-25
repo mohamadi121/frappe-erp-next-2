@@ -220,3 +220,20 @@ office account and the existing source/result-form permissions. Legacy
 instances without verifiable history, manager rules based on form-selected
 employees, shared/protected stages and tasks with drafts or prior routing
 remain blocked for managerial resolution rather than being reassigned by guess.
+
+An assignment move updates the source and destination occupants in the same revision.
+An optional row `assignment_changes` entry records `employee`, `kind`
+(`assign`, `end`, `transfer` or `promotion`), ISO `effective_date`
+and `reason`. The row is the destination for a move and the source for an end.
+An effective date must be within the employee's employment and cannot be in the future
+or before an already recorded assignment boundary. The original server-recorded start
+and end timestamps remain independent of the effective dates. Missing legacy dates remain
+unknown. Explicit assignment events are online only.
+
+Chart updates that mirror Department, Designation or the reporting manager to
+Employee require native Employee write permission and use the standard Document save.
+The chart preserves the employee's company and branch. Use authorized native HRMS
+Employee Transfer for a change of legal employer and native Employee Promotion for
+an independently approved HRMS transaction. Chart placement applies only within
+the current employer. The existing direct-manager task handling runs in the same
+transaction after Employee validation.

@@ -29,6 +29,26 @@ The leave approver comes from the Employee (or Department approvers) in HRMS.
 
 ## Check-in — Employee Checkin
 
+`create_checkin(log_type, latitude?, longitude?, device_id?, request_id?, occurred_at?, offline_replay=false, company?)`
+accepts an ISO 8601 device timestamp with an explicit UTC offset and an optional UUID request identifier.
+Direct online calls create a native Employee Checkin using the server receipt time. The device timestamp
+does not determine the online Employee Checkin. Offline replay requires the original timestamp, UUID
+and company. Every replay is held for review before it reaches native attendance. Old queue entries
+without an original timestamp are refused and remain available to their owner for manual resolution.
+The same Employee and request identifier return the original result, including after a lost response.
+
+Offline timestamps more than five minutes ahead of receipt are held with a visible clock warning.
+Pre-employment timestamps are flagged. An HR Manager or System Manager of the company can inspect
+pending rows using `list_checkin_reviews(company, limit_start?, limit_page_length?)` and resolve them
+with `review_checkin(company, review_id, decision, reason)`. Approval creates exactly one native
+Employee Checkin from the recorded device timestamp converted to the configured site time zone.
+Future or pre-employment times require rejection and a corrected registration. The reviewer must
+hold native Employee Checkin create permission and may only review another employee's receipt.
+`list_my_checkin_reviews(limit_start?, limit_page_length?)` exposes the user's own review state separately
+from the confirmed native attendance list. Responses include `status`, `occurred_at`, `received_at`
+and the linked Employee Checkin after approval. Review reasons and reviewer identities are audited in
+the receipt. Receipt review and native check-in writes are atomic.
+
 | Method | HTTP | Purpose |
 | --- | --- | --- |
 | `create_checkin(log_type, latitude?, longitude?, device_id?)` | POST | `IN` or `OUT` now; HRMS shift rules turn check-ins into Attendance |
