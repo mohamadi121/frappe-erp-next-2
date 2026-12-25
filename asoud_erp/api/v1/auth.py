@@ -73,10 +73,15 @@ def sync_employee_access(
         frappe.throw("Fine-grained access matrices are not supported; select a standard role")
     if employee.company != profile.company:
         frappe.throw("Employee company mismatch", frappe.PermissionError)
-    return success(_link_employee_user(employee, email, canonical_roles, frappe_roles, profile=profile))
+    # This legacy endpoint explicitly authorizes company-scoped System Managers,
+    # whose native Employee permissions may be absent.
+    legacy_admin = "System Manager" in frappe.get_roles()
+    return success(_link_employee_user(employee, email, canonical_roles, frappe_roles, profile=profile,
+                                       legacy_admin=legacy_admin))
 
 
-def _link_employee_user(employee, email, canonical_roles, frappe_roles, *, profile=None, existing_only=False):
+def _link_employee_user(employee, email, canonical_roles, frappe_roles, *, profile=None, existing_only=False,
+                        legacy_admin=False):
     """Provision or link a login after the caller authorizes the target Employee."""
     from asoud_erp.services.hr_onboarding import employee_exists_for
 
@@ -117,7 +122,7 @@ def _link_employee_user(employee, email, canonical_roles, frappe_roles, *, profi
     # User Permission with HR's unrelated global configuration privileges.
     employee.create_user_permission = int(bool(frappe.db.exists('User Permission', {
         'user': user.name, 'allow': 'Employee', 'for_value': employee.name})))
-    employee.save()
+    employee.save(ignore_permissions=legacy_admin)
     user.reload()
     previous = frappe_roles_for(json.loads(profile.employee_roles or "[]")) if profile else []
     roles_to_remove = set(previous) - set(frappe_roles)
