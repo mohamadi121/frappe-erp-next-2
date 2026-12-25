@@ -52,6 +52,8 @@ PERSONNEL_REFERENCE = {
     "shared_person_code": "string | null",
     "employee_id": "string | null",
     "personnel_number": "string | null",
+    "effective_personnel_number": "string | null",
+    "identity_link_conflict": "boolean",
     "company_id": "string",
     "branch_id": "string | null",
     "profile_id": "string | null",
@@ -88,7 +90,8 @@ _RESPONSE_FIELDS = {
         },
     },
     "asoud_erp.api.v1.hr_onboarding.register_personnel": {
-        "data": {"personnel_number": "string | null", "employment_type": "string | null"},
+        "data": {"personnel_number": "string | null", "effective_personnel_number": "string | null",
+                 "employment_type": "string | null"},
     },
     "asoud_erp.api.v1.personnel.list_personnel": {
         "rows[]": {"id": "string", "employee_code": "string", **PERSONNEL_REFERENCE},

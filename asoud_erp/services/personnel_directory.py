@@ -5,7 +5,7 @@ import json
 import frappe
 
 from asoud_erp.services.digits import normalize_numeric_text
-from asoud_erp.services.person_identity import profile_codes
+from asoud_erp.services.person_identity import employee_codes, profile_codes
 from asoud_erp.services.personnel_contract import PERSONAL_FIELDS
 from asoud_erp.services.personnel_employee import EMPLOYEE_FIELDS, EMPLOYEE_PROFILE_LINK, LINK_FIELDS
 
@@ -16,19 +16,29 @@ PROFILE_FIELDS = PERSONAL_FIELDS | {
 }
 
 
-def employee_profile(employee):
+def employee_profile(employee, *, with_conflict=False, current=False):
     """Resolve the primary compatibility record and the explicit identity extension."""
-    names = frappe.get_all(PARTY, filters={"company": employee.company, "employee": employee.name},
-                           pluck="name", limit_page_length=2)
-    if len(names) == 1:
-        return names[0], True
+    filters = {"company": employee.company, "employee": employee.name, "party_type": "Individual"}
+    if current:
+        names = [name for (name,) in frappe.db.get_values(PARTY, filters, "name", for_update=True, limit=2)]
+    else:
+        names = frappe.get_all(PARTY, filters=filters, pluck="name", limit_page_length=2)
     explicit = employee.get(EMPLOYEE_PROFILE_LINK)
-    if not names and explicit and frappe.db.exists(PARTY, {"name": explicit, "company": employee.company}):
-        return explicit, False
-    return None, False
+    found = frappe.db.get_value(PARTY, {"name": explicit, "company": employee.company, "party_type": "Individual"},
+                                "name", for_update=current) if explicit else None
+    result = profile_choice(names, explicit, found)
+    return result if with_conflict else result[:2]
 
 
-def native_subject(employee, profile=None):
+def profile_choice(primary, explicit, found):
+    if len(primary) > 1 or (explicit and (not found or primary and explicit != primary[0])):
+        return None, False, True
+    if primary:
+        return primary[0], True, False
+    return found, False, False
+
+
+def native_subject(employee, profile=None, *, identity_conflict=False):
     """Read model for an Employee without its own compatibility record."""
     party_meta = frappe.get_meta(PARTY)
     values = {key: profile.get(key) for key in PERSONAL_FIELDS if profile and key not in EMPLOYEE_FIELDS}
@@ -36,15 +46,19 @@ def native_subject(employee, profile=None):
                         meta=party_meta, native_subject=True, profile_id=profile and profile.name,
                         modified=profile and profile.modified,
                         person_identity=profile and profile.get("person_identity"),
+                        identity_link_conflict=identity_conflict,
                         identity_review_required=profile and profile.get("identity_review_required"))
 
 
 def identifiers(person, employee, shared_code, revision):
+    dedicated = employee.get("employee_number") or None if employee else None
     return {
         "employee_id": person.get("employee") or None,
         "person_id": person.get("person_identity") or None,
         "shared_person_code": shared_code,
-        "personnel_number": (employee.get("employee_number") or None) if employee else None,
+        "personnel_number": dedicated,
+        "effective_personnel_number": (dedicated or shared_code) if employee else None,
+        "identity_link_conflict": bool(person.get("identity_link_conflict")),
         "profile_id": person.get("profile_id") if person.get("native_subject") else person.name,
         "company_id": person.company,
         "branch_id": (employee.get("branch") or None) if employee else None,
@@ -140,7 +154,7 @@ def directory_page(company, length, after, *, search, branch, status, department
                     employees.extend(frappe.get_all("Employee", filters={
                         "company": company, EMPLOYEE_PROFILE_LINK: ["in", code_profiles],
                     }, pluck="name", limit_page_length=0))
-                employees = list(filter(None, employees))
+                employees = list(employee_codes(company, list(filter(None, employees))))
                 if employees:
                     or_filters.append(["name", "in", employees])
         if native_manager:
@@ -173,11 +187,13 @@ def directory_page(company, length, after, *, search, branch, status, department
                 primary.setdefault(profile.employee, []).append(profile)
         for employee in employees:
             matches = primary.get(employee.name, [])
-            if len(matches) == 1:
-                subject = matches[0]
+            explicit = employee.get(EMPLOYEE_PROFILE_LINK)
+            profile_id, is_primary, conflict = profile_choice([p.name for p in matches], explicit,
+                                                              explicit if explicit in by_explicit else None)
+            if is_primary:
+                subject = by_explicit[profile_id]
             else:
-                extension = by_explicit.get(employee.get(EMPLOYEE_PROFILE_LINK)) if not matches else None
-                subject = native_subject(employee, extension)
+                subject = native_subject(employee, by_explicit.get(profile_id), identity_conflict=conflict)
             items.append(("employee", employee.name, subject, employee))
     if manager and len(items) <= length and not (branch or status):
         filters = {"company": company, "employee": ["is", "not set"]}

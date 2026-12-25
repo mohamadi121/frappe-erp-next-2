@@ -40,6 +40,7 @@ def api(monkeypatch):
     fake.throw = lambda msg, *args: (_ for _ in ()).throw(PermissionError(msg))
     fake.get_roles = lambda: ["Employee"]
     fake.get_list = lambda *args, **kwargs: ["office"]
+    fake.get_meta = lambda *_: SimpleNamespace(has_field=lambda field: False)
     utils = ModuleType("frappe.utils")
     utils.get_datetime = lambda value: datetime.fromisoformat(str(value))
     utils.strip_html = lambda value: value

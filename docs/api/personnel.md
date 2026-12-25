@@ -36,9 +36,16 @@ The row's `id` remains the primary profile ID for linked and legacy profiles,
 and is the Employee ID for native-only or additional employments. Use it as the
 `name` argument. `employee_code` remains the legacy display alias.
 Each row contains `employee_id`, `person_id`, `shared_person_code`,
-`personnel_number`, `profile_id`, `company_id`, `branch_id`, `user_id`, and
-`revision`. Unavailable identifiers are null. `personnel_number` is the current
-native `Employee.employee_number` without a shared-code fallback.
+`personnel_number`, `effective_personnel_number`, `profile_id`, `company_id`,
+`branch_id`, `user_id`, `identity_link_conflict` and `revision`.
+Unavailable identifiers are null. `personnel_number` is the raw native
+`Employee.employee_number`. `effective_personnel_number` gives the dedicated
+number or the current shared-code fallback for an employment. When the legacy
+and explicit profile pointers disagree, `identity_link_conflict` is true on
+the Employee route. Profile identifiers and the shared code are withheld until
+the conflict is reviewed. The conflicting legacy personnel route is refused.
+Existing number records are preserved. Pre-existing conflicts require manual
+review and the server prevents a new assignment from reusing those numbers.
 
 Personnel updates only write fields present in `values`. An explicit null or
 empty string clears an optional field. Standard HR values come from Employee

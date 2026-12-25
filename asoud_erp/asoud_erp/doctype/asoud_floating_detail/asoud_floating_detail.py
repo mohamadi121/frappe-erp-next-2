@@ -18,6 +18,8 @@ class ASOUDFloatingDetail(Document):
                              frappe.PermissionError)
 
     def validate(self):
+        from asoud_erp.services.person_policy import assert_shared_code_available
+
         if self.linked_document and not self.linked_doctype:
             frappe.throw(_("Linked DocType is required when a linked document is selected"))
         before = self.get_doc_before_save()
@@ -26,6 +28,8 @@ class ASOUDFloatingDetail(Document):
             if any(before.get(field) != self.get(field)
                    for field in ("detail_code", "detail_group", "linked_doctype", "linked_document")):
                 frappe.throw("کد، گروه اولیه و پیوند تفصیلی شخص قابل تغییر نیست.")
+            if before.disabled and not self.disabled:
+                assert_shared_code_available(frappe.get_doc(person_identity.PARTY, self.linked_document), self.detail_code)
             return
         if not _individual(self.linked_doctype, self.linked_document):
             return
@@ -33,6 +37,7 @@ class ASOUDFloatingDetail(Document):
         if not profile.company or profile.identity_review_required:
             frappe.throw("ابتدا دفتر و وضعیت هویت شخص را بررسی کنید.")
         require_company(profile.company)
+        assert_shared_code_available(profile, self.detail_code)
         if profile.person_identity:
             # One lock for siblings in different offices; do not query or expose
             # the other office's records through the public controller.

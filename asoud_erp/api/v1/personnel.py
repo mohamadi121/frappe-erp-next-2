@@ -104,6 +104,15 @@ def _person(name, write=False):
             frappe.throw("به پروندهٔ پرسنلی این فرد دسترسی ندارید.", frappe.PermissionError)
     if doc.employee and write:
         _employee_permission(doc.employee, doc.company, write=True)
+    if doc.employee:
+        from asoud_erp.services.personnel_directory import employee_profile
+        from asoud_erp.services.personnel_employee import EMPLOYEE_PROFILE_LINK
+
+        if frappe.get_meta("Employee").has_field(EMPLOYEE_PROFILE_LINK):
+            employee = frappe.db.get_value("Employee", {"name": doc.employee, "company": doc.company},
+                                           ["name", "company", EMPLOYEE_PROFILE_LINK], as_dict=True)
+            if employee and employee_profile(employee)[0] != doc.name:
+                frappe.throw("پیوند هویت پرسنل نیازمند بازبینی است.", frappe.PermissionError)
     return doc
 
 
@@ -128,7 +137,7 @@ def _employee_subject(name, *, write=False):
         frappe.throw("پروندهٔ پرسنلی یافت نشد.", frappe.DoesNotExistError)
     _company(company)
     employee = frappe.get_doc("Employee", name)
-    profile, primary = employee_profile(employee)
+    profile, primary, conflict = employee_profile(employee, with_conflict=True)
     if primary:
         # A previous linked-profile record uses the existing profile grant.
         return _person(profile, write=write)
@@ -136,7 +145,8 @@ def _employee_subject(name, *, write=False):
         if write or name not in {row.name for row in live_employee_links(frappe.session.user, company)}:
             frappe.throw("به پروندهٔ پرسنلی این فرد دسترسی ندارید.", frappe.PermissionError)
     _employee_permission(name, company, write=write, employee=employee)
-    return native_subject(employee, frappe.get_doc("ASOUD Party Profile", profile) if profile else None)
+    return native_subject(employee, frappe.get_doc("ASOUD Party Profile", profile) if profile else None,
+                          identity_conflict=conflict)
 
 
 def native_photo(employee):
@@ -407,7 +417,8 @@ def personnel_detail(doc, profile=None):
                     and frappe.has_permission("Employee", "write", doc=doc.employee))
     revision = profile["revision"]
     return {**{key: profile[key] for key in ("profile_id", "employee_id", "person_id", "shared_person_code",
-                                          "personnel_number", "company_id", "branch_id", "user_id", "record_state")},
+                                          "personnel_number", "effective_personnel_number", "identity_link_conflict",
+                                          "company_id", "branch_id", "user_id", "record_state")},
             "profile": profile, "records": records, "can_edit": writable,
             **({"editable_fields": sorted(PERSONAL_FIELDS & EMPLOYEE_FIELDS.keys())}
                if not compatibility_records else {}),

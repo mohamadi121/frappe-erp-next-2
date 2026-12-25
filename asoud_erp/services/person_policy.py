@@ -5,12 +5,14 @@ from dataclasses import dataclass
 
 from asoud_erp.services.digits import to_ascii_digits
 from asoud_erp.services.office_structure import coding_policy
-from asoud_erp.services.person_identity import fingerprint
+from asoud_erp.services.person_identity import PARTY, _lock_series, _structure, fingerprint, organization_for
 
 SETUP = "ASOUD Company Setup"
 FIELD = "person_code_policy"
 DEFAULTS = {**coding_policy(), "manual_role": "System Manager"}
 EDITABLE = {"prefix", "suffix", "width", "start", "allocation", "allow_override", "manual_role"}
+NUMBER_LOCK = "ASOUD-FLOATING-DETAIL-ALLOCATION"
+GENERATED_NUMBER = object()
 
 
 def validate_policy(data):
@@ -99,11 +101,112 @@ def save(company, revision, policy):
     return effective(doc.get(FIELD), editable=True)
 
 
+def normalize_number(value):
+    value = to_ascii_digits(value.strip()) if isinstance(value, str) else None
+    if not value or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", value):
+        raise ValueError("شمارهٔ پرسنلی باید ۱ تا ۴۰ حرف لاتین، رقم، خط تیره یا زیرخط باشد.")
+    return value
+
+
+def require_override(company, *, manual=False):
+    import frappe
+
+    policy = load(company, lock=True)
+    if not policy["allow_override"]:
+        frappe.throw("شمارهٔ پرسنلی اختصاصی در این شرکت مجاز نیست.")
+    if manual and not policy["can_assign_manual"]:
+        frappe.throw("مجوز تخصیص دستی شمارهٔ پرسنلی را ندارید.", frappe.PermissionError)
+
+
+def _dedicated_exists(company, number, exclude=None):
+    import frappe
+
+    filters = {"company": company, "employee_number": number}
+    if exclude:
+        filters["name"] = ["!=", exclude]
+    return bool(frappe.db.get_value("Employee", filters, "name", for_update=True))
+
+
+def _same_identity_offices(profile):
+    import frappe
+
+    if not profile.person_identity:
+        return {profile.company}
+    candidates = frappe.db.get_values(PARTY, {"person_identity": profile.person_identity, "party_type": "Individual"},
+                                      "company", for_update=True)
+    structure = _structure()
+    organization = organization_for(profile.company, *structure)
+    return {profile.company} | {company for (company,) in candidates
+                                if organization and organization_for(company, *structure) == organization}
+
+
+def _shared_exists(company, number):
+    import frappe
+
+    detail = frappe.db.get_value("ASOUD Floating Detail", {"detail_code": number, "linked_doctype": PARTY},
+                                 "linked_document", for_update=True)
+    if not detail:
+        return False
+    profile = frappe.db.get_value(PARTY, {"name": detail, "party_type": "Individual"},
+                                 ["company", "person_identity"], as_dict=True, for_update=True)
+    return bool(profile and company in _same_identity_offices(profile))
+
+
+def shared_code_unavailable(profile, number):
+    """Called in the same allocator lock as native dedicated assignments."""
+    _lock_series(NUMBER_LOCK)
+    return any(_dedicated_exists(company, number) for company in sorted(_same_identity_offices(profile)))
+
+
+def assert_shared_code_available(profile, number):
+    import frappe
+
+    if number and shared_code_unavailable(profile, number):
+        frappe.throw("این کد با یک شمارهٔ پرسنلی اختصاصی در دفتر تداخل دارد.")
+
+
+def assign_generated_number(employee):
+    require_override(employee.company)
+    _lock_series(NUMBER_LOCK)
+    suffix = re.sub(r"[^A-Za-z0-9_-]", "-", employee.name)[:25]
+    base = f"EMP-{suffix}"
+    candidate = base
+    index = 1
+    while _dedicated_exists(employee.company, candidate) or _shared_exists(employee.company, candidate):
+        index += 1
+        candidate = f"{base}-{index}"
+    employee.employee_number = candidate
+    employee.flags.asoud_generated_number = GENERATED_NUMBER
+
+
 def check_employee_number(doc, method=None):
     import frappe
 
+    from asoud_erp.services.person_identity import employee_code
+    from asoud_erp.services.personnel_directory import employee_profile
+
     before = doc.get_doc_before_save()
-    if not doc.get("employee_number") or (before and before.employee_number == doc.employee_number):
+    previous = before.get("employee_number") if before else None
+    raw = doc.get("employee_number")
+    changed = (raw or "") != (previous or "")
+    if not changed and (not raw or before.company == doc.company):
         return
-    if doc.company and not load(doc.company, lock=True)["allow_override"]:
-        frappe.throw("شمارهٔ پرسنلی اختصاصی در این شرکت مجاز نیست.")
+    if changed:
+        require_override(doc.company, manual=doc.flags.get("asoud_generated_number") is not GENERATED_NUMBER)
+    _lock_series(NUMBER_LOCK)
+    if not raw:
+        profile, primary = employee_profile(doc)
+        if profile and not primary:
+            frappe.throw("برای دورهٔ همکاری دوم باید شمارهٔ پرسنلی اختصاصی ثبت شود.")
+        shared = employee_code(doc.company, doc.name)
+        if shared and _dedicated_exists(doc.company, shared, doc.name):
+            frappe.throw("شمارهٔ مشترک با شمارهٔ پرسنلی اختصاصی دیگری در دفتر تداخل دارد.")
+        return
+    if changed:
+        try:
+            doc.employee_number = normalize_number(raw)
+        except ValueError as exc:
+            frappe.throw(str(exc))
+    number = doc.employee_number
+    if _dedicated_exists(doc.company, number, doc.name) or _shared_exists(doc.company, number):
+        frappe.throw("این شمارهٔ پرسنلی در این شرکت قبلاً استفاده شده است.")

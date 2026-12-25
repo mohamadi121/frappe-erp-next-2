@@ -348,6 +348,7 @@ def ready_for_employee(person):
 
 def link_employee(person, name_parts=None):
     """Create the Employee from a profile that has the mandatory values and link it."""
+    validate_primary_number(person)
     person.employee = ensure_employee(
         None, person.display_name, person.company, person.employee_gender, person.birth_date,
         person.date_of_joining, person.mobile, person.email, name_parts,
@@ -367,6 +368,16 @@ def link_employee(person, name_parts=None):
         values["job_title"] = None
     write_shared(person, values)
     mirror_shared_fields(person, employee_for(person))
+
+
+def validate_primary_number(profile):
+    from asoud_erp.services.person_identity import _lock_series, profile_codes
+    from asoud_erp.services.person_policy import NUMBER_LOCK, assert_shared_code_available
+
+    if not profile.is_new():
+        _lock_series(NUMBER_LOCK)
+        code = profile_codes(profile.company, [profile.as_dict()], current=True).get(profile.name)
+        assert_shared_code_available(profile, code)
 
 
 def update_from_general_form(person, name_parts=None, *, values):
@@ -480,6 +491,77 @@ def mirror_shared_fields(person, employee):
             person.set(key, value)
 
 
+IDENTITY_FIELDS = ("first_name", "last_name", "gender", "date_of_birth")
+
+
+def _identity_text(value):
+    return " ".join(str(value or "").split()).casefold()
+
+
+def employment_identity(profile, supplied, *, exclude=None):
+    """Keep known facts consistent across jobs linked to the same person."""
+    from asoud_erp.services.person_identity import _structure, organization_for
+    from asoud_erp.services.personnel_directory import profile_choice
+
+    profiles = [profile]
+    if profile.person_identity:
+        structure = _structure()
+        organization = organization_for(profile.company, *structure)
+        if organization:
+            peers = frappe.get_all("ASOUD Party Profile", filters={"person_identity": profile.person_identity,
+                "party_type": "Individual", "name": ["!=", profile.name]}, fields=["name", "company", "employee",
+                "national_id", "birth_date", "employee_gender"])
+            profiles.extend(row for row in peers if organization_for(row.company, *structure) == organization)
+    by_name = {row.name: row for row in profiles}
+    primary = {row.employee: row.name for row in profiles if row.employee}
+    fields = ["name", "company", *IDENTITY_FIELDS]
+    or_filters = []
+    if primary:
+        or_filters.append(["name", "in", sorted(primary)])
+    if frappe.get_meta("Employee").has_field(EMPLOYEE_PROFILE_LINK):
+        fields.append(EMPLOYEE_PROFILE_LINK)
+        or_filters.append([EMPLOYEE_PROFILE_LINK, "in", sorted(by_name)])
+    rows = frappe.get_all("Employee", or_filters=or_filters, fields=fields,
+        filters={"company": ["in", sorted({row.company for row in profiles})]}) if or_filters else []
+    claims = {}
+    if rows:
+        links = frappe.get_all("ASOUD Party Profile", filters={"party_type": "Individual",
+            "employee": ["in", [row.name for row in rows]]}, fields=["name", "company", "employee"])
+        for link in links:
+            claims.setdefault((link.company, link.employee), []).append(link.name)
+    known = {key: {} for key in (*IDENTITY_FIELDS, "national_id")}
+
+    def remember(key, value):
+        normalized = _identity_text(value)
+        if normalized:
+            known[key][normalized] = value
+
+    employed = set()
+    for row in rows:
+        if row.name == exclude:
+            continue
+        direct = row.get(EMPLOYEE_PROFILE_LINK)
+        resolved = by_name.get(direct)
+        selected, _, conflict = profile_choice(claims.get((row.company, row.name), []), direct,
+            direct if resolved and resolved.company == row.company else None)
+        owner = by_name.get(selected)
+        if conflict or not owner or row.company != owner.company:
+            continue
+        employed.add(owner.name)
+        for key in IDENTITY_FIELDS:
+            remember(key, row.get(key))
+    for row in profiles:
+        remember("national_id", row.get("national_id"))
+        if row.name not in employed and (not exclude or row.employee != exclude):
+            remember("date_of_birth", row.get("birth_date"))
+            remember("gender", row.get("employee_gender"))
+
+    for key, values in known.items():
+        if len(values) > 1 or (key in supplied and values and _identity_text(supplied[key]) not in values):
+            frappe.throw("اطلاعات هویتی با سوابق همکاری سازگار نیست. ابتدا هویت را بازبینی کنید.")
+    return {key: next(iter(values.values())) for key, values in known.items() if values}
+
+
 def validate_employee_profile(employee, method=None):
     """Keep the explicit identity link scoped to the Employee's company."""
     before = employee.get_doc_before_save()
@@ -492,6 +574,12 @@ def validate_employee_profile(employee, method=None):
                                   "company": before.company})
         if primary or link:
             frappe.throw("برای تغییر دفتر، رابطهٔ استخدامی جدیدی برای همین هویت ثبت کنید.")
+    if before and (changed := {key: employee.get(key) for key in IDENTITY_FIELDS if employee.get(key) != before.get(key)}):
+        from asoud_erp.services.personnel_directory import employee_profile
+
+        profile_id, _ = employee_profile(employee)
+        if profile_id:
+            employment_identity(frappe.get_doc("ASOUD Party Profile", profile_id), changed, exclude=employee.name)
 
 
 def refresh_profile_cache(employee, method=None):

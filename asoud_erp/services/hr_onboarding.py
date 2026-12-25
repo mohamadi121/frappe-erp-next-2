@@ -1,6 +1,5 @@
 """Register ERPNext employments and optionally manage their Frappe login links."""
 
-import re
 import secrets
 import string
 
@@ -99,7 +98,7 @@ def search_verified_personnel(company, search):
 
 
 def _employment_fields(company, branch, employment_type, personnel_number):
-    from asoud_erp.services.person_policy import load
+    from asoud_erp.services.person_policy import normalize_number, require_override
     from asoud_erp.services.personnel_employee import resolve_link
 
     fields = {}
@@ -109,14 +108,11 @@ def _employment_fields(company, branch, employment_type, personnel_number):
                 frappe.throw("شعبه یا نوع استخدام معتبر را انتخاب کنید.")
             fields[key] = resolve_link(key, value.strip(), company)
     if personnel_number is not None:
-        if not isinstance(personnel_number, str):
-            frappe.throw("شمارهٔ پرسنلی اختصاصی باید متن باشد.")
-        number = to_ascii_digits(personnel_number.strip())
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", number):
-            frappe.throw("شمارهٔ پرسنلی باید ۱ تا ۴۰ حرف لاتین، رقم، خط تیره یا زیرخط باشد.")
-        if not load(company)["allow_override"]:
-            frappe.throw("شمارهٔ پرسنلی اختصاصی در این شرکت مجاز نیست.")
-        fields["employee_number"] = number
+        try:
+            fields["employee_number"] = normalize_number(personnel_number)
+        except ValueError as exc:
+            frappe.throw(str(exc))
+        require_override(company, manual=True)
     return fields
 
 
@@ -152,7 +148,7 @@ def _receipt_key(actor, request_id, identity_request_id):
     return None
 
 
-def register(company, first_name, last_name=None, mobile=None, email=None, *, national_id=None, gender=None,
+def register(company, first_name=None, last_name=None, mobile=None, email=None, *, national_id=None, gender=None,
              birth_date=None, date_of_joining=None, job_title=None, department=None, roles=None,
              activation="invite", detail_groups=None, hr_lead=False, request_id=None,
              identity_request_id=None, account_mode=None, profile_id=None, new_employment=False, branch=None,
@@ -170,7 +166,7 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
     if activation not in ACTIVATION_METHODS:
         frappe.throw("روش فعال‌سازی معتبر نیست.")
     try:
-        first = clean_name(first_name, "نام")
+        first = None if profile_id and first_name is None else clean_name(first_name, "نام")
         last = clean_name(last_name, "نام خانوادگی") if last_name not in (None, "") else None
         mobile_n = normalize_mobile(mobile)
         nid = normalize_national_id(national_id)
@@ -212,7 +208,7 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
                 frappe.throw("این شناسه درخواست قبلاً با اطلاعات دیگری ثبت شده است.")
             operation_profile = done.party
             if done.employee:
-                employment = frappe.get_doc("Employee", done.employee)
+                employment = frappe.get_doc("Employee", done.employee, for_update=True)
                 if employment.company == company:
                     operation_profile = _linked_profile(employment, company)
             return replay(operation_profile, company, employee_id=done.employee)
@@ -230,6 +226,10 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
     existing_user = frappe.db.get_value("User", mail, "name", for_update=True) if with_account else None
     person = profile_id or find_person(nid, existing_user, company)
     employment_fields = _employment_fields(company, branch, employment_type, personnel_number)
+    if new_employment and "employee_number" not in employment_fields:
+        from asoud_erp.services.person_policy import require_override
+
+        require_override(company)
     prepared = None
     if person:
         profile = _profile_for_registration(person, company)
@@ -286,6 +286,7 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
             employee_name = _register_employment(
                 party, profile, new_employment, (first, last), gender, birth_date, date_of_joining,
                 mobile_n, mail, job_title, department, employment_fields,
+                selected_identity=bool(profile_id), national_id=nid,
             )
             if with_account:
                 employee = frappe.get_doc("Employee", employee_name)
@@ -335,12 +336,29 @@ def register(company, first_name, last_name=None, mobile=None, email=None, *, na
 
 
 def _register_employment(party, profile, new_employment, names, gender, birth_date, joining, mobile, email,
-                         job_title, department, employment_fields):
-    from asoud_erp.services.personnel_employee import resolve_link, validate_job_pair
+                         job_title, department, employment_fields, *, selected_identity=False, national_id=None):
+    from asoud_erp.services.person_policy import assign_generated_number
+    from asoud_erp.services.personnel_directory import employee_profile
+    from asoud_erp.services.personnel_employee import (
+        employment_identity,
+        resolve_link,
+        validate_job_pair,
+        validate_primary_number,
+    )
 
     primary = frappe.get_doc("Employee", profile.employee, for_update=True) if profile.employee else None
     if primary and primary.company != profile.company:
         frappe.throw("دفتر پرونده با دفتر پرسنل یکسان نیست.", frappe.PermissionError)
+    if primary and employee_profile(primary)[0] != profile.name:
+        frappe.throw("پیوند هویت پرسنل نیازمند بازبینی است.")
+    if selected_identity:
+        known = employment_identity(profile, {key: value for key, value in {
+            "first_name": names[0], "last_name": names[1], "gender": gender,
+            "date_of_birth": birth_date, "national_id": national_id,
+        }.items() if value is not None})
+        names = (known.get("first_name") or names[0] or profile.display_name, known.get("last_name") or names[1])
+        gender = known.get("gender") or gender
+        birth_date = known.get("date_of_birth") or birth_date
     if primary and not new_employment:
         _open_employee(primary, profile.company)
         if any(primary.get(key) != value for key, value in employment_fields.items()):
@@ -348,6 +366,8 @@ def _register_employment(party, profile, new_employment, names, gender, birth_da
         return primary.name
     if not primary:
         profile.check_permission("write")
+        if "employee_number" not in employment_fields:
+            validate_primary_number(profile)
     if not frappe.get_meta("Employee").has_field(EMPLOYEE_PROFILE):
         frappe.throw("پیوند پروندهٔ شخص روی کارمند در این سایت نصب نشده است.")
     if primary:
@@ -358,11 +378,13 @@ def _register_employment(party, profile, new_employment, names, gender, birth_da
         birth_date or (primary.date_of_birth if primary else profile.birth_date),
         joining or (None if new_employment else profile.date_of_joining), mobile, email, name_parts=names,
     )
-    if job_title or department or employment_fields:
+    if job_title or department or employment_fields or new_employment:
         document = frappe.get_doc("Employee", employee)
         document.designation = resolve_link("job_title", job_title, profile.company) if job_title else None
         document.department = resolve_link("department", department, profile.company) if department else None
         document.update(employment_fields)
+        if new_employment and not document.employee_number:
+            assign_generated_number(document)
         validate_job_pair(profile.company, document.department, document.designation)
         document.save()
     frappe.db.set_value("Employee", employee, EMPLOYEE_PROFILE, profile.name)
@@ -407,21 +429,22 @@ def _result(company, employee, profile=None):
     employee_id = employee.get("name") if employee else None
     user = (employee.get("user_id") or None) if employee else None
     profile_row = profile if isinstance(profile, dict) else profile.as_dict() if profile else None
+    shared = person_identity.profile_codes(company, [profile_row], current=True).get(profile_id) if profile else None
+    dedicated = employee.get("employee_number") or None if employee else None
     return {"person": profile_id, "employee": employee_id, "user": user, "company": company,
             "profile_id": profile_id, "person_id": profile.get("person_identity") if profile else None,
             "employee_id": employee_id, "user_id": user, "company_id": company,
             "branch_id": employee.get("branch") if employee else None,
-            "personnel_number": (employee.get("employee_number") or None) if employee else None,
+            "personnel_number": dedicated,
+            "effective_personnel_number": (dedicated or shared) if employee else None,
             "employment_type": (employee.get("employment_type") or None) if employee else None,
-            "shared_person_code": person_identity.profile_codes(
-                company, [profile_row], current=True,
-            ).get(profile_id) if profile else None}
+            "shared_person_code": shared}
 
 
 def _linked_profile(employee, company):
-    return employee.get(EMPLOYEE_PROFILE) or frappe.db.get_value(
-        PROFILE, {"employee": employee.name, "company": company}, "name",
-    )
+    from asoud_erp.services.personnel_directory import employee_profile
+
+    return employee_profile(employee, current=True)[0] if employee.company == company else None
 
 
 def manage_personnel_account(company, employee_id, account_mode, email=None, user_id=None, activation="invite"):

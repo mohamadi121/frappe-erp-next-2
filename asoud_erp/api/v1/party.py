@@ -131,6 +131,10 @@ def _sync_floating_details(
     if profile.party_type == "Individual":
         if profile.identity_review_required or not profile.company:
             return
+        if new_person:
+            from asoud_erp.services.person_policy import NUMBER_LOCK
+
+            person_identity._lock_series(NUMBER_LOCK)
         details = person_identity._accounting_details(profile.company, [profile.name], current=True)
         if details:
             if len(details) == 1 and details[0].detail_owner == profile.name:
@@ -166,10 +170,13 @@ def _sync_floating_details(
                 role = group_role
             else:
                 frappe.throw("گروه تفصیلی اولیه با نقش انتخاب‌شده مطابقت ندارد.")
+        from asoud_erp.services.person_policy import shared_code_unavailable
+
         frappe.get_doc({
             "doctype": "ASOUD Floating Detail",
-            "detail_code": (next_detail_code(group, digits, policy=code_policy, manual=manual_code)
-                            if code_policy else next_detail_code(group, digits)), "title": title,
+            "detail_code": next_detail_code(group, digits, policy=code_policy, manual=manual_code,
+                                            unavailable=lambda code: shared_code_unavailable(profile, code)),
+            "title": title,
             "detail_type": role if role in PARTY_ROLES_WITH_DEFAULT_GROUP else "Other",
             "detail_group": group, "linked_doctype": person_identity.PARTY,
             "linked_document": profile.name,
@@ -222,8 +229,13 @@ BANK_FIELDS = ("bank_name", "iban", "account_number", "card_number", "account_ho
 BANK_ROLES = ("System Manager", "Accounts Manager")
 
 
-def _may_read_bank_details() -> bool:
-    return bool(set(BANK_ROLES) & set(frappe.get_roles()))
+def _may_read_bank_details(company, action="read") -> bool:
+    from asoud_erp.services.office_permission_scope import has_grant, managed
+    from asoud_erp.services.request_access import company_access
+
+    user = frappe.session.user
+    return (bool(set(BANK_ROLES) & set(frappe.get_roles())) and company_access(company, user)
+            and (not managed(user) or has_grant(user, company, "ASOUD Party Profile", action)))
 
 
 #: The personnel master: the roles `personnel.update_personnel` accepts.
@@ -240,8 +252,8 @@ def get_form_options(company):
     require_company(company)
     from asoud_erp.services.person_policy import load
 
-    result = dict(can_edit_financial=_may_read_bank_details(), warnings=[], coding_policy=load(company),
-                  personnel_registration=True)
+    result = dict(can_edit_financial=_may_read_bank_details(company, "write"), warnings=[], coding_policy=load(company),
+                  personnel_registration=True, personnel_registration_version=2)
     from asoud_erp.services.personnel_employee import assignable_departments, chart_jobs
 
     may_see_chart = bool({"System Manager", "HR Manager", "HR User"}.intersection(frappe.get_roles()))
@@ -308,7 +320,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
         candidates = person_identity.accounting_code_candidates(company, search)
         if candidates:
             or_filters["name"] = ["in", list(candidates)]
-    may_read_bank = _may_read_bank_details()
+    may_read_bank = _may_read_bank_details(company)
     rows = frappe.get_all(
         "ASOUD Party Profile",
         filters=filters,
@@ -412,7 +424,7 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
             row["position_label"] = assignment["title"]
             row["department"] = assignment.get("department") or row["department"]
         row["roles"] = json.loads(row.pop("roles_text") or "[]")
-        if not may_read_bank:
+        if not may_read_bank or row.employee or "Employee" in row["roles"]:
             for field in BANK_FIELDS:
                 row.pop(field, None)
         details = details_by_party.get(row.name, [])
@@ -698,9 +710,13 @@ def save_party(
         frappe.throw("نوع مانده اول دوره معتبر نیست.")
     if opening != old_opening or requested_balance_type != (doc.get("balance_type") or "None"):
         frappe.throw("مانده اول دوره باید با دوره مالی و سند حسابداری ثبت شود؛ از بخش حسابداری اقدام کنید.")
-    if credit != financial_amount(doc.get("credit_limit")) and not _may_read_bank_details():
+    may_write_bank = _may_read_bank_details(target_company, "write" if name else "create")
+    if credit != financial_amount(doc.get("credit_limit")) and not may_write_bank:
         frappe.throw("مجوز تغییر سقف اعتبار را ندارید.", frappe.PermissionError)
-    if _may_read_bank_details():
+    if linked and any(value is not None for value in (bank_name, account_holder, iban, account_number, card_number)):
+        frappe.throw("اطلاعات بانکی پرسنل را از بخش بانکی پرونده پرسنلی تغییر دهید.", frappe.PermissionError)
+    bank_values = {}
+    if may_write_bank and not linked:
         new_bank_name = doc.get("bank_name") if name and bank_name is None else normalize_optional(bank_name)
         from asoud_erp.services.bank_reference import banks
 
@@ -721,6 +737,7 @@ def save_party(
             if name and account_holder is None
             else normalize_optional(account_holder)
         )
+        bank_values = {**new_numbers, "bank_name": new_bank_name, "account_holder": new_account_holder}
     title = display_name.strip()
     doc.party_type = party_type
     doc.company = target_company
@@ -734,10 +751,6 @@ def save_party(
     doc.city = normalize_optional(city)
     doc.address_line = normalize_optional(address_line)
     doc.postal_code = normalize_numeric(postal_code)
-    if _may_read_bank_details():
-        doc.bank_name = new_bank_name
-        doc.iban = new_numbers["iban"]
-        doc.account_number = new_numbers["account_number"]
     doc.birth_date = normalize_optional(birth_date)
     doc.employee_gender = normalize_optional(employee_gender)
     if not linked:
@@ -759,9 +772,6 @@ def save_party(
     doc.credit_limit = credit
     # Preserve existing opening metadata; this form is not an accounting posting.
     doc.balance_type = requested_balance_type
-    if _may_read_bank_details():
-        doc.card_number = new_numbers["card_number"]
-        doc.account_holder = new_account_holder
     doc.region = normalize_optional(region)
     doc.neighborhood = normalize_optional(neighborhood)
     doc.plaque = normalize_optional(plaque)
@@ -799,6 +809,10 @@ def save_party(
     if prepared:
         person_identity.prepare_new_profile(doc, prepared)
     doc.save() if name else doc.insert()
+    if bank_values:
+        from asoud_erp.services.personnel_bank import store_party_bank_fields
+
+        store_party_bank_fields(doc, bank_values)
     if name:
         sync_person_title(doc.name, previous_title)
     _sync_floating_details(
@@ -871,10 +885,10 @@ def _saved_party_response(doc, selected_groups, replay=False, ignored_fields=())
 
         for field in FINANCIAL_FIELDS:
             result.pop(field, None)
-    if not _may_read_bank_details():
+    result["roles"] = json.loads(doc.roles_text or "[]")
+    if not _may_read_bank_details(doc.company) or doc.employee or "Employee" in result["roles"]:
         for field in BANK_FIELDS:
             result.pop(field, None)
-    result["roles"] = json.loads(doc.roles_text or "[]")
     result["detail_groups"] = frappe.get_all(
         "ASOUD Floating Detail",
         filters={"linked_doctype": person_identity.PARTY, "linked_document": doc.name},

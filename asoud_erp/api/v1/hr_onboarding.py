@@ -7,7 +7,7 @@ from asoud_erp.services import hr_onboarding as service
 
 
 @frappe.whitelist(methods=["POST"])
-def register_personnel(company: str, first_name: str, last_name: str | None = None, mobile: str | None = None,
+def register_personnel(company: str, first_name: str | None = None, last_name: str | None = None, mobile: str | None = None,
                        email: str | None = None,
                        national_id: str | None = None, gender: str | None = None,
                        birth_date: str | None = None, date_of_joining: str | None = None,

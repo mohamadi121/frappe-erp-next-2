@@ -146,3 +146,36 @@ class TestArch01(APITestCase):
             frappe.db.delete("ASOUD Floating Detail", {"detail_group": group})
             frappe.db.delete("ASOUD Detail Group", {"name": group})
             frappe.db.commit()
+
+    def test_native_dedicated_numbers_and_shared_allocation_share_company_space(self):
+        from asoud_erp.api.v1 import party
+
+        data = setup_tenancy()
+        if not frappe.db.exists("ASOUD Company Setup", self.company):
+            frappe.get_doc({"doctype": "ASOUD Company Setup", "company": self.company,
+                            "office_type": "Legal"}).insert()
+        group_code = str(880000000 + uuid4().int % 9000000)
+        frappe.get_doc({"doctype": "ASOUD Detail Group", "group_code": group_code, "group_name": group_code}).insert()
+        original = frappe.get_doc("Employee", data["employee_a"])
+        original.employee_number = group_code
+        original.save()
+        shared = party.save_party(company=self.company, display_name="Review " + uuid4().hex,
+            party_type="Individual", roles=["Other"], detail_groups=[group_code],
+            identity_request_id=str(uuid4()))["data"]["shared_person_code"]
+        self.assertEqual(shared, str(int(group_code) + 1))
+
+        candidate = frappe.get_doc({"doctype": "Employee", "first_name": "Review Candidate",
+            "company": self.company, "gender": "Male", "date_of_birth": "1994-01-01",
+            "date_of_joining": "2025-01-01", "status": "Active"}).insert()
+        for value in (group_code, shared):
+            candidate.reload()
+            candidate.employee_number = value
+            with self.assertRaises(frappe.ValidationError):
+                candidate.save()
+        foreign = frappe.get_doc("Employee", data["employee_b"])
+        foreign.employee_number = group_code
+        foreign.save()
+        original.reload()
+        original.emergency_phone_number = "0123456789"
+        original.save()
+        self.assertEqual(original.employee_number, group_code)

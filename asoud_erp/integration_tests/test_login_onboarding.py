@@ -1009,30 +1009,61 @@ class TestHrOnboarding(LoginOnboardingBase):
         period = {
             "profile_id": first["profile_id"], "new_employment": True, "account_mode": "none",
             "mobile": None, "email": None, "national_id": None, "date_of_joining": "2025-01-01",
-            "request_id": str(uuid4()),
+            "first_name": None, "last_name": None, "gender": None, "birth_date": None, "request_id": str(uuid4()),
         }
+        with self.assertRaises(frappe.ValidationError):
+            self.register(**(period | {"gender": "Male"}))
+        with self.assertRaises(frappe.ValidationError):
+            self.register(**(period | {"first_name": "مریم"}))
         second = self.register(**period)
         retry = self.register(**period)
         self.assertEqual(second["employee_id"], retry["employee_id"])
         self.assertNotEqual(first["employee_id"], second["employee_id"])
         self.assertEqual(first["profile_id"], second["profile_id"])
         self.assertEqual(first["person_id"], second["person_id"])
+        self.assertTrue(second["personnel_number"])
+        self.assertEqual(second["effective_personnel_number"], second["personnel_number"])
+        self.assertEqual(second["personnel_number"], retry["personnel_number"])
+        self.assertNotEqual(first["effective_personnel_number"], second["effective_personnel_number"])
         self.assertEqual(frappe.db.get_value("ASOUD Party Profile", first["profile_id"], "employee"),
                          first["employee_id"])
         for result in (first, second):
             self.assertEqual(frappe.db.get_value("Employee", result["employee_id"], "custom_asoud_party_profile"),
                              first["profile_id"])
             self.assertFalse(result["user_id"])
+        employee = frappe.get_doc("Employee", second["employee_id"])
+        employee.date_of_birth = "1994-05-05"
+        with self.assertRaises(frappe.ValidationError):
+            employee.save()
+
+    def test_conflicting_native_profile_extensions_are_not_presented_as_identity(self):
+        from asoud_erp.api.v1 import personnel
+
+        self.login("Administrator")
+        first = self.register(account_mode="none", mobile=None, email=None, national_id=None,
+                              first_name="کارمند پرونده", last_name=None)
+        second = self.register(account_mode="none", mobile=None, email=None, national_id=None,
+                               first_name="کارمند آزمایش", last_name=None)
+        frappe.db.set_value("Employee", first["employee_id"], "custom_asoud_party_profile", second["profile_id"])
+        report = personnel.get_personnel(first["employee_id"])["data"]
+        self.assertTrue(report["identity_link_conflict"])
+        for key in ("profile_id", "person_id", "shared_person_code"):
+            self.assertIsNone(report[key])
+        with self.assertRaises(frappe.PermissionError):
+            personnel.get_personnel(first["profile_id"])
 
     def test_registration_accepts_scoped_branch_type_and_string_personnel_number(self):
         self.login("Administrator")
         kind = frappe.get_doc({"doctype": "Employment Type", "employee_type_name": f"ARCH03 {uuid4().hex[:8]}"}).insert()
         branch = frappe.get_doc({"doctype": "Branch", "branch": f"ARCH03 {uuid4().hex[:8]}",
                                  "company": self.company}).insert()
-        self.login(HR_USER)
         params = dict(account_mode="none", email=None, mobile=None,
                       personnel_number="۰۰۰۷-I", employment_type=kind.name, branch=branch.name,
                       identity_request_id=str(uuid4()))
+        self.login(HR_USER)
+        with self.assertRaises(frappe.PermissionError):
+            self.register(**params)
+        self.login("Administrator")
         created = self.register(**params)
         self.assertEqual(created["personnel_number"], "0007-I")
         self.assertEqual(created["employment_type"], kind.name)
@@ -1040,6 +1071,7 @@ class TestHrOnboarding(LoginOnboardingBase):
         self.assertEqual(self.register(**params)["employee_id"], created["employee_id"])
         with self.assertRaises(frappe.ValidationError):
             self.register(**(params | {"personnel_number": "0008-I"}))
+        self.login(HR_USER)
         self.assertNotIn(created["profile_id"], {row["profile_id"] for row in
                          hr_onboarding.search_verified_personnel(self.company, "سارا")["data"]})
         self.login("Administrator")

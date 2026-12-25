@@ -4907,8 +4907,8 @@
         "first_name": {
           "default": null,
           "name": "first_name",
-          "required": true,
-          "type": "str"
+          "required": false,
+          "type": "str | None"
         },
         "gender": {
           "default": null,
@@ -4986,6 +4986,7 @@
       "pilot": false,
       "response_fields": {
         "data": {
+          "effective_personnel_number": "string | null",
           "employment_type": "string | null",
           "personnel_number": "string | null"
         }
@@ -7455,7 +7456,9 @@
           "branch_id": "string | null",
           "company_id": "string",
           "editable_fields": "string[] (native routes)",
+          "effective_personnel_number": "string | null",
           "employee_id": "string | null",
+          "identity_link_conflict": "boolean",
           "person_id": "string | null",
           "personnel_number": "string | null",
           "profile_id": "string | null",
@@ -7467,7 +7470,9 @@
         "profile": {
           "branch_id": "string | null",
           "company_id": "string",
+          "effective_personnel_number": "string | null",
           "employee_id": "string | null",
+          "identity_link_conflict": "boolean",
           "person_id": "string | null",
           "personnel_number": "string | null",
           "profile_id": "string | null",
@@ -7596,9 +7601,11 @@
         "rows[]": {
           "branch_id": "string | null",
           "company_id": "string",
+          "effective_personnel_number": "string | null",
           "employee_code": "string",
           "employee_id": "string | null",
           "id": "string",
+          "identity_link_conflict": "boolean",
           "person_id": "string | null",
           "personnel_number": "string | null",
           "profile_id": "string | null",
@@ -7679,7 +7686,9 @@
           "branch_id": "string | null",
           "company_id": "string",
           "editable_fields": "string[] (native routes)",
+          "effective_personnel_number": "string | null",
           "employee_id": "string | null",
+          "identity_link_conflict": "boolean",
           "person_id": "string | null",
           "personnel_number": "string | null",
           "profile_id": "string | null",
@@ -7691,7 +7700,9 @@
         "profile": {
           "branch_id": "string | null",
           "company_id": "string",
+          "effective_personnel_number": "string | null",
           "employee_id": "string | null",
+          "identity_link_conflict": "boolean",
           "person_id": "string | null",
           "personnel_number": "string | null",
           "profile_id": "string | null",
@@ -8140,7 +8151,9 @@
         "data": {
           "branch_id": "string | null",
           "company_id": "string",
+          "effective_personnel_number": "string | null",
           "employee_id": "string | null",
+          "identity_link_conflict": "boolean",
           "person_id": "string | null",
           "personnel_number": "string | null",
           "profile_id": "string | null",
@@ -8173,7 +8186,9 @@
         "data": {
           "branch_id": "string | null",
           "company_id": "string",
+          "effective_personnel_number": "string | null",
           "employee_id": "string | null",
+          "identity_link_conflict": "boolean",
           "person_id": "string | null",
           "personnel_number": "string | null",
           "profile_id": "string | null",

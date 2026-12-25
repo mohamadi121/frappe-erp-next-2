@@ -341,6 +341,7 @@ def employee_codes(company, employees):
     """Call with authorized same-office Employee IDs; reject ambiguous mappings."""
     import frappe
 
+    from asoud_erp.services.personnel_directory import profile_choice
     from asoud_erp.services.personnel_employee import EMPLOYEE_PROFILE_LINK
 
     if not company or not employees or not frappe.get_meta(PARTY).has_field("person_identity"):
@@ -360,9 +361,14 @@ def employee_codes(company, employees):
     by_employee = {}
     for row in rows:
         by_employee.setdefault(row.employee, []).append(row)
-    profiles = {row.name: (matches[0].name if len(matches) == 1 else None) if matches
-                else row.get(EMPLOYEE_PROFILE_LINK)
-                for row in employees if (matches := by_employee.get(row.name)) or row.get(EMPLOYEE_PROFILE_LINK)}
+    links = {row.get(EMPLOYEE_PROFILE_LINK) for row in employees} - {None, ""}
+    valid_links = set(frappe.get_all(PARTY, filters={"company": company, "party_type": "Individual",
+                                                      "name": ["in", sorted(links)]}, pluck="name")) if links else set()
+    profiles = {}
+    for row in employees:
+        matches = [match.name for match in by_employee.get(row.name, [])]
+        direct = row.get(EMPLOYEE_PROFILE_LINK)
+        profiles[row.name] = profile_choice(matches, direct, direct if direct in valid_links else None)[0]
     codes = profile_codes(company, [{"name": profile, "company": company} for profile in profiles.values()])
     return {employee: codes[profile] for employee, profile in profiles.items() if profile in codes}
 
@@ -490,6 +496,9 @@ def review_identity(profile, source_profile=None):
         if identity.organization != organization or identity.verification_status != "Verified":
             reject()
         if target.person_identity != identity.name:
+            from asoud_erp.services.person_policy import assert_shared_code_available
+
+            assert_shared_code_available(target, profile_codes(source.company, [source.as_dict()], current=True).get(source.name))
             if frappe.db.get_value(
                 PARTY, {"company": target.company, "person_identity": identity.name}, "name", for_update=True,
             ):

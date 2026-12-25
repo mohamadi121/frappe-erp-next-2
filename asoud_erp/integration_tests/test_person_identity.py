@@ -84,7 +84,7 @@ class TestPersonIdentity(APITestCase):
             })["data"]["name"]
             for _ in range(3)
         ]
-        expected = sorted(row["id"] for row in personnel.list_personnel(self.company)["data"]["rows"])
+        expected = [row["id"] for row in personnel.list_personnel(self.company)["data"]["rows"]]
         ids = []
         cursor = None
         for _ in range(len(expected) + 1):
@@ -94,7 +94,9 @@ class TestPersonIdentity(APITestCase):
             cursor = page["next_cursor"]
             if cursor is None:
                 break
-            self.assertEqual(cursor, ids[-1])
+            tail = page["rows"][-1]
+            partition = "employee" if tail["employee_id"] else "legacy"
+            self.assertEqual(cursor, f"{partition}:{tail['employee_id'] or tail['id']}")
         self.assertIsNone(cursor)
         self.assertEqual(ids, expected)
         self.assertTrue(set(created).issubset(ids))
