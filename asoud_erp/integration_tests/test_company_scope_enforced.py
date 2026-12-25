@@ -52,16 +52,17 @@ class TestNativePersonnelCompanyScope(APITestCase):
             self.assertEqual(client.get(doctype, home)["name"], home)
 
     def test_shared_identity_storage_is_accessible_only_through_service_policy(self):
+        from asoud_erp.services.person_identity import IDENTITY, allocate
+
         setup_tenancy()
-        identity = frappe.get_doc(doctype="ASOUD Person Identity", organization=self.company,
-                                  person_code="QA5-TECHNICAL-IDENTITY").insert(ignore_permissions=True)
+        identity = allocate(self.company)
         with self.assertRaises(frappe.PermissionError):
-            frappe.share.add(identity.doctype, identity.name, HR_MANAGER_USER, read=1)
+            frappe.share.add(IDENTITY, identity, HR_MANAGER_USER, read=1)
         frappe.set_user(HR_MANAGER_USER)
         with self.assertRaises(frappe.PermissionError):
-            client.get(identity.doctype, identity.name)
+            client.get(IDENTITY, identity)
         with self.assertRaises(frappe.PermissionError):
-            frappe.get_list(identity.doctype, pluck="name")
+            frappe.get_list(IDENTITY, pluck="name")
 
 
 def _linked_detail(title: str, party: str, detail_group: str = "10000") -> str:

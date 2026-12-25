@@ -341,7 +341,8 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         managed_file = personnel_file.get_personnel_file(profile)["data"]
         self.assertTrue(managed_file["can_edit"])
         self.assertFalse(file["can_edit"])
-        flags = {key: False for key in ("can_edit", "can_add_portrait",
+        self.assertTrue(managed_file["detail"]["can_add_records"])
+        flags = {key: False for key in ("can_edit", "can_add_records", "can_add_portrait",
                                         "can_remove_portrait", "can_complete_employment")}
         self.assertEqual({**managed_file, "can_edit": False, "detail": {**managed_file["detail"], **flags}}, file)
         with self.assertRaises(frappe.ValidationError):
