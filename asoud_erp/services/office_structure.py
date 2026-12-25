@@ -31,6 +31,7 @@ def office_metadata(allowed, tree, links, can_create):
 def metadata_for(allowed):
     import frappe
 
+    from asoud_erp.services.insurance_metadata import WORKPLACE_FIELDS
     from asoud_erp.services.secretariat_scope import branch_has_company
 
     if not allowed:
@@ -38,18 +39,58 @@ def metadata_for(allowed):
     tree = {r.name: (r.parent_company, r.is_group) for r in frappe.get_all(
         "Company", filters={"name": ["in", allowed]}, fields=["name", "parent_company", "is_group"])}
     ready = branch_has_company()
-    links = []
+    branches = []
+    branch_fields = [key for key in WORKPLACE_FIELDS.values() if frappe.get_meta("Branch").has_field(key)]
     if ready and frappe.has_permission("Branch", "read"):
         filters = {"company": ["in", allowed]}
         if frappe.get_meta("Branch").has_field("disabled"):
             filters["disabled"] = 0
-        links = frappe.get_list("Branch", filters=filters, fields=["company", "name"],
-                                order_by="name asc", as_list=True, limit_page_length=0)
-    return office_metadata(allowed, tree, links, ready and "System Manager" in frappe.get_roles()
-                           and frappe.has_permission("Branch", "create"))
+        branches = frappe.get_list("Branch", filters=filters,
+                                   fields=["company", "name", "branch", *branch_fields],
+                                   order_by="name asc", limit_page_length=0)
+    manager = "System Manager" in frappe.get_roles()
+    result = office_metadata(allowed, tree, [(row.company, row.name) for row in branches],
+                             ready and manager and frappe.has_permission("Branch", "create"))
+    company_fields = [key for key in WORKPLACE_FIELDS.values() if frappe.get_meta("Company").has_field(key)]
+    for row in frappe.get_all("Company", filters={"name": ["in", allowed]}, fields=["name", *company_fields],
+                              limit_page_length=0):
+        office = result[row.name]
+        parent, group = tree[row.name]
+        office["structure"] = "group" if group else "member" if parent else "independent"
+        writable = frappe.has_permission("Company", "write", doc=row.name)
+        office["can_edit_structure"] = manager and writable and (not parent or parent in allowed)
+        office["can_edit_workshop"] = writable
+        office["branch_settings"] = []
+        office.update({key: row.get(field) for key, field in WORKPLACE_FIELDS.items()})
+    for row in branches:
+        office = result[row.company]
+        if row.name in office["branches"]:
+            office.setdefault("branch_settings", []).append({
+                "id": row.name, "label": row.branch,
+                "can_edit": manager and frappe.has_permission("Branch", "write", doc=row.name),
+                **{key: row.get(field) for key, field in WORKPLACE_FIELDS.items()},
+            })
+    return result
 
 
-def create_native_branch(company, branch):
+def apply_workplace_codes(doc, values):
+    import frappe
+
+    from asoud_erp.services.personnel_insurance import parse_workplace_changes
+
+    changes = {key: value for key, value in values.items() if value is not None}
+    if not changes:
+        return
+    try:
+        fields = parse_workplace_changes(changes)
+    except ValueError as exc:
+        frappe.throw(str(exc))
+    if not all(doc.meta.has_field(field) for field in fields):
+        frappe.throw("تنظیمات بیمهٔ محل کار در دسترس نیست.")
+    doc.update(fields)
+
+
+def create_native_branch(company, branch, *, name=None, workplace=None):
     import frappe
 
     from asoud_erp.services.secretariat_scope import branch_has_company
@@ -61,8 +102,17 @@ def create_native_branch(company, branch):
     group = frappe.db.get_value("Company", company, "is_group", for_update=True)
     if group is None or group:
         frappe.throw("گروه شرکت‌ها نمی‌تواند کارفرمای شعبه باشد.")
+    if name:
+        doc = frappe.get_doc("Branch", name, for_update=True)
+        if doc.company != company:
+            frappe.throw("شعبه متعلق به دفتر انتخاب‌شده نیست.", frappe.PermissionError)
+        doc.check_permission("write")
+        doc.branch = branch.strip()
+    else:
+        doc = frappe.get_doc({"doctype": "Branch", "branch": branch.strip(), "company": company})
+    apply_workplace_codes(doc, workplace or {})
     try:
-        doc = frappe.get_doc({"doctype": "Branch", "branch": branch.strip(), "company": company}).insert()
+        doc.save() if name else doc.insert()
     except frappe.DuplicateEntryError:
         frappe.throw("این نام شعبه قابل استفاده نیست.")
     return {"company": company, "branch": doc.name}

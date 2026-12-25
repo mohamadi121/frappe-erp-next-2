@@ -6,6 +6,7 @@ from frappe.utils import getdate, now_datetime
 
 from asoud_erp.services.organization_assignments import reconcile
 from asoud_erp.services.organization_contract import validate_rows
+from asoud_erp.services.organization_designations import options as designation_options
 from asoud_erp.services.organization_employees import normalize_assignments
 from asoud_erp.services.organization_reporting import apply_reporting
 from asoud_erp.services.organization_units import validate_position_units
@@ -26,6 +27,10 @@ class ASOUDOrganizationChart(Document):
         validate_position_units(rows, self.company)
         old_rows = json.loads(previous.structure_json or "[]") if previous else []
         designations = {row["code"]: row.get("designation_id") for row in old_rows}
+        changed = {row["designation_id"] for row in rows
+                   if row.get("designation_id") and row["designation_id"] != designations.get(row["code"])}
+        if changed and changed - {row.name for row in designation_options(self.company)}:
+            frappe.throw("عنوان شغلی را از فهرست فارسی همین دفتر انتخاب کنید.")
         for row in rows:
             if "designation_id" not in row and designations.get(row["code"]):
                 row["designation_id"] = designations[row["code"]]

@@ -135,16 +135,19 @@ def save_person_code_policy(company: str, revision: str, policy) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def create_branch(company: str, branch: str) -> dict:
+def create_branch(company: str, branch: str, name: str | None = None, workshop_code: str | None = None,
+                  insurance_branch_code: str | None = None) -> dict:
     require_roles(("System Manager",))
     if not isinstance(company, str) or not company.strip():
         frappe.throw("شرکت معتبر را انتخاب کنید.")
     require_company(company)
-    if "System Manager" not in frappe.get_roles() or not frappe.has_permission("Branch", "create"):
+    if not name and not frappe.has_permission("Branch", "create"):
         frappe.throw("مجوز ایجاد شعبه ندارید.", frappe.PermissionError)
     from asoud_erp.services.office_structure import create_native_branch
 
-    return success(create_native_branch(company, branch))
+    return success(create_native_branch(company, branch, name=name, workplace={
+        "workshop_code": workshop_code, "insurance_branch_code": insurance_branch_code,
+    }))
 
 
 @frappe.whitelist()
@@ -217,6 +220,10 @@ def save_office(
     chart_template: str | None = None,
     description: str | None = None,
     parent_company: str | None = None,
+    is_group: bool | None = None,
+    workshop_code: str | None = None,
+    insurance_branch_code: str | None = None,
+    new_branches: list | str | None = None,
 ) -> dict:
     # «ایجاد دفتر» is an independent permission: System Manager or the dedicated
     # ``ASOUD Office Creator`` role may create; editing an existing office stays with the managers
@@ -237,10 +244,37 @@ def save_office(
                                   commit=True)
             frappe.throw(_("You do not have the permission to create an office"), frappe.PermissionError)
         creator_only = not frappe.has_permission("Company", ptype="create")
+    from asoud_erp.services.office_structure import apply_workplace_codes, create_native_branch
+
+    parent_was_supplied = parent_company is not None
     parent_company = (parent_company or "").strip()
-    if parent_company:
-        if company:
-            frappe.throw("تغییر سازمان دفتر موجود از این فرم مجاز نیست.")
+    company_doc = frappe.get_doc("Company", company, for_update=True) if company else None
+    old_parent = (company_doc.get("parent_company") or "") if company_doc else ""
+    old_group = bool(company_doc.get("is_group")) if company_doc else False
+    group = old_group if is_group is None else bool(is_group)
+    if not parent_was_supplied:
+        parent_company = old_parent
+    changing_structure = old_parent != parent_company or old_group != group
+    if changing_structure and company:
+        require_roles(("System Manager",), company=company)
+        company_doc.check_permission("write")
+        if old_parent:
+            require_company(old_parent)
+        if frappe.db.exists("Company", {"parent_company": company}):
+            frappe.throw("پیش از تغییر ساختار، وضعیت شرکت‌های زیرمجموعه را تعیین کنید.")
+        if old_parent != parent_company and frappe.db.exists("ASOUD Party Profile", {"company": company}):
+            frappe.throw("تغییر سازمان دفتری که پرونده ثبت‌شده دارد نیازمند انتقال تأییدشده است.")
+        if group and frappe.db.exists("Employee", {"company": company}):
+            frappe.throw("دفتر دارای پرسنل نمی‌تواند به گروه شرکت‌ها تبدیل شود.")
+        from asoud_erp.services.secretariat_scope import branch_has_company
+
+        if group and branch_has_company() and frappe.db.exists("Branch", {"company": company}):
+            frappe.throw("دفتر دارای شعبه نمی‌تواند به گروه شرکت‌ها تبدیل شود.")
+    if changing_structure and group and parent_company:
+        frappe.throw("یک دفتر نمی‌تواند هم‌زمان گروه شرکت‌ها و عضو گروه باشد.")
+    if parent_company and parent_company != old_parent:
+        if parent_company == company:
+            frappe.throw("دفتر نمی‌تواند زیرمجموعهٔ خودش باشد.")
         if not frappe.db.exists("Company", parent_company):
             frappe.throw("سازمان بالادستی معتبر نیست.")
         require_company(parent_company)
@@ -249,6 +283,37 @@ def save_office(
         tree, offices = _structure()
         if not tree.get(parent_company, (None, False))[1] or not organization_for(parent_company, tree, offices):
             frappe.throw("سازمان بالادستی از ساختار ثبت‌شده و معتبر انتخاب نشده است.")
+    workplace = {"workshop_code": workshop_code, "insurance_branch_code": insurance_branch_code}
+    if company_doc and any(value is not None for value in workplace.values()):
+        company_doc.check_permission("write")
+    if isinstance(new_branches, str):
+        new_branches = frappe.parse_json(new_branches)
+    if new_branches is not None and (
+        not isinstance(new_branches, list) or len(new_branches) > 25
+        or any(not isinstance(item, dict) or set(item) - {"id", "label", *workplace}
+               or (item.get("id") is not None and (not company or not isinstance(item["id"], str)))
+               for item in new_branches)
+    ):
+        frappe.throw("فهرست شعبه‌های جدید معتبر نیست.")
+    if new_branches:
+        require_roles(("System Manager",), company=company)
+        if group or (any(not item.get("id") for item in new_branches)
+                     and not frappe.has_permission("Branch", "create")):
+            frappe.throw("مجوز ایجاد شعبه برای این دفتر وجود ندارد.", frappe.PermissionError)
+        from asoud_erp.services.secretariat_scope import branch_has_company
+
+        if not branch_has_company():
+            frappe.throw("ارتباط شعبه با شرکت پیکربندی نشده است.")
+        labels = []
+        for item in new_branches:
+            label = item.get("label")
+            if not isinstance(label, str) or not 1 <= len(label.strip()) <= 140:
+                frappe.throw("نام شعبه معتبر نیست.")
+            if not item.get("id") and frappe.db.exists("Branch", label.strip()):
+                frappe.throw("این نام شعبه قابل استفاده نیست.")
+            labels.append(label.strip())
+        if len(set(labels)) != len(labels):
+            frappe.throw("نام شعبه را در یک فرم دوبار وارد نکنید.")
     office_type = str(office_type or "").strip()
     title = str(company_name or "").strip()
     if office_type not in ALLOWED_OFFICE_TYPES:
@@ -266,8 +331,11 @@ def save_office(
         frappe.throw(_(str(exc)))
 
     if company:
-        company_doc = frappe.get_doc("Company", company)
         company_doc.company_name = title
+        if changing_structure:
+            company_doc.parent_company = parent_company or None
+            company_doc.is_group = int(group)
+        apply_workplace_codes(company_doc, workplace)
         company_doc.save(ignore_permissions=creator_only)
     else:
         duplicate = frappe.db.get_value("Company", {"company_name": title}, "name")
@@ -280,9 +348,13 @@ def save_office(
                 )
                 if same_identity:
                     require_company(duplicate)
-                    if parent_company and frappe.db.get_value("Company", duplicate, "parent_company") != parent_company:
+                    prior = frappe.db.get_value("Company", duplicate, ["parent_company", "is_group"], as_dict=True)
+                    if ((parent_was_supplied and (prior.parent_company or "") != parent_company)
+                            or (is_group is not None and bool(prior.is_group) != group)):
                         frappe.throw("دفتر موجود به سازمان انتخاب‌شده تعلق ندارد.")
-                    return success(_serialize_setup(existing))
+                    from asoud_erp.services.office_structure import metadata_for
+
+                    return success({**_serialize_setup(existing), **metadata_for([duplicate])[duplicate]})
             frappe.throw(_("A company with this name already exists"))
         try:
             abbreviation = unique_abbreviation(title, lambda value: bool(frappe.db.exists("Company", {"abbr": value})))
@@ -299,12 +371,14 @@ def save_office(
                 "default_currency": "IRR",
                 "country": "Iran",
                 "parent_company": parent_company or None,
+                "is_group": int(group),
             }
         )
         # The explicit gate above authorises the creator; Frappe's DocPerm for Company is not
         # what grants it (the creator holds no accounting role).
         # New-company creation was explicitly authorised above. Existing Company
         # User Permissions cannot contain an office that does not exist yet.
+        apply_workplace_codes(company_doc, workplace)
         company_doc.insert(ignore_permissions=True)
         if frappe.session.user != 'Administrator':
             from frappe.permissions import add_user_permission
@@ -344,6 +418,9 @@ def save_office(
     setup.auto_generate_detail_code = int(bool(auto_generate_detail_code))
     setup.office_saved = 1
     setup.save(ignore_permissions=creator_only) if setup_exists else setup.insert(ignore_permissions=creator_only)
+    for branch in new_branches or []:
+        create_native_branch(company_doc.name, branch.get("label"), name=branch.get("id"),
+                             workplace={key: branch.get(key) for key in workplace})
     security_audit.record("office.update" if setup_exists else "office.create", target_type="Company",
                           target=company_doc.name, company=company_doc.name,
                           details={"office_type": office_type, "created_by_creator_role": creator_only})
@@ -357,6 +434,8 @@ def save_office(
     parent = company_doc.get("parent_company")
     if parent and company_access(parent) and frappe.has_permission("Company", "read", doc=parent):
         data["parent_company"] = parent
+        data["can_edit_structure"] = ("System Manager" in frappe.get_roles()
+                                      and frappe.has_permission("Company", "write", doc=company_doc))
     return success(data)
 
 

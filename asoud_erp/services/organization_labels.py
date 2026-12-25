@@ -101,6 +101,8 @@ LABELS = {
 def organization_label(value):
     text = str(value or "")
     key = re.sub(r"\s+", " ", text.strip()).casefold()
+    if key == "associate":
+        return "عنوان شغلی قدیمی"
     return LABELS.get(key, text)
 
 

@@ -31,6 +31,10 @@ def create_first_office(
     fiscal_year: str | None = None,
     chart_template: str | None = None,
     description: str | None = None,
+    is_group: bool | None = None,
+    workshop_code: str | None = None,
+    insurance_branch_code: str | None = None,
+    new_branches: list | str | None = None,
 ) -> dict:
     """Create the deployment's first office with the existing office form logic (``setup.save_office``).
 
@@ -58,7 +62,8 @@ def create_first_office(
             activity_type=activity_type, company_type=company_type, parent_office=parent_office, phone=phone,
             landline=landline, email=email, website=website, province=province, city=city, address=address,
             postal_code=postal_code, fiscal_year=fiscal_year, chart_template=chart_template,
-            description=description)["data"]
+            description=description, is_group=is_group, workshop_code=workshop_code,
+            insurance_branch_code=insurance_branch_code, new_branches=new_branches)["data"]
         service.mark_first_office(office["company"], user)
     except Exception as exc:
         try:
