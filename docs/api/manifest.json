@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 461,
+  "method_count": 462,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -7177,6 +7177,44 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.payroll.create_salary_setup_draft": {
+      "description": "Create native salary setup records only, under the caller's native permissions.",
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.payroll.create_salary_setup_draft",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "preset": {
+          "default": null,
+          "name": "preset",
+          "required": true,
+          "type": "str"
+        },
+        "title": {
+          "default": null,
+          "name": "title",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "company": "string",
+          "docstatus": "0",
+          "is_active": "No",
+          "name": "string"
+        }
+      }
+    },
     "asoud_erp.api.v1.payroll.create_salary_structure_assignment": {
       "description": "Gives an employee a salary structure from a date, with its base (and variable) pay.",
       "effectful": false,
@@ -7439,7 +7477,9 @@
       "response_fields": {
         "data": {
           "assignment_draft": "object (when resumable)",
+          "can_create_salary_preset": "boolean",
           "can_manage_structures": "boolean",
+          "salary_presets": "array",
           "salary_structure_state": "ready | not_configured | not_permitted"
         },
         "salary_structures[]": {

@@ -1343,6 +1343,10 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
     if cint(is_signed):
         doc.signee = doc.signee or employee.employee_name
         doc.signed_on = doc.signed_on or frappe.utils.now_datetime()
+    elif doc.get("custom_asoud_physical_signature"):
+        doc.custom_asoud_physical_signature = 0
+        doc.signed_on = None
+        doc.signee = None
     doc.save()
     if file:
         _attach("Contract", doc.name, file, filename)

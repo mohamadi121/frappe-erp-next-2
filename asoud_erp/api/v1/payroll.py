@@ -41,6 +41,7 @@ def _existing_assignment(company, employee, *, lock=False):
 def payroll_options(company: str, initial_employee: str | None = None, resume_draft: int = 0) -> dict:
     erp_documents.require_roles(ASSIGNMENT_ROLES)
     require_company(company)
+    from asoud_erp.services import salary_setup_templates
     values = frappe.get_cached_value("Company", company, ["default_payroll_payable_account", "cost_center",
                                                          "default_currency"], as_dict=True)
     structure_filters = {"company": company, "docstatus": 1, "is_active": "Yes"}
@@ -59,6 +60,9 @@ def payroll_options(company: str, initial_employee: str | None = None, resume_dr
                                    "ready" if structures else "not_configured"),
         "can_manage_structures": frappe.has_permission("Salary Structure", "write") and
                                  frappe.has_permission("Salary Component", "write"),
+        "can_create_salary_preset": bool(set(frappe.get_roles()).intersection(MANAGER_ROLES)
+                                         and salary_setup_templates.can_create()),
+        "salary_presets": salary_setup_templates.options(),
     }
     if initial_employee:
         employee = frappe.db.get_value("Employee", {"name": initial_employee, "company": company},
@@ -81,6 +85,16 @@ def payroll_options(company: str, initial_employee: str | None = None, resume_dr
         joining = employee.date_of_joining
         data["minimum_date"] = str(joining) if joining else None
     return success(data)
+
+
+@frappe.whitelist(methods=["POST"])
+def create_salary_setup_draft(company: str, title: str, preset: str) -> dict:
+    """Create native salary setup records only, under the caller's native permissions."""
+    erp_documents.require_roles(MANAGER_ROLES, company)
+    require_company(company)
+    from asoud_erp.services import salary_setup_templates
+
+    return success(salary_setup_templates.create_draft(company, title, preset))
 
 
 # ---------------------------------------------------------------- structure assignments

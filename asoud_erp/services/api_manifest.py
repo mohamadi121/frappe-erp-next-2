@@ -74,8 +74,12 @@ _RESPONSE_FIELDS = {
     "asoud_erp.api.v1.personnel_file.create_manual_checkins": {"data": {"saved": "boolean", "replayed": "boolean"}},
     "asoud_erp.api.v1.payroll.payroll_options": {
         "data": {"salary_structure_state": "ready | not_configured | not_permitted",
-                 "can_manage_structures": "boolean", "assignment_draft": "object (when resumable)"},
+                 "can_manage_structures": "boolean", "assignment_draft": "object (when resumable)",
+                 "can_create_salary_preset": "boolean", "salary_presets": "array"},
         "salary_structures[]": {"name": "string", "payroll_frequency": "string", "currency": "string"},
+    },
+    "asoud_erp.api.v1.payroll.create_salary_setup_draft": {
+        "data": {"name": "string", "company": "string", "docstatus": "0", "is_active": "No"},
     },
     "asoud_erp.api.v1.employment_contracts.list_contracts": {
         "data[]": {"employee": "string", "external_record": "boolean", "signed_on": "string",
