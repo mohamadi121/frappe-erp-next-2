@@ -34,3 +34,20 @@ def test_group_and_branches_are_scoped():
     assert not data["H"]["can_create_branch"]
     assert data["B"]["parent_company"] is None
     assert data["B"]["can_create_branch"]
+
+
+def test_custom_code_format_and_manual_validation():
+    import pytest
+
+    from asoud_erp.services.person_policy import code_format, validate_policy
+
+    policy = validate_policy({"prefix": "P-", "suffix": "A", "start": "۰۰۷", "width": 5})
+    fmt = code_format(policy, "1000")
+    assert fmt.render(fmt.start) == "P-00007A"
+    assert fmt.parse("P-00008A") == 8
+    assert fmt.parse("P-8A") is None
+    assert fmt.parse("P-00007B") is None
+    for invalid in [{"scope": "company"}, {"width": True}, {"allow_override": "0"},
+                    {"start": 2}, {"prefix": "%"}, {"allocation": "guess"}]:
+        with pytest.raises(ValueError):
+            validate_policy(invalid)

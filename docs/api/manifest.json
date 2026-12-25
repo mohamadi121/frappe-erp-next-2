@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 444,
+  "method_count": 445,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -6397,6 +6397,12 @@
           "required": false,
           "type": "str | None"
         },
+        "manual_person_code": {
+          "default": null,
+          "name": "manual_person_code",
+          "required": false,
+          "type": "str | None"
+        },
         "mobile": {
           "default": null,
           "name": "mobile",
@@ -11681,6 +11687,36 @@
           "name": "website",
           "required": false,
           "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.setup.save_person_code_policy": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.setup.save_person_code_policy",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "policy": {
+          "default": null,
+          "name": "policy",
+          "required": true,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
         }
       },
       "pilot": false

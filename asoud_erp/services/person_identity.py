@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from uuid import UUID, uuid4
 
 IDENTITY = "ASOUD Person Identity"
@@ -366,8 +367,8 @@ def employees_matching_code(company, query):
     """Only candidate IDs; the caller must still apply its Employee filters."""
     from asoud_erp.services.party_validation import normalize_numeric
 
-    term = normalize_numeric(query) or ""
-    if not term.isascii() or not term.isdigit():
+    term = (normalize_numeric(query) or "").upper()
+    if not re.fullmatch(r"[a-zA-Z0-9-]{1,34}", term):
         return []
     return [employee for employee in accounting_code_candidates(company, term).values() if employee]
 
@@ -378,8 +379,8 @@ def accounting_code_candidates(company, term):
 
     from asoud_erp.services.party_validation import normalize_numeric
 
-    term = normalize_numeric(term) or ""
-    if not company or not term.isascii() or not term.isdigit():
+    term = (normalize_numeric(term) or "").upper()
+    if not company or not re.fullmatch(r"[a-zA-Z0-9-]{1,34}", term):
         return {}
     rows = frappe.db.sql("""
         select distinct p.name, p.company, p.employee

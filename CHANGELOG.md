@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support versioned per-company person code policies on new party registrations. Run bench migrate for ASOUD Company Setup.person_code_policy. Existing codes are unchanged. Restrict native party detail reads to their company.
+
 - Add scoped native branches, code review flags and Employee number display. Run bench migrate only after approval for optional Branch.company. No data backfill.
 
 - Add online-only Excel 0.3 import/export for general request and document definitions. Imports create new drafts in one transaction. Requires the site-specific `asoud_form_excel_origin_key`; no DocType migration and no automatic publication.

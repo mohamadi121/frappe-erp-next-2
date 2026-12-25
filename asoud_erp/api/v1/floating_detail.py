@@ -96,7 +96,7 @@ def list_floating_details(detail_group: str | None = None, search: str | None = 
         if company:
             if company in allowed_companies:
                 visible.append(row)
-        elif can_see_unlinked:
+        elif can_see_unlinked and row.get("linked_doctype") != "ASOUD Party Profile":
             visible.append(row)
     rows = visible
     for row in rows:

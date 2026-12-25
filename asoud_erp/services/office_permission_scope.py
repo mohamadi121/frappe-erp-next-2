@@ -183,6 +183,29 @@ def document_company(doc):
     return None
 
 
+def _check_party_detail(doc, user):
+    from asoud_erp.services.request_access import company_access
+
+    if doc.get("linked_doctype") == "ASOUD Party Profile":
+        owner = doc.get("linked_document")
+        company = owner and frappe.db.get_value("ASOUD Party Profile", owner, "company")
+        if not company or not company_access(company, user):
+            frappe.throw("اجازهٔ دسترسی به تفصیلی این شخص را ندارید.", frappe.PermissionError)
+
+
+def _party_detail_query(user):
+    from asoud_erp.services.request_access import _deny_shared_protected_list, company_access
+
+    allowed = [frappe.db.escape(c) for c in frappe.get_all("Company", pluck="name") if company_access(c, user)]
+    offices = ",".join(allowed) or "NULL"
+    denied = ("(COALESCE(`tabASOUD Floating Detail`.`linked_doctype`, '') = 'ASOUD Party Profile' "
+              "AND NOT EXISTS (SELECT 1 FROM `tabASOUD Party Profile` AS party_scope "
+              "WHERE party_scope.name = `tabASOUD Floating Detail`.`linked_document` "
+              f"AND party_scope.company IN ({offices})))")
+    _deny_shared_protected_list("ASOUD Floating Detail", user, denied)
+    return f"NOT {denied}"
+
+
 def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
     user = user or frappe.session.user
     if doc.doctype in {'ASOUD Security Audit', 'ASOUD API Request'}:
@@ -192,6 +215,8 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
         technical_permission(doc, user=user)
     if user == 'Administrator' or user == 'Guest':
         return None
+    if doc.doctype == "ASOUD Floating Detail":
+        _check_party_detail(doc, user)
     if doc.doctype == 'Company' and doc.is_new() and (ptype or permission_type) == 'create':
         return None  # native create permission still applies before ownership exists
     from asoud_erp.services.request_access import company_access
@@ -201,6 +226,8 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
         # Authorise the stored tenant as well as the proposed tenant. A caller
         # must not move a foreign row into his office in the submitted JSON.
         before = doc.get_doc_before_save() or frappe.get_doc(doc.doctype, doc.name)
+        if doc.doctype == "ASOUD Floating Detail":
+            _check_party_detail(before, user)
         stored_company = document_company(before)
         if stored_company and not company_access(stored_company, user):
             return False
@@ -242,6 +269,8 @@ def query(user=None, doctype=None):
     user = user or frappe.session.user
     if user in {'Administrator', 'Guest'} or not doctype:
         return ''
+    if doctype == "ASOUD Floating Detail":
+        return _party_detail_query(user)
     meta = frappe.get_meta(doctype)
     if doctype == 'Contract' and managed(user):
         from asoud_erp.services.request_access import _deny_shared_protected_list

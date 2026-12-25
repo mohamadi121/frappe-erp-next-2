@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 
 
-def next_detail_code(detail_group: str, digits: int) -> str:
+def next_detail_code(detail_group: str, digits: int, *, policy=None, manual=None) -> str:
     """Use the numeric group code as the first detail code, then increment it.
 
     ``digits`` is retained for API compatibility with older ASOUD clients; the
@@ -42,6 +42,24 @@ def next_detail_code(detail_group: str, digits: int) -> str:
         (detail_group,),
         as_list=True,
     )
+    if policy:
+        from asoud_erp.services.person_policy import code_format
+
+        fmt = code_format(policy, start_code)
+        if policy["allocation"] == "manual":
+            number = fmt.parse(manual) if isinstance(manual, str) and len(manual) <= 34 else None
+            if number is None or number < fmt.start:
+                frappe.throw("کد دستی با قالب یا شمارهٔ آغازین گروه سازگار نیست.")
+            if frappe.db.get_value("ASOUD Floating Detail", {"detail_code": manual}, "name", for_update=True):
+                frappe.throw("این کد قبلاً استفاده شده و نیازمند بررسی است.")
+            return manual
+        if policy["prefix"] or policy["suffix"] or policy["start"] != "group_code" or policy["width"] != "group_code":
+            used = [fmt.parse(str(row[0])) for row in existing_rows if row and row[0]]
+            candidate = max([fmt.start - 1, *(n for n in used if n is not None)]) + 1
+            while frappe.db.get_value("ASOUD Floating Detail", {"detail_code": fmt.render(candidate)},
+                                      "name", for_update=True):
+                candidate += 1
+            return fmt.render(candidate)
     numeric_codes = [
         int(str(row[0]).strip())
         for row in existing_rows

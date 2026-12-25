@@ -21,7 +21,8 @@ doc_events = {
         "before_cancel": "asoud_erp.services.office_permission_scope.guard_write",
     },
     "Branch": {"validate": "asoud_erp.services.office_structure.validate_branch"},
-    "Employee": {"validate": "asoud_erp.services.office_structure.validate_employee_branch",
+    "Employee": {"validate": ["asoud_erp.services.office_structure.validate_employee_branch",
+                              "asoud_erp.services.person_policy.check_employee_number"],
                  "on_update": "asoud_erp.services.personnel_employee.refresh_profile_cache"},
     "Department": {
         "validate": "asoud_erp.services.organization_units.guard_department",

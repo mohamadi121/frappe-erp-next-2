@@ -47,12 +47,12 @@ def _office_scoped_manager_or_user(company: str) -> bool:
 
 
 def _serialize_setup(doc) -> dict:
-    from asoud_erp.services.office_structure import coding_policy
+    from asoud_erp.services.person_policy import effective
 
     roles = json.loads(doc.enabled_roles_json or "[]")
     return {
         "company": doc.company,
-        "coding_policy": coding_policy(),
+        "coding_policy": effective(doc.get("person_code_policy")),
         "office_type": doc.office_type,
         "national_id": doc.national_id or "",
         "economic_code": doc.economic_code or "",
@@ -108,15 +108,37 @@ def list_offices() -> dict:
                           fields=['*'], order_by='modified desc', limit_page_length=0)
     selected = preferred_office(user, allowed) or (allowed[0] if len(allowed) == 1 else None)
     from asoud_erp.services.office_structure import metadata_for
+    from asoud_erp.services.person_policy import effective
 
     metadata = metadata_for(allowed)
+
+    writable = set()
+    if "System Manager" in frappe.get_roles() and frappe.has_permission("ASOUD Company Setup", "write"):
+        writable = set(frappe.get_list("ASOUD Company Setup", filters={"company": ["in", allowed or [""]]},
+                                       pluck="company", limit_page_length=0))
+    for row in rows:
+        metadata[row.company]["coding_policy"] = effective(
+            row.get("person_code_policy"), editable=row.company in writable)
     return success({'offices': [{**_office_card(row), **metadata[row.company]} for row in rows],
                     'selected_office': selected})
 
 
 @frappe.whitelist(methods=["POST"])
+def save_person_code_policy(company: str, revision: str, policy) -> dict:
+    require_roles(("System Manager",))
+    if not isinstance(company, str) or not company.strip():
+        frappe.throw("شرکت معتبر را انتخاب کنید.")
+    require_company(company)
+    from asoud_erp.services.person_policy import save
+
+    return success(save(company, revision, policy))
+
+
+@frappe.whitelist(methods=["POST"])
 def create_branch(company: str, branch: str) -> dict:
     require_roles(("System Manager",))
+    if not isinstance(company, str) or not company.strip():
+        frappe.throw("شرکت معتبر را انتخاب کنید.")
     require_company(company)
     if "System Manager" not in frappe.get_roles() or not frappe.has_permission("Branch", "create"):
         frappe.throw("مجوز ایجاد شعبه ندارید.", frappe.PermissionError)
@@ -329,6 +351,9 @@ def save_office(
 
     data = _serialize_setup(setup)
     data.update(metadata_for([setup.company])[setup.company])
+    from asoud_erp.services.person_policy import can_edit, effective
+
+    data["coding_policy"] = effective(setup.get("person_code_policy"), editable=can_edit(setup.company))
     parent = company_doc.get("parent_company")
     if parent and company_access(parent) and frappe.has_permission("Company", "read", doc=parent):
         data["parent_company"] = parent
@@ -338,7 +363,11 @@ def save_office(
 @frappe.whitelist()
 def get_company_settings(company: str) -> dict:
     require_roles(("System Manager", "Accounts Manager", "Accounts User"))
-    return success(_serialize_setup(_setup(company)))
+    from asoud_erp.services.person_policy import can_edit
+
+    data = _serialize_setup(_setup(company))
+    data["coding_policy"]["can_edit"] = can_edit(company)
+    return success(data)
 
 
 @frappe.whitelist(methods=["POST"])

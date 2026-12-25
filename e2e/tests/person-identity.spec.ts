@@ -54,3 +54,15 @@ test('branch gates enforce office access before validating the name', async ({ a
   expect((await accounts.post(method, { company: second_company, branch: ' ' })).status).toBe(403);
   expect((await admin.post(method, { company, branch: ' ' })).status).toBe(417);
 });
+
+test('policy writes reject insufficient roles and stale revisions', async ({ api }) => {
+  const { company, second_company } = loadState();
+  const method = 'asoud_erp.api.v1.setup.save_person_code_policy';
+  const admin = await api.login('admin');
+  const employee = await api.login('employee');
+  const accounts = await api.login('accounts');
+  const payload = { company, revision: 'stale', policy: '{}' };
+  expect((await employee.post(method, payload)).status).toBe(403);
+  expect((await accounts.post(method, { ...payload, company: second_company })).status).toBe(403);
+  expect((await admin.post(method, payload)).status).toBe(417);
+});

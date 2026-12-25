@@ -122,6 +122,7 @@ def _sync_floating_details(
     allocate_missing: bool = True,
     new_person: bool = False,
     internal_registration: bool = False,
+    code_policy=None, manual_code=None,
 ) -> None:
     profile = frappe.get_doc(person_identity.PARTY, profile_name, for_update=True)
     settings = frappe.get_single("ASOUD Settings")
@@ -154,6 +155,8 @@ def _sync_floating_details(
         role = primary_role or next((role for role in roles if role in PARTY_ROLES_WITH_DEFAULT_GROUP), "Other")
         group = detail_group or (requested_groups[0] if requested_groups else _default_group_for_role(role))
         if not group:
+            if manual_code:
+                frappe.throw("برای ثبت کد دستی گروه تفصیلی را انتخاب کنید.")
             if role in PARTY_ROLES_WITH_DEFAULT_GROUP and not internal_registration:
                 frappe.throw("گروه تفصیلی اولیه برای این نقش در حسابداری تعریف نشده است.")
             return
@@ -165,7 +168,8 @@ def _sync_floating_details(
                 frappe.throw("گروه تفصیلی اولیه با نقش انتخاب‌شده مطابقت ندارد.")
         frappe.get_doc({
             "doctype": "ASOUD Floating Detail",
-            "detail_code": next_detail_code(group, digits), "title": title,
+            "detail_code": (next_detail_code(group, digits, policy=code_policy, manual=manual_code)
+                            if code_policy else next_detail_code(group, digits)), "title": title,
             "detail_type": role if role in PARTY_ROLES_WITH_DEFAULT_GROUP else "Other",
             "detail_group": group, "linked_doctype": person_identity.PARTY,
             "linked_document": profile.name,
@@ -234,7 +238,9 @@ def _require_personnel_master() -> None:
 def get_form_options(company):
     require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     require_company(company)
-    result = dict(can_edit_financial=_may_read_bank_details(), warnings=[])
+    from asoud_erp.services.person_policy import load
+
+    result = dict(can_edit_financial=_may_read_bank_details(), warnings=[], coding_policy=load(company))
     from asoud_erp.services.personnel_employee import assignable_departments, chart_jobs
 
     may_see_chart = bool({"System Manager", "HR Manager", "HR User"}.intersection(frappe.get_roles()))
@@ -465,6 +471,7 @@ def save_party(
     longitude: str | float | None = None,
     employee_roles: str | list[str] | None = None,
     identity_request_id: str | None = None,
+    manual_person_code: str | None = None,
     position_code: str | None = None,
     first_name: str | None = None,
     last_name: str | None = None,
@@ -473,10 +480,13 @@ def save_party(
 ) -> dict:
     creation_payload = {key: value for key, value in locals().items()
                         if key not in {"identity_request_id", "revision"}
-                        and (key not in {"position_code", "first_name", "last_name", "operational_roles"}
+                        and (key not in {"position_code", "first_name", "last_name", "operational_roles", "manual_person_code"}
                              or value is not None)
                         and (key != "position_code" or value)}
     require_roles(("System Manager", "Accounts Manager", "Accounts User"))
+    if manual_person_code is not None and (name or party_type != "Individual" or not company
+                                           or not isinstance(manual_person_code, str)):
+        frappe.throw("کد دستی فقط برای ثبت شخص جدید در شرکت مشخص مجاز است.")
     if party_type not in {"Individual", "Organization"}:
         frappe.throw(_("Party type must be Individual or Organization"))
     if not display_name or len(display_name.strip()) < 3:
@@ -615,6 +625,21 @@ def save_party(
         doc.identity_review_required = int(review)
     elif not name and national_id and frappe.db.exists("ASOUD Party Profile", {"national_id": national_id}):
         frappe.throw(_("A party with this national ID already exists"))
+
+    code_policy = None
+    if not name and party_type == "Individual" and target_company and not doc.identity_review_required:
+        from asoud_erp.services.digits import to_ascii_digits
+        from asoud_erp.services.person_policy import load
+
+        code_policy = load(target_company, lock=True)
+        if code_policy["allocation"] == "manual":
+            if not code_policy["can_assign_manual"]:
+                frappe.throw("مجوز تخصیص دستی کد شخص را ندارید.", frappe.PermissionError)
+            manual_person_code = to_ascii_digits((manual_person_code or "").strip()).upper()
+            if not manual_person_code:
+                frappe.throw("کد جامع شخص را وارد کنید.")
+        elif manual_person_code is not None:
+            frappe.throw("سیاست این شرکت تخصیص خودکار کد است.")
 
     if normalize_optional(website) != normalize_optional(doc.get("website")):
         from asoud_erp.services.office_validation import website as validate_website
@@ -763,6 +788,7 @@ def save_party(
         doc.name,
         title,
         selected_roles,
+        code_policy=code_policy, manual_code=manual_person_code,
         primary_role=primary_role,
         detail_group=detail_group,
         detail_groups=selected_groups,
