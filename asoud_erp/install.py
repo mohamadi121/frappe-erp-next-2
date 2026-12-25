@@ -6,6 +6,9 @@ from asoud_erp.services.gender_seed import ensure_genders
 
 
 def after_install():
+    from asoud_erp.services.office_structure import ensure_branch_company
+
+    ensure_branch_company()
     from asoud_erp.services.organization_metadata import ensure_department_description
 
     ensure_department_description()
