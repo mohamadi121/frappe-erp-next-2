@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-- Report format validity and the native Employee payout-account state without copying banking data. Keep detailed numbers and banking edits outside offline receipts. Add a scoped, recording-only Additional Salary draft editor using standard assignments and component definitions. Existing confirmed payroll and document flows remain separate. No schema migration for banking or compensation.
+- Preserve vacancies and dated assignment history in the organization chart. Apply confirmed department, designation and reporting changes through native Employee validation.
+- Keep offline check-in capture time and server receipt time distinct. Authorized attendance reviewers can approve eligible submissions into native Employee Checkin or reject them. Deployment syncs the empty ASOUD Checkin Review receipt DocType.
+- Edit personnel education and employment history using native Employee child tables. Add optional insurance coverage and shared Company and Branch workplace codes through install or migration. No data backfill is required.
+- Report bank format validity and the native Employee payout-account state without duplicating banking data. Keep detailed numbers and banking edits outside offline receipts. Record scoped Additional Salary drafts using standard assignments and component definitions, with recent ASOUD draft activity. No schema migration for banking or compensation.
 
 - Add HR-scoped verified person search, optional standard branch/employment type and personnel number in registration, and online editing of native Employee health insurance. Existing registrations and codes stay unchanged. These endpoints require no schema change or data migration.
 
