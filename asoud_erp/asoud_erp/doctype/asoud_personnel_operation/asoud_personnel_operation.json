@@ -6,6 +6,7 @@
   "field_order": [
     "request_id",
     "party",
+    "employee",
     "action",
     "fingerprint"
   ],
@@ -21,8 +22,13 @@
       "fieldname": "party",
       "label": "Party",
       "fieldtype": "Link",
-      "reqd": 1,
       "options": "ASOUD Party Profile"
+    },
+    {
+      "fieldname": "employee",
+      "label": "Employee",
+      "fieldtype": "Link",
+      "options": "Employee"
     },
     {
       "fieldname": "action",

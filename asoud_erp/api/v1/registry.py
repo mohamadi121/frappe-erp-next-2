@@ -190,6 +190,7 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.hiring_orders.send_hiring_order_for_review": "write",
     "asoud_erp.api.v1.hr_onboarding.bootstrap_hr_lead": "write",
     "asoud_erp.api.v1.hr_onboarding.issue_temporary_password": "write",
+    "asoud_erp.api.v1.hr_onboarding.manage_personnel_account": "write",
     "asoud_erp.api.v1.hr_onboarding.register_personnel": "write",
     "asoud_erp.api.v1.organization.reset_chart": "write",
     "asoud_erp.api.v1.personnel_introduction_letters.finalize_letter": "write",

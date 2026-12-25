@@ -47,6 +47,7 @@ def setup(company: str, other: str, suffix: str) -> dict:
     writer.add_blank_page(width=100, height=72)
     writer.write(buffer)
     return {"user": operator["user"], "office": office, "password": PASSWORD, "foreign": foreign.name,
+            "nativeEmployee": manager.name,
             "pdf": base64.b64encode(buffer.getvalue()).decode()}
 
 

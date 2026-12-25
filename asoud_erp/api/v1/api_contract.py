@@ -20,7 +20,7 @@ _API_DIR = Path(__file__).resolve().parent
 
 @frappe.whitelist()
 def manifest() -> dict:
-    """The read/write classification and parameter schema of every public method."""
+    """Public method classification, parameters, and documented response fields."""
     if frappe.session.user == "Guest":
         frappe.throw(_("Authentication is required"), frappe.AuthenticationError)
     return success(api_manifest.build_from_dir(_API_DIR))

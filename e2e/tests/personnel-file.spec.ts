@@ -39,7 +39,7 @@ function refused(result: FrappeResponse, label: string): void {
 
 test.describe.configure({ mode: 'serial' });
 
-let extra: { user: string; office: string; password: string; foreign: string; pdf: string };
+let extra: { user: string; office: string; password: string; foreign: string; pdf: string; nativeEmployee: string };
 let person = '';
 let employee = '';
 
@@ -75,6 +75,25 @@ test('get_geo_options serves office staff and refuses everyone else', async ({ a
   }
   refused(await (await api.login('outsider')).get(`${PARTY}get_geo_options`), 'employee');
   refused(await (await api.anonymous()).get(`${PARTY}get_geo_options`), 'anonymous');
+});
+
+test('employee directory shows a native Employee to office HR without a personal Employee record', async ({
+  api, baseURL,
+}) => {
+  const office = await signIn(baseURL, extra.office);
+  const directory = await office.read<{ rows: Record<string, unknown>[]; next_cursor: string | null }>(
+    `${FILE}list_personnel`, { company: state.company, search: extra.nativeEmployee, limit_page_length: 1 },
+  );
+  expect(directory.rows).toHaveLength(1);
+  expect(directory.rows[0]).toMatchObject({
+    id: extra.nativeEmployee, employee_id: extra.nativeEmployee, profile_id: null, company_id: state.company,
+  });
+  expect(directory.next_cursor).toBeNull();
+  const params = { name: extra.nativeEmployee };
+  await office.read(`${FILE}get_personnel`, params);
+  refused(await (await api.login('outsider')).get(`${FILE}get_personnel`, params), 'employee of another person');
+  refused(await office.get(`${FILE}list_personnel`, { company: state.second_company }), 'other office');
+  refused(await (await api.anonymous()).get(`${FILE}get_personnel`, params), 'anonymous');
 });
 
 test('save_party checks the revision, names ignored values and keeps the office boundary', async ({ api, baseURL }) => {

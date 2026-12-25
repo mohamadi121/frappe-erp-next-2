@@ -420,27 +420,30 @@ def list_parties(company: str, search: str | None = None, role: str | None = Non
     return success(rows)
 
 
+_UNSENT = object()
+
+
 @frappe.whitelist(methods=["POST"])
 def save_party(
     party_type: str,
     display_name: str,
     roles: str | list[str],
     national_id: str | None = None,
-    mobile: str | None = None,
-    email: str | None = None,
+    mobile: str | None = _UNSENT,
+    email: str | None = _UNSENT,
     name: str | None = None,
     company: str | None = None,
     phone: str | None = None,
     website: str | None = None,
     province: str | None = None,
     city: str | None = None,
-    address_line: str | None = None,
+    address_line: str | None = _UNSENT,
     postal_code: str | None = None,
     bank_name: str | None = None,
     iban: str | None = None,
     account_number: str | None = None,
-    birth_date: str | None = None,
-    employee_gender: str | None = None,
+    birth_date: str | None = _UNSENT,
+    employee_gender: str | None = _UNSENT,
     date_of_joining: str | None = None,
     father_name: str | None = None,
     birth_certificate_number: str | None = None,
@@ -478,11 +481,18 @@ def save_party(
     revision: str | None = None,
     operational_roles: str | list[str] | None = None,
 ) -> dict:
-    creation_payload = {key: value for key, value in locals().items()
+    creation_payload = {key: None if value is _UNSENT else value for key, value in locals().items()
                         if key not in {"identity_request_id", "revision"}
                         and (key not in {"position_code", "first_name", "last_name", "operational_roles", "manual_person_code"}
                              or value is not None)
                         and (key != "position_code" or value)}
+    supplied_shared = {key for key, value in (
+        ("display_name", display_name), ("mobile", mobile), ("email", email), ("address_line", address_line),
+        ("birth_date", birth_date), ("employee_gender", employee_gender),
+    ) if value is not _UNSENT}
+    mobile, email, address_line, birth_date, employee_gender = (
+        None if value is _UNSENT else value for value in (mobile, email, address_line, birth_date, employee_gender)
+    )
     require_roles(("System Manager", "Accounts Manager", "Accounts User"))
     if manual_person_code is not None and (name or party_type != "Individual" or not company
                                            or not isinstance(manual_person_code, str)):
@@ -529,15 +539,21 @@ def save_party(
     email = normalize_optional(email)
 
     if name:
-        doc = frappe.get_doc("ASOUD Party Profile", name, for_update=True)
+        doc = frappe.get_doc("ASOUD Party Profile", name)
         # The profile's own company is the tenant it was created in; never let a
         # caller scoped to another company load and move it (F-P1).
         if doc.company:
             require_company(doc.company)
+        doc.check_permission("write")
         if doc.employee or "Employee" in json.loads(doc.roles_text or "[]"):
             _require_personnel_master()
             if party_type != 'Individual':
                 frappe.throw('پرونده متصل به پرسنل نمی‌تواند به شخص حقوقی تبدیل شود.')
+        if doc.employee:
+            from asoud_erp.services.personnel_employee import employee_for
+
+            employee_for(doc, lock=True).check_permission("write")
+        doc = frappe.get_doc("ASOUD Party Profile", name, for_update=True)
     else:
         doc = frappe.new_doc("ASOUD Party Profile")
 
@@ -566,7 +582,7 @@ def save_party(
         previous.update(shared_values(doc, combine_given_names=True))
         try:
             require_employee_values({key: value for key, value in (
-                ("employee_gender", employee_gender), ("birth_date", birth_date)) if value == ""})
+                ("employee_gender", employee_gender), ("birth_date", birth_date)) if key in supplied_shared})
         except ValueError as exc:
             frappe.throw(str(exc))
         # An omitted value keeps the Employee's; the HR columns are edited in the file only.
@@ -769,7 +785,7 @@ def save_party(
         if doc.employee_gender and not frappe.db.exists("Gender", doc.employee_gender):
             frappe.throw("جنسیت انتخاب‌شده معتبر نیست.")
     if doc.employee:
-        update_from_general_form(doc, name_parts)
+        update_from_general_form(doc, name_parts, values={key: doc.get(key) for key in supplied_shared})
         title = doc.display_name
     elif ("Employee" in selected_roles and ready_for_employee(doc)
           and not doc.get("identity_review_required")):

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Register Employee records without a User and explicitly add employment periods for existing profiles. HR can create or link accounts separately, subject to ERPNext’s active-Employee rule. Self-service follows the single active Employee in the selected office. Deployment requires the optional, indexed Employee.custom_asoud_party_profile fixture and the updated personnel operation schema. Existing rows need no backfill for this release.
+
+- List standard Employees within the caller's company alongside incomplete legacy personnel profiles. Add independent identity, employment, account and revision keys while retaining legacy personnel-number display. Employee Desk changes refresh the existing search mirror, and partial edits preserve omitted standard values. Deployment requires `bench migrate` for the optional Employee reference on ASOUD Personnel Operation. Existing receipts and personnel records require no data backfill.
+
 - Support versioned per-company person code policies on new party registrations. Run bench migrate for ASOUD Company Setup.person_code_policy. Existing codes are unchanged. Restrict native party detail reads to their company.
 
 - Add scoped native branches, code review flags and Employee number display. Run bench migrate only after approval for optional Branch.company. No data backfill.

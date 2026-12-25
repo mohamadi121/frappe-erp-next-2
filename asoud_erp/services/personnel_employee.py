@@ -21,6 +21,7 @@ EMPLOYEE_SHARED_FIELDS = ("display_name", "mobile", "email", "province", "city",
 #: What the general party form may change on an Employee that already exists. Unit,
 #: position, employment type and dates belong to the personnel file.
 GENERAL_FORM_FIELDS = ("display_name", "mobile", "email", "address_line", "birth_date", "employee_gender")
+EMPLOYEE_PROFILE_LINK = "custom_asoud_party_profile"
 
 #: Employee columns that hold identifier/number values and must stay ASCII.
 NUMERIC_EMPLOYEE_FIELDS = ("cell_number", "emergency_phone_number", "employee_number",
@@ -36,12 +37,13 @@ PROFILE_CACHE_FIELDS = {
 
 EMPLOYEE_FIELDS = {
     **PROFILE_CACHE_FIELDS,
-    "first_name": "first_name", "last_name": "last_name",
+    "first_name": "first_name", "middle_name": "middle_name", "last_name": "last_name",
     "marital_status": "marital_status", "blood_group": "blood_group",
     "emergency_contact_name": "person_to_be_contacted", "emergency_phone": "emergency_phone_number",
     "emergency_relation": "relation", "company_email": "company_email", "branch": "branch",
     "reports_to": "reports_to", "final_confirmation_date": "final_confirmation_date",
     "contract_end_date": "contract_end_date", "notice_number_of_days": "notice_number_of_days",
+    "permanent_address": "permanent_address", "relieving_date": "relieving_date",
 }
 
 # Persian labels of Employee fields, for change history. Values are never exposed.
@@ -77,13 +79,15 @@ def chart_jobs(company):
              "designation": row.get("designation_id")}
             for row in json.loads(raw or "[]") if row.get("title")]
 
-def chart_assignment(company, employee):
+def chart_assignment(company, employee, *, chart=None):
     """Only explicit native links; never infer an assignment from names or dates."""
     if not employee:
         return None
-    raw = frappe.db.get_value("ASOUD Organization Chart", {"company": company}, "structure_json")
+    if chart is None:
+        raw = frappe.db.get_value("ASOUD Organization Chart", {"company": company}, "structure_json")
+        chart = json.loads(raw or "[]")
     key = f"employee:{employee}"
-    matches = [row for row in json.loads(raw or "[]")
+    matches = [row for row in chart
                if key in (row.get("occupants") or []) or row.get("employee") == key]
     if len(matches) != 1:
         return {"managed": True} if matches else None
@@ -213,18 +217,17 @@ def employee_for(person, lock=False):
     return employee
 
 
-def shared_values(person, *, combine_given_names=False):
+def shared_values(person, *, combine_given_names=False, employee=None, meta=None):
     if not person.get("employee"):
         return {}
-    employee = employee_for(person)
-    result = {key: str(value) if (value := employee.get(field)) is not None else ""
-              for key, field in EMPLOYEE_FIELDS.items()
-              if employee.meta.has_field(field)}
+    if employee is None:
+        employee = employee_for(person)
+    meta = meta or employee.meta
+    result = {key: str(value) if (meta.has_field(field) and (value := employee.get(field)) is not None) else ""
+              for key, field in EMPLOYEE_FIELDS.items()}
     result["employee_status"] = employee.status
     if combine_given_names and employee.get("middle_name"):
         result["first_name"] = " ".join(filter(None, (employee.first_name, employee.middle_name)))
-    if not result.get("job_title") and person.get("job_title"):
-        result["job_title"] = str(person.job_title)
     result["disabled"] = employee.status != "Active"
     return result
 
@@ -274,9 +277,9 @@ def _revision(modified, employee, employee_modified):
 
 def profile_revision(person, lock=False):
     employee = employee_for(person, lock=lock) if person.get("employee") else None
-    modified = frappe.db.get_value("ASOUD Party Profile", person.name, "modified")
-    return _revision(modified, employee and employee.name,
-                     employee and frappe.db.get_value("Employee", employee.name, "modified"))
+    profile = person.get("profile_id") if person.get("native_subject") else person.name
+    modified = frappe.db.get_value("ASOUD Party Profile", profile, "modified", for_update=lock) if profile else None
+    return _revision(modified, employee and employee.name, employee and employee.modified)
 
 
 def profile_revisions(rows):
@@ -289,9 +292,14 @@ def profile_revisions(rows):
 
 def ensure_employee(employee, title, company, gender, birth_date, date_of_joining, mobile, email,
                     name_parts=None) -> str:
-    """Create (or refresh the identity of) the Employee of a person."""
+    """Create an Employee from registration data or validate an existing link."""
     if not company or not frappe.db.exists("Company", company):
         frappe.throw("برای ثبت پرسنل، دفتر کار معتبر لازم است.")
+    if employee:
+        doc = frappe.get_doc("Employee", employee)
+        if doc.company != company:
+            frappe.throw("دفتر پرونده با دفتر پرسنل یکسان نیست.")
+        return doc.name
     if not gender or not frappe.db.exists("Gender", gender):
         frappe.throw("جنسیت معتبر پرسنل را انتخاب کنید.")
     if not birth_date:
@@ -299,25 +307,21 @@ def ensure_employee(employee, title, company, gender, birth_date, date_of_joinin
     if not date_of_joining:
         frappe.throw("تاریخ شروع همکاری الزامی است.")
 
-    doc = frappe.get_doc("Employee", employee) if employee else frappe.new_doc("Employee")
-    if not employee:
-        naming_series = frappe.get_meta("Employee").get_field("naming_series")
-        doc.naming_series = next(
-            (value for value in (naming_series.options or "").splitlines() if value),
-            "HR-EMP-",
-        )
-    if employee and doc.company != company:
-        frappe.throw("دفتر پرونده با دفتر پرسنل یکسان نیست.")
+    doc = frappe.new_doc("Employee")
+    naming_series = doc.meta.get_field("naming_series")
+    doc.naming_series = next(
+        (value for value in (naming_series.options or "").splitlines() if value),
+        "HR-EMP-",
+    )
     if name_parts is not None:
         doc.first_name, doc.last_name = name_parts
         doc.middle_name = None
-    elif not employee or doc.employee_name != title:
+    else:
         doc.first_name = title
         doc.middle_name = None
         doc.last_name = None
     doc.company = company
-    if not employee:
-        doc.status = "Active"
+    doc.status = "Active"
     doc.gender = gender
     doc.date_of_birth = birth_date
     doc.date_of_joining = date_of_joining
@@ -325,7 +329,7 @@ def ensure_employee(employee, title, company, gender, birth_date, date_of_joinin
     doc.personal_email = email
     # HR master data is written through Frappe's own permission check; the caller
     # must hold the personnel role and the Employee write right.
-    doc.save() if employee else doc.insert()
+    doc.insert()
     return doc.name
 
 
@@ -360,21 +364,18 @@ def link_employee(person, name_parts=None):
         # Keep its display title on the profile; do not invent a global master.
         values["job_title"] = None
     write_shared(person, values)
-    for key, value in shared_values(person).items():
-        person.set(key, value or None)
+    mirror_shared_fields(person, employee_for(person))
 
 
-def update_from_general_form(person, name_parts=None):
+def update_from_general_form(person, name_parts=None, *, values):
     """Write the shared identity of a linked person; HR data stays as the file left it."""
     employee = employee_for(person, lock=True)
     employee.check_permission("write")
-    values = {key: person.get(key) for key in GENERAL_FORM_FIELDS}
+    values = {key: values[key] for key in GENERAL_FORM_FIELDS if key in values}
     current = (" ".join(filter(None, (employee.first_name, employee.middle_name))), employee.last_name or "")
     if name_parts and name_parts != current:
         values.update(first_name=name_parts[0], last_name=name_parts[1], middle_name=None)
-    write_shared(person, values)
-    for key, value in shared_values(person).items():
-        person.set(key, value or None)
+    mirror_shared_fields(person, write_shared(person, values, employee=employee))
 
 
 def sync_person_title(profile, previous):
@@ -394,8 +395,12 @@ def sync_person_title(profile, previous):
         frappe.db.set_value("ASOUD Floating Detail", details[0].name, "title", row.display_name)
 
 
-def write_shared(person, values):
-    employee = employee_for(person, lock=True)
+def write_shared(person, values, *, employee=None):
+    employee = employee or employee_for(person, lock=True)
+    employee.check_permission("write")
+    values = {key: value for key, value in values.items() if key in EMPLOYEE_FIELDS}
+    if not values:
+        return employee
     assignment = chart_assignment(employee.company, employee.name)
     if assignment and "reports_to" in values and str(values["reports_to"] or "") != str(employee.reports_to or ""):
         frappe.throw("مدیر مستقیم این پرسنل از ساختار سازمانی تعیین می‌شود؛ "
@@ -405,8 +410,7 @@ def write_shared(person, values):
         frappe.throw("برای تغییر واحد یا جایگاه این پرسنل از مدیریت انتساب در ساختار سازمانی استفاده کنید.")
     reports_to_before = employee.reports_to
     pair_before = (employee.department, employee.designation)
-    if "middle_name" in values:
-        employee.middle_name = values["middle_name"]
+    before = {field: employee.get(field) for field in EMPLOYEE_FIELDS.values()}
     for key, target in EMPLOYEE_FIELDS.items():
         if key not in values:
             continue
@@ -414,7 +418,7 @@ def write_shared(person, values):
             if values[key]:
                 frappe.throw(f"Employee field {target} is unavailable; install the matching HRMS version")
             continue
-        value = values[key] or None
+        value = None if values[key] in (None, "") else values[key]
         if key in LINK_FIELDS and str(value or "") == str(employee.get(target) or ""):
             # A historical assignment may no longer be selectable. An unrelated
             # edit must not detach it or make the whole profile impossible to edit.
@@ -423,12 +427,12 @@ def write_shared(person, values):
         if key == "display_name":
             if not str(value or "").strip():
                 frappe.throw("Name is required")
-            if not ({"first_name", "last_name"} & values.keys()) and str(value).strip() != employee.employee_name:
+            if not ({"first_name", "middle_name", "last_name"} & values.keys()) and str(value).strip() != employee.employee_name:
                 employee.first_name = str(value).strip()
                 employee.middle_name = None
                 employee.last_name = None
             continue
-        if target in NUMERIC_EMPLOYEE_FIELDS:
+        if target in NUMERIC_EMPLOYEE_FIELDS and value is not None:
             value = normalize_numeric_text(value)
         if key == "notice_number_of_days" and value is not None:
             value = int(value)
@@ -447,27 +451,57 @@ def write_shared(person, values):
             frappe.throw("The manager must belong to the same company")
         if employee.reports_to != reports_to_before:
             validate_manager_chain(employee)
-    employee.save(ignore_permissions=True)
+    if any(employee.get(field) != previous for field, previous in before.items()):
+        employee.save()
     return employee
+
+
+def _cache_values(employee):
+    return {
+        key: normalize_numeric_text(value) if field in NUMERIC_EMPLOYEE_FIELDS else value
+        for key, field in PROFILE_CACHE_FIELDS.items()
+        if employee.meta.has_field(field)
+        for value in (employee.get(field),)
+    }
+
+
+def mirror_shared_fields(person, employee):
+    """Refresh only compatibility columns that actually exist on the profile."""
+    for key, value in _cache_values(employee).items():
+        if key == "job_title" and not value and person.get(key):
+            before = employee.get_doc_before_save()
+            if not before or not before.designation:
+                # Preserve the old label for the later migration audit. Native
+                # reads always use Employee.designation.
+                continue
+        if person.meta.has_field(key):
+            person.set(key, value)
+
+
+def validate_employee_profile(employee, method=None):
+    """Keep the explicit identity link scoped to the Employee's company."""
+    before = employee.get_doc_before_save()
+    link = employee.get(EMPLOYEE_PROFILE_LINK) or None
+    before_link = (before.get(EMPLOYEE_PROFILE_LINK) or None) if before else None
+    if link != before_link:
+        frappe.throw("اتصال هویت پرسنل فقط از عملیات ثبت استخدام در آسود انجام می‌شود.")
+    if before and before.company != employee.company:
+        primary = frappe.db.exists("ASOUD Party Profile", {"employee": employee.name,
+                                  "company": before.company})
+        if primary or link:
+            frappe.throw("برای تغییر دفتر، رابطهٔ استخدامی جدیدی برای همین هویت ثبت کنید.")
 
 
 def refresh_profile_cache(employee, method=None):
     """Keep legacy search columns usable after a change made in ERPNext itself."""
-    values = {}
-    for key, field in PROFILE_CACHE_FIELDS.items():
-        if not employee.meta.has_field(field):
-            continue
-        value = employee.get(field)
-        if key == "job_title" and not value:
-            before = employee.get_doc_before_save()
-            if not before or not before.get(field):
-                continue  # keep a chart title with no native Designation mapping
-        values[key] = normalize_numeric_text(value) if field in NUMERIC_EMPLOYEE_FIELDS else value
-    for name in frappe.get_all("ASOUD Party Profile", filters={"employee": employee.name,
-                              "company": employee.company}, pluck="name"):
-        previous = frappe.db.get_value("ASOUD Party Profile", name, "display_name")
-        before = employee.get_doc_before_save()
+    before = employee.get_doc_before_save()
+    values = {key: value for key, value in _cache_values(employee).items()
+              if not before or employee.get(PROFILE_CACHE_FIELDS[key]) != before.get(PROFILE_CACHE_FIELDS[key])}
+    if not values:
+        return
+    for profile in frappe.get_all("ASOUD Party Profile", filters={"employee": employee.name,
+                                 "company": employee.company}, fields=["name", "display_name"]):
         # The Employee controller has already validated and authorized the write.
-        frappe.db.set_value("ASOUD Party Profile", name, values, update_modified=False)
-        if before and before.employee_name != employee.employee_name:
-            sync_person_title(name, previous)
+        frappe.db.set_value("ASOUD Party Profile", profile.name, values, update_modified=False)
+        if "display_name" in values:
+            sync_person_title(profile.name, profile.display_name)

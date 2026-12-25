@@ -341,22 +341,30 @@ def employee_codes(company, employees):
     """Call with authorized same-office Employee IDs; reject ambiguous mappings."""
     import frappe
 
+    from asoud_erp.services.personnel_employee import EMPLOYEE_PROFILE_LINK
+
     if not company or not employees or not frappe.get_meta(PARTY).has_field("person_identity"):
         return {}
+    employee_fields = ["name"]
+    if frappe.get_meta("Employee").has_field(EMPLOYEE_PROFILE_LINK):
+        employee_fields.append(EMPLOYEE_PROFILE_LINK)
     employees = frappe.get_all("Employee", filters={"company": company, "name": ["in", list(employees)]},
-                               pluck="name")
+                               fields=employee_fields)
     if not employees:
         return {}
     rows = frappe.get_all(
-        PARTY, filters={"company": company, "employee": ["in", list(employees)], "party_type": "Individual"},
+        PARTY, filters={"company": company, "employee": ["in", [row.name for row in employees]],
+                        "party_type": "Individual"},
         fields=["name", "company", "employee", "person_identity"],
     )
     by_employee = {}
     for row in rows:
         by_employee.setdefault(row.employee, []).append(row)
-    codes = profile_codes(company, rows)
-    return {employee: codes[rows[0].name] for employee, rows in by_employee.items()
-            if len(rows) == 1 and rows[0].name in codes}
+    profiles = {row.name: (matches[0].name if len(matches) == 1 else None) if matches
+                else row.get(EMPLOYEE_PROFILE_LINK)
+                for row in employees if (matches := by_employee.get(row.name)) or row.get(EMPLOYEE_PROFILE_LINK)}
+    codes = profile_codes(company, [{"name": profile, "company": company} for profile in profiles.values()])
+    return {employee: codes[profile] for employee, profile in profiles.items() if profile in codes}
 
 
 def employee_code(company, employee):

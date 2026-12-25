@@ -5,10 +5,10 @@ from datetime import date, time
 from decimal import Decimal
 
 PERSONAL_FIELDS = {
-    "display_name", "first_name", "last_name", "national_id", "birth_date", "employee_gender", "father_name",
+    "display_name", "first_name", "middle_name", "last_name", "national_id", "birth_date", "employee_gender", "father_name",
     "alias_name", "birth_certificate_number", "birth_certificate_issue_place",
     "nationality", "birth_place", "residence_country",
-    "mobile", "phone", "secondary_phone", "email", "website",
+    "mobile", "phone", "secondary_phone", "email", "website", "permanent_address",
     "province", "city", "address_line", "postal_code",
     "region", "neighborhood", "plaque", "unit", "latitude", "longitude",
     "date_of_joining", "job_title", "department", "employment_type",
@@ -188,11 +188,11 @@ def validate_profile_update(data, previous):
             r"\+?[0-9][0-9 -]{2,19}", value):
         raise ValueError("تلفن دوم معتبر نیست.")
     _validate_location(data, previous)
-    for key in ("first_name", "last_name", "emergency_contact_name", "emergency_relation"):
+    for key in ("first_name", "middle_name", "last_name", "emergency_contact_name", "emergency_relation"):
         if key not in data or data[key] == previous.get(key):
             continue
         value = str(data[key] or "").strip()
-        if (not value and key in {"first_name", "last_name"}) or len(value) > 140 or re.search(r"\d", value):
+        if (not value and key == "first_name") or len(value) > 140 or re.search(r"\d", value):
             raise ValueError("نام، نام خانوادگی و مشخصات تماس اضطراری را به‌صورت متن معتبر وارد کنید.")
     emergency_fields = ("emergency_contact_name", "emergency_phone", "emergency_relation")
     if any(key in data and str(data[key] or "") != str(previous.get(key) or "")

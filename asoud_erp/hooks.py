@@ -22,7 +22,8 @@ doc_events = {
     },
     "Branch": {"validate": "asoud_erp.services.office_structure.validate_branch"},
     "Employee": {"validate": ["asoud_erp.services.office_structure.validate_employee_branch",
-                              "asoud_erp.services.person_policy.check_employee_number"],
+                              "asoud_erp.services.person_policy.check_employee_number",
+                              "asoud_erp.services.personnel_employee.validate_employee_profile"],
                  "on_update": "asoud_erp.services.personnel_employee.refresh_profile_cache"},
     "Department": {
         "validate": "asoud_erp.services.organization_units.guard_department",

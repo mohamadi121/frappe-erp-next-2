@@ -41,17 +41,25 @@ invalidate the same revision token as ASOUD changes.
 
 ## Profile fields
 
-`values` accepts: `display_name`, `first_name`, `last_name`, `national_id`,
+`values` accepts: `display_name`, `first_name`, `middle_name`, `last_name`, `national_id`,
 `birth_date`, `employee_gender`, `father_name`, `alias_name`,
 `birth_certificate_number`, `birth_certificate_issue_place`, `nationality`,
 `birth_place`, `residence_country`, `mobile`, `phone`, `secondary_phone`,
-`email`, `website`, `province`, `city`, `address_line`, `postal_code`, `region`,
+`email`, `website`, `province`, `city`, `address_line`, `permanent_address`, `postal_code`, `region`,
 `neighborhood`, `plaque`, `unit`, `latitude`, `longitude`, `date_of_joining`,
 `job_title`, `department`, `employment_type`, `marital_status`, `blood_group`,
 `emergency_contact_name`, `emergency_phone`, `emergency_relation`,
 `company_email`, `branch`, `reports_to`, `final_confirmation_date`,
 `contract_end_date`, `notice_number_of_days`, `operational_roles`.
 Bank fields are not accepted here.
+
+An Employee with no primary compatibility profile supports standard Employee
+field edits and reads its own native history, contracts and private files. For an
+additional employment, the shared identity extension can still appear in the
+display. Uploading an ASOUD compatibility record or managing a compatibility
+portrait requires that employment's own primary profile. Use
+`can_add_records`, `can_add_portrait`, and `can_remove_portrait` to show these
+actions. The primary profile retains its existing documents, edits and history.
 
 In a profile row the text fields are strings (`""` when empty). Exceptions:
 

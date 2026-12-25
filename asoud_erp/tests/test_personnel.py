@@ -44,9 +44,18 @@ def api(monkeypatch):
     utils.get_datetime = lambda value: datetime.fromisoformat(str(value))
     utils.strip_html = lambda value: value
     monkeypatch.setitem(sys.modules, "frappe.utils", utils)
-    fake.db = SimpleNamespace(get_value=Mock(return_value="another@example.com"), table_exists=lambda _: False)
+    fake.db = SimpleNamespace(get_value=Mock(return_value="another@example.com"), table_exists=lambda _: False,
+                              exists=Mock(return_value=True))
     fake.get_doc = Mock(return_value=SimpleNamespace(company="office", employee="EMP1", roles_text='["Employee"]'))
     monkeypatch.setitem(sys.modules, "frappe", fake)
+    access = ModuleType("asoud_erp.services.request_access")
+    access.require_company = Mock()
+    monkeypatch.setitem(sys.modules, access.__name__, access)
+    exits = ModuleType("asoud_erp.services.form_execution.exit")
+    exits.live_employee_links = lambda user, company: (
+        [SimpleNamespace(name="EMP1")] if fake.db.get_value() == user else []
+    )
+    monkeypatch.setitem(sys.modules, exits.__name__, exits)
     # The document rules need a site; these tests cover the record endpoints around them.
     documents = ModuleType("asoud_erp.services.personnel_documents")
     documents.validate_payload = lambda payload, record_name=None: validate_record(
@@ -60,6 +69,7 @@ def api(monkeypatch):
     spec = importlib.util.spec_from_file_location("personnel_test_api", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_employee_permission", Mock())
     for service in ("personnel_employee", "personnel_native", "office_permission_scope"):
         key = "asoud_erp.services." + service
         service_spec = importlib.util.spec_from_file_location(key, Path(__file__).parents[1] / "services" / (service + ".py"))
@@ -135,6 +145,8 @@ def record_api(api):
         if isinstance(args[0], dict):
             audits.append(args[0])
             return SimpleNamespace(insert=Mock())
+        if args[0] == "ASOUD Party Profile":
+            return api._person.return_value
         return doc
 
     api.frappe.get_doc = get_doc
@@ -208,6 +220,16 @@ def test_shared_fields_prefer_employee_even_when_empty(api):
     assert service.shared_values(person)["disabled"] is False
     assert service.shared_values(person)["display_name"] == "ERP name"
     assert service.shared_values(person)["mobile"] == ""
+
+
+def test_missing_native_designation_does_not_read_stale_profile_title(api):
+    service = sys.modules["asoud_erp.services.personnel_employee"]
+    employee = SimpleNamespace(status="Active", meta=SimpleNamespace(has_field=lambda key: True))
+    employee.get = lambda key: None
+    service.employee_for = Mock(return_value=employee)
+    person = SimpleNamespace(employee="EMP1", job_title="Legacy job")
+    person.get = lambda key: getattr(person, key, None)
+    assert service.shared_values(person)["job_title"] == ""
 
 
 def test_document_metadata_is_validated_and_kept():

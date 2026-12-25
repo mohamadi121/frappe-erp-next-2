@@ -39,7 +39,6 @@ from asoud_erp.services.personnel_employee import (
     EMPLOYEE_FIELD_LABELS,
     EMPLOYEE_FIELDS,
     employee_for,
-    profile_revision,
 )
 from asoud_erp.services.personnel_file import (
     ATTENDANCE_LABELS,
@@ -91,17 +90,9 @@ def _has(doctype: str) -> bool:
 
 
 def _my_profile() -> str:
-    from asoud_erp.services.form_execution.exit import live_employee_links
+    from asoud_erp.services.self_service import active_employee
 
-    rows = live_employee_links(frappe.session.user)
-    if len(rows) != 1:
-        frappe.throw(_("No active Employee is linked to this user"), frappe.PermissionError)
-    employee = rows[0]
-    profile = frappe.db.get_value("ASOUD Party Profile", {"employee": employee.name, "company": employee.company},
-                                  "name")
-    if not profile:
-        frappe.throw(_("HR has not created a personnel file for you yet"), frappe.DoesNotExistError)
-    return profile
+    return active_employee().name
 
 
 def _require_manager():
@@ -601,6 +592,8 @@ def _chart_history(employee):
 
 
 def _party_versions(person):
+    if person.get("native_subject"):
+        return []
     rows = frappe.get_all("Version", filters={"ref_doctype": "ASOUD Party Profile", "docname": person.name},
                           fields=["creation", "owner", "data"], order_by="creation desc",
                           limit_page_length=VERSION_LIMIT)
@@ -792,9 +785,11 @@ def _activity(person, employee):
     filters = {"party": person.name, "company": person.company}
     if not personnel_documents.can_see_financial(person.company):
         filters["document_category"] = ["!=", personnel_documents.FINANCIAL]
-    for record in frappe.get_all("ASOUD Personnel Record", filters=filters,
-                                 fields=["kind", "title", "creation", "owner"], order_by="creation desc",
-                                 limit_page_length=ACTIVITY_LIMIT):
+    records = [] if person.get("native_subject") else frappe.get_all(
+        "ASOUD Personnel Record", filters=filters, fields=["kind", "title", "creation", "owner"],
+        order_by="creation desc", limit_page_length=ACTIVITY_LIMIT,
+    )
+    for record in records:
         items.append({"date": str(record.creation), "kind": record.kind,
                       "title": RECORD_ACTIVITY.get(record.kind, "ثبت سابقه"),
                       "details": record.title or "", "by": by(record.owner)})
@@ -931,10 +926,11 @@ def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
         cards["activity"] = count_card(len(activity), total=len(activity))
 
     return {
-        "profile_id": person.name,
+        **{key: row[key] for key in ("profile_id", "employee_id", "person_id", "shared_person_code",
+                                    "personnel_number", "company_id", "branch_id", "user_id", "record_state")},
         **({"detail": personnel_api.personnel_detail(person, row)} if include_detail else {}),
         "can_edit": personnel_api._manager(person.company),
-        "revision": profile_revision(person),
+        "revision": row["revision"],
         "header": _header(person, employee, row, standing),
         "personal": _personal(employee, row),
         "organization": organization,
@@ -984,7 +980,7 @@ def _open_personnel_requests(employee):
 
 @frappe.whitelist()
 def get_personnel_file(name: str) -> dict:
-    """The full personnel file of a profile (HR, or the employee themselves)."""
+    """The full personnel file by Employee or profile ID (HR, or the employee themselves)."""
     return success(build_file(name, include_detail=True))
 
 
@@ -1016,7 +1012,7 @@ def get_my_personnel_file(complete_first_office: bool = False) -> dict:
 
 def _read_only_self_file(profile):
     data = build_file(profile, include_detail=True)
-    flags = {key: False for key in ("can_edit", "can_add_portrait",
+    flags = {key: False for key in ("can_edit", "can_add_records", "can_add_portrait",
                                     "can_remove_portrait", "can_complete_employment")}
     return {**data, "can_edit": False, "detail": {**data["detail"], **flags}}
 
@@ -1217,10 +1213,7 @@ def get_contract_file(contract: str) -> dict:
     employee = frappe.db.get_value("Employee", doc.party_name, ["company", "user_id"], as_dict=True)
     if not employee:
         frappe.throw(_("Employee has no personnel file"), frappe.PermissionError)
-    profile = frappe.db.get_value("ASOUD Party Profile", {"employee": doc.party_name, "company": employee.company}, "name")
-    if not profile:
-        frappe.throw(_("Employee has no personnel file"), frappe.PermissionError)
-    personnel_api._person(profile)
+    personnel_api._employee_subject(doc.party_name)
     offices = _contract_offices(doc.name)
     if offices and offices != {employee.company}:
         frappe.throw("دفتر قرارداد و دفتر پرسنل یکسان نیستند.", frappe.PermissionError)
@@ -1409,12 +1402,12 @@ def get_my_home(company: str | None = None) -> dict:
             },
             "announcements": _announcements(),
         })
-    employee = frappe.get_doc("Employee", rows[0].name)
-    profile = frappe.db.get_value("ASOUD Party Profile", {"employee": employee.name, "company": employee.company},
-                                  "name")
-    photo = None
-    if profile:
-        photo = personnel_api._row(frappe.get_doc("ASOUD Party Profile", profile)).get("photo_record")
+    from asoud_erp.services.self_service import active_employee
+
+    employee = active_employee()
+    subject = personnel_api._employee_subject(employee.name)
+    row = personnel_api._row(subject)
+    photo = row["photo_record"]
     today = getdate()
     states: dict = {}
     leave = _leave(employee, today, states)
@@ -1429,7 +1422,8 @@ def get_my_home(company: str | None = None) -> dict:
     }
     attendance = _attendance(employee, today)
     return success({
-        "profile_id": profile,
+        "profile_id": row["profile_id"],
+        "employee_id": row["employee_id"],
         "employee": employee.name,
         "name": employee.employee_name,
         "designation": employee.designation or "",

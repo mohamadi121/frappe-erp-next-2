@@ -45,6 +45,34 @@ _PROTOCOL_METHODS: frozenset[str] = frozenset({"asoud_erp.api.v1.sync.execute_mu
 
 _GENERATED_BY = "scripts/gen_api_manifest.py"
 
+# These paths describe the contents of the existing success envelope's data
+# property. The same reference keys are returned by the directory and file.
+PERSONNEL_REFERENCE = {
+    "person_id": "string | null",
+    "shared_person_code": "string | null",
+    "employee_id": "string | null",
+    "personnel_number": "string | null",
+    "company_id": "string",
+    "branch_id": "string | null",
+    "profile_id": "string | null",
+    "user_id": "string | null",
+    "revision": "string",
+    "record_state": "employee | legacy_incomplete",
+}
+
+_RESPONSE_FIELDS = {
+    "asoud_erp.api.v1.personnel.list_personnel": {
+        "rows[]": {"id": "string", "employee_code": "string", **PERSONNEL_REFERENCE},
+        "data": {"next_cursor": "string | null"},
+    },
+    "asoud_erp.api.v1.personnel.get_personnel": {"data": PERSONNEL_REFERENCE, "profile": PERSONNEL_REFERENCE},
+    "asoud_erp.api.v1.personnel.update_personnel": {"data": PERSONNEL_REFERENCE, "profile": PERSONNEL_REFERENCE},
+    "asoud_erp.api.v1.personnel_file.get_personnel_file": {
+        "data": PERSONNEL_REFERENCE, "organization": {"employee_number": "string | null"},
+    },
+    "asoud_erp.api.v1.personnel_file.get_my_personnel_file": {"data": PERSONNEL_REFERENCE},
+}
+
 
 def _http_methods(decorator: ast.Call) -> list[str]:
     for keyword in decorator.keywords:
@@ -145,6 +173,8 @@ def build_manifest(specs: list[dict]) -> dict:
             "description": spec["description"],
             "parameters": spec["parameters"],
         }
+        if name in _RESPONSE_FIELDS:
+            methods[name]["response_fields"] = _RESPONSE_FIELDS[name]
     return {
         "api_version": "v1",
         "generated_by": _GENERATED_BY,

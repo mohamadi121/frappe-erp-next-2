@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 445,
+  "method_count": 446,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -750,7 +750,7 @@
       "pilot": false
     },
     "asoud_erp.api.v1.api_contract.manifest": {
-      "description": "The read/write classification and parameter schema of every public method.",
+      "description": "Public method classification, parameters, and documented response fields.",
       "effectful": false,
       "http": [
         "GET",
@@ -4787,8 +4787,56 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.hr_onboarding.manage_personnel_account": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_onboarding.manage_personnel_account",
+      "parameters": {
+        "account_mode": {
+          "default": null,
+          "name": "account_mode",
+          "required": true,
+          "type": "str"
+        },
+        "activation": {
+          "default": "invite",
+          "name": "activation",
+          "required": false,
+          "type": "str"
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "email": {
+          "default": null,
+          "name": "email",
+          "required": false,
+          "type": "str | None"
+        },
+        "employee_id": {
+          "default": null,
+          "name": "employee_id",
+          "required": true,
+          "type": "str"
+        },
+        "user_id": {
+          "default": null,
+          "name": "user_id",
+          "required": false,
+          "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.hr_onboarding.register_personnel": {
-      "description": "HR Manager / System Manager: person (reused when known) -> personnel file -> account -> roles -> activation.",
+      "description": "Register an employment; older clients can still request the bundled account flow.",
       "effectful": false,
       "http": [
         "POST"
@@ -4796,6 +4844,12 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.hr_onboarding.register_personnel",
       "parameters": {
+        "account_mode": {
+          "default": null,
+          "name": "account_mode",
+          "required": false,
+          "type": "str | None"
+        },
         "activation": {
           "default": "invite",
           "name": "activation",
@@ -4835,8 +4889,8 @@
         "email": {
           "default": null,
           "name": "email",
-          "required": true,
-          "type": "str"
+          "required": false,
+          "type": "str | None"
         },
         "first_name": {
           "default": null,
@@ -4865,18 +4919,30 @@
         "last_name": {
           "default": null,
           "name": "last_name",
-          "required": true,
-          "type": "str"
+          "required": false,
+          "type": "str | None"
         },
         "mobile": {
           "default": null,
           "name": "mobile",
-          "required": true,
-          "type": "str"
+          "required": false,
+          "type": "str | None"
         },
         "national_id": {
           "default": null,
           "name": "national_id",
+          "required": false,
+          "type": "str | None"
+        },
+        "new_employment": {
+          "default": false,
+          "name": "new_employment",
+          "required": false,
+          "type": "bool"
+        },
+        "profile_id": {
+          "default": null,
+          "name": "profile_id",
           "required": false,
           "type": "str | None"
         },
@@ -7057,7 +7123,7 @@
       "pilot": false
     },
     "asoud_erp.api.v1.personnel.get_personnel": {
-      "description": null,
+      "description": "The authorized personnel file summary for a profile or Employee ID.",
       "effectful": false,
       "http": [
         "GET",
@@ -7073,7 +7139,33 @@
           "type": null
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "branch_id": "string | null",
+          "company_id": "string",
+          "employee_id": "string | null",
+          "person_id": "string | null",
+          "personnel_number": "string | null",
+          "profile_id": "string | null",
+          "record_state": "employee | legacy_incomplete",
+          "revision": "string",
+          "shared_person_code": "string | null",
+          "user_id": "string | null"
+        },
+        "profile": {
+          "branch_id": "string | null",
+          "company_id": "string",
+          "employee_id": "string | null",
+          "person_id": "string | null",
+          "personnel_number": "string | null",
+          "profile_id": "string | null",
+          "record_state": "employee | legacy_incomplete",
+          "revision": "string",
+          "shared_person_code": "string | null",
+          "user_id": "string | null"
+        }
+      }
     },
     "asoud_erp.api.v1.personnel.get_profile_options": {
       "description": null,
@@ -7148,10 +7240,22 @@
           "required": false,
           "type": null
         },
+        "branch": {
+          "default": null,
+          "name": "branch",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
           "required": true,
+          "type": null
+        },
+        "department": {
+          "default": null,
+          "name": "department",
+          "required": false,
           "type": null
         },
         "limit_page_length": {
@@ -7159,9 +7263,40 @@
           "name": "limit_page_length",
           "required": false,
           "type": null
+        },
+        "search": {
+          "default": null,
+          "name": "search",
+          "required": false,
+          "type": null
+        },
+        "status": {
+          "default": null,
+          "name": "status",
+          "required": false,
+          "type": null
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "next_cursor": "string | null"
+        },
+        "rows[]": {
+          "branch_id": "string | null",
+          "company_id": "string",
+          "employee_code": "string",
+          "employee_id": "string | null",
+          "id": "string",
+          "person_id": "string | null",
+          "personnel_number": "string | null",
+          "profile_id": "string | null",
+          "record_state": "employee | legacy_incomplete",
+          "revision": "string",
+          "shared_person_code": "string | null",
+          "user_id": "string | null"
+        }
+      }
     },
     "asoud_erp.api.v1.personnel.remove_personnel_portrait": {
       "description": "Detach the visible portrait, without deleting File or personnel history.",
@@ -7227,7 +7362,33 @@
           "type": null
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "branch_id": "string | null",
+          "company_id": "string",
+          "employee_id": "string | null",
+          "person_id": "string | null",
+          "personnel_number": "string | null",
+          "profile_id": "string | null",
+          "record_state": "employee | legacy_incomplete",
+          "revision": "string",
+          "shared_person_code": "string | null",
+          "user_id": "string | null"
+        },
+        "profile": {
+          "branch_id": "string | null",
+          "company_id": "string",
+          "employee_id": "string | null",
+          "person_id": "string | null",
+          "personnel_number": "string | null",
+          "profile_id": "string | null",
+          "record_state": "employee | legacy_incomplete",
+          "revision": "string",
+          "shared_person_code": "string | null",
+          "user_id": "string | null"
+        }
+      }
     },
     "asoud_erp.api.v1.personnel.update_record": {
       "description": null,
@@ -7587,10 +7748,24 @@
           "type": "bool"
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "branch_id": "string | null",
+          "company_id": "string",
+          "employee_id": "string | null",
+          "person_id": "string | null",
+          "personnel_number": "string | null",
+          "profile_id": "string | null",
+          "record_state": "employee | legacy_incomplete",
+          "revision": "string",
+          "shared_person_code": "string | null",
+          "user_id": "string | null"
+        }
+      }
     },
     "asoud_erp.api.v1.personnel_file.get_personnel_file": {
-      "description": "The full personnel file of a profile (HR, or the employee themselves).",
+      "description": "The full personnel file by Employee or profile ID (HR, or the employee themselves).",
       "effectful": false,
       "http": [
         "GET",
@@ -7606,7 +7781,24 @@
           "type": "str"
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "branch_id": "string | null",
+          "company_id": "string",
+          "employee_id": "string | null",
+          "person_id": "string | null",
+          "personnel_number": "string | null",
+          "profile_id": "string | null",
+          "record_state": "employee | legacy_incomplete",
+          "revision": "string",
+          "shared_person_code": "string | null",
+          "user_id": "string | null"
+        },
+        "organization": {
+          "employee_number": "string | null"
+        }
+      }
     },
     "asoud_erp.api.v1.personnel_file.list_announcements": {
       "description": "Public company announcements (Frappe Note), newest first, not expired.",
