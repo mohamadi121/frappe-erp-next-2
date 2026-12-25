@@ -37,6 +37,45 @@ empty string clears a value. An omitted key keeps the stored value. The
 revision covers Desk changes, and an unchanged retry reuses its request ID.
 Insurance is read and written online through these dedicated endpoints.
 
+After the optional Iranian insurance schema is installed, an insurance snapshot
+also returns `coverage` with `coverage_type`, `coverage_status`, `coverage_start`
+and `coverage_end`. Before installation `coverage` is null, and the standard
+provider and number remain editable. Coverage status is `Active`, `Suspended`,
+`Ended` or null. ISO coverage dates follow start/end order. The update accepts
+these optional keys in the same revision-controlled patch. `coverage_history`
+projects the latest 50 matching native Employee Version rows as `date`,
+`from_status`, `to_status` without projecting the insurance number.
+
+`workplace.effective` is the recorded company or branch source with its label,
+`workshop_code` and `insurance_branch_code`. If the Employee's company-scoped
+Branch has a configured code, its two-field setting is used as a unit. Otherwise
+the Company setting is used. Neither code is stored on Employee. `workplace.settings`
+lists documents an authorized System Manager can edit, with `scope`, `target_id`
+and a revision bound to that document. `POST save_insurance_workplace(name, scope,
+values, revision, request_id)` takes `scope` of `company` or `branch` plus a partial
+object containing the two code keys. Codes are strings and retain leading zeros.
+Employee, office and target write permissions are checked again on save. This
+endpoint records settings only.
+
+### Standard education and previous work
+
+`GET get_background(name, section)` returns the online snapshot for `education`
+or `previous_work`, with `employee_id`, `company_id`, `available`, `can_edit`,
+`revision`, `rows`, and `levels` (available native education levels). Each row
+has its native child `id`. Education keys are `school`, `qualification`, `level`,
+`year_of_passing`, `major`, `grade`. Previous-work keys are `company`,
+`designation`, `experience`, `address`, `contact`. Previous salary is outside the
+API. Work contact and address are read through this scoped endpoint only.
+
+`POST save_background(name, section, change, revision, request_id)` accepts one
+operation per request. Create takes `{operation: "create", values: {...}}`.
+Update takes `{operation: "update", id: "<row>", values: {...}}`. Explicit null
+clears an optional field. Delete takes `{operation: "delete", id: "<row>"}`.
+The row must belong to this Employee and table. Other children and fields are
+preserved. The Employee controller saves the edit, and its revision rejects a
+competing request with an older snapshot. Successful retries reuse the original
+request ID and payload. Employee self-service has read access only.
+
 For employment-derived office access, an approved exit applies after its recorded last working day (inclusive, in the site's timezone). The server uses the date recorded by the completed, non-voided exit execution, not a date edited on `Employee`. This cutoff neither disables the `User` nor authorizes settlement or payment. Independent office grants remain subject to their own permissions.
 
 | Method | HTTP | Purpose |

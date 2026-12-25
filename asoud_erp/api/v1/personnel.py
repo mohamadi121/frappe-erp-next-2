@@ -237,7 +237,7 @@ def _row(doc, include_financial=False, *, employee=None, page_context=None):
             row["access_permissions"] = {}
     row.update(shared_values(doc, employee=employee, meta=employee_meta))
     if page_context is not None:
-        for key in ("permanent_address", "relieving_date"):
+        for key in ("permanent_address", "relieving_date", "scheduled_confirmation_date", "family_background"):
             row.pop(key, None)
         if doc.employee not in contracts:
             row.pop("contract_end_date", None)
@@ -593,7 +593,7 @@ def update_personnel(name, values, revision, request_id=None):
     will_link = bool(merged.keys() & data.keys()) and ready_for_employee(merged) and can_link_employee(person)
     if not (person.employee or will_link) and any(data.get(key) not in (None, "") for key in (
         "reports_to", "final_confirmation_date", "contract_end_date", "notice_number_of_days",
-        "company_email", "permanent_address",
+        "company_email", "permanent_address", "relieving_date", "scheduled_confirmation_date", "family_background",
     )):
         frappe.throw("برای ذخیرهٔ این فیلد، ابتدا تکمیل اطلاعات استخدامی و اتصال پرونده به پرسنل لازم است.")
     try:

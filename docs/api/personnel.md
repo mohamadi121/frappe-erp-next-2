@@ -56,8 +56,13 @@ invalidate the same revision token as ASOUD changes.
 `job_title`, `department`, `employment_type`, `marital_status`, `blood_group`,
 `emergency_contact_name`, `emergency_phone`, `emergency_relation`,
 `company_email`, `branch`, `reports_to`, `final_confirmation_date`,
-`contract_end_date`, `notice_number_of_days`, `operational_roles`.
+`contract_end_date`, `notice_number_of_days`, `scheduled_confirmation_date`,
+`relieving_date`, `family_background`, `operational_roles`.
 Bank fields are not accepted here.
+
+`family_background`, `scheduled_confirmation_date`, and `relieving_date` are
+native Employee values. Recording the relieving date in a personnel file does
+not complete an approved exit or change employment-derived access by itself.
 
 An Employee with no primary compatibility profile supports standard Employee
 field edits and reads its own native history, contracts and private files. For an

@@ -147,7 +147,8 @@ def _header(person, employee, row, standing):
 def _personal(employee, row):
     data = {key: row.get(key) or "" for key in (
         "national_id", "father_name", "birth_date", "employee_gender", "marital_status", "blood_group",
-        "mobile", "phone", "email", "company_email", "address_line", "province", "city", "postal_code")}
+        "mobile", "phone", "email", "company_email", "address_line", "province", "city", "postal_code",
+        "family_background")}
     data.update({key: row.get(key) or "" for key in personnel_api.PERSON_IDENTITY_EXTENSIONS if key in row})
     data["emergency"] = {"name": row.get("emergency_contact_name") or "",
                          "phone": row.get("emergency_phone") or "",
@@ -930,6 +931,7 @@ def build_file(profile_name: str, *, include_detail: bool = False) -> dict:
         **{key: row[key] for key in ("profile_id", "employee_id", "person_id", "shared_person_code",
                                     "personnel_number", "company_id", "branch_id", "user_id", "record_state")},
         **({"detail": detail} if detail is not None else {}),
+        "background_available": bool(employee),
         "can_edit": detail["can_edit"] if detail is not None else personnel_api._manager(person.company),
         "revision": row["revision"],
         "header": _header(person, employee, row, standing),
@@ -986,6 +988,20 @@ def get_personnel_file(name: str) -> dict:
 
 
 @frappe.whitelist(methods=["GET", "POST"])
+def get_background(name: str, section: str) -> dict:
+    from asoud_erp.services.personnel_background import read_background
+
+    return success(read_background(personnel_api._person(name), section))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_background(name: str, section: str, change, revision: str, request_id: str) -> dict:
+    from asoud_erp.services.personnel_background import save_background as save
+
+    return success(save(name, section, change, revision, request_id))
+
+
+@frappe.whitelist(methods=["GET", "POST"])
 def get_insurance(name: str) -> dict:
     """Read standard Employee insurance within the caller's personnel scope."""
     from asoud_erp.services.personnel_insurance import get_insurance as read
@@ -999,6 +1015,13 @@ def save_insurance(name: str, values, revision: str, request_id: str) -> dict:
     from asoud_erp.services.personnel_insurance import save_insurance as save
 
     return success(save(name, values, revision, request_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_insurance_workplace(name: str, scope: str, values, revision: str, request_id: str) -> dict:
+    from asoud_erp.services.personnel_insurance import save_workplace
+
+    return success(save_workplace(name, scope, values, revision, request_id))
 
 
 @frappe.whitelist()

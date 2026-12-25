@@ -110,3 +110,5 @@ test_erpnext_base_data
 test_first_office_error
 test_personnel_documents
 test_personnel_bank
+test_personnel_background
+test_personnel_insurance_coverage

@@ -44,6 +44,7 @@ EMPLOYEE_FIELDS = {
     "reports_to": "reports_to", "final_confirmation_date": "final_confirmation_date",
     "contract_end_date": "contract_end_date", "notice_number_of_days": "notice_number_of_days",
     "permanent_address": "permanent_address", "relieving_date": "relieving_date",
+    "scheduled_confirmation_date": "scheduled_confirmation_date", "family_background": "family_background",
 }
 
 # Persian labels of Employee fields, for change history. Values are never exposed.
@@ -56,6 +57,7 @@ EMPLOYEE_FIELD_LABELS = {
     "person_to_be_contacted": "تماس اضطراری", "emergency_phone_number": "تلفن اضطراری",
     "relation": "نسبت تماس اضطراری", "company_email": "ایمیل سازمانی", "branch": "شعبه",
     "reports_to": "مدیر مستقیم", "final_confirmation_date": "پایان دوره آزمایشی",
+    "scheduled_confirmation_date": "تاریخ برنامه‌ریزی‌شدهٔ تأیید", "family_background": "اطلاعات خانوادگی",
     "contract_end_date": "پایان قرارداد", "notice_number_of_days": "مهلت اعلام",
     "bank_name": "اطلاعات بانکی", "bank_ac_no": "اطلاعات بانکی", "iban": "اطلاعات بانکی",
     "status": "وضعیت همکاری", "relieving_date": "تاریخ پایان همکاری", "image": "تصویر",

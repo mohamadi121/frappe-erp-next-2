@@ -16,6 +16,7 @@ PERSONAL_FIELDS = {
     "marital_status", "blood_group", "emergency_contact_name", "emergency_phone",
     "emergency_relation", "company_email", "branch", "reports_to",
     "final_confirmation_date", "contract_end_date", "notice_number_of_days",
+    "scheduled_confirmation_date", "relieving_date", "family_background",
 }
 
 #: Personal details kept on the profile until the Employee exists.
@@ -220,7 +221,11 @@ def validate_profile_update(data, previous):
             raise ValueError("کد پستی ایران باید ۱۰ رقم باشد.")
         if not iranian_address and len(postal) > 140:
             raise ValueError("کد پستی بیش از حد طولانی است.")
-    for field in ("date_of_joining", "final_confirmation_date", "contract_end_date"):
+    background = data.get("family_background")
+    if background is not None and (not isinstance(background, str) or len(background) > 1000 or "\0" in background):
+        raise ValueError("توضیحات خانوادگی باید متن معتبر و حداکثر ۱۰۰۰ نویسه باشد.")
+    for field in ("date_of_joining", "scheduled_confirmation_date", "final_confirmation_date",
+                  "contract_end_date", "relieving_date"):
         if data.get(field):
             try:
                 date.fromisoformat(data[field])

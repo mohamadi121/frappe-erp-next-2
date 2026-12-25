@@ -6,9 +6,11 @@ from asoud_erp.services.gender_seed import ensure_genders
 
 
 def after_install():
+    from asoud_erp.services.insurance_metadata import ensure_insurance_fields
     from asoud_erp.services.office_structure import ensure_branch_company
 
     ensure_branch_company()
+    ensure_insurance_fields()
     from asoud_erp.services.organization_metadata import ensure_department_description
 
     ensure_department_description()
@@ -56,10 +58,12 @@ def ensure_security_roles():
 
 def after_migrate():
     """Keep installation and migration hooks explicitly idempotent."""
+    from asoud_erp.services.insurance_metadata import ensure_insurance_fields
     from asoud_erp.services.organization_metadata import ensure_department_description
     from asoud_erp.services.request_templates.seed import ensure_system_templates
 
     ensure_department_description()
+    ensure_insurance_fields()
     ensure_security_roles()
     ensure_genders()
     ensure_system_templates()
