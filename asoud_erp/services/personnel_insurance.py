@@ -136,16 +136,16 @@ def get_insurance(person, *, employee=None):
 
     from asoud_erp.api.v1.personnel import _manager
     from asoud_erp.services.office_permission_scope import hr_subject_access
+    from asoud_erp.services.personnel_catalog import provider_rows
+    from asoud_erp.services.personnel_dossier_metadata import SUPPLEMENTARY_FIELD
     from asoud_erp.services.personnel_employee import profile_revision
 
     employee = employee or _employee(person)
     editable = bool(_manager(employee.company) and hr_subject_access(employee.company, employee.name, "Employee", "write")
                     and frappe.has_permission("Employee", "write", doc=employee))
     provider = employee.get(FIELDS["provider_id"]) or None
-    providers = frappe.get_list(PROVIDER, fields=["name as id", "health_insurance_name as label"],
-                                order_by="name", limit_page_length=0) if editable and frappe.has_permission(
-                                    PROVIDER, "read",
-                                ) else []
+    provider_readable = editable and frappe.has_permission(PROVIDER, "read")
+    providers = provider_rows(limit=200) if provider_readable else []
     return {
         "employee_id": employee.name,
         "company_id": employee.company,
@@ -156,9 +156,12 @@ def get_insurance(person, *, employee=None):
         "revision": profile_revision(person),
         "can_edit": editable,
         "providers": providers,
+        "provider_access": ("ok" if providers else "empty") if provider_readable else "forbidden",
+        "supplementary_available": employee.meta.has_field(SUPPLEMENTARY_FIELD),
         "coverage": ({key: str(value) if (value := employee.get(field)) else None
-                      for key, field in COVERAGE_FIELDS.items()}
-                     if all(employee.meta.has_field(field) for field in COVERAGE_FIELDS.values()) else None),
+                      for key, field in COVERAGE_FIELDS.items() if employee.meta.has_field(field)}
+                     if all(employee.meta.has_field(field) for key, field in COVERAGE_FIELDS.items()
+                            if key != "coverage_reason") else None),
         "coverage_history": _coverage_history(employee),
         "workplace": _workplaces(employee, can_edit=editable),
     }

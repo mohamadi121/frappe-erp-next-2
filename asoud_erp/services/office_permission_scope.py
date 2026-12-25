@@ -289,7 +289,9 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
     # Workflow task/instance permissions remain owned by the existing runtime.
     if doc.doctype.startswith('ASOUD Workflow'):
         return None
-    return None if has_grant(user, company, doc.doctype, action) else _scope_denied(doc.doctype)
+    grant_doctype = "ASOUD Party Profile" if doc.doctype == "ASOUD Personnel Catalog Option" else doc.doctype
+    grant_action = "write" if grant_doctype != doc.doctype and action == "create" else action
+    return None if has_grant(user, company, grant_doctype, grant_action) else _scope_denied(doc.doctype)
 
 
 def query(user=None, doctype=None):
@@ -322,7 +324,8 @@ def query(user=None, doctype=None):
     companies = [name for name in frappe.get_all('Company', pluck='name') if company_access(name, user)]
     personal = doctype == 'Employee' or linked_employee
     if managed(user) and doctype != 'Company' and not doctype.startswith('ASOUD Workflow'):
-        companies = [c for c in companies if has_grant(user, c, doctype, 'read') or (
+        grant_doctype = "ASOUD Party Profile" if doctype == "ASOUD Personnel Catalog Option" else doctype
+        companies = [c for c in companies if has_grant(user, c, grant_doctype, 'read') or (
             personal and frappe.db.exists('Employee', {'company': c, 'user_id': user}))]
     if not companies:
         if doctype in PERSONNEL_SCOPE | PAYMENT_SCOPE:

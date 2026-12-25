@@ -337,7 +337,7 @@ Home quick actions map to: درخواست‌ها → `workflow_request` / [reque
 حضور و غیاب → `hr_self_service.create_checkin` / `list_my_attendance`, گزارش کار →
 `hr.save_report`, مکاتبات → `hr.list_communications`, اطلاعات من →
 `get_my_personnel_file`, مدارک → `get_my_personnel_file().documents`.
-# تکمیل پرونده و مراجع پرسنلی
+## تکمیل پرونده و مراجع پرسنلی
 
 `get_background` و `save_background` علاوه بر بخش‌های قبلی، کلیدهای `family` و `supplementary_insurance` را برای جداول فرزند Employee می‌پذیرند. همان محدودیت شرکت، مجوز Employee، شناسهٔ ردیف، نسخهٔ پرونده و رسید درخواست برقرار است. اطلاعات خانوادگی در فهرست عمومی پرسنل قرار نمی‌گیرد. `family` تعداد فرزندان و افراد تحت تکفل را از ردیف‌های ثبت‌شده استخراج می‌کند. حذف عضو دارای پیوند پوشش رد می‌شود. در جداول تکمیلی حذف به معنی بایگانی است. شناسهٔ افراد تحت پوشش فقط از اعضای همان Employee پذیرفته می‌شود.
 
@@ -345,7 +345,11 @@ Home quick actions map to: درخواست‌ها → `workflow_request` / [reque
 
 `get_personnel_catalog(company, kind, search?, start?)` گزینه‌های مراجع مجاز و صفحه‌بندی‌شده را می‌دهد. `save_personnel_catalog(company, kind, label, name?, native_level?, rank?)` گزینهٔ شرکت را ایجاد یا ویرایش می‌کند. `kind` یکی از `qualification`، `field_of_study`، `institution`، `insurance_type` یا `insurance_provider` است. ایجاد و ویرایش مراجع به مجوز مدیریت شرکت و بیمه‌گر به مجوز بومی DocType Employee Health Insurance نیاز دارند. بیمه‌گر به‌صورت مرجع استاندارد مشترک ذخیره می‌شود. هیچ قالبی خودکار ثبت نمی‌شود.
 
-`get_insurance` بدنهٔ سازگار را با `provider_access` و `coverage.coverage_reason` توسعه می‌دهد. شمارهٔ بیمه همچنان رشته است و اطلاعات کارگاه طبق اولویت شعبه و شرکت خوانده می‌شود.
+`get_insurance` بدنهٔ سازگار را با `provider_access` (یکی از `ok`، `empty` یا `forbidden`)، `supplementary_available` و `coverage.coverage_reason` توسعه می‌دهد. شمارهٔ بیمه همچنان رشته است و اطلاعات کارگاه طبق اولویت شعبه و شرکت خوانده می‌شود. `family_available` آمادگی جدول خانواده را در پاسخ پرونده اعلام می‌کند. خواندن و ویرایش بیمه پایه در نصب‌های قدیمی از فیلدهای استاندارد Employee امکان‌پذیر است.
+
+خواندن مراجع پاسخ `rows`، `next_start`، `can_create`، `can_write`، `state` و `presets` دارد. هر ردیف `id` و `label` دارد و مقطع، `native_level` و `rank` نیز دارد. ویرایش مرجع از طریق درخواست آنلاین POST انجام می‌شود. عنوان تکراری در گروه یک شرکت، شناسه متعلق به شرکت دیگر، سطح نامعتبر و دسترسی ناکافی پذیرفته نمی‌شود.
+
+در بخش خانواده، عملیات `settings` مقادیر `marital_status`، `marriage_date` و `family_background` را می‌پذیرد. پاسخ بیمه تکمیلی، اعضای فعال همین پرونده را در `members` و پوشش‌ها را در `rows` می‌دهد. پوشش به `provider_id`، `policy_number`، `plan`، `status`، `start_date`، `end_date`، `status_reason` و آرایهٔ `family_ids` محدود است.
 
 محاسبهٔ کارکرد ماهانه و روزانه در مرحلهٔ بعد به تقویم و شیفت مصوب، نسبت‌دادن
 تردد شب به روز کاری، قواعد استراحت، تطبیق Attendance با درخواست‌های تأییدشده

@@ -1,0 +1,76 @@
+{
+  "doctype": "DocType",
+  "name": "ASOUD Supplementary Insurance",
+  "module": "ASOUD ERP",
+  "istable": 1,
+  "editable_grid": 1,
+  "field_order": [
+    "provider_id",
+    "policy_number",
+    "plan",
+    "status",
+    "start_date",
+    "end_date",
+    "status_reason",
+    "family_ids",
+    "archived"
+  ],
+  "fields": [
+    {
+      "fieldname": "provider_id",
+      "label": "بیمه‌گر",
+      "fieldtype": "Link",
+      "options": "Employee Health Insurance",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "policy_number",
+      "label": "شماره بیمه‌نامه",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "no_copy": 1,
+      "report_hide": 1
+    },
+    {
+      "fieldname": "plan",
+      "label": "طرح",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "status",
+      "label": "وضعیت",
+      "fieldtype": "Select",
+      "options": "Active\nSuspended\nEnded",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "start_date",
+      "label": "تاریخ شروع",
+      "fieldtype": "Date"
+    },
+    {
+      "fieldname": "end_date",
+      "label": "تاریخ پایان",
+      "fieldtype": "Date"
+    },
+    {
+      "fieldname": "status_reason",
+      "label": "دلیل توقف پوشش",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "family_ids",
+      "label": "شناسهٔ افراد تحت پوشش",
+      "fieldtype": "Long Text",
+      "report_hide": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "archived",
+      "label": "بایگانی",
+      "fieldtype": "Check",
+      "hidden": 1
+    }
+  ]
+}

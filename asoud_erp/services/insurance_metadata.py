@@ -5,6 +5,7 @@ COVERAGE_FIELDS = {
     "coverage_status": "custom_asoud_insurance_status",
     "coverage_start": "custom_asoud_insurance_start",
     "coverage_end": "custom_asoud_insurance_end",
+    "coverage_reason": "custom_asoud_insurance_reason",
 }
 WORKPLACE_FIELDS = {
     "workshop_code": "custom_asoud_insurance_workshop",
@@ -29,6 +30,8 @@ def ensure_insurance_fields():
                COVERAGE_FIELDS["coverage_type"], options="\n" + "\n".join(COVERAGE_STATUSES)),
         _field(COVERAGE_FIELDS["coverage_start"], "Insurance Coverage Start", "Date", COVERAGE_FIELDS["coverage_status"]),
         _field(COVERAGE_FIELDS["coverage_end"], "Insurance Coverage End", "Date", COVERAGE_FIELDS["coverage_start"]),
+        _field(COVERAGE_FIELDS["coverage_reason"], "Insurance Coverage End or Suspension Reason", "Data",
+               COVERAGE_FIELDS["coverage_end"], report_hide=1),
     ]
     settings = {
         doctype: [

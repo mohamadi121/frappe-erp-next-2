@@ -9,9 +9,11 @@ from asoud_erp.services.native_bank_access import ensure_native_bank_permissions
 def after_install():
     from asoud_erp.services.insurance_metadata import ensure_insurance_fields
     from asoud_erp.services.office_structure import ensure_branch_company
+    from asoud_erp.services.personnel_dossier_metadata import ensure_dossier_fields
 
     ensure_branch_company()
     ensure_insurance_fields()
+    ensure_dossier_fields()
     from asoud_erp.services.organization_metadata import ensure_department_description
 
     ensure_department_description()
@@ -62,10 +64,12 @@ def after_migrate():
     """Keep installation and migration hooks explicitly idempotent."""
     from asoud_erp.services.insurance_metadata import ensure_insurance_fields
     from asoud_erp.services.organization_metadata import ensure_department_description
+    from asoud_erp.services.personnel_dossier_metadata import ensure_dossier_fields
     from asoud_erp.services.request_templates.seed import ensure_system_templates
 
     ensure_department_description()
     ensure_insurance_fields()
+    ensure_dossier_fields()
     ensure_security_roles()
     ensure_genders()
     ensure_system_templates()

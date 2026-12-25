@@ -1,0 +1,66 @@
+{
+  "doctype": "DocType",
+  "name": "ASOUD Personnel Catalog Option",
+  "module": "ASOUD ERP",
+  "field_order": [
+    "company",
+    "kind",
+    "label",
+    "native_level",
+    "rank"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "شرکت",
+      "fieldtype": "Link",
+      "options": "Company",
+      "reqd": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "kind",
+      "label": "گروه",
+      "fieldtype": "Select",
+      "options": "qualification\nfield_of_study\ninstitution\ninsurance_type",
+      "reqd": 1,
+      "search_index": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "label",
+      "label": "عنوان فارسی",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "native_level",
+      "label": "سطح استاندارد",
+      "fieldtype": "Select",
+      "options": "\nUnder Graduate\nGraduate\nPost Graduate"
+    },
+    {
+      "fieldname": "rank",
+      "label": "ترتیب مقطع",
+      "fieldtype": "Int"
+    }
+  ],
+  "autoname": "hash",
+  "title_field": "label",
+  "search_fields": "label",
+  "permissions": [
+    {
+      "role": "HR Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1
+    },
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1
+    }
+  ]
+}

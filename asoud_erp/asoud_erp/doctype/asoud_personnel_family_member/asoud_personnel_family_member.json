@@ -1,0 +1,83 @@
+{
+  "doctype": "DocType",
+  "name": "ASOUD Personnel Family Member",
+  "module": "ASOUD ERP",
+  "istable": 1,
+  "editable_grid": 1,
+  "field_order": [
+    "first_name",
+    "last_name",
+    "relationship",
+    "national_id",
+    "birth_date",
+    "gender",
+    "dependent",
+    "supplementary_status",
+    "notes",
+    "archived"
+  ],
+  "fields": [
+    {
+      "fieldname": "first_name",
+      "label": "نام",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "last_name",
+      "label": "نام خانوادگی",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "relationship",
+      "label": "نسبت",
+      "fieldtype": "Select",
+      "options": "Spouse\nChild\nParent\nOther",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "national_id",
+      "label": "کد ملی",
+      "fieldtype": "Data",
+      "report_hide": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "birth_date",
+      "label": "تاریخ تولد",
+      "fieldtype": "Date"
+    },
+    {
+      "fieldname": "gender",
+      "label": "جنسیت",
+      "fieldtype": "Link",
+      "options": "Gender"
+    },
+    {
+      "fieldname": "dependent",
+      "label": "تحت تکفل",
+      "fieldtype": "Check"
+    },
+    {
+      "fieldname": "supplementary_status",
+      "label": "وضعیت بیمه تکمیلی",
+      "fieldtype": "Select",
+      "options": "\nCovered\nNot Covered\nPending"
+    },
+    {
+      "fieldname": "notes",
+      "label": "توضیحات",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "archived",
+      "label": "بایگانی",
+      "fieldtype": "Check",
+      "hidden": 1
+    }
+  ]
+}
