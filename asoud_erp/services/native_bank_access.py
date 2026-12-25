@@ -16,10 +16,12 @@ PERSONNEL_FIELDS = {
 }
 PAYMENT_FIELDS = {
     "Bank Account": ("bank_account_no", "iban"),
+    "Bank Transaction": ("bank_party_name", "bank_party_iban", "bank_party_account_number"),
     "Payment Entry": ("bank_account_no",),
     "Payment Request": ("bank_account_no", "iban"),
 }
 PAYMENT_ROLES = ("Accounts User", "Accounts Manager")
+BANK_FIELDS_BY_DOCTYPE = {**PERSONNEL_FIELDS, **PAYMENT_FIELDS}
 
 
 def ensure_native_bank_permissions():
@@ -27,10 +29,13 @@ def ensure_native_bank_permissions():
     from frappe.custom.doctype.property_setter.property_setter import make_property_setter
     from frappe.permissions import add_permission, update_permission_property
 
-    for doctype, fields in {**PERSONNEL_FIELDS, **PAYMENT_FIELDS}.items():
+    for doctype, fields in BANK_FIELDS_BY_DOCTYPE.items():
         if not frappe.db.exists("DocType", doctype):
             continue
         meta = frappe.get_meta(doctype)
+        if doctype in PERSONNEL_FIELDS and any(
+                int(row.permlevel or 0) == BANK_LEVEL and (row.read or row.write) for row in meta.permissions):
+            frappe.throw("سطح دسترسی ۹ در پروندهٔ پرسنلی یا فیش حقوقی برای اطلاعات بانکی رزرو است.")
         for field in fields:
             df = meta.get_field(field)
             if not df:
@@ -45,7 +50,8 @@ def ensure_native_bank_permissions():
             continue
         # Preserve whichever level-zero payment permissions the site already grants.
         for role in PAYMENT_ROLES:
-            permitted = [row for row in meta.permissions if row.role == role and not row.permlevel and row.read]
+            permitted = [row for row in meta.permissions
+                         if row.role == role and not row.permlevel and row.read and not row.if_owner]
             if not permitted:
                 continue
             existing = frappe.db.get_value("Custom DocPerm", {"parent": doctype, "role": role,
@@ -54,7 +60,7 @@ def ensure_native_bank_permissions():
                 add_permission(doctype, role, permlevel=BANK_LEVEL)
             elif not existing.read:
                 update_permission_property(doctype, role, BANK_LEVEL, "read", 1)
-            write = any(row.write and not row.if_owner for row in permitted)
+            write = any(row.write for row in permitted)
             if write and (not existing or not existing.write):
                 update_permission_property(doctype, role, BANK_LEVEL, "write", 1)
         frappe.clear_cache(doctype=doctype)
@@ -76,6 +82,11 @@ def require_payment_scope(doc, user):
         frappe.throw(DENIED, frappe.PermissionError)
     if doc.doctype != "Bank Account" and doc.get("party_type") == "Employee" and doc.get("party"):
         if frappe.db.get_value("Employee", doc.party, "company") != company:
+            frappe.throw(DENIED, frappe.PermissionError)
+    if doc.doctype in {"Payment Entry", "Payment Request", "Bank Transaction"} and doc.get("bank_account"):
+        bank = frappe.get_doc("Bank Account", doc.bank_account)
+        bank_company = bank_account_company(bank)
+        if bank_company and bank_company != company:
             frappe.throw(DENIED, frappe.PermissionError)
     if doc.doctype != "Bank Account" or doc.party_type != "Employee":
         return
@@ -100,7 +111,55 @@ def payment_query_scope(doctype, user, companies, scope):
         # A personnel Bank Account can inherit its office from its Employee link.
         return (f"(({scope}) AND COALESCE({table}.party_type, '') != 'Employee' OR "
                 f"{table}.party_type = 'Employee' AND {employee})")
-    return f"({scope}) AND (COALESCE({table}.party_type, '') != 'Employee' OR {employee})"
+    account = (f"(COALESCE({table}.bank_account, '') = '' OR EXISTS ("
+               f"SELECT 1 FROM `tabBank Account` AS payment_bank WHERE payment_bank.name = {table}.bank_account "
+               f"AND COALESCE(NULLIF(payment_bank.company, ''), {table}.company) = {table}.company "
+               f"AND (COALESCE(payment_bank.party_type, '') != 'Employee' OR EXISTS ("
+               f"SELECT 1 FROM `tabEmployee` AS account_holder WHERE account_holder.name = payment_bank.party "
+               f"AND account_holder.company = {table}.company))))")
+    return f"({scope}) AND (COALESCE({table}.party_type, '') != 'Employee' OR {employee}) AND {account}"
+
+
+def require_bank_filter_permissions(doctype, user, filters=None):
+    fields = BANK_FIELDS_BY_DOCTYPE.get(doctype)
+    if not fields or user == "Administrator":
+        return
+    if filters is None:
+        local = getattr(frappe, "local", None)
+        if not getattr(local, "request", None):
+            return
+        form = getattr(local, "form_dict", None) or {}
+        criteria_set = (form.get("filters"), form.get("or_filters"))
+    else:
+        criteria_set = (filters,)
+    queried = set()
+    for criteria in criteria_set:
+        if isinstance(criteria, str):
+            try:
+                criteria = json.loads(criteria)
+            except ValueError:
+                continue  # The native request parser handles malformed input.
+        if isinstance(criteria, dict):
+            queried.update(criteria)
+        elif isinstance(criteria, (list, tuple)):
+            for clause in criteria:
+                if isinstance(clause, (list, tuple)) and len(clause) >= 2:
+                    queried.add(str(clause[1] if len(clause) == 4 else clause[0]))
+    sensitive = {key.rsplit(".", 1)[-1].strip('`" ') for key in queried if isinstance(key, str)} & set(fields)
+    if sensitive:
+        from frappe.model import get_permitted_fields
+
+        if sensitive - set(get_permitted_fields(doctype, user=user)):
+            frappe.throw(DENIED, frappe.PermissionError)
+
+
+@frappe.whitelist()
+def get_document(doctype, name=None, filters=None, parent=None):
+    from frappe.client import get
+
+    if not name and filters:
+        require_bank_filter_permissions(doctype, frappe.session.user, filters)
+    return get(doctype, name=name, filters=filters, parent=parent)
 
 
 @frappe.whitelist()
@@ -141,18 +200,44 @@ def get_payment_entry(dt, dn, party_amount=None, bank_account=None, bank_amount=
         party_type=party_type, payment_type=payment_type, reference_date=reference_date,
         ignore_permissions=False, created_from_payment_request=created_from_payment_request,
     )
-    require_payment_scope(result, frappe.session.user)
-    result.apply_fieldlevel_read_permissions()
-    return result
+    return _payment_result("Payment Entry", result)
+
+
+def _payment_result(doctype, result):
+    if not result:
+        return result
+    doc = frappe.get_doc({**result, "doctype": doctype}) if isinstance(result, dict) else result
+    require_payment_scope(doc, frappe.session.user)
+    doc.apply_fieldlevel_read_permissions()
+    return doc.as_dict() if isinstance(result, dict) else doc
+
+
+@frappe.whitelist()
+def make_payment_entry_from_request(docname):
+    from erpnext.accounts.doctype.payment_request.payment_request import make_payment_entry
+
+    source = _payment_source("Payment Request", docname)
+    require_payment_scope(source, frappe.session.user)
+    return _payment_result("Payment Entry", make_payment_entry(docname))
+
+
+def redact_bank_print(doc, method=None, *args, **kwargs):
+    fields = BANK_FIELDS_BY_DOCTYPE.get(doc.doctype)
+    if fields and frappe.session.user != "Administrator":
+        for field in fields:
+            df = doc.meta.get_field(field)
+            if df and not doc.has_permlevel_access_to(field, df):
+                doc.set(field, None)
 
 
 def redact_versions(docinfo):
-    fields = PERSONNEL_FIELDS.get(docinfo.get("doctype")) or PAYMENT_FIELDS.get(docinfo.get("doctype"))
+    fields = BANK_FIELDS_BY_DOCTYPE.get(docinfo.get("doctype"))
     if not fields:
         return
-    for version in docinfo.get("versions", []):
+    for version in docinfo.get("versions") or []:
         try:
-            data = json.loads(version.get("data") or "{}")
+            raw = version.get("data")
+            data = raw if isinstance(raw, (dict, list)) else json.loads(raw or "{}")
         except (ValueError, TypeError):
             data = {}
         version["data"] = json.dumps(_redact_fields(data, set(fields)), ensure_ascii=False)
@@ -169,7 +254,7 @@ def _redact_fields(value, fields):
 
 
 def protect_bank_version(doc, user=None, **kwargs):
-    fields = PERSONNEL_FIELDS.get(doc.ref_doctype) or PAYMENT_FIELDS.get(doc.ref_doctype)
+    fields = BANK_FIELDS_BY_DOCTYPE.get(doc.ref_doctype)
     if (user or frappe.session.user) != "Administrator" and fields:
         try:
             data = json.loads(doc.data or "{}")
@@ -186,7 +271,7 @@ def bank_version_query(user=None):
     if user == "Administrator":
         return ""
     protected = []
-    for doctype, fields in {**PERSONNEL_FIELDS, **PAYMENT_FIELDS}.items():
+    for doctype, fields in BANK_FIELDS_BY_DOCTYPE.items():
         field_terms = " OR ".join("`tabVersion`.data LIKE " + frappe.db.escape(f'%"{field}"%', percent=False)
                                   for field in fields)
         protected.append(f"(`tabVersion`.ref_doctype = {frappe.db.escape(doctype)} AND ({field_terms}))")
@@ -204,8 +289,8 @@ def make_payment_request(**values):
     source = _payment_source(values.get("dt"), values.get("dn"))
     if values.get("ref_doc") or (values.get("company") and values["company"] != source.company):
         frappe.throw(DENIED, frappe.PermissionError)
-    result = native_payment_request(**values)
-    if hasattr(result, "apply_fieldlevel_read_permissions"):
-        require_payment_scope(result, frappe.session.user)
-        result.apply_fieldlevel_read_permissions()
-    return result
+    if values.get("party_type") == "Employee":
+        employee = values.get("party") or source.get("customer")
+        if not employee or frappe.db.get_value("Employee", employee, "company") != source.company:
+            frappe.throw(DENIED, frappe.PermissionError)
+    return _payment_result("Payment Request", native_payment_request(**values))

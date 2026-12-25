@@ -25,7 +25,14 @@ doc_events = {
     "Employee": {"validate": ["asoud_erp.services.office_structure.validate_employee_branch",
                               "asoud_erp.services.person_policy.check_employee_number",
                               "asoud_erp.services.personnel_employee.validate_employee_profile"],
-                 "on_update": "asoud_erp.services.personnel_employee.refresh_profile_cache"},
+                 "on_update": "asoud_erp.services.personnel_employee.refresh_profile_cache",
+                 "before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "ASOUD Party Profile": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Salary Slip": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Bank Account": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Bank Transaction": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Payment Entry": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Payment Request": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
     "Department": {
         "validate": "asoud_erp.services.organization_units.guard_department",
         "on_trash": "asoud_erp.services.organization_units.guard_department",
@@ -124,6 +131,7 @@ override_doctype_class = {
     "Report": "asoud_erp.services.native_bank_reports.ASOUDPayrollBankReport",
 }
 override_whitelisted_methods = {
+    "frappe.client.get": "asoud_erp.services.native_bank_access.get_document",
     "frappe.desk.form.load.getdoc": "asoud_erp.services.desk_attachment_access.getdoc",
     "frappe.desk.form.load.get_docinfo": "asoud_erp.services.desk_attachment_access.get_docinfo",
     "frappe.desk.query_report.run": "asoud_erp.services.native_bank_reports.run",
@@ -134,4 +142,6 @@ override_whitelisted_methods = {
         "asoud_erp.services.native_bank_access.get_payment_entry",
     "erpnext.accounts.doctype.payment_request.payment_request.make_payment_request":
         "asoud_erp.services.native_bank_access.make_payment_request",
+    "erpnext.accounts.doctype.payment_request.payment_request.make_payment_entry":
+        "asoud_erp.services.native_bank_access.make_payment_entry_from_request",
 }

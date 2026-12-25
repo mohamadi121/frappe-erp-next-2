@@ -65,24 +65,28 @@ generic replay receipts. The app does not cache bank details on disk.
 - Site install and `bench migrate` synchronize native property metadata for Employee,
   Party Profile, Salary Slip and the bank fields carried by standard accounting payment
   records. Personnel and salary-slip details use a reserved field permission level.
-  Generic Desk, REST and list projections for ordinary HR users still return general
-  personnel fields. Full numbers are available through the scoped audited API.
+  Generic Desk, REST, list and print projections for ordinary HR users still return general
+  personnel fields. Native document lookups and list filters also require read access
+  to the filtered bank field. Full numbers are available through the scoped audited API.
 - The general-party API retains authorized supplier and customer bank access. Personnel
   bank fields are omitted from bulk responses and linked Employee details are maintained
   through the personnel banking API. Historical native versions are masked in Desk and
   sensitive raw versions are excluded from ordinary native query results.
 - HRMS Bank Remittance and Salary Payments via ECS require an explicit permitted
   company, the applicable native report permission and the existing ASOUD financial
-  grant. Bank transfer fields remain strings. Report exports are downloaded directly;
+  grant. Prepared results require the same current rights. Bank transfer fields remain
+  strings. Report exports are downloaded directly;
   the system does not generate an unscoped bank report email attachment.
 - Standard ERPNext payment mapping still runs on native Bank Account, Payment Entry
-  and Payment Request. Existing authorized accounting roles keep their native payment
-  field access inside the permitted office. Company and Employee references are checked
-  independently of native sharing. Standard salary-slip and payroll calculations remain
+  and Payment Request, including the draft Payment Entry created from a Payment Request.
+  Existing authorized accounting roles keep their native payment and bank reconciliation
+  field access inside the permitted office. Company, Employee and linked Bank Account
+  references are checked independently of native sharing. Standard salary-slip and payroll calculations remain
   in HRMS. Existing data, including account values and transactions, stays on its native
   documents.
 
-The role level is configured on the site through Frappe customization metadata. Treat
-changes to reserved `permlevel` 9 and preexisting public export files as administrator
-operations. Rehearse field permissions, report downloads and payment creation on the
-approved synthetic site before deployment. [Native field permission model](https://docs.frappe.io/erpnext/perm-levels)
+The role level is configured on the site through Frappe customization metadata. Resolve
+existing personnel grants at reserved `permlevel` 9 before applying this change. Review
+preexisting public exports and administrator-authored custom SQL reports separately.
+Rehearse field permissions, report downloads and payment creation on the approved
+synthetic site before deployment. [Native field permission model](https://docs.frappe.io/erpnext/perm-levels)

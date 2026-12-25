@@ -4,7 +4,7 @@ import frappe
 from asoud_erp.services.permission_catalog import PROTECTED_HR_DOCTYPES
 
 PERSONNEL_SCOPE = frozenset({"Employee", "ASOUD Party Profile"})
-PAYMENT_SCOPE = frozenset({"Bank Account", "Payment Entry", "Payment Request"})
+PAYMENT_SCOPE = frozenset({"Bank Account", "Bank Transaction", "Payment Entry", "Payment Request"})
 PERSONNEL_TECHNICAL = frozenset({"ASOUD Person Identity", "ASOUD Checkin Review"})
 PERSONNEL_DENIED = "این اطلاعات پرسنلی در محدودهٔ دسترسی شما نیست."
 
@@ -300,6 +300,10 @@ def query(user=None, doctype=None):
         frappe.throw(PERSONNEL_DENIED, frappe.PermissionError)
     if user == 'Guest' and doctype not in PERSONNEL_SCOPE | PAYMENT_SCOPE:
         return ''
+    if doctype in PERSONNEL_SCOPE | PAYMENT_SCOPE or doctype == "Salary Slip":
+        from asoud_erp.services.native_bank_access import require_bank_filter_permissions
+
+        require_bank_filter_permissions(doctype, user)
     if doctype == "ASOUD Floating Detail":
         return _party_detail_query(user)
     meta = frappe.get_meta(doctype)
