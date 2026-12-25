@@ -6346,7 +6346,13 @@
           "type": null
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "personnel_registration": "boolean",
+          "personnel_registration_version": "integer"
+        }
+      }
     },
     "asoud_erp.api.v1.party.get_geo_options": {
       "description": "Iranian provinces and their cities for the address pickers.",

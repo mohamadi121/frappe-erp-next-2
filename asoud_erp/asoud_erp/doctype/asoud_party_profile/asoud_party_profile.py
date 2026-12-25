@@ -44,7 +44,24 @@ class ASOUDPartyProfile(Document):
                 and frappe.db.get_value("ASOUD Person Identity", previous.person_identity,
                                         "verification_status", for_update=True) == "Verified"):
             frappe.throw("کد ملی هویت تأییدشده از فرم پرونده قابل تغییر نیست.", frappe.PermissionError)
+        if self.employee and (not previous or previous.employee != self.employee):
+            self._validate_employee_link()
+        if previous and previous.employee and previous.employee != self.employee and self.person_identity:
+            frappe.throw("تغییر رابطهٔ استخدامی اصلی به بازبینی هویت نیاز دارد.", frappe.PermissionError)
         validate_financial(self.as_dict())
+
+    def _validate_employee_link(self):
+        from asoud_erp.services.personnel_employee import EMPLOYEE_PROFILE_LINK
+
+        fields = ["name"]
+        if frappe.get_meta("Employee").has_field(EMPLOYEE_PROFILE_LINK):
+            fields.append(EMPLOYEE_PROFILE_LINK)
+        employee = frappe.db.get_value("Employee", {"name": self.employee, "company": self.company},
+                                       fields, as_dict=True, for_update=True)
+        existing = frappe.db.get_value("ASOUD Party Profile", {"employee": self.employee,
+            "name": ["!=", self.name]}, "name", for_update=True)
+        if not employee or existing or employee.get(EMPLOYEE_PROFILE_LINK) not in (None, "", self.name):
+            frappe.throw("پیوند هویت پرسنل نیازمند بازبینی است.", frappe.PermissionError)
 
     def on_trash(self):
         if (self.get("identity_request_key") or self.get("person_identity")) and not delete_allowed(

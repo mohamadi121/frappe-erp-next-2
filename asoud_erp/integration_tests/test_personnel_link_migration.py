@@ -111,11 +111,10 @@ class TestPersonnelLinkMigration(APITestCase):
     def test_concurrent_personnel_registration_allocates_unique_codes_and_replays(self):
         site = frappe.local.site
         frappe.db.commit()
-        tokens = [str(uuid4()), str(uuid4())]
+        tokens = [str(uuid4()) for _ in range(4)]
         titles = {token: _synthetic_name("Allocation", token) for token in tokens}
-        barrier = Barrier(3)
 
-        def register(token):
+        def register(token, barrier, number=None):
             frappe.init(site=site)
             try:
                 frappe.connect()
@@ -123,7 +122,7 @@ class TestPersonnelLinkMigration(APITestCase):
                 barrier.wait(timeout=20)
                 result = hr_onboarding.register_personnel(
                     self.company, titles[token], gender="Male", birth_date="1990-01-01",
-                    date_of_joining="2025-01-01", account_mode="none", request_id=token,
+                    date_of_joining="2025-01-01", account_mode="none", request_id=token, personnel_number=number,
                 )["data"]
                 frappe.db.commit()
                 return result
@@ -131,8 +130,10 @@ class TestPersonnelLinkMigration(APITestCase):
                 frappe.destroy()
 
         try:
+            barrier = Barrier(3)
             with ThreadPoolExecutor(max_workers=3) as pool:
-                first, replay, second = list(pool.map(register, [tokens[0], tokens[0], tokens[1]]))
+                jobs = [pool.submit(register, token, barrier) for token in (tokens[0], tokens[0], tokens[1])]
+                first, replay, second = [job.result() for job in jobs]
             self.assertEqual(first["profile_id"], replay["profile_id"])
             self.assertEqual(first["employee_id"], replay["employee_id"])
             self.assertEqual(first["shared_person_code"], replay["shared_person_code"])
@@ -140,6 +141,24 @@ class TestPersonnelLinkMigration(APITestCase):
             self.assertNotEqual(first["employee_id"], second["employee_id"])
             self.assertTrue(first["shared_person_code"] and second["shared_person_code"])
             self.assertNotEqual(first["shared_person_code"], second["shared_person_code"])
+
+            number = f"QA-{uuid4().hex[:12]}"
+            barrier = Barrier(2)
+            accepted = []
+            rejected = 0
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                jobs = [pool.submit(register, token, barrier, number) for token in tokens[2:]]
+                for job in jobs:
+                    try:
+                        accepted.append(job.result())
+                    except frappe.ValidationError as exc:
+                        self.assertIn("قبلاً استفاده شده است", str(exc))
+                        rejected += 1
+            self.assertEqual(len(accepted), 1)
+            self.assertEqual(rejected, 1)
+            self.assertEqual(accepted[0]["personnel_number"], number)
+            frappe.db.rollback()
+            self.assertEqual(frappe.db.count("Employee", {"company": self.company, "employee_number": number}), 1)
         finally:
             frappe.db.rollback()
             rows = frappe.get_all(PARTY, filters={"company": self.company,

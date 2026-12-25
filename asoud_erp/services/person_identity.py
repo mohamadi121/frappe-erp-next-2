@@ -497,7 +497,9 @@ def review_identity(profile, source_profile=None):
             reject()
         if target.person_identity != identity.name:
             from asoud_erp.services.person_policy import assert_shared_code_available
+            from asoud_erp.services.personnel_employee import employment_identity
 
+            employment_identity(source, employment_identity(target, {}))
             assert_shared_code_available(target, profile_codes(source.company, [source.as_dict()], current=True).get(source.name))
             if frappe.db.get_value(
                 PARTY, {"company": target.company, "person_identity": identity.name}, "name", for_update=True,

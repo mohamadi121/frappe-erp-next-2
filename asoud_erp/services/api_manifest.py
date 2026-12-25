@@ -63,6 +63,9 @@ PERSONNEL_REFERENCE = {
 }
 
 _RESPONSE_FIELDS = {
+    "asoud_erp.api.v1.party.get_form_options": {
+        "data": {"personnel_registration": "boolean", "personnel_registration_version": "integer"},
+    },
     "asoud_erp.api.v1.personnel_bank.get_bank_details": {
         "data": {"verification_state": "not_recorded | incomplete | needs_review | valid_format",
                  "revision": "string (when permitted)", "masked": "boolean"},
