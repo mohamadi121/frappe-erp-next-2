@@ -1,13 +1,4 @@
-"""HR onboarding: person -> personnel file -> login account -> role -> secure activation.
-
-Reuses what exists instead of creating a parallel path:
-* the person is an ``ASOUD Party Profile`` (found by login link / Employee link / national id);
-* the personnel file is the ERPNext ``Employee`` created by ``party._ensure_employee``;
-* the account is created or linked by ``auth.sync_employee_access`` (no duplicate User,
-  no second Employee for one login);
-* initial registration uses the configured personnel detail group through
-  ``party._sync_floating_details`` (the existing accounting coding).
-"""
+"""Register ERPNext employments and optionally manage their Frappe login links."""
 
 import secrets
 import string
@@ -36,23 +27,24 @@ def temporary_password() -> str:
     return "".join(chars)
 
 
-def find_person(national_id: str | None, mobile: str | None, user: str | None):
-    """The existing ASOUD Party Profile of this human, or None. Never matches on a weak key alone
-    when it would merge two different people."""
-    if user:
-        name = frappe.db.get_value("ASOUD Party Profile", {"user": user}, "name")
-        if name:
-            return name
-    if national_id:
-        name = frappe.db.get_value("ASOUD Party Profile", {"national_id": national_id}, "name")
-        if name:
-            return name
-    if mobile:
-        names = frappe.get_all("ASOUD Party Profile", filters={"mobile": mobile}, pluck="name",
-                               limit_page_length=2)
-        if len(names) == 1 and not national_id:
-            return names[0]
-    return None
+PROFILE = "ASOUD Party Profile"
+EMPLOYEE_PROFILE = "custom_asoud_party_profile"
+ACTIVATION_METHODS = ("invite", "temporary_password")
+
+
+def find_person(national_id: str | None, user: str | None, company: str):
+    """Resolve a linked login in its office; a national ID mismatch is a conflict."""
+    if not user:
+        return None
+    names = frappe.get_all(PROFILE, filters={"user": user, "company": company}, pluck="name", limit_page_length=2)
+    if len(names) > 1:
+        frappe.throw("این حساب به بیش از یک پروندهٔ شخص متصل است؛ ابتدا پیوندها را بررسی کنید.")
+    if not names:
+        return None
+    stored = frappe.db.get_value(PROFILE, names[0], "national_id", for_update=True)
+    if national_id and stored and stored != national_id:
+        frappe.throw("اطلاعات هویتی با حساب ورود پروندهٔ موجود سازگار نیست.")
+    return names[0]
 
 
 def _register_gate(company: str) -> None:
@@ -61,198 +53,332 @@ def _register_gate(company: str) -> None:
 
     require_roles(("System Manager", "HR Manager"), company=company)
     require_company(company)
+    if not frappe.db.exists("Company", company):
+        frappe.throw("دفتر یافت نشد.")
 
 
-def register(company, first_name, last_name, mobile, email, *, national_id=None, gender=None,
+def _profile_for_registration(profile_id, company):
+    if not frappe.db.exists(PROFILE, {"name": profile_id, "company": company}):
+        frappe.throw("پروندهٔ شخص در این دفتر قابل دسترسی نیست.", frappe.PermissionError)
+    profile = frappe.get_doc(PROFILE, profile_id, for_update=True)
+    profile.check_permission("read")
+    if profile.party_type != "Individual" or profile.disabled or profile.identity_review_required:
+        frappe.throw("برای ثبت همکاری، پروندهٔ معتبر شخص در این دفتر را انتخاب کنید.")
+    return profile
+
+
+def _open_employee(employee, company):
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    if employee.company != company:
+        frappe.throw("دفتر پرونده با دفتر پرسنل یکسان نیست.", frappe.PermissionError)
+    if employee.status != "Active" or ended_employees(company, [employee.name]):
+        frappe.throw("این دورهٔ همکاری پایان یافته یا فعال نیست؛ برای استخدام مجدد دورهٔ جدید ثبت کنید.")
+
+
+def _receipt_key(actor, request_id, identity_request_id):
+    if identity_request_id:
+        try:
+            return person_identity.request_key(actor, identity_request_id)
+        except ValueError:
+            frappe.throw("شناسه درخواست ثبت شخص معتبر نیست.")
+    if request_id:
+        return person_identity.fingerprint(["hr.registration", actor, request_id])
+    return None
+
+
+def register(company, first_name, last_name=None, mobile=None, email=None, *, national_id=None, gender=None,
              birth_date=None, date_of_joining=None, job_title=None, department=None, roles=None,
              activation="invite", detail_groups=None, hr_lead=False, request_id=None,
-             identity_request_id=None) -> dict:
-    """Idempotent personnel registration. Returns ids, never a stored secret (a temporary password
-    appears exactly once, in this response)."""
+             identity_request_id=None, account_mode=None, profile_id=None, new_employment=False) -> dict:
+    """Create one Employee with optional backward-compatible account provisioning."""
     from asoud_erp.api.v1 import auth, party
     from asoud_erp.api.v1.role_management import _lock_definitions
-    from asoud_erp.services.role_assignment_service import assign
+    from asoud_erp.services.role_assignment_service import assign, precheck
 
+    _register_gate(company)
     actor = frappe.session.user
     admin = is_system_admin(actor)
-    _register_gate(company)
     if hr_lead and not admin:
         frappe.throw("تعیین اولین مسئول منابع انسانی فقط توسط مدیر کل سیستم انجام می‌شود.", frappe.PermissionError)
-    if activation not in ("invite", "temporary_password"):
+    if activation not in ACTIVATION_METHODS:
         frappe.throw("روش فعال‌سازی معتبر نیست.")
     try:
         first = clean_name(first_name, "نام")
-        last = clean_name(last_name, "نام خانوادگی")
+        last = clean_name(last_name, "نام خانوادگی") if last_name not in (None, "") else None
         mobile_n = normalize_mobile(mobile)
         nid = normalize_national_id(national_id)
         mail = normalize_email(email)
     except ValueError as exc:
         frappe.throw(str(exc), frappe.ValidationError)
-    if not mail:
-        frappe.throw("ایمیل ورود پرسنل الزامی است (نام کاربری حساب).", frappe.ValidationError)
-    if not mobile_n:
-        frappe.throw("شماره موبایل الزامی است.", frappe.ValidationError)
-    if not frappe.db.exists("Company", company):
-        frappe.throw("دفتر یافت نشد.")
+    legacy_mode = account_mode is None
+    account_mode = account_mode or ("create" if mail else "none")
+    if account_mode not in ("none", "create"):
+        frappe.throw("روش ثبت حساب کاربری معتبر نیست.")
+    with_account = account_mode == "create"
+    if with_account and not mail:
+        frappe.throw("ایمیل ورود پرسنل الزامی است (نام کاربری حساب).")
+    if new_employment and (not profile_id or with_account):
+        frappe.throw("برای ثبت دورهٔ جدید پروندهٔ شخص را انتخاب کنید و حساب را جداگانه مدیریت کنید.")
+    if not with_account and roles:
+        # Check escalation policy before explaining that an account is needed.
+        for code in roles:
+            precheck(code, company)
+        frappe.throw("برای اعطای نقش، ابتدا حساب کاربری را جداگانه ایجاد یا متصل کنید.")
 
-    if not employee_exists_for(mail) and not (gender and birth_date and date_of_joining):
-        frappe.throw("جنسیت، تاریخ تولد و تاریخ شروع به کار برای ایجاد پرونده پرسنلی الزامی است.",
-                     frappe.ValidationError)
-
-    # Everything below is serialised: two simultaneous registrations of the same person must
-    # end with exactly one Person, one Employee and one User.
     _lock_definitions()
-    title = f"{first} {last}"
-    prepared = None
-    legacy_request = identity_request_id is None
-    if legacy_request:
-        identity_request_id = person_identity.legacy_registration_key(company)
-    if identity_request_id is not None:
-        payload = [title, mobile_n, mail, nid, gender, birth_date, date_of_joining, job_title,
-                   department, roles, activation, detail_groups, hr_lead]
-        prepared = person_identity.prepare_creation(
-            company, identity_request_id, {"flow": "hr", "payload": payload}, title, nid,
-        )
-        if prepared[0]:
-            return replay(prepared[0], mail, company)
-    if request_id:
+    title = " ".join(filter(None, (first, last)))
+    payload = [title, mobile_n, mail, nid, gender, birth_date, date_of_joining, job_title,
+               department, roles, activation, detail_groups, hr_lead]
+    if not (legacy_mode and with_account and not profile_id and not new_employment):
+        payload += [account_mode, profile_id, new_employment]
+    receipt_key = _receipt_key(actor, request_id, identity_request_id)
+    digest = person_identity.fingerprint([company, payload])
+    if receipt_key:
+        done = frappe.db.get_value("ASOUD Personnel Operation", {"request_id": receipt_key},
+                                   ["party", "employee", "action", "fingerprint"], as_dict=True, for_update=True)
+        if done:
+            if done.action != "register_personnel" or done.fingerprint != digest:
+                frappe.throw("این شناسه درخواست قبلاً با اطلاعات دیگری ثبت شده است.")
+            operation_profile = done.party
+            if done.employee:
+                employment = frappe.get_doc("Employee", done.employee)
+                if employment.company == company:
+                    operation_profile = _linked_profile(employment, company)
+            return replay(operation_profile, company, employee_id=done.employee)
+    if request_id and legacy_mode and with_account:
         done = frappe.db.get_value("ASOUD Personnel Operation", {"request_id": request_id},
-                                   ["party", "action"], as_dict=True)
+                                   ["party", "action"], as_dict=True, for_update=True)
         if done and done.action == "register_personnel":
-            return replay(done.party, mail, company)
+            return replay(done.party, company, legacy_email=mail)
 
-    # Keep backwards-compatible refusal of a second login without attaching
-    # the caller by national ID alone. The organization lock precedes this read.
-    if legacy_request and nid:
-        owner = frappe.db.get_value("ASOUD Party Profile", {"national_id": nid}, "user", for_update=True)
+    if legacy_mode and with_account and nid and not identity_request_id:
+        owner = frappe.db.get_value(PROFILE, {"national_id": nid}, "user", for_update=True)
         if owner and owner != mail:
-            frappe.throw("اطلاعات هویتی با حساب ورود پروندهٔ موجود سازگار نیست.", frappe.ValidationError)
+            frappe.throw("اطلاعات هویتی با حساب ورود پروندهٔ موجود سازگار نیست.")
 
-    existing_user = frappe.db.get_value("User", mail, ["name", "enabled"], as_dict=True)
-    person = find_person(None if prepared else nid, None if prepared else mobile_n,
-                         existing_user.name if existing_user else None)
-    employee_name = None
+    existing_user = frappe.db.get_value("User", mail, "name", for_update=True) if with_account else None
+    person = profile_id or find_person(nid, existing_user, company)
+    prepared = None
     if person:
-        profile = frappe.get_doc("ASOUD Party Profile", person, for_update=True)
-        if profile.company != company:
-            frappe.throw("پروندهٔ موجود به این دفتر تعلق ندارد.", frappe.PermissionError)
-        if profile.employee:
-            from asoud_erp.services.form_execution.exit import ended_employees
-
-            emp = frappe.db.get_value("Employee", profile.employee, ["company", "user_id", "status"],
-                                      as_dict=True, for_update=True)
-            if emp and emp.company != company:
-                frappe.throw("این شخص پرسنل دفتر دیگری است؛ پرونده پرسنلی تکراری ساخته نمی‌شود.",
-                             frappe.ValidationError)
-            if emp and (emp.status != "Active" or ended_employees(company, [profile.employee])):
-                frappe.throw("این دورهٔ همکاری پایان یافته یا فعال نیست؛ ثبت اولیه جایگزین استخدام مجدد نیست.",
-                             frappe.ValidationError)
-            employee_name = profile.employee
-            if emp and emp.user_id and emp.user_id != mail:
-                frappe.throw("این پرسنل قبلاً به حساب کاربری دیگری متصل است.", frappe.ValidationError)
+        profile = _profile_for_registration(person, company)
+        if nid and profile.national_id and profile.national_id != nid:
+            frappe.throw("کد ملی با اطلاعات پروندهٔ انتخاب‌شده سازگار نیست.")
     else:
-        profile = frappe.new_doc("ASOUD Party Profile")
-
-    if not employee_name and existing_user and frappe.db.get_value(
-            "Employee", {"user_id": existing_user.name}, "name", for_update=True):
-        frappe.throw("این حساب رکورد پرسنلی موجود دارد؛ ابتدا پیوند پرونده را بررسی کنید.", frappe.ValidationError)
-
-    profile.update({"party_type": "Individual", "display_name": title, "company": company, "mobile": mobile_n,
-                    "email": mail, "national_id": nid or profile.get("national_id"),
-                    "employee_gender": gender or profile.get("employee_gender"),
-                    "birth_date": birth_date or profile.get("birth_date"),
-                    "date_of_joining": date_of_joining or profile.get("date_of_joining"),
-                    "job_title": job_title or profile.get("job_title"),
-                    "department": department or profile.get("department")})
-    roles_text = ["Employee"]
-    profile.roles_text = frappe.as_json(roles_text)
-    from asoud_erp.services.role_assignment_service import precheck
+        if existing_user and employee_exists_for(existing_user):
+            frappe.throw("این حساب رکورد پرسنلی موجود دارد؛ ابتدا پیوند پرونده را بررسی کنید.")
+        identity_key = identity_request_id or person_identity.legacy_registration_key(company)
+        if identity_key:
+            prepared = person_identity.prepare_creation(
+                company, identity_key, {"flow": "hr", "payload": payload}, title, nid,
+            )
+            if prepared[0]:
+                return replay(prepared[0], company, legacy_email=mail if legacy_mode and with_account else None)
+        profile = frappe.new_doc(PROFILE)
+        profile.update({"party_type": "Individual", "display_name": title, "company": company,
+                        "mobile": mobile_n, "email": mail, "national_id": nid, "roles_text": '["Employee"]',
+                        "employee_gender": gender, "birth_date": birth_date, "date_of_joining": date_of_joining,
+                        "job_title": job_title, "department": department})
 
     for code in roles or []:
-        precheck(code, company)  # escalation / scope refusal happens before anything is written
+        precheck(code, company)
+    if with_account and profile.user and profile.user != mail:
+        frappe.throw("این پرسنل قبلاً به حساب کاربری دیگری متصل است.")
+    employee_name = None
+    activation_info = {"method": None}
+    granted = []
+    account_created = False
     frappe.db.savepoint("asoud_register_personnel")
-    # The system administrator holds no native Employee right. Registration is authorised by the gate
-    # above (System Manager / HR Manager; the first HR lead is admin-only), so for the administrator
-    # the personnel writes run as the site superuser for this block. Role grants are still checked
-    # against the real actor in ``precheck`` before this point.
-    elevated = bool(admin)
-    if elevated:
+    # System administrators have the explicit HR-registration grant. Employee validation still
+    # runs in the standard controller with all mandatory fields and link rules.
+    if admin:
         frappe.set_user("Administrator")
     try:
-        if prepared and profile.is_new():
-            person_identity.prepare_new_profile(profile, prepared)
-            if profile.identity_review_required:
-                # Preserve the office-local candidate, but never activate an
-                # account or allocate financial references for an uncertain match.
-                profile.insert(ignore_permissions=True)
-                security_audit.record("hr.personnel_register", target_type="ASOUD Party Profile",
-                                      target=profile.name, company=company,
-                                      details={"identity_review_required": True, "account_created": False})
-                return replay(profile.name, mail, company, replayed=False)
-        profile.employee = party._ensure_employee(
-            employee_name, title, company, profile.employee_gender, profile.birth_date,
-            profile.date_of_joining, mobile_n, mail)
-        # The explicit HR gate above authorises this write (HR Manager has no create right on the
-        # party DocType, by design: the profile is only ever made through this audited path).
         new_profile = profile.is_new()
+        if prepared:
+            person_identity.prepare_new_profile(profile, prepared)
         if new_profile:
             profile.insert(ignore_permissions=True)
-        else:
-            profile.save(ignore_permissions=True)
-        result = auth.sync_employee_access(profile.name, mail, ["employee"])["data"]
-        user = result["user_id"]
-        profile.db_set("user", user)
-        if mobile_n and not frappe.db.exists("User", {"mobile_no": mobile_n, "name": ["!=", user]}):
-            frappe.db.set_value("User", user, "mobile_no", mobile_n)
-        granted = []
-        for code in roles or []:
-            granted.append(assign(user, code, company if _scope_of(code) == "office" else None))
-        if hr_lead:
-            _grant_native(user, "HR Manager")
-        groups = list(detail_groups or [])
-        if groups:
-            _tafsili(party, profile, title, groups, new_person=new_profile)
-        elif new_profile:
-            party._sync_floating_details(profile.name, title, ["Employee"], primary_role="Employee",
-                                         new_person=True, internal_registration=True)
-        activation_info = _activate(user, mail, activation)
-        if request_id:
-            frappe.get_doc({"doctype": "ASOUD Personnel Operation", "party": profile.name,
-                            "request_id": request_id, "action": "register_personnel",
-                            "fingerprint": profile.name}).insert(ignore_permissions=True)
+        if not profile.identity_review_required:
+            employee_name = _register_employment(
+                party, profile, new_employment, (first, last), gender, birth_date, date_of_joining,
+                mobile_n, mail, job_title, department,
+            )
+            if with_account:
+                employee = frappe.get_doc("Employee", employee_name)
+                result = auth._link_employee_user(employee, mail, ["employee"], ["Employee"], profile=profile)
+                user = result["user_id"]
+                if legacy_mode and not existing_user and mobile_n and not frappe.db.exists(
+                    "User", {"mobile_no": mobile_n, "name": ["!=", user]}
+                ):
+                    user_doc = frappe.get_doc("User", user)
+                    user_doc.mobile_no = mobile_n
+                    user_doc.save(ignore_permissions=True)
+                for code in roles or []:
+                    granted.append(assign(user, code, company if _scope_of(code) == "office" else None))
+                if hr_lead:
+                    _grant_native(user, "HR Manager")
+                if not existing_user:
+                    activation_info = _activate(user, mail, activation)
+                    account_created = True
+            groups = list(detail_groups or [])
+            if groups:
+                _tafsili(party, profile, title, groups, new_person=new_profile)
+            elif new_profile:
+                party._sync_floating_details(profile.name, title, ["Employee"], primary_role="Employee",
+                                             new_person=True, internal_registration=True)
+        if receipt_key:
+            frappe.get_doc({"doctype": "ASOUD Personnel Operation", "employee": employee_name,
+                            "party": None if employee_name else profile.name,
+                            "request_id": receipt_key, "action": "register_personnel",
+                            "fingerprint": digest}).insert(ignore_permissions=True)
+        result = replay(profile.name, company, replayed=False, employee_id=employee_name or "")
+        result.update({"reused_person": bool(person), "account_created": account_created, "roles": granted,
+                       "activation": activation_info, "hr_lead": bool(hr_lead)})
+        security_audit.record("hr.first_lead_register" if hr_lead else "hr.personnel_register", actor=actor,
+                              target_type=PROFILE, target=profile.name, company=company,
+                              details={"employee": result["employee"], "user": result["user"],
+                                       "identity_review_required": result["identity_review_required"],
+                                       "account_created": account_created, "roles": list(roles or [])})
+        return result
     except Exception:
-        try:
-            frappe.db.rollback(save_point="asoud_register_personnel")
-        except Exception:
-            pass
+        frappe.db.rollback(save_point="asoud_register_personnel")
         raise
     finally:
-        if elevated:
+        if admin:
             frappe.set_user(actor)
-    security_audit.record("hr.personnel_register" if not hr_lead else "hr.first_lead_register",
-                          target_type="ASOUD Party Profile", target=profile.name, company=company,
-                          details={"employee": profile.employee, "user": user, "reused_person": bool(person),
-                                   "activation": activation, "roles": list(roles or [])})
-    return {"person": profile.name, "employee": profile.employee, "user": user, "company": company,
-            "reused_person": bool(person), "account_created": not bool(existing_user),
-            "roles": granted, "activation": activation_info, "hr_lead": bool(hr_lead),
-            "shared_person_code": person_identity.profile_codes(company, [profile.as_dict()]).get(profile.name)}
 
 
-def employee_exists_for(mail: str) -> bool:
-    return bool(frappe.db.exists("Employee", {"user_id": mail}))
+def _register_employment(party, profile, new_employment, names, gender, birth_date, joining, mobile, email,
+                         job_title, department):
+    from asoud_erp.services.personnel_employee import resolve_link, validate_job_pair
+
+    primary = frappe.get_doc("Employee", profile.employee, for_update=True) if profile.employee else None
+    if primary and primary.company != profile.company:
+        frappe.throw("دفتر پرونده با دفتر پرسنل یکسان نیست.", frappe.PermissionError)
+    if primary and not new_employment:
+        _open_employee(primary, profile.company)
+        return primary.name
+    if not primary:
+        profile.check_permission("write")
+    if not frappe.get_meta("Employee").has_field(EMPLOYEE_PROFILE):
+        frappe.throw("پیوند پروندهٔ شخص روی کارمند در این سایت نصب نشده است.")
+    if primary:
+        names = (primary.first_name, primary.last_name)
+    employee = party._ensure_employee(
+        None, profile.display_name, profile.company,
+        gender or (primary.gender if primary else profile.employee_gender),
+        birth_date or (primary.date_of_birth if primary else profile.birth_date),
+        joining or (None if new_employment else profile.date_of_joining), mobile, email, name_parts=names,
+    )
+    if job_title or department:
+        document = frappe.get_doc("Employee", employee)
+        document.designation = resolve_link("job_title", job_title, profile.company) if job_title else None
+        document.department = resolve_link("department", department, profile.company) if department else None
+        validate_job_pair(profile.company, document.department, document.designation)
+        document.save()
+    frappe.db.set_value("Employee", employee, EMPLOYEE_PROFILE, profile.name)
+    if not primary:
+        roles = frappe.parse_json(profile.roles_text or "[]")
+        if "Employee" not in roles:
+            profile.roles_text = frappe.as_json([*roles, "Employee"])
+        profile.employee = employee
+        profile.save(ignore_permissions=True)
+    return employee
 
 
-def replay(person: str, mail: str, company: str, replayed=True) -> dict:
-    profile = frappe.db.get_value("ASOUD Party Profile", person,
+def employee_exists_for(user: str, *, exclude: str | None = None) -> bool:
+    filters = {"user_id": user, "status": "Active"}
+    if exclude:
+        filters["name"] = ["!=", exclude]
+    return bool(frappe.db.get_value("Employee", filters, "name", for_update=True))
+
+
+def replay(person: str, company: str, replayed=True, *, employee_id=None, legacy_email=None) -> dict:
+    profile = frappe.db.get_value(PROFILE, person,
                                   ["name", "employee", "user", "company", "email",
                                    "person_identity", "identity_review_required"], as_dict=True, for_update=True)
-    if not profile or profile.company != company or (profile.user or profile.email) != mail:
+    if not profile or profile.company != company or (legacy_email and (profile.user or profile.email) != legacy_email):
         frappe.throw("درخواست قبلی به این پرونده و دفتر تعلق ندارد.", frappe.PermissionError)
-    return {"person": person, "employee": profile.employee, "user": profile.user, "company": profile.company,
-            "shared_person_code": person_identity.profile_codes(company, [profile], current=True).get(person),
-            "identity_review_required": bool(profile.identity_review_required),
-            "replayed": replayed, "activation": {"method": None}}
+    employee_id = profile.employee if employee_id is None else employee_id
+    employee = frappe.db.get_value("Employee", {"name": employee_id, "company": company},
+                                   ["name", "user_id", "branch"], as_dict=True, for_update=True) if employee_id else None
+    if employee_id and not employee:
+        frappe.throw("رابطهٔ استخدامی درخواست در این دفتر یافت نشد.", frappe.PermissionError)
+    return _result(company, employee, profile) | {
+        "identity_review_required": bool(profile.identity_review_required),
+        "replayed": replayed, "activation": {"method": None},
+    }
+
+
+def _result(company, employee, profile=None):
+    profile_id = profile.name if profile else None
+    employee_id = employee.get("name") if employee else None
+    user = (employee.get("user_id") or None) if employee else None
+    profile_row = profile if isinstance(profile, dict) else profile.as_dict() if profile else None
+    return {"person": profile_id, "employee": employee_id, "user": user, "company": company,
+            "profile_id": profile_id, "person_id": profile.get("person_identity") if profile else None,
+            "employee_id": employee_id, "user_id": user, "company_id": company,
+            "branch_id": employee.get("branch") if employee else None,
+            "shared_person_code": person_identity.profile_codes(
+                company, [profile_row], current=True,
+            ).get(profile_id) if profile else None}
+
+
+def _linked_profile(employee, company):
+    return employee.get(EMPLOYEE_PROFILE) or frappe.db.get_value(
+        PROFILE, {"employee": employee.name, "company": company}, "name",
+    )
+
+
+def manage_personnel_account(company, employee_id, account_mode, email=None, user_id=None, activation="invite"):
+    from asoud_erp.api.v1 import auth
+    from asoud_erp.api.v1.role_management import _lock_definitions
+
+    _register_gate(company)
+    actor = frappe.session.user
+    if account_mode not in ("create", "link") or activation not in ACTIVATION_METHODS:
+        frappe.throw("روش ثبت یا فعال‌سازی حساب کاربری معتبر نیست.")
+    try:
+        login = normalize_email(email) if account_mode == "create" else (user_id or "").strip()
+    except ValueError as exc:
+        frappe.throw(str(exc), frappe.ValidationError)
+    if not login or (account_mode == "create" and user_id) or (account_mode == "link" and email):
+        frappe.throw("برای ایجاد حساب ایمیل و برای اتصال حساب شناسهٔ کاربری را وارد کنید.")
+    if login.lower() in {"administrator", "guest", actor.lower()}:
+        frappe.throw("تغییر حساب کاربری محافظت‌شده مجاز نیست.", frappe.PermissionError)
+    if not frappe.db.exists("Employee", {"name": employee_id, "company": company}):
+        frappe.throw("کارمند در این دفتر قابل دسترسی نیست.", frappe.PermissionError)
+    _lock_definitions()
+    employee = frappe.get_doc("Employee", employee_id, for_update=True)
+    employee.check_permission("write")
+    _open_employee(employee, company)
+    if employee.user_id and employee.user_id != login:
+        frappe.throw("این پرسنل قبلاً به حساب کاربری دیگری متصل است.")
+    existing = frappe.db.get_value("User", login, "name", for_update=True)
+    if existing and account_mode == "create" and employee.user_id != existing:
+        frappe.throw("این حساب کاربری از قبل وجود دارد؛ روش اتصال حساب را انتخاب کنید.")
+    profile_id = _linked_profile(employee, company)
+    profile = _profile_for_registration(profile_id, company) if profile_id else None
+    primary = profile if profile and profile.employee == employee.name else None
+    if primary:
+        primary.check_permission("write")
+    if primary and primary.user and primary.user != login:
+        frappe.throw("این پرونده قبلاً به حساب کاربری دیگری متصل است.")
+    frappe.db.savepoint("asoud_manage_personnel_account")
+    try:
+        if employee.user_id != login:
+            auth._link_employee_user(employee, login, ["employee"], ["Employee"],
+                                     profile=primary, existing_only=account_mode == "link")
+        created = not existing
+        activation_info = _activate(login, login, activation) if created else {"method": None}
+        security_audit.record("hr.personnel_account", actor=actor, target_type="Employee",
+                              target=employee.name, company=company,
+                              details={"user": login, "account_created": created})
+        return _result(company, employee, profile) | {"account_created": created, "activation": activation_info}
+    except Exception:
+        frappe.db.rollback(save_point="asoud_manage_personnel_account")
+        raise
 
 
 def _scope_of(code: str) -> str:
@@ -316,20 +442,20 @@ def _activate(user: str, mail: str, method: str, *, include_login: bool = False,
 
 def issue_temporary_password(person: str) -> dict:
     """Re-issue a temporary password for personnel whose account never signed in (HR / admin)."""
-    from asoud_erp.services.request_access import require_company
-
-    profile = frappe.db.get_value("ASOUD Party Profile", person, ["company", "user", "employee"], as_dict=True)
-    if not profile or not profile.user:
+    profile = frappe.db.get_value(PROFILE, person, ["company", "employee"], as_dict=True)
+    if not profile:
+        frappe.throw("پروندهٔ شخص در این دفتر قابل دسترسی نیست.", frappe.PermissionError)
+    _register_gate(profile.company)
+    employee = frappe.db.get_value("Employee", {"name": profile.employee, "company": profile.company},
+                                   ["name", "company", "status", "user_id"], as_dict=True)
+    if not employee or not employee.user_id:
         frappe.throw("برای این پرسنل حساب کاربری وجود ندارد.")
-    require_company(profile.company)
-    from asoud_erp.services.erp_documents import require_roles
-
-    require_roles(("System Manager", "HR Manager"), company=profile.company)
-    if profile.user == frappe.session.user:
+    _open_employee(employee, profile.company)
+    if employee.user_id == frappe.session.user:
         frappe.throw("برای حساب خودتان از «تغییر رمز عبور» استفاده کنید.", frappe.PermissionError)
-    if {"System Manager"} & set(frappe.get_roles(profile.user)) and not is_system_admin():
+    if {"System Manager"} & set(frappe.get_roles(employee.user_id)) and not is_system_admin():
         frappe.throw("حساب مدیر کل را فقط مدیر کل سیستم می‌تواند مدیریت کند.", frappe.PermissionError)
-    return _activate(profile.user, "", "temporary_password")
+    return _activate(employee.user_id, "", "temporary_password")
 
 
 __all__ = ["register", "issue_temporary_password", "DELEGATE_ROLE"]

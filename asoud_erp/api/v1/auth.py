@@ -71,26 +71,35 @@ def sync_employee_access(
         frappe.throw(_("Invalid access matrix"))
     if matrix:
         frappe.throw("Fine-grained access matrices are not supported; select a standard role")
-    profile.access_permissions = "{}"
     if employee.company != profile.company:
         frappe.throw("Employee company mismatch", frappe.PermissionError)
+    return success(_link_employee_user(employee, email, canonical_roles, frappe_roles, profile=profile))
+
+
+def _link_employee_user(employee, email, canonical_roles, frappe_roles, *, profile=None, existing_only=False):
+    """Provision or link a login after the caller authorizes the target Employee."""
+    from asoud_erp.services.hr_onboarding import employee_exists_for
+
     if email in {"administrator", "guest", frappe.session.user.lower()}:
-        frappe.throw("Protected account cannot be changed", frappe.PermissionError)
+        frappe.throw("تغییر حساب کاربری محافظت‌شده مجاز نیست.", frappe.PermissionError)
     if "System Manager" not in frappe.get_roles() and set(frappe_roles) - set(frappe.get_roles()) - {"Employee"}:
         frappe.throw("You cannot grant roles you do not hold", frappe.PermissionError)
-    other = frappe.db.exists("Employee", {"user_id": email, "name": ["!=", employee.name]})
+    existing = frappe.db.get_value("User", email, "name", for_update=True)
+    other = employee_exists_for(email, exclude=employee.name)
     if other:
-        frappe.throw("This login is linked to another Employee", frappe.PermissionError)
+        frappe.throw("این حساب به یک کارمند فعال دیگر متصل است.", frappe.PermissionError)
     if employee.user_id and employee.user_id != email:
-        frappe.throw(_("This employee is already linked to another user"))
+        frappe.throw("این پرسنل قبلاً به حساب کاربری دیگری متصل است.")
 
-    if frappe.db.exists("User", email):
-        user = frappe.get_doc("User", email)
+    if existing:
+        user = frappe.get_doc("User", existing)
         if {"System Manager", "HR Manager"}.intersection(frappe.get_roles(email)):
-            frappe.throw("Privileged accounts must be managed in system administration", frappe.PermissionError)
+            frappe.throw("حساب‌های مدیریتی باید از مدیریت سیستم تغییر کنند.", frappe.PermissionError)
         if not user.enabled:
-            frappe.throw(_("The selected user is disabled"))
+            frappe.throw("حساب کاربری انتخاب‌شده غیرفعال است.")
     else:
+        if existing_only:
+            frappe.throw("حساب کاربری انتخاب‌شده یافت نشد.")
         user = frappe.get_doc(
             {
                 "doctype": "User",
@@ -102,35 +111,37 @@ def sync_employee_access(
         )
         user.insert(ignore_permissions=True)
 
-    previous = frappe_roles_for(json.loads(profile.employee_roles or "[]"))
-    roles_to_remove = set(previous) - set(frappe_roles)
-    retained = [row.role for row in user.roles if row.role not in roles_to_remove]
-    user.set("roles", [{"role": role} for role in sorted(set(retained) | set(frappe_roles))])
-    user.save(ignore_permissions=True)
     employee.user_id = user.name
     # HR's explicit, company-checked account-management gate authorises the
     # personal filter. Native Employee.on_update otherwise attempts to insert a
     # User Permission with HR's unrelated global configuration privileges.
     employee.create_user_permission = int(bool(frappe.db.exists('User Permission', {
         'user': user.name, 'allow': 'Employee', 'for_value': employee.name})))
-    employee.save(ignore_permissions=True)
+    employee.save()
+    user.reload()
+    previous = frappe_roles_for(json.loads(profile.employee_roles or "[]")) if profile else []
+    roles_to_remove = set(previous) - set(frappe_roles)
+    retained = [row.role for row in user.roles if row.role not in roles_to_remove]
+    user.set("roles", [{"role": role} for role in sorted(set(retained) | set(frappe_roles))])
+    user.save(ignore_permissions=True)
     from frappe.permissions import add_user_permission
 
     add_user_permission('Employee', employee.name, user.name, ignore_permissions=True)
     employee.db_set('create_user_permission', 1)
     _ensure_data_scope(employee)
 
-    profile.employee_roles = json.dumps(canonical_roles)
-    profile.save(ignore_permissions=True)
-    return success(
-        {
-            "user_id": user.name,
-            "employee": employee.name,
-            "company": employee.company,
-            "personnel_roles": canonical_roles,
-            "frappe_roles": frappe_roles,
-        }
-    )
+    if profile:
+        profile.user = user.name
+        profile.employee_roles = json.dumps(canonical_roles)
+        profile.access_permissions = "{}"
+        profile.save(ignore_permissions=True)
+    return {
+        "user_id": user.name,
+        "employee": employee.name,
+        "company": employee.company,
+        "personnel_roles": canonical_roles,
+        "frappe_roles": frappe_roles,
+    }
 
 
 def _require_hr_manager(action: str = "manage employee access"):

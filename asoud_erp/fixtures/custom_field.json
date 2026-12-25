@@ -1,6 +1,21 @@
 [
   {
     "doctype": "Custom Field",
+    "name": "Employee-custom_asoud_party_profile",
+    "dt": "Employee",
+    "module": "ASOUD ERP",
+    "fieldname": "custom_asoud_party_profile",
+    "label": "ASOUD Party Profile",
+    "fieldtype": "Link",
+    "options": "ASOUD Party Profile",
+    "insert_after": "employee_number",
+    "read_only": 1,
+    "permlevel": 1,
+    "search_index": 1,
+    "no_copy": 1
+  },
+  {
+    "doctype": "Custom Field",
     "name": "Account-asoud_account_level",
     "dt": "Account",
     "module": "ASOUD ERP",

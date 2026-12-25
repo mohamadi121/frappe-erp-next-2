@@ -11,6 +11,28 @@ TRAVEL_MODES = {"Air", "Rail", "Bus", "Taxi", "Car", "Other", ""}
 MAX_ROWS = 50
 
 
+def active_employee():
+    import frappe
+
+    from asoud_erp.services.form_execution.exit import ended_employees
+    from asoud_erp.services.request_access import company_access
+
+    user = frappe.session.user
+    if user == "Guest":
+        frappe.throw("برای استفاده از خدمات پرسنلی وارد حساب شوید.", frappe.PermissionError)
+    rows = frappe.get_all("Employee", filters={"user_id": user, "status": "Active"},
+                          fields=["name", "company"], limit_page_length=2)
+    if len(rows) != 1:
+        frappe.throw("برای این حساب باید یک رابطهٔ استخدامی فعال و مشخص وجود داشته باشد.", frappe.PermissionError)
+    employee = rows[0]
+    saved = frappe.defaults.get_defaults_for(user).get("company")
+    if (not company_access(employee.company, user)
+            or isinstance(saved, str) and saved and saved != employee.company
+            or ended_employees(employee.company, [employee.name])):
+        frappe.throw("خدمات پرسنلی در دفتر انتخاب‌شده برای این حساب در دسترس نیست.", frappe.PermissionError)
+    return frappe.get_cached_doc("Employee", employee.name)
+
+
 def iso_date(value: Any, name: str) -> str:
     try:
         return date.fromisoformat(str(value)).isoformat()

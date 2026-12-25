@@ -184,7 +184,7 @@ Reply shapes and ordinary personnel registration without protected role grants a
 
 Roles: `System Manager` or `HR Manager` (also an office-scoped HR Manager) with access to the company. Idempotent.
 
-### `hr_onboarding.register_personnel(company, first_name, last_name, mobile?, email?, national_id?, gender?, birth_date?, date_of_joining?, job_title?, department?, roles?, activation="invite", detail_groups?, request_id?, identity_request_id?, account_mode?, profile_id?, new_employment=false)` — POST
+### `hr_onboarding.register_personnel(company, first_name, last_name?, mobile?, email?, national_id?, gender?, birth_date?, date_of_joining?, job_title?, department?, roles?, activation="invite", detail_groups?, request_id?, identity_request_id?, account_mode?, profile_id?, new_employment=false)` — POST
 
 Use `account_mode="none"` for employment only. Mobile and e-mail are optional personnel contacts. With neither mode nor
 e-mail supplied the request defaults to employment only. Older requests that supply e-mail without a mode still use the

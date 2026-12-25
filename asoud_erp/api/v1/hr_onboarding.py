@@ -7,19 +7,28 @@ from asoud_erp.services import hr_onboarding as service
 
 
 @frappe.whitelist(methods=["POST"])
-def register_personnel(company: str, first_name: str, last_name: str, mobile: str, email: str,
+def register_personnel(company: str, first_name: str, last_name: str | None = None, mobile: str | None = None,
+                       email: str | None = None,
                        national_id: str | None = None, gender: str | None = None,
                        birth_date: str | None = None, date_of_joining: str | None = None,
                        job_title: str | None = None, department: str | None = None,
                        roles: str | list | None = None, activation: str = "invite",
                        detail_groups: str | list | None = None, request_id: str | None = None,
-                       identity_request_id: str | None = None) -> dict:
-    """HR Manager / System Manager: person (reused when known) -> personnel file -> account -> roles -> activation."""
+                       identity_request_id: str | None = None, account_mode: str | None = None,
+                       profile_id: str | None = None, new_employment: bool = False) -> dict:
+    """Register an employment; older clients can still request the bundled account flow."""
     return success(service.register(
         company, first_name, last_name, mobile, email, national_id=national_id, gender=gender,
         birth_date=birth_date, date_of_joining=date_of_joining, job_title=job_title, department=department,
         roles=_list(roles), activation=activation, detail_groups=_list(detail_groups), request_id=request_id,
-        identity_request_id=identity_request_id))
+        identity_request_id=identity_request_id, account_mode=account_mode, profile_id=profile_id,
+        new_employment=new_employment))
+
+
+@frappe.whitelist(methods=["POST"])
+def manage_personnel_account(company: str, employee_id: str, account_mode: str, email: str | None = None,
+                             user_id: str | None = None, activation: str = "invite") -> dict:
+    return success(service.manage_personnel_account(company, employee_id, account_mode, email, user_id, activation))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -33,7 +42,7 @@ def bootstrap_hr_lead(company: str, first_name: str, last_name: str, mobile: str
     return success(service.register(
         company, first_name, last_name, mobile, email, national_id=national_id, activation=activation,
         gender=gender, birth_date=birth_date, date_of_joining=date_of_joining,
-        hr_lead=True, request_id=request_id, identity_request_id=identity_request_id))
+        hr_lead=True, request_id=request_id, identity_request_id=identity_request_id, account_mode="create"))
 
 
 @frappe.whitelist(methods=["POST"])

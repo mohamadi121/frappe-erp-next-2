@@ -17,7 +17,7 @@ test('only the system administrator grants HR authority through all public paths
     const line = fixture('setup').split('\n').find(value => value.startsWith('@@HR_GRANT@@'));
     if (!line) throw new Error('Missing HR grant reservation');
     const reserved = JSON.parse(line.slice('@@HR_GRANT@@'.length)) as {
-      actor: string; target: string; global: string; office: string;
+      actor: string; target: string; global: string; office: string; employee: string;
     };
     const delegate = await ApiSession.login(context, reserved.actor, 'Http-HR-Grant-42');
     const employee = await api.login('employee');
@@ -45,6 +45,22 @@ test('only the system administrator grants HR authority through all public paths
     });
     expect(foreign.status).toBe(403);
     expect(errorText(foreign)).toMatch(/[آ-ی]/);
+    const accountPath = prefix + 'hr_onboarding.manage_personnel_account';
+    const account = {
+      company: state.company, employee_id: reserved.employee, account_mode: 'link', user_id: reserved.target,
+    };
+    const noRole = await employee.post(accountPath, account);
+    expect(noRole.status).toBe(403);
+    const wrongCompany = await delegate.post(accountPath, { ...account, company: state.second_company });
+    expect(wrongCompany.status).toBe(403);
+    const linked = await delegate.post<{ user_id: string; employee_id: string; account_created: boolean }>(
+      accountPath, account,
+    );
+    expect(linked.status).toBe(200);
+    expect(linked.envelope.ok).toBe(true);
+    expect(linked.envelope.data).toMatchObject({
+      user_id: reserved.target, employee_id: reserved.employee, account_created: false,
+    });
     const allowed = await admin.post<{ assigned: boolean }>(prefix + 'role_access.assign_role', {
       user: reserved.target, role: reserved.global,
     });

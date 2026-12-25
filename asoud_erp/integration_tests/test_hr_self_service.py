@@ -10,6 +10,7 @@ from asoud_erp.integration_tests.fixtures import (
     LEAVE_TYPE,
     APITestCase,
 )
+from asoud_erp.integration_tests.tenancy import SECOND_COMPANY, setup_tenancy
 
 
 def next_weekday(days: int) -> str:
@@ -74,6 +75,18 @@ class TestHRSelfService(APITestCase):
         frappe.set_user(ACCOUNTANT_USER)
         with self.assertRaises(frappe.PermissionError):
             hr.get_my_leave_summary()
+
+    def test_self_service_refuses_another_selected_company(self):
+        frappe.set_user("Administrator")
+        setup_tenancy()
+        frappe.get_doc({"doctype": "User Permission", "user": EMPLOYEE_USER, "allow": "Company",
+                        "for_value": SECOND_COMPANY, "apply_to_all_doctypes": 1}).insert()
+        frappe.defaults.set_user_default("company", SECOND_COMPANY, user=EMPLOYEE_USER)
+        frappe.set_user(EMPLOYEE_USER)
+        with self.assertRaises(frappe.PermissionError):
+            hr.list_my_checkins()
+        frappe.defaults.set_user_default("company", self.company, user=EMPLOYEE_USER)
+        self.assertIn("data", hr.list_my_checkins())
 
     def test_attendance_holidays_and_salary_slips(self):
         me = self.records["employee"]

@@ -997,6 +997,57 @@ class TestHrOnboarding(LoginOnboardingBase):
         args.update(over)
         return hr_onboarding.register_personnel(**args)["data"]
 
+    def test_accountless_registration_and_additional_employment(self):
+        self.login(HR_USER)
+        first = self.register(
+            mobile=None, email=None, first_name="مینای آزمایشی", last_name=None, national_id=None,
+        )
+        self.assertTrue(first["employee_id"])
+        self.assertFalse(first["user_id"])
+        self.assertFalse(frappe.db.get_value("Employee", first["employee_id"], "user_id"))
+        self.assertFalse(frappe.db.get_value("Employee", first["employee_id"], "last_name"))
+        period = {
+            "profile_id": first["profile_id"], "new_employment": True, "account_mode": "none",
+            "mobile": None, "email": None, "national_id": None, "date_of_joining": "2025-01-01",
+            "request_id": str(uuid4()),
+        }
+        second = self.register(**period)
+        retry = self.register(**period)
+        self.assertEqual(second["employee_id"], retry["employee_id"])
+        self.assertNotEqual(first["employee_id"], second["employee_id"])
+        self.assertEqual(first["profile_id"], second["profile_id"])
+        self.assertEqual(first["person_id"], second["person_id"])
+        self.assertEqual(frappe.db.get_value("ASOUD Party Profile", first["profile_id"], "employee"),
+                         first["employee_id"])
+        for result in (first, second):
+            self.assertEqual(frappe.db.get_value("Employee", result["employee_id"], "custom_asoud_party_profile"),
+                             first["profile_id"])
+            self.assertFalse(result["user_id"])
+
+    def test_existing_user_link_is_independent_of_employee_contacts(self):
+        target = fresh_user("asoud.lo-existing-account@example.com", ["Sales User"])
+        self.login(HR_USER)
+        employee = self.register(
+            account_mode="none", mobile=None, email="different@example.com", national_id=None,
+            last_name="آزمون پیوند",
+        )["employee_id"]
+        login = {"company": self.company, "employee_id": employee, "account_mode": "link", "user_id": target}
+        linked = hr_onboarding.manage_personnel_account(**login)["data"]
+        self.assertEqual(linked["user_id"], target)
+        self.assertFalse(linked["account_created"])
+        self.assertIsNone(linked["activation"]["method"])
+        self.assertEqual(frappe.db.get_value("Employee", employee, "personal_email"), "different@example.com")
+        self.assertIn("Sales User", frappe.get_roles(target))
+        self.assertIn("Employee", frappe.get_roles(target))
+        self.assertEqual(hr_onboarding.manage_personnel_account(**login)["data"]["user_id"], target)
+        other = self.register(account_mode="none", mobile=None, email=None, national_id=None,
+                              last_name="آزمون پیوند دوم")["employee_id"]
+        with self.assertRaises(frappe.PermissionError):
+            hr_onboarding.manage_personnel_account(**(login | {"employee_id": other}))
+        self.login(PLAIN)
+        with self.assertRaises(frappe.PermissionError):
+            hr_onboarding.manage_personnel_account(**login)
+
     def test_keyed_hr_registration_and_uncertain_candidate(self):
         if not frappe.db.exists("ASOUD Company Setup", self.company):
             frappe.get_doc({"doctype": "ASOUD Company Setup", "company": self.company,
