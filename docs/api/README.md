@@ -1,5 +1,7 @@
 # ASOUD ERP API v1 — conventions
 
+[ASOUD-ARCH-01](arch01.md)
+
 Office cards and selection: [shared authorised scope and contact validation](offices.md).
 
 General request and document definitions: [batch Excel import/export](form_excel.md).
