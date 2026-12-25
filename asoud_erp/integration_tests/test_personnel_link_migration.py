@@ -15,6 +15,12 @@ from asoud_erp.services.personnel_employee import EMPLOYEE_PROFILE_LINK
 from asoud_erp.services.personnel_migration import backfill_employee_profile_links, migrate_legacy_records
 
 
+def _synthetic_name(prefix, token):
+    # Registration disallows digits in a person's name.
+    letters = token.replace("-", "").translate(str.maketrans("0123456789", "ghijklmnop"))
+    return f"{prefix} {letters}"
+
+
 class TestPersonnelLinkMigration(APITestCase):
     def setUp(self):
         super().setUp()
@@ -26,7 +32,7 @@ class TestPersonnelLinkMigration(APITestCase):
     def _record(self, verified=True):
         token = str(uuid4())
         result = hr_onboarding.register_personnel(
-            self.company, "ARCH05 " + token, gender="Male", birth_date="1990-01-01",
+            self.company, _synthetic_name("Migration", token), gender="Male", birth_date="1990-01-01",
             date_of_joining="2025-01-01", account_mode="none", request_id=token,
         )["data"]
         employee = result["employee_id"]
@@ -106,7 +112,7 @@ class TestPersonnelLinkMigration(APITestCase):
         site = frappe.local.site
         frappe.db.commit()
         tokens = [str(uuid4()), str(uuid4())]
-        titles = {token: f"QA Allocation {token}" for token in tokens}
+        titles = {token: _synthetic_name("Allocation", token) for token in tokens}
         barrier = Barrier(3)
 
         def register(token):
