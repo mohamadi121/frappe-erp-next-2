@@ -208,6 +208,9 @@ def register(company, first_name=None, last_name=None, mobile=None, email=None, 
                 frappe.throw("این شناسه درخواست قبلاً با اطلاعات دیگری ثبت شده است.")
             operation_profile = done.party
             if done.employee:
+                # The receipt is a current read after the registration lock. Use
+                # the same semantics for its Employee: an earlier repeatable-read
+                # snapshot may predate the concurrent registration's commit.
                 employment = frappe.get_doc("Employee", done.employee, for_update=True)
                 if employment.company == company:
                     operation_profile = _linked_profile(employment, company)

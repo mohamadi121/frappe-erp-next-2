@@ -119,6 +119,9 @@ class TestPersonnelLinkMigration(APITestCase):
             try:
                 frappe.connect()
                 frappe.set_user("Administrator")
+                # Pin the ordinary-read snapshot before either worker commits.
+                # Receipt and linked-record replay must use current reads.
+                frappe.db.count("Employee")
                 barrier.wait(timeout=20)
                 result = hr_onboarding.register_personnel(
                     self.company, titles[token], gender="Male", birth_date="1990-01-01",
@@ -166,6 +169,8 @@ class TestPersonnelLinkMigration(APITestCase):
                                   fields=["name", "employee", "person_identity"])
             for row in rows:
                 frappe.db.delete("ASOUD Personnel Operation", {"party": row.name})
+                if row.employee:
+                    frappe.db.delete("ASOUD Personnel Operation", {"employee": row.employee})
                 frappe.db.delete("ASOUD Floating Detail", {"linked_doctype": PARTY, "linked_document": row.name})
                 if row.employee:
                     frappe.db.delete("Employee", {"name": row.employee})

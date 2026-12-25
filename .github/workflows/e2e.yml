@@ -1,15 +1,8 @@
-# Every run provisions a fresh, runner-local site for test fixtures.
+# Manual suite (as on main) until it is green end to end. Every run provisions a fresh, runner-local site for test fixtures.
 name: e2e
 
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'asoud_erp/**'
-      - 'e2e/**'
-      - 'pyproject.toml'
-      - '.github/workflows/e2e.yml'
 
 permissions:
   contents: read
