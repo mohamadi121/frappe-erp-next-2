@@ -6,7 +6,9 @@ Pure service with no direct database dependency; safe to run under pytest.
 
 from __future__ import annotations
 
+import hashlib
 import html
+import json
 import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -14,6 +16,66 @@ from typing import Any
 
 from asoud_erp.services.digits import to_ascii_digits, to_persian_digits
 from asoud_erp.services.jalali import gregorian_to_jalali
+
+
+def published_template_schema(raw: str) -> dict:
+    """Validate a saved contract form revision without supplying any articles."""
+    data = json.loads(raw or "{}")
+    if not isinstance(data, dict) or not isinstance(data.get("salary_rows", []), list):
+        raise ValueError("ساختار نسخهٔ قالب قرارداد معتبر نیست.")
+    return validate_contract_template(data.get("clauses"), data.get("salary_rows", []),
+                                      data.get("title"), workflow=data.get("workflow"))
+
+
+def contract_period_conflicts(company, employee, start, end, current):
+    """Called under the employee row lock by both contract write entry points."""
+    import frappe
+
+    rows = frappe.db.sql("""
+        select c.name, c.start_date, c.end_date, e.values_json
+        from `tabContract` c
+        left join `tabASOUD Form Entry` e on e.reference_doctype='Contract' and e.reference_name=c.name
+        where c.party_type='Employee' and c.party_name=%s and c.name!=%s
+            and (e.name is null or e.company=%s)
+            and c.docstatus<2
+            and (%s is null or c.start_date<=%s)
+            and (c.end_date is null or c.end_date>=%s)
+        order by c.name for update
+    """, (employee, current or "", company, end, end, start), as_dict=True)
+    clashes = {}
+    for row in rows:
+        try:
+            snapshot = json.loads(row.values_json or "{}")
+        except ValueError:
+            snapshot = {}
+        if isinstance(snapshot, dict) and (snapshot.get("addendum") or snapshot.get("status") == "rejected"):
+            continue
+        duplicate = row.start_date == start and row.end_date == end
+        clashes[row.name] = {"name": row.name, "start_date": str(row.start_date),
+                             "end_date": str(row.end_date or ""), "duplicate": duplicate}
+    return list(clashes.values())
+
+
+def contract_overlap_confirmation(company, employee, start, end, current, confirmation):
+    """Return a fresh warning when the dates or other contracts have changed."""
+    import frappe
+
+    rows = contract_period_conflicts(company, employee, start, end, current)
+    if any(row["duplicate"] for row in rows):
+        frappe.throw("برای این پرسنل قراردادی با همین تاریخ شروع و پایان ثبت شده است.")
+    if not rows:
+        return None
+    token = hashlib.sha256(json.dumps([company, employee, str(start), str(end), current, rows],
+                                      sort_keys=True).encode()).hexdigest()
+    if confirmation != token:
+        return {"requires_overlap_confirmation": True, "overlap_token": token,
+                "overlapping_contracts": rows}
+    return None
+
+
+def contract_signature_method(row) -> str | None:
+    return ("physical" if row.get("custom_asoud_physical_signature")
+            else row.get("custom_asoud_external_signature_method") or None)
 
 MISSING_PAYROLL_TEXT = "اطلاعات موجود نیست"
 CURRENCY_LABEL = "ریال"

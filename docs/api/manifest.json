@@ -2772,14 +2772,35 @@
           "required": true,
           "type": "str"
         },
+        "published_only": {
+          "default": 0,
+          "name": "published_only",
+          "required": false,
+          "type": "int"
+        },
         "template_id": {
           "default": null,
           "name": "template_id",
           "required": false,
           "type": "str | None"
+        },
+        "version": {
+          "default": null,
+          "name": "version",
+          "required": false,
+          "type": "int | None"
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "can_edit_template": "boolean",
+          "is_published": "boolean in issuance mode",
+          "published_revision": "string, when available",
+          "template_id": "string",
+          "version": "integer"
+        }
+      }
     },
     "asoud_erp.api.v1.employment_contracts.list_contracts": {
       "description": null,
@@ -2982,6 +3003,12 @@
           "required": false,
           "type": "str | None"
         },
+        "overlap_confirmation": {
+          "default": null,
+          "name": "overlap_confirmation",
+          "required": false,
+          "type": "str | None"
+        },
         "renewed_from": {
           "default": null,
           "name": "renewed_from",
@@ -3012,6 +3039,12 @@
           "required": false,
           "type": "str | None"
         },
+        "template_version": {
+          "default": null,
+          "name": "template_version",
+          "required": false,
+          "type": "int | None"
+        },
         "work_location": {
           "default": null,
           "name": "work_location",
@@ -3025,7 +3058,16 @@
           "type": "str | None"
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "contract_id": "string on successful save",
+          "overlap_token": "string when confirmation is required",
+          "overlapping_contracts": "array",
+          "requires_overlap_confirmation": "boolean when no write was performed",
+          "template_version": "integer on successful save"
+        }
+      }
     },
     "asoud_erp.api.v1.employment_contracts.save_contract_template": {
       "description": null,
@@ -8396,6 +8438,12 @@
           "required": true,
           "type": "str"
         },
+        "manage": {
+          "default": false,
+          "name": "manage",
+          "required": false,
+          "type": null
+        },
         "search": {
           "default": null,
           "name": "search",
@@ -8578,6 +8626,18 @@
           "required": true,
           "type": "str"
         },
+        "overlap_confirmation": {
+          "default": null,
+          "name": "overlap_confirmation",
+          "required": false,
+          "type": "str | None"
+        },
+        "signature_method": {
+          "default": null,
+          "name": "signature_method",
+          "required": false,
+          "type": "str | None"
+        },
         "signed_on": {
           "default": null,
           "name": "signed_on",
@@ -8603,7 +8663,10 @@
           "type": "str"
         }
       },
-      "pilot": false
+      "pilot": false,
+      "response_fields": {
+        "data": "Contract array on successful save, or overlap confirmation object when no write was performed"
+      }
     },
     "asoud_erp.api.v1.personnel_file.save_insurance": {
       "description": "Save a partial insurance edit under an HR write grant and revision.",
@@ -8707,6 +8770,24 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.personnel_file.save_personnel_catalog",
       "parameters": {
+        "action": {
+          "default": null,
+          "name": "action",
+          "required": false,
+          "type": null
+        },
+        "active": {
+          "default": null,
+          "name": "active",
+          "required": false,
+          "type": null
+        },
+        "allowed": {
+          "default": null,
+          "name": "allowed",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
@@ -8722,8 +8803,8 @@
         "label": {
           "default": null,
           "name": "label",
-          "required": true,
-          "type": "str"
+          "required": false,
+          "type": "str | None"
         },
         "name": {
           "default": null,
@@ -8740,6 +8821,12 @@
         "rank": {
           "default": null,
           "name": "rank",
+          "required": false,
+          "type": null
+        },
+        "restricted": {
+          "default": null,
+          "name": "restricted",
           "required": false,
           "type": null
         }

@@ -11,7 +11,7 @@
 
 - **Template Design / Edit**: Restricted to `System Manager` and `HR Manager`. Operational HR users (`HR User`) cannot edit template articles or repeating salary configurations.
 - **Contract Issuance / Operational**: `System Manager`, `HR Manager`, and `HR User`.
-- **Payroll Information Access**: Reading or inserting payroll fields (`payroll.*`) and viewing salary amounts requires payroll access (`HR Manager`, `Accounts Manager`, or `System Manager`). For callers without payroll access, payroll fields are flagged unauthorized and amounts are masked.
+- **Payroll Information Access**: Reading or inserting payroll fields (`payroll.*`) and viewing salary amounts requires payroll access (`Payroll Manager`, `Accounts Manager`, or `System Manager`). For callers without payroll access, payroll fields are flagged unauthorized and amounts are masked.
 - **Office / Company Scope**: Every endpoint enforces company and office scope via `require_company(company)`. Cross-office leaks are blocked.
 
 ---
@@ -25,7 +25,9 @@ Retrieves the contract template for a company.
 - **Path**: `asoud_erp.api.v1.employment_contracts.get_contract_template`
 - **Arguments**:
   - `company` (str, required): Company name / office.
-  - `template_id` (str, optional): Specific template name if multiple exist.
+  - `template_id` (str, optional): The company's existing form identifier.
+  - `published_only` (int, optional): Issuance clients send `1`. Only a validated published revision can supply articles and salary bindings.
+  - `version` (int, optional): With `published_only=1`, read an immutable revision pinned to an existing draft.
 - **Response**:
   ```json
   {
@@ -108,7 +110,15 @@ Publishes the draft template as a new immutable revision.
   - `template_id` (str, optional)
   - `expected_version` (int, optional)
   - `change_note` (str, optional): Description of changes.
-- **Rule**: Existing issued contracts are never modified by publishing a new revision.
+- **Rule**: Publication requires an explicitly saved, valid draft. When issuance mode has no valid revision, the read returns `is_published: false`, empty articles and the caller's `can_edit_template` flag. Drafting a new contract never creates a form. Existing issued contracts remain unchanged when a new revision is published. A saved issuance draft uses its pinned revision as it is edited.
+
+## Contract dates, overlap and external records
+
+The issuance and external-record write endpoints require a current overlap acknowledgement before saving a changed period. A response with `data.requires_overlap_confirmation = true` contains an `overlap_token` and the matching employee's contract identifiers and dates in `overlapping_contracts`. This response leaves the contract and its attachments untouched. Resend the same request with `overlap_confirmation` only after the user reviews those dates. A changed set of conflicts requires a fresh acknowledgement. An identical active draft or submitted period is rejected. Cancelled or rejected entries and addenda do not count as competing periods.
+
+`personnel_file.save_contract` is the independent route for a preexisting external contract. For `is_signed=1`, callers provide the real `signed_on` date, including for previously recorded digital signatures, and can send `signature_method=physical|digital`. An omitted method uses the stored method or physical for legacy callers. Registration records an existing signature and uses the native private attachment path. The additive `Contract.custom_asoud_external_signature_method` fixture is installed by site migration. Former physical signatures remain readable through the original field. Existing signatures with no recorded method are displayed without inferring digital signing.
+
+The dossier list is scoped to the exact Employee and omits issued contracts belonging to another office. Older template-issued drafts created without a published revision can be continued after a valid form is published and the draft is saved again.
 
 ---
 

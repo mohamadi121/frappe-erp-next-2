@@ -7,7 +7,7 @@ import frappe
 from frappe.utils import add_days, nowdate
 
 from asoud_erp.api.v1 import employment_contracts as api
-from asoud_erp.integration_tests.fixtures import APITestCase, company
+from asoud_erp.integration_tests.fixtures import APITestCase, company, publish_test_contract_template
 from asoud_erp.integration_tests.tenancy import (
     EMPLOYEE_A_USER,
     EMPLOYEE_B_USER,
@@ -18,6 +18,72 @@ from asoud_erp.services.employment_contract import DEFAULT_CLAUSES, DEFAULT_SALA
 
 
 class TestEmploymentContracts(APITestCase):
+    def test_issuance_requires_valid_published_revisions_and_does_not_create_templates(self):
+        office = company()
+        employee = frappe.db.get_value("Employee", {"company": office, "status": "Active"}, "name")
+        form_name = api._template_name(office)
+        frappe.db.savepoint("unpublished_contract")
+        try:
+            if frappe.db.exists("ASOUD Form", form_name):
+                frappe.db.set_value("ASOUD Form", form_name, "active_revision", None)
+            before = frappe.db.count("ASOUD Form", {"name": form_name})
+            state = api.get_contract_template(office, published_only=1)["data"]
+            self.assertEqual((state["is_published"], state["can_edit_template"], state["clauses"]), (False, True, []))
+            with self.assertRaisesRegex(frappe.ValidationError, "قالب معتبر"):
+                api.prepare_contract(office, employee)
+            with self.assertRaisesRegex(frappe.ValidationError, "قالب معتبر"):
+                api.save_contract_draft(office, employee, nowdate())
+            self.assertEqual(frappe.db.count("ASOUD Form", {"name": form_name}), before)
+
+            api.save_contract_template(office, DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS)
+            with self.assertRaisesRegex(frappe.ValidationError, "قالب معتبر"):
+                api.save_contract_draft(office, employee, nowdate())
+            published = api.publish_contract_template(office)["data"]
+            draft = api.save_contract_draft(office, employee, nowdate(),
+                                            template_version=published["version"])["data"]
+            self.assertTrue(draft["published_revision"])
+            other_clauses = [{"id": "second", "title": "عنوان پیش‌نویس", "body": "متن پیش‌نویس"}]
+            api.save_contract_template(office, other_clauses, [])
+            active = api.get_contract_template(office, published_only=1)["data"]
+            self.assertEqual(active["published_revision"], draft["published_revision"])
+            self.assertEqual(len(active["clauses"]), len(DEFAULT_CLAUSES))
+            api.publish_contract_template(office)
+            revised = api.save_contract_draft(office, employee, nowdate(), contract_id=draft["contract_id"],
+                                               revision=draft["revision"], template_version=published["version"])["data"]
+            self.assertEqual(revised["published_revision"], draft["published_revision"])
+            current = frappe.db.get_value("ASOUD Form", form_name, "active_revision")
+            frappe.db.set_value("ASOUD Form Revision", current, "schema_json", '{"clauses":[]}')
+            with self.assertRaisesRegex(frappe.ValidationError, "قالب معتبر"):
+                api.prepare_contract(office, employee)
+        finally:
+            frappe.db.rollback(save_point="unpublished_contract")
+
+    def test_issued_contract_overlap_confirmation_and_duplicate_are_employee_scoped(self):
+        tenant = setup_tenancy()
+        office, employee = tenant["first"], tenant["employee_a"]
+        publish_test_contract_template(office)
+        before = frappe.db.count("Contract", {"party_type": "Employee", "party_name": employee})
+        days = nowdate()
+        first = api.save_contract_draft(office, employee, days, add_days(days, 14),
+                                        client_id=uuid4().hex)["data"]["contract_id"]
+        request = dict(company=office, employee=employee, start_date=add_days(days, 7),
+                       end_date=add_days(days, 21), client_id=uuid4().hex)
+        warning = api.save_contract_draft(**request)["data"]
+        self.assertTrue(warning["requires_overlap_confirmation"])
+        self.assertEqual([row["name"] for row in warning["overlapping_contracts"]], [first])
+        self.assertEqual(frappe.db.count("Contract", {"party_type": "Employee", "party_name": employee}), before + 1)
+        changed = api.save_contract_draft(**(request | {"end_date": add_days(days, 22)}),
+                                          overlap_confirmation=warning["overlap_token"])["data"]
+        self.assertNotEqual(changed["overlap_token"], warning["overlap_token"])
+        confirmed = api.save_contract_draft(**request, overlap_confirmation=warning["overlap_token"])["data"]
+        self.assertEqual(api.save_contract_draft(**request)["data"]["contract_id"], confirmed["contract_id"])
+        with self.assertRaisesRegex(frappe.ValidationError, "همین تاریخ"):
+            api.save_contract_draft(**(request | {"client_id": uuid4().hex}))
+        rows = api.list_contracts(office, employee=employee)["data"]
+        self.assertTrue(all(row["employee"] == employee for row in rows))
+        with self.assertRaises(frappe.PermissionError):
+            api.list_contracts(office, employee=tenant["employee_b"])
+
     def test_personal_documents_use_beneficiary_and_existing_contract_access(self):
         from frappe.utils.file_manager import save_file
 
@@ -26,6 +92,8 @@ class TestEmploymentContracts(APITestCase):
         tenant = setup_tenancy()
         office, employee = tenant["first"], tenant["employee_a"]
         today = nowdate()
+        frappe.set_user("Administrator")
+        publish_test_contract_template(office)
 
         def personal(**kwargs):
             return workflow_request.list_my_requests(company=office, workspace=2, **kwargs)
@@ -78,6 +146,7 @@ class TestEmploymentContracts(APITestCase):
         employee = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
         start, end = add_days(nowdate(), -10), add_days(nowdate(), 30)
         past, today, future = add_days(nowdate(), -2), nowdate(), add_days(nowdate(), 3)
+        publish_test_contract_template(comp)
         parent = api.save_contract_draft(comp, employee, start, end, work_location="دفتر مبنا",
                                          client_id=uuid4().hex)["data"]["contract_id"]
         api.finalize_contract(parent)
@@ -150,6 +219,7 @@ class TestEmploymentContracts(APITestCase):
         comp = company()
         employee = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
         start, end = add_days(nowdate(), -2), add_days(nowdate(), 10)
+        publish_test_contract_template(comp)
         parent = api.save_contract_draft(comp, employee, start, end, client_id=uuid4().hex)["data"]["contract_id"]
         with self.assertRaises(frappe.ValidationError):
             api.save_contract_draft(comp, employee, add_days(end, 1), add_days(end, 10),
@@ -192,6 +262,7 @@ class TestEmploymentContracts(APITestCase):
                                "source": "HTML", "content": "<p>ORIGINAL-LETTERHEAD</p>"}).insert()
         try:
             frappe.db.set_value("Company", comp, "default_letter_head", head.name)
+            publish_test_contract_template(comp)
             employee = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
             draft = api.save_contract_draft(comp, employee, nowdate(), client_id=uuid4().hex)["data"]
             api.finalize_contract(draft["contract_id"])
@@ -212,6 +283,7 @@ class TestEmploymentContracts(APITestCase):
         frappe.set_user(HR_MANAGER_USER)
         comp = company()
         employee = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
+        publish_test_contract_template(comp)
         draft = api.save_contract_draft(comp, employee, "2020-01-01",
                                         salary_values={"payroll.base_salary": 999999999999,
                                                        "payroll.housing": 888888888888},
@@ -233,6 +305,7 @@ class TestEmploymentContracts(APITestCase):
         frappe.set_user("Administrator")
         comp = company()
         employee = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
+        publish_test_contract_template(comp)
         draft = api.save_contract_draft(comp, employee, nowdate(), client_id=uuid4().hex)["data"]
         entry = frappe.db.get_value("ASOUD Form Entry", {"reference_name": draft["contract_id"]}, "name")
         snapshot = json.loads(frappe.db.get_value("ASOUD Form Entry", entry, "values_json"))
@@ -261,6 +334,7 @@ class TestEmploymentContracts(APITestCase):
             frappe.get_doc({"doctype": "Salary Structure Assignment", "name": uuid4().hex,
                             "employee": employee, "company": comp, "from_date": starts,
                             "base": amount, "docstatus": 1}).db_insert()
+        publish_test_contract_template(comp)
         preview = api.prepare_contract(comp, employee, start_date=effective)["data"]
         saved = api.save_contract_draft(comp, employee, effective, client_id=uuid4().hex)["data"]
         draft = api.get_contract(saved["contract_id"])["data"]
@@ -449,6 +523,7 @@ class TestEmploymentContracts(APITestCase):
 
         emp_name = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
         emp_full_name = frappe.db.get_value("Employee", emp_name, "employee_name")
+        publish_test_contract_template(comp)
 
         draft = api.save_contract_draft(
             company=comp,
@@ -472,6 +547,7 @@ class TestEmploymentContracts(APITestCase):
     def test_print_payload_draft_vs_final(self):
         frappe.set_user(HR_MANAGER_USER)
         comp = company()
+        publish_test_contract_template(comp)
 
         emp_name = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
         draft = api.save_contract_draft(
@@ -507,6 +583,7 @@ class TestEmploymentContracts(APITestCase):
         emp_name = frappe.db.get_value("Employee", {"company": comp, "status": "Active"}, "name")
 
         key = uuid4().hex
+        publish_test_contract_template(comp)
         draft = api.save_contract_draft(
             company=comp,
             employee=emp_name,

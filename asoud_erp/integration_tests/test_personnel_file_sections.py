@@ -172,7 +172,7 @@ class TestPersonnelFileSections(FrappeTestCase):
         self.assertEqual(self.file()["header"]["position_label"], "جایگاه الف")
         self.assertIn("جایگاه الف", [c["new"] for e in self.file()["history"] for c in e.get("changes", [])])
 
-    def test_duplicate_contract_is_rejected_and_overlap_only_warns(self):
+    def test_duplicate_contract_is_rejected_and_overlap_needs_confirmation(self):
         first = personnel_file.save_contract(self.person.name, "2026-01-01", "متن", end_date="2026-06-30")
         self.assertNotIn("warnings", first["meta"])
         with self.assertRaisesRegex(frappe.ValidationError, "همین تاریخ"):
@@ -180,7 +180,12 @@ class TestPersonnelFileSections(FrappeTestCase):
         name = first["data"][0]["name"]
         personnel_file.save_contract(self.person.name, "2026-01-01", "اصلاح متن", end_date="2026-06-30",
                                      contract=name)
-        second = personnel_file.save_contract(self.person.name, "2026-03-01", "متن")
+        warning = personnel_file.save_contract(self.person.name, "2026-03-01", "متن")["data"]
+        self.assertTrue(warning["requires_overlap_confirmation"])
+        self.assertEqual([row["name"] for row in warning["overlapping_contracts"]], [name])
+        self.assertEqual(frappe.db.count("Contract", {"party_type": "Employee", "party_name": self.employee.name}), 1)
+        second = personnel_file.save_contract(self.person.name, "2026-03-01", "متن",
+                                              overlap_confirmation=warning["overlap_token"])
         self.assertEqual(second["meta"]["warnings"][0]["code"], "contract_overlap")
         row = next(r for r in second["data"] if r["name"] == name)
         self.assertEqual((row["status_label"], row["contract_type"], len(row["overlaps"])), ("پیش‌نویس", None, 1))
@@ -188,6 +193,9 @@ class TestPersonnelFileSections(FrappeTestCase):
         self.assertIsNone(next(r for r in listed if r["contract_id"] == name)["contract_type"])
 
     def test_prepared_contract_names_the_missing_employment_fields(self):
+        from asoud_erp.integration_tests.fixtures import publish_test_contract_template
+
+        publish_test_contract_template(self.company)
         data = employment_contracts.prepare_contract(self.company, self.employee.name)["data"]
         missing = {row["field"]: row["section"] for row in data["missing_employment_fields"]}
         self.assertEqual(missing["job_title"], "organization")
