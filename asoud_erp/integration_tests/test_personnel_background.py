@@ -81,9 +81,9 @@ class TestPersonnelBackground(fixtures.PersonnelFixture):
         row = employee.append("education", {"school_univ": "دانشگاه"})
         employee.save()
         result = personnel.update_personnel(self.person.name, {"family_background": "توضیح ثبت‌شده",
-            "scheduled_confirmation_date": "2020-03-01", "relieving_date": "2031-01-01"},
+            "scheduled_confirmation_date": "2020-03-01", "relieving_date": "2021-01-01"},
             self.read("education")["revision"], frappe.generate_hash(length=24))["data"]
         self.assertEqual(result["profile"]["family_background"], "توضیح ثبت‌شده")
         self.assertEqual(result["profile"]["scheduled_confirmation_date"], "2020-03-01")
-        self.assertEqual(result["profile"]["relieving_date"], "2031-01-01")
+        self.assertEqual(result["profile"]["relieving_date"], "2021-01-01")
         self.assertIn(row.name, [item["id"] for item in self.read("education")["rows"]])
