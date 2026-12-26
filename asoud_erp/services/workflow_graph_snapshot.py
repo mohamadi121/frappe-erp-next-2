@@ -10,6 +10,8 @@ import json
 
 import frappe
 
+from asoud_erp.services.workflow_stage_policy import STAGE_TYPES
+
 STAGE = "ASOUD Workflow Stage"
 TRANSITION = "ASOUD Workflow Transition"
 
@@ -44,20 +46,49 @@ def capture(definition: str, *, pin_recovery=True) -> str:
 def load(instance) -> dict | None:
     """Parse the instance's snapshot, or ``None`` when it has none (old instance).
 
-    A corrupt or partial snapshot is treated as absent so the engine falls back
-    to the live rows rather than crashing mid-execution.
+    Only legacy instances with no snapshot may read live rows. A populated but
+    corrupt snapshot must stop execution rather than silently change its graph.
     """
     raw = getattr(instance, "graph_snapshot_json", None)
-    if not raw:
+    if raw is None or raw == "":
         return None
     try:
         data = json.loads(raw)
+        valid = _valid_snapshot(data)
     except (ValueError, TypeError):
-        return None
+        valid = False
+    if not valid:
+        frappe.log_error(title="Invalid workflow graph snapshot",
+            message=f"Workflow instance: {getattr(instance, 'name', None)}; stored graph requires review.")
+        frappe.throw("نسخهٔ ذخیره‌شدهٔ گردش کار معتبر نیست؛ مدیر گردش کار باید آن را بررسی کند.")
+    return data
+
+
+def _valid_snapshot(data) -> bool:
+    """Check stored structure without normalizing or consulting today's design."""
     if not isinstance(data, dict) or not isinstance(data.get("stages"), list) \
             or not isinstance(data.get("transitions"), list):
-        return None
-    return data
+        return False
+    names = set()
+    for row in data["stages"]:
+        if not isinstance(row, dict):
+            return False
+        name = row.get("name")
+        if not isinstance(name, str) or not name or name in names:
+            return False
+        if row.get("stage_type") not in STAGE_TYPES | {"Start"}:
+            return False
+        if not isinstance(json.loads(row.get("config_json") or "{}"), dict):
+            return False
+        names.add(name)
+    for row in data["transitions"]:
+        if not isinstance(row, dict):
+            return False
+        if row.get("from_stage") not in names or row.get("to_stage") not in names:
+            return False
+        if not isinstance(json.loads(row.get("condition_json") or "{}"), dict):
+            return False
+    return True
 
 
 def stage_for(instance, name):
