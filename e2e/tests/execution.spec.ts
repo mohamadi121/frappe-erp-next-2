@@ -36,6 +36,15 @@ test.describe('request execution block', () => {
     const tasks = await approver.read<Task[]>(METHOD.listMyTasks, {status: 'Open'});
     const task = tasks.find(row => row.workflow_instance === created.workflow_instance)!;
     expect(task).toBeDefined();
+    const page = await approver.read<{items: Task[]; total: number; cartable_counts: {action: number}}>(
+      METHOD.listMyTasks, {status: 'Open', company: state.company, paged: 1,
+        query: created.workflow_instance, cartable_counts: 1});
+    expect(page.items.map(row => row.name)).toContain(task.name);
+    expect(page.total).toBeGreaterThanOrEqual(1);
+    expect(page.cartable_counts.action).toBeGreaterThanOrEqual(1);
+    const outsider = await api.login('outsider');
+    expect((await outsider.post(METHOD.listMyTasks, {
+      company: state.company, paged: 1, query: created.workflow_instance})).status).toBe(403);
     const payload = {task: task.name, action: 'Approve', request_id: requestId('TASK', 'retry')};
     for (const role of ['employee', 'outsider', 'admin'] as const) {
       const denied = await api.login(role);

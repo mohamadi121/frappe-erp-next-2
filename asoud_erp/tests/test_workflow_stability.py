@@ -27,6 +27,18 @@ def test_shared_routing_handles_persian_and_reject_only():
     assert select_route([{'to_stage': 'failed', 'transition_label': 'خطا'}], 'Success', 'System Action') is None
 
 
+def test_automatic_metadata_uses_frozen_ancestry(world):
+    from types import SimpleNamespace
+
+    from asoud_erp.services.automatic_action_metadata import prior_stages
+
+    snapshot = {'stages': [{'name': name, 'stage_type': kind, 'config_json': '{}'}
+        for name, kind in [('old', 'User Task'), ('auto', 'System Action')]],
+        'transitions': [{'from_stage': 'old', 'to_stage': 'auto', 'condition_json': '{}'}]}
+    instance = SimpleNamespace(graph_snapshot_json=json.dumps(snapshot))
+    assert prior_stages('D', 'auto', instance=instance) == {'old'}
+
+
 def test_completion_canonical_payload_and_changed_content(world):
     service = importlib.import_module('asoud_erp.services.workflow_task_completion')
     fingerprint = service.completion_fingerprint('Approve', '', {'a': 1, 'b': 2})

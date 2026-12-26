@@ -45,6 +45,7 @@ def _install(monkeypatch):
     monkeypatch.setitem(sys.modules, "asoud_erp.services.workflow_user_action", workflow_user_action)
 
     # A fresh import each test, bound to this test's fake frappe.
+    monkeypatch.delitem(sys.modules, "asoud_erp.services.workflow_graph_snapshot", raising=False)
     monkeypatch.delitem(sys.modules, "asoud_erp.services.open_tasks", raising=False)
     open_tasks = importlib.import_module("asoud_erp.services.open_tasks")
     return site, open_tasks, users_for_map

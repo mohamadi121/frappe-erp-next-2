@@ -622,7 +622,7 @@ def run(execution):
     try:
         with identity(_company(instance)) as user:
             receipt.service_user = user
-            validate_config(instance.workflow_definition, receipt.workflow_stage, config)
+            validate_config(instance.workflow_definition, receipt.workflow_stage, config, instance=instance)
             result = perform(receipt, instance, config, _company(instance))
         receipt.result_json = _json(result)
         channel_errors = any(row["status"] == "failed" for row in result.get("notifications", []))

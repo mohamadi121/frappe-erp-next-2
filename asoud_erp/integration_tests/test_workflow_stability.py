@@ -140,3 +140,22 @@ class TestWorkflowStability(FrappeTestCase):
         self.assertIsNotNone(sent)
         workflow_runtime.process_workflow_deadlines()
         self.assertEqual(frappe.db.get_value('ASOUD Workflow Task', task.name, 'reminder_sent_on'), sent)
+
+    def test_cartable_search_and_counts_use_authorized_scope(self):
+        names = []
+        for subject in ['needle-one', 'other-two', 'other-three']:
+            names.append(workflow_runtime.start_workflow_instance(self.definition, subject,
+                reason='integration', request_id=uuid4().hex)['data']['name'])
+        page = workflow_runtime.list_my_workflow_tasks(company=self.company, paged=True,
+            query='needle-one', cartable_counts=True)
+        self.assertEqual(page['data']['total'], 1)
+        self.assertEqual(page['meta']['total'], 1)
+        self.assertEqual([row['workflow_instance'] for row in page['data']['items']], names[:1])
+        self.assertEqual(page['data']['cartable_counts']['action'], 3)
+        sent = workflow_runtime.list_my_workflow_instances(company=self.company, paged=True, query='needle-one')
+        self.assertEqual(sent['data']['total'], 1)
+        self.assertEqual([row['name'] for row in sent['data']['items']], names[:1])
+        legacy = workflow_runtime.list_my_workflow_instances(company=self.company, query='needle-one')
+        self.assertIsInstance(legacy['data'], list)
+        with self.assertRaises(frappe.ValidationError):
+            workflow_runtime.list_my_workflow_tasks(query='x' * 201)

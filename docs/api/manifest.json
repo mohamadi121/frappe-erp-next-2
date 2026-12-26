@@ -15390,9 +15390,27 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.workflow_runtime.list_my_workflow_instances",
       "parameters": {
+        "all_offices": {
+          "default": false,
+          "name": "all_offices",
+          "required": false,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": null
+        },
         "paged": {
           "default": false,
           "name": "paged",
+          "required": false,
+          "type": null
+        },
+        "query": {
+          "default": "",
+          "name": "query",
           "required": false,
           "type": null
         },
@@ -15452,6 +15470,12 @@
           "required": false,
           "type": null
         },
+        "cartable_counts": {
+          "default": false,
+          "name": "cartable_counts",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
@@ -15461,6 +15485,12 @@
         "paged": {
           "default": false,
           "name": "paged",
+          "required": false,
+          "type": null
+        },
+        "query": {
+          "default": "",
+          "name": "query",
           "required": false,
           "type": null
         },

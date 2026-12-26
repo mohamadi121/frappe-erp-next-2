@@ -102,7 +102,7 @@ def env(monkeypatch):
     aar = importlib.import_module("asoud_erp.services.automatic_action_runtime")
     monkeypatch.setattr(aar, "service_user", lambda company: "svc@example.com")
     monkeypatch.setattr(aar, "_company", lambda instance: "WP")
-    monkeypatch.setattr(aar, "validate_config", lambda *a: None)
+    monkeypatch.setattr(aar, "validate_config", lambda *a, **kw: None)
     monkeypatch.setattr(aar, "perform", lambda receipt, instance, config, company: {})
     monkeypatch.setattr(aar, "identity", lambda company: contextlib.nullcontext("svc@example.com"))
     monkeypatch.setattr(rt, "_notify_user", lambda *a, **k: None)

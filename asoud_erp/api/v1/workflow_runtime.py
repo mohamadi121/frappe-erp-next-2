@@ -1130,8 +1130,16 @@ def _mark_followups(items: list) -> None:
         row["followup"] = kinds.get(row["name"])
 
 
+def _workflow_query(query):
+    if query is None:
+        return ''
+    if not isinstance(query, str) or len(query) > 200:
+        frappe.throw('عبارت جست‌وجو باید متن و حداکثر ۲۰۰ نویسه باشد.')
+    return query.strip()
+
+
 @frappe.whitelist()
-def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=None, all_offices=False) -> dict:
+def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=None, all_offices=False, cartable_counts=False, query="") -> dict:
     """Open/closed workflow tasks assigned to the current user.
 
     `paged=1` returns `{items, next_cursor}` with `meta.total`; without it the legacy list
@@ -1149,6 +1157,13 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     user = frappe.session.user
     office = open_tasks.resolve_office(company, all_offices=_is_paged(all_offices))
     where, params = open_tasks.where_clause(user, company=office, status=status)
+    query = _workflow_query(query)
+    if query:
+        params['query'] = '%' + query + '%'
+        where += (" AND (task_title LIKE %(query)s OR name LIKE %(query)s OR workflow_instance IN "
+                  "(SELECT name FROM `tabASOUD Workflow Instance` WHERE subject LIKE %(query)s "
+                  "OR name LIKE %(query)s OR reference_doctype LIKE %(query)s OR name IN "
+                  "(SELECT workflow_instance FROM `tabASOUD Workflow Task` WHERE assigned_to LIKE %(query)s)))")
     start = max(0, int(start))
     rows = frappe.db.sql(
         "SELECT name, workflow_instance, workflow_stage, task_title, status, action, assigned_on, completed_on, "
@@ -1166,12 +1181,19 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     if _is_paged(paged):
         total = open_tasks.count(user, company=office) if status == "Open" else \
             frappe.db.sql("SELECT COUNT(*) FROM `tabASOUD Workflow Task` WHERE " + where, params)[0][0]
-        return success(dict(items=items, next_cursor=cursor), meta={"total": total})
+        if status == "Open" and params.get('query'):
+            matched = frappe.db.sql("SELECT name, workflow_instance, workflow_stage FROM "
+                "`tabASOUD Workflow Task` WHERE " + where, params, as_dict=True)
+            total = len(open_tasks.actionable_rows(matched, user))
+        data = dict(items=items, next_cursor=cursor, total=total)
+        if status == "Open" and start == 0 and _is_paged(cartable_counts):
+            data['cartable_counts'] = open_tasks.cartable_counts(user, company=office)
+        return success(data, meta={"total": total})
     return success(items, meta={"total": len(items)})
 
 
 @frappe.whitelist()
-def list_my_workflow_instances(status: str | None = None, start=0, paged=False) -> dict:
+def list_my_workflow_instances(status: str | None = None, start=0, paged=False, company=None, all_offices=False, query="") -> dict:
     """Workflow instances started by the current user, with the same paging contract as
     `list_my_workflow_tasks`: access is filtered in SQL, `next_cursor` is null on the last
     visible page and `meta.total` counts all visible rows in paged mode.
@@ -1185,6 +1207,18 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False) 
     where = ("started_by=%(user)s AND " + ("status=%(status)s AND " if status else "") + instance_clause()
              + " AND (" + guarded_instance_clause() + ")")
     params = {"user": frappe.session.user, "status": status}
+    from asoud_erp.services import open_tasks
+
+    office = open_tasks.resolve_office(company, all_offices=_is_paged(all_offices))
+    if office:
+        params['company'] = office
+        where += " AND workflow_definition IN (SELECT name FROM `tabASOUD Workflow Definition` WHERE company=%(company)s)"
+    query = _workflow_query(query)
+    if query:
+        params['query'] = '%' + query + '%'
+        where += (" AND (subject LIKE %(query)s OR name LIKE %(query)s OR reference_doctype LIKE %(query)s "
+                  "OR name IN (SELECT workflow_instance FROM `tabASOUD Workflow Task` "
+                  "WHERE assigned_to LIKE %(query)s OR task_title LIKE %(query)s))")
     start = max(0, int(start))
     names = frappe.db.sql_list(
         "SELECT name FROM `tabASOUD Workflow Instance` WHERE " + where +
@@ -1194,7 +1228,7 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False) 
     rows = _instance_summaries(names)
     if _is_paged(paged):
         total = frappe.db.sql("SELECT COUNT(*) FROM `tabASOUD Workflow Instance` WHERE " + where, params)[0][0]
-        return success(dict(items=rows, next_cursor=cursor), meta={"total": total})
+        return success(dict(items=rows, next_cursor=cursor, total=total), meta={"total": total})
     return success(rows, meta={"total": len(rows)})
 
 
