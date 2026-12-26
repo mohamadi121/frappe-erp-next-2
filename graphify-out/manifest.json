@@ -378,9 +378,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/asoud_erp/doctype/asoud_personnel_record/test_asoud_personnel_record.py": {
-    "mtime": 1798206677.4772775,
-    "seen": 1798207816.7508428,
-    "ast_hash": "35d4a058a76894b7e66976e92059ad1f",
+    "mtime": 1798311300.2155786,
+    "seen": 1798311420.3079402,
+    "ast_hash": "fdc374d0c3b6405c097b6fabd9a85487",
     "semantic_hash": ""
   },
   "asoud_erp/asoud_erp/doctype/asoud_settings/__init__.py": {
@@ -2208,9 +2208,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/integration_tests/test_hr_documents_lifecycle.py": {
-    "mtime": 1798201361.3982546,
-    "seen": 1798207816.7508428,
-    "ast_hash": "e1f5559913537e3573c5cadda4b08437",
+    "mtime": 1798311177.9444225,
+    "seen": 1798311264.703922,
+    "ast_hash": "2ca7a11798bda81d4243265bf6a599d5",
     "semantic_hash": ""
   },
   "asoud_erp/integration_tests/test_hr_manager_access.py": {
@@ -6354,9 +6354,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/native_bank_access.py": {
-    "mtime": 1798310140.4212058,
-    "seen": 1798310293.6177647,
-    "ast_hash": "5a18c4c6e37695eb21396c23562dd314",
+    "mtime": 1798310882.1060195,
+    "seen": 1798311264.7049274,
+    "ast_hash": "e0e31bb264ee4de07765c6d37387cb56",
     "semantic_hash": ""
   },
   "asoud_erp/services/native_bank_reports.py": {
@@ -6384,9 +6384,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/personnel_catalog.py": {
-    "mtime": 1798309602.9583156,
-    "seen": 1798310049.3148236,
-    "ast_hash": "ffbb9060595f62b8940bc8f227dde3e9",
+    "mtime": 1798310649.4996133,
+    "seen": 1798311264.7049274,
+    "ast_hash": "ac374056b59cf87e457168d6b996d990",
     "semantic_hash": ""
   },
   "asoud_erp/services/personnel_dossier_metadata.py": {
@@ -6456,9 +6456,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/personnel_insurer_scope.py": {
-    "mtime": 1798310178.8270926,
-    "seen": 1798310293.6177647,
-    "ast_hash": "76621e19d52a89a960d08c186369ff41",
+    "mtime": 1798310892.0283973,
+    "seen": 1798311264.7049274,
+    "ast_hash": "25ab2e912a722de17812f72895d7dac5",
     "semantic_hash": ""
   },
   "asoud_erp/tests/test_organization_designations.py": {

@@ -1,17 +1,17 @@
 # Graph Report - arch01-backend  (2026-12-26)
 
 ## Corpus Check
-- 1073 files · ~758,569 words
+- 1073 files · ~758,611 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 5 file(s) not represented in the graph (top: (none) 3, .in 1, .lock 1)
 
 ## Summary
-- 11919 nodes · 35085 edges · 554 communities (420 shown, 134 thin omitted)
+- 11919 nodes · 35089 edges · 554 communities (420 shown, 134 thin omitted)
 - Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 482 edges (avg confidence: 0.9)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `de3d2ea0`
+- Built from commit: `99d593d0`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -39,7 +39,7 @@
 - buying.py
 - asoud_floating_detail.py
 - complete_workflow_task
-- apply
+- .day
 - TestDocumentTemplates
 - setup_tenancy
 - TestOfficePermissionProfiles
@@ -50,8 +50,8 @@
 - forms.py
 - form_excel.py
 - communication_access.py
-- _fake_site.py
-- TestPersonnelDocuments
+- FakeDoc
+- personnel_native.py
 - get_personnel
 - test_workflow_start_route.py
 - person_identity.py
@@ -60,29 +60,29 @@
 - office_permission_profiles.py
 - .create
 - tests/test_ai_assistant.py
-- v1/salary_change_orders.py
+- require_company
 - install
-- TestRequestVoid
-- company
+- NativeResult
+- v1/hiring_orders.py
 - tests/__init__.py
 - sys
 - sitePrep
 - final_letterhead
 - leave_hours.py
-- has_grant
+- personnel_insurer_scope.py
 - common.py
 - request_void_actions.py
 - setup.py
 - directives.py
 - services/setup_reset.py
-- get_workflow_instance
+- .submit_confidential
 - workflow_condition.py
 - request_access.py
 - test_leave_mission_overtime_execution.py
 - request_attachments.py
 - make_definition
 - test_personnel_bank.py
-- secretariat_create.py
+- services/secretariat_members.py
 - organization_reporting.py
 - apply
 - validate-coverage-ledger.cjs
@@ -96,20 +96,20 @@
 - Executor
 - test_native_payloads.py
 - validate-findings.cjs
-- request_status.py
+- compute_status_key
 - secretariat_numbering.py
-- success
+- hr_self_service.py
 - tests/test_document_templates.py
 - test_request_comment_visibility.py
 - personnel.py
 - sales_orders.py
 - account.py
 - simulate_workflow
-- services/onboarding.py
+- account_recovery.py
 - normalize_action
 - TestSecretariats
 - role_management.py
-- APITestCase
+- json
 - v1/employment_certificates.py
 - types
 - valid_pdf_bytes
@@ -130,7 +130,7 @@
 - test_modules.py
 - TestReceiptConfirmation
 - .submit
-- directive_access.py
+- is_system_admin
 - فهرست تغییرات ASOUD-ARCH-05
 - test_api_registry.py
 - services/secretariat_workflows.py
@@ -141,17 +141,17 @@
 - orchestrator.py
 - services/first_office_setup.py
 - organization.py
-- request_mode
+- form_name
 - as_administrator
 - config.ts
 - run
 - TestPersonnelIdentityForms
 - test_form_excel_workbook.py
 - system_admin.py
-- request_native_documents.py
+- request_followup_runtime.py
 - workflow_contract.py
 - attendance_capture.py
-- create_first_office
+- list_offices
 - role_access.py
 - TestPhase23InitialRead
 - .test_two_connections_claim_one_obligation_and_end_membership_blocks_completion
@@ -165,7 +165,7 @@
 - support.py
 - validate_workflow
 - services/workflow_wait.py
-- forbid_run
+- assert_design_editable
 - tests/test_workflow_approval_quorum.py
 - tests/test_workflow_condition_catalog.py
 - parameters
@@ -177,7 +177,7 @@
 - global-setup.ts
 - tests/test_attendance_correction_execution.py
 - leave_rules.py
-- copy
+- test_request_serializer.py
 - test_workflow_auto_chain.py
 - scripts
 - v1/hr_onboarding.py
@@ -214,7 +214,7 @@
 - guard
 - tests/test_workflow_condition_dryrun.py
 - tests/test_workflow_graph_snapshot.py
-- validate_rows
+- asoud_organization_chart.py
 - Agent guidelines — asoud_erp (Frappe / ERPNext / HRMS v15)
 - act
 - _get
@@ -239,7 +239,7 @@
 - secretariat_recovery_policy.py
 - _row
 - test_workflow_stage_position.py
-- services/workflow_templates.py
+- test_workflow_template_copy.py
 - asoud_erp.api.v1.access_profiles.change_account_state
 - asoud_erp.api.v1.access_profiles.save_catalog_layout
 - Security Audit
@@ -252,7 +252,7 @@
 - TestPersonnelFileSections
 - test_phase_a_acceptance.py
 - request_templates/seed.py
-- office_account_invitation.py
+- account_state.py
 - گزارش معماری آسود | ASOUD-ARCH-01
 - test_post_login.py
 - test_role_completion.py
@@ -266,7 +266,7 @@
 - _guard_auto_chain
 - save_stage_routes
 - request_mode
-- ended_employees
+- exit.py
 - tests/test_security_audit_agent.py
 - ATTACK-CLASSES.md
 - 1. Rulebook
@@ -289,7 +289,7 @@
 - test_first_office_errors.py
 - request_comments.py
 - build_stages
-- datetime
+- gregorian_to_jalali
 - tests/test_workflow_submission_source.py
 - asoud_erp.api.v1.account.delete_account
 - asoud_erp.api.v1.access_profiles.delete_profile
@@ -304,7 +304,7 @@
 - manifest
 - demo_leave_dates
 - get_workflow_design
-- hashlib
+- hiring_order_workflow.py
 - frappe_roles_for
 - ASOUDSecretariatRegister
 - build_schedule
@@ -335,7 +335,7 @@
 - workflow_user_action.py
 - diff_values
 - TestFormExcel
-- get_link_options
+- TestFormRecordSources
 - ممیزی و اصلاح «پایان عملیات» — ۲۰۲۶/۱۱/۱۳
 - ممیزی و تکمیل «انتظار و زمان‌بندی» — ۲۰۲۶/۱۱/۱۳
 - Gotchas (learned the hard way)
@@ -351,7 +351,7 @@
 - امنیت، رگرسیون و CI بک‌اند | ASOUD-ARCH-05
 - TestModuleRollback
 - tests/test_form_execution_training.py
-- list_my_requests
+- TestRequestList
 - normalize_purchase_items
 - success
 - test_account_detail_groups.py
@@ -374,7 +374,7 @@
 - Listing
 - test_workflow_next_stage.py
 - Office-bound access templates and user accounts
-- secretariat_scope.py
+- secretariat_create.py
 - test_workflow_persian_messages.py
 - tests/test_workflow_return_phase4.py
 - asoud_erp.api.v1.access_profiles.get_legacy_report
@@ -394,7 +394,7 @@
 - fail_fast
 - Approval stage supplementary form (pinned ASOUD Form revision)
 - .approve
-- _NonPersianFailingExecutor
+- ._submit
 - description_value
 - _fake_site.py
 - test_organization_employees.py
@@ -491,7 +491,7 @@
 - company
 - Approval destinations verification — 2026-11-11
 - Condition stages, version 2
-- services/workflow_templates.py
+- responses.py
 - env
 - ASOUDSecretariatCoverage
 - arch05_disposable_lab.py
@@ -516,14 +516,14 @@
 ## Surprising Connections (you probably didn't know these)
 - `ویرایش کاتالوگ مشترک` --references--> `save_catalog_layout()`  [INFERRED]
   docs/api/access-profiles.md → asoud_erp/api/v1/access_profiles.py
-- `برنامهٔ انتشار و تطبیق داده‌ها` --references--> `ensure_insurance_fields()`  [INFERRED]
-  docs/arch04-personnel-data.md → asoud_erp/services/insurance_metadata.py
 - `زمان و بازبینی تردد برای HR-407` --references--> `review_flags()`  [INFERRED]
   docs/arch04-organization-attendance-fa.md → asoud_erp/services/attendance_capture.py
-- ``workflow.simulate_workflow` (POST)` --references--> `simulate_workflow()`  [INFERRED]
-  docs/api/workflow-check.md → asoud_erp/api/v1/workflow.py
+- `Tests` --references--> `structural_issues()`  [INFERRED]
+  docs/api/workflow-check.md → asoud_erp/services/workflow_contract.py
 - `Findings and minimal repair` --references--> `save_stage_routes()`  [INFERRED]
   docs/audits/approval-destinations-2026-11-11.md → asoud_erp/api/v1/workflow.py
+- `سرور` --references--> `submit_form()`  [INFERRED]
+  docs/audits/automatic-actions-2026-11-11.md → asoud_erp/api/v1/forms.py
 
 ## Import Cycles
 - 2-file cycle: `asoud_erp/api/v1/personnel.py -> asoud_erp/services/personnel_documents.py -> asoud_erp/api/v1/personnel.py`
@@ -624,7 +624,7 @@ Nodes (6): ASOUDFloatingDetail, _individual(), ASOUDPartyProfile, ASOUDPersonIde
 Cohesion: 0.06
 Nodes (23): mask_previous_data(), mask_request_values(), _strip_hidden_refs(), complete_workflow_task(), _entry_request_values(), get_workflow_instance(), get_workflow_task(), _mask_request_values() (+15 more)
 
-### Community 23 - "apply"
+### Community 23 - ".day"
 Cohesion: 0.11
 Nodes (15): Base, rows(), TestDateUpperBound, TestLeaveTypeSource, TestMissionExecution, TestOvertimeExecution, TestTimeOrder, _allowed_shifts() (+7 more)
 
@@ -664,11 +664,11 @@ Nodes (23): available_for_catalog(), _canonical(), commit_workbook(), _confirmat
 Cohesion: 0.12
 Nodes (13): ASOUDInternalCommunication, file_access(), guard_communication(), guard_file(), guard_share(), linked_notification(), notification_guard(), notification_permission() (+5 more)
 
-### Community 34 - "_fake_site.py"
+### Community 34 - "FakeDoc"
 Cohesion: 0.09
 Nodes (17): FakeDoc, _instance(), test_cancel_clears_queued_receipts(), test_cancel_is_scoped_to_the_instance(), test_cancel_leaves_a_running_receipt_to_the_worker(), _graph(), _receipt(), test_error_route_to_a_system_action_is_refused() (+9 more)
 
-### Community 35 - "TestPersonnelDocuments"
+### Community 35 - "personnel_native.py"
 Cohesion: 0.08
 Nodes (22): pdf(), PersonnelFixture, TestFinancialFiles, TestPersonnelDocuments, apply_fields(), _content(), save_update(), validate_payload() (+14 more)
 
@@ -700,7 +700,7 @@ Nodes (12): make_leave_type(), TemplateTestCase, weekday(), leave_applications()
 Cohesion: 0.16
 Nodes (23): run_assistant(), catalog(), _executor(), ScriptedClient, test_answer_turn_uses_a_larger_max_tokens_than_routing(), test_anthropic_tools_shape_matches_the_wire_format(), test_catalog_entries_are_valid_and_read_only(), test_catalog_methods_exist_are_whitelisted_and_read_only() (+15 more)
 
-### Community 44 - "v1/salary_change_orders.py"
+### Community 44 - "require_company"
 Cohesion: 0.06
 Nodes (47): preview_leave_request(), apply_salary_change_order_to_payroll(), approve_salary_change_order(), _format_jalali(), get_salary_change_order(), get_salary_change_order_payroll(), get_salary_change_order_template(), _letterhead() (+39 more)
 
@@ -708,11 +708,11 @@ Nodes (47): preview_leave_request(), apply_salary_change_order_to_payroll(), app
 Cohesion: 0.05
 Nodes (31): install(), isolate(), Site, aar(), aar(), aar(), env(), aar() (+23 more)
 
-### Community 46 - "TestRequestVoid"
+### Community 46 - "NativeResult"
 Cohesion: 0.13
 Nodes (11): make_event(), participants(), TestTrainingEnrollmentDispatch, TestTrainingEnrollmentExecution, apply(), build(), _event_name(), _notes() (+3 more)
 
-### Community 47 - "company"
+### Community 47 - "v1/hiring_orders.py"
 Cohesion: 0.13
 Nodes (19): _format_jalali(), get_hiring_order(), get_hiring_order_payroll(), get_hiring_order_payroll_catalog(), get_hiring_order_template(), list_hiring_order_people(), list_hiring_orders(), print_hiring_order() (+11 more)
 
@@ -736,7 +736,7 @@ Nodes (4): final_letterhead(), test_explicit_empty_snapshot_is_preserved_and_not
 Cohesion: 0.09
 Nodes (28): category_rows(), daily_duration(), daily_hours_value(), day_equivalent(), duration_text(), exceeds_available(), exceeds_remaining(), hourly_duration() (+20 more)
 
-### Community 53 - "has_grant"
+### Community 53 - "personnel_insurer_scope.py"
 Cohesion: 0.15
 Nodes (27): _company(), _boolean(), catalog_permission(), catalog_query(), list_catalog(), save_option(), _scope(), can_change_provider() (+19 more)
 
@@ -760,7 +760,7 @@ Nodes (29): _bind(), close(), _data(), download_attachment(), _employee(), _file
 Cohesion: 0.07
 Nodes (29): perform(), preview(), status(), _native(), TestSetupReset, build_row(), access(), allows_workflow_cleanup() (+21 more)
 
-### Community 59 - "get_workflow_instance"
+### Community 59 - ".submit_confidential"
 Cohesion: 0.10
 Nodes (10): ConfidentialRequestCase, form_schema(), TestCancelledAndReassigned, TestCrossOffice, TestDeniedReadAudit, TestMaskedHistoryIsOwnOnly, TestOrdinaryUserDenied, TestPreviousAssigneeMasked (+2 more)
 
@@ -788,7 +788,7 @@ Nodes (17): _activate_stage(), _task_deadlines(), make_definition(), make_spec()
 Cohesion: 0.19
 Nodes (5): card(), iban(), persian(), TestPersonnelBank, account()
 
-### Community 66 - "secretariat_create.py"
+### Community 66 - "services/secretariat_members.py"
 Cohesion: 0.11
 Nodes (28): add_members(), end_membership(), get_history(), get_member(), list_candidates(), list_members(), _only(), reactivate_membership() (+20 more)
 
@@ -840,7 +840,7 @@ Nodes (19): _item_row(), leave_ledger_payload(), material_request_payload(), row
 Cohesion: 0.10
 Nodes (39): canonicalKey(), append(), encode(), codePointLength(), collect(), collectDataLimitErrors(), collectFindingSemanticErrors(), collectSchemaErrors() (+31 more)
 
-### Community 80 - "request_status.py"
+### Community 80 - "compute_status_key"
 Cohesion: 0.18
 Nodes (11): _status_fields(), compute_status_key(), status_group(), status_label(), tab_counts(), test_display_status_overrides_only_a_running_instance(), test_finished_instance_ignores_stage_flags(), test_group_keys() (+3 more)
 
@@ -848,7 +848,7 @@ Nodes (11): _status_fields(), compute_status_key(), status_group(), status_label
 Cohesion: 0.08
 Nodes (30): ASOUDSecretariat, numbering_initial_abbreviation(), numbering_write(), require_service_insert(), _assert_namespace(), _check_year(), context(), _context() (+22 more)
 
-### Community 82 - "success"
+### Community 82 - "hr_self_service.py"
 Cohesion: 0.09
 Nodes (33): approve_leave_application(), cancel_leave_application(), create_checkin(), create_employee_advance(), create_expense_claim(), create_travel_request(), _decide_leave(), get_leave_days() (+25 more)
 
@@ -876,7 +876,7 @@ Nodes (35): _account_level(), apply_chart_template(), create_account(), delete_a
 Cohesion: 0.21
 Nodes (18): _allowed_actions(), _as_dict(), _error(), _route_action(), _select_route(), simulate_workflow(), _stage_config(), _edge() (+10 more)
 
-### Community 89 - "services/onboarding.py"
+### Community 89 - "account_recovery.py"
 Cohesion: 0.08
 Nodes (28): confirm(), find_user(), recovery_available(), request_reset(), _throttle(), clean_name(), normalize_email(), normalize_mobile() (+20 more)
 
@@ -892,7 +892,7 @@ Nodes (34): get_coverage(), get_coverage_history(), update_coverage(), create_se
 Cohesion: 0.13
 Nodes (23): _access(), apply_templates(), _base_roles(), catalog(), _code(), create_category(), _lock_definitions(), _object() (+15 more)
 
-### Community 93 - "APITestCase"
+### Community 93 - "json"
 Cohesion: 0.03
 Nodes (25): _person_registration_values(), assert_design_valid(), _followup_task(), _latest_form_value(), _stage_dict(), _transition_dict(), _validate_supplementary_binding(), APITestCase (+17 more)
 
@@ -968,7 +968,7 @@ Nodes (8): ASOUDWorkflowDefinition, _parse_requirements(), normalize_module_key(
 Cohesion: 0.26
 Nodes (4): Base, _employee(), TestHrReviewTask, _user()
 
-### Community 114 - "directive_access.py"
+### Community 114 - "is_system_admin"
 Cohesion: 0.16
 Nodes (14): notify_overdue(), replay_completed(), active_user(), _admin_in_company(), can_read(), directive_for(), file_permission(), guard_write() (+6 more)
 
@@ -1012,7 +1012,7 @@ Nodes (28): complete(), create_hr_lead(), status(), TestFirstOfficeSetup, block_
 Cohesion: 0.20
 Nodes (21): _access(), apply_import(), delete_unit(), employee_photo(), list_designations(), list_employees(), preview_delete_position(), preview_delete_unit() (+13 more)
 
-### Community 125 - "request_mode"
+### Community 125 - "form_name"
 Cohesion: 0.10
 Nodes (25): remove_builtin(), store(), TestStageForms, builtin_key(), _bundle(), catalog(), catalog_rows(), ensure_builtin() (+17 more)
 
@@ -1036,7 +1036,7 @@ Nodes (19): catalog_rows(), _encoded(), attrs(), compact(), encode_field(), stat
 Cohesion: 0.12
 Nodes (18): escalation_violation(), active_named_admins(), admin_change_violation(), guard_user_change(), guard_user_trash(), holds_admin_role(), is_active_admin(), _lock_admins() (+10 more)
 
-### Community 132 - "request_native_documents.py"
+### Community 132 - "request_followup_runtime.py"
 Cohesion: 0.11
 Nodes (21): _users_for_roles(), marker(), _activity(), _alert_users(), _close(), confirm(), create_followup(), create_hr_review_task() (+13 more)
 
@@ -1048,7 +1048,7 @@ Nodes (15): activation_requirements(), _condition_is_dict(), design_details_summ
 Cohesion: 0.31
 Nodes (12): capture(), decide(), _insert_checkin(), parse_device_time(), _result(), review_access(), review_flags(), _site_time() (+4 more)
 
-### Community 135 - "create_first_office"
+### Community 135 - "list_offices"
 Cohesion: 0.14
 Nodes (7): logout(), _require_session(), select_office(), start_personnel_representation(), list_offices(), TestLogout, TestOfficeNavigation
 
@@ -1104,7 +1104,7 @@ Nodes (20): _as_dict(), _can_reach_end(), _config(), _in_cycle(), _outgoing(), r
 Cohesion: 0.16
 Nodes (21): get_wait_options(), audit(), binding(), blocked_message(), destination(), dispatch(), _fail_past(), failed() (+13 more)
 
-### Community 149 - "forbid_run"
+### Community 149 - "assert_design_editable"
 Cohesion: 0.24
 Nodes (3): ASOUDWorkflowStage, ASOUDWorkflowTransition, assert_design_editable()
 
@@ -1152,7 +1152,7 @@ Nodes (20): build(), params(), test_absent_required_parameter(), test_build_punc
 Cohesion: 0.14
 Nodes (13): minutes_overlap(), parse_hhmm(), _dry_run_leave_application(), evaluate_leave(), _hrms_holiday_list(), _iso(), _leave_application_on(), other_segments() (+5 more)
 
-### Community 161 - "copy"
+### Community 161 - "test_request_serializer.py"
 Cohesion: 0.13
 Nodes (14): default_summary(), first_per_key(), masked_values(), overlay_sensitive(), strip_refs(), with_attachment_refs(), test_a_field_already_sensitive_in_the_workflow_stays_sensitive(), test_attachment_refs_are_added_to_a_copy() (+6 more)
 
@@ -1292,7 +1292,7 @@ Nodes (14): amount_row(), config(), note_row(), test_blank_text_sample_is_a_miss
 Cohesion: 0.24
 Nodes (18): _graph(), _instance(), _stages(), test_backfill_consistent_when_graph_matches_execution(), test_backfill_inconsistent_when_current_stage_orphan(), test_backfill_inconsistent_when_current_stage_unreachable(), test_backfill_inconsistent_when_task_stage_missing(), test_backfill_inconsistent_without_single_start() (+10 more)
 
-### Community 198 - "validate_rows"
+### Community 198 - "asoud_organization_chart.py"
 Cohesion: 0.14
 Nodes (10): ASOUDOrganizationChart, reset_revision(), validate_rows(), normalize_assignments(), resolve_employee(), validate_position_units(), test_hierarchy(), test_invalid_hierarchy() (+2 more)
 
@@ -1388,7 +1388,7 @@ Nodes (10): _row(), SecretariatMemberFixture, TestSecretariatMemberEligibility, 
 Cohesion: 0.18
 Nodes (11): effective_stage_position(), new_stage_position_below(), _new_stages(), test_add_condition_branch_still_offsets_by_180(), test_add_workflow_stage_after_user_positioned_previous(), test_add_workflow_stage_places_new_stage_below_previous(), test_effective_position_none_counts_as_zero(), test_effective_position_unset_uses_default_column() (+3 more)
 
-### Community 223 - "services/workflow_templates.py"
+### Community 223 - "test_workflow_template_copy.py"
 Cohesion: 0.31
 Nodes (9): appearance(), graph_plan(), rebind(), graph(), test_appearance_validates_without_touching_design(), test_copy_has_fresh_graph_references_and_does_not_mutate_source(), test_dangling_routes_are_rejected(), test_identity_and_graph_size_limits() (+1 more)
 
@@ -1432,7 +1432,7 @@ Nodes (19): _company_user(), ConfidentialCase, _detail_as(), _graph_fingerprint(
 Cohesion: 0.21
 Nodes (10): _form_stage_or_none(), TemplateSpec, _approval_config(), _create_definition(), _create_or_adopt_definition(), _ensure_definition(), _ensure_native_workflow(), _form_config() (+2 more)
 
-### Community 236 - "office_account_invitation.py"
+### Community 236 - "account_state.py"
 Cohesion: 0.26
 Nodes (8): ensure(), mark_password_changed(), set_must_change(), issue(), _send_email(), _send_sms(), validate_channels(), registered_contact()
 
@@ -1484,7 +1484,7 @@ Nodes (4): _guard_auto_chain(), chain_limit(), chain_too_long(), test_limit_is_t
 Cohesion: 0.14
 Nodes (20): choose_route(), normalize(), request_mode(), test_document_and_stage_contracts_are_unchanged(), test_explicit_modes_are_retained(), test_fixed_requires_a_real_identifier(), test_invalid_explicit_mode_is_not_a_legacy_fallback(), test_invalid_modes_are_still_refused() (+12 more)
 
-### Community 250 - "ended_employees"
+### Community 250 - "exit.py"
 Cohesion: 0.14
 Nodes (11): TestExitExecution, apply(), assert_no_open_settlement(), build(), check(), _day(), _open_requests(), _optional_text() (+3 more)
 
@@ -1576,7 +1576,7 @@ Nodes (21): may_add_comment(), visible_comments(), add_comment(), _author_names(
 Cohesion: 0.25
 Nodes (11): _document_workflow_stages(), _stage_rows(), build_stages(), _stage_status(), _text(), by_name(), task(), test_four_statuses() (+3 more)
 
-### Community 273 - "datetime"
+### Community 273 - "gregorian_to_jalali"
 Cohesion: 0.12
 Nodes (15): date_label(), current_jalali_year(), gregorian_to_jalali(), jalali_fiscal_period(), jalali_to_gregorian(), attendance_label(), clock(), jalali_date() (+7 more)
 
@@ -1632,7 +1632,7 @@ Nodes (3): demo_leave_dates(), _request_plans(), TestDemoLeaveDates
 Cohesion: 0.05
 Nodes (40): add_condition_branch(), add_workflow_stage(), _assert_stage_in_definition(), connect_workflow_stages(), create_workflow_draft(), _create_workflow_draft(), delete_workflow(), _design_payload() (+32 more)
 
-### Community 289 - "hashlib"
+### Community 289 - "hiring_order_workflow.py"
 Cohesion: 0.14
 Nodes (12): _letterhead(), run_guarded(), _finalize(), on_instance_update(), _record_failure(), _store(), submit(), validate_workflow() (+4 more)
 
@@ -1888,7 +1888,7 @@ Nodes (5): _graph(), test_approval_persian_labels_still_match(), test_system_act
 Cohesion: 0.17
 Nodes (10): روش توسعه ماژول جدید, کاتالوگ فارسی مجوزهای آسود, Account and application behavior, Adding modules and documents, Common contract, Explicitly not claimed as complete, Office-bound access templates and user accounts, Office-managed account lifecycle (+2 more)
 
-### Community 359 - "secretariat_scope.py"
+### Community 359 - "secretariat_create.py"
 Cohesion: 0.12
 Nodes (34): saved_offices(), _data(), get(), history(), _read(), _reverse(), _state(), _units() (+26 more)
 
@@ -2188,7 +2188,7 @@ Nodes (22): finalize_contract(), get_contract_field_catalog(), get_contract_prin
 Cohesion: 0.40
 Nodes (4): Acceptance evidence, Approval destinations verification — 2026-11-11, Changed files in this task, Findings and minimal repair
 
-### Community 541 - "services/workflow_templates.py"
+### Community 541 - "responses.py"
 Cohesion: 0.09
 Nodes (18): catalog(), create_from_template(), TestWorkflowTemplates, request_permission(), request_rest_permission(), _ack_notification(), Operation, _read_draft() (+10 more)
 
@@ -2224,17 +2224,17 @@ Nodes (5): leave_type_category(), leave_subject(), build_subject(), build_subjec
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `success()` connect `success` to `hr.py`, `warehouse`, `v1/personnel_file.py`, `workflow_request.py`, `access_profiles.py`, `save_party`, `get_request`, `execute_mutation`, `How a method is classified`, `buying.py`, `complete_workflow_task`, `TestOfficePermissionProfiles`, `employment_contracts.py`, `save_form`, `forms.py`, `form_excel.py`, `get_personnel`, `person_identity.py`, `v1/salary_change_orders.py`, `company`, `setup.py`, `directives.py`, `services/setup_reset.py`, `request_access.py`, `secretariat_create.py`, `success`, `personnel.py`, `sales_orders.py`, `account.py`, `TestSecretariats`, `role_management.py`, `APITestCase`, `v1/employment_certificates.py`, `self_service.py`, `save_chart`, `run_financial_report`, `services/first_office_setup.py`, `organization.py`, `request_mode`, `create_first_office`, `role_access.py`, `calendar.py`, `v1/personnel_introduction_letters.py`, `.login`, `test_directive_paging.py`, `support.py`, `services/workflow_wait.py`, `v1/hr_onboarding.py`, `pos.py`, `TestAccountOps`, `send_employee_invitation`, `act`, `save_stage_settings`, `leave_balance.py`, `auth.py`, `daily_work.py`, `frappe`, `TestRecovery`, `services/personnel_bank.py`, `v1/secretariat_workflows.py`, `save_stage_routes`, `test_login_onboarding.py`, `manifest`, `get_workflow_design`, `services/onboarding.py`, `v1/document_templates.py`, `TestPersonnelInsuranceCoverage`, `company_access`, `start_workflow_instance`, `workflow_task_recovery.py`, `company`, `services/workflow_templates.py`?**
-  _High betweenness centrality (0.041) - this node is a cross-community bridge._
+- **Why does `success()` connect `success` to `hr.py`, `warehouse`, `v1/personnel_file.py`, `workflow_request.py`, `access_profiles.py`, `save_party`, `get_request`, `execute_mutation`, `How a method is classified`, `buying.py`, `complete_workflow_task`, `TestOfficePermissionProfiles`, `employment_contracts.py`, `save_form`, `forms.py`, `form_excel.py`, `get_personnel`, `person_identity.py`, `require_company`, `v1/hiring_orders.py`, `setup.py`, `directives.py`, `services/setup_reset.py`, `request_access.py`, `services/secretariat_members.py`, `hr_self_service.py`, `personnel.py`, `sales_orders.py`, `account.py`, `TestSecretariats`, `role_management.py`, `json`, `v1/employment_certificates.py`, `self_service.py`, `save_chart`, `run_financial_report`, `services/first_office_setup.py`, `organization.py`, `form_name`, `list_offices`, `role_access.py`, `calendar.py`, `v1/personnel_introduction_letters.py`, `.login`, `test_directive_paging.py`, `support.py`, `services/workflow_wait.py`, `v1/hr_onboarding.py`, `pos.py`, `TestAccountOps`, `send_employee_invitation`, `act`, `save_stage_settings`, `leave_balance.py`, `auth.py`, `daily_work.py`, `frappe`, `TestRecovery`, `services/personnel_bank.py`, `v1/secretariat_workflows.py`, `save_stage_routes`, `test_login_onboarding.py`, `manifest`, `get_workflow_design`, `services/onboarding.py`, `v1/document_templates.py`, `TestPersonnelInsuranceCoverage`, `company_access`, `start_workflow_instance`, `workflow_task_recovery.py`, `company`, `responses.py`?**
+  _High betweenness centrality (0.042) - this node is a cross-community bridge._
 - **What connects `PYTHONPATH`, `asoud_erp`, `API route: request` to the rest of the system?**
   _622 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `hr.py` be split into smaller, more focused modules?**
   _Cohesion score 0.09183673469387756 - nodes in this community are weakly interconnected._
-- **Why does `APITestCase` connect `APITestCase` to `hr.py`, `warehouse`, `v1/personnel_file.py`, `automatic_action_runtime.py`, `TestRequestVoid`, `save_party`, `get_request`, `execute_mutation`, `buying.py`, `complete_workflow_task`, `apply`, `TestDocumentTemplates`, `setup_tenancy`, `save_form`, `.create`, `v1/salary_change_orders.py`, `TestRequestVoid`, `company`, `directives.py`, `services/setup_reset.py`, `get_workflow_instance`, `request_access.py`, `make_definition`, `TestDirectiveStartProgressAndReminders`, `CertificateCase`, `success`, `test_request_comment_visibility.py`, `sales_orders.py`, `account.py`, `TestSecretariats`, `v1/employment_certificates.py`, `valid_pdf_bytes`, `save_chart`, `test_confidential_fields.py`, `run_financial_report`, `request_mode`, `run`, `TestPersonnelIdentityForms`, `create_first_office`, `ensure_erpnext_base_data`, `calendar.py`, `open_task`, `v1/personnel_introduction_letters.py`, `.login`, `support.py`, `personnel_representation.py`, `v1/hr_onboarding.py`, `TestAiAssistant`, `ensure_system_templates`, `UnlinkedWorkflowAccessTest`, `TestAccountOps`, `TestDesignGuard`, `act`, `save_stage_settings`, `frappe`, `_row`, `.submit`, `test_phase_a_acceptance.py`, `v1/secretariat_workflows.py`, `save_stage_routes`, `test_login_onboarding.py`, `record`, `manifest`, `get_workflow_design`, `TestSpecialisedCompletionGuard`, `get_link_options`, `TestModuleRollback`, `list_my_requests`, `success`, `TestFirstOfficeError`, `start_workflow_instance`, `_NonPersianFailingExecutor`, `TestPartyWriteCompanyScope`, `TestWorkflowStartPhase3`, `TestSensitiveValues`, `.approve_form`, `company`, `services/workflow_templates.py`?**
-  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+- **Why does `FakeDoc` connect `FakeDoc` to `importlib`, `install`, `tests/__init__.py`, `test_request_templates_engine.py`, `tests/test_workflow_graph_snapshot.py`, `test_automatic_action_loop.py`, `test_workflow_wait_past.py`, `test_workflow_design_editable.py`, `test_workflow_next_stage.py`, `_fake_site.py`?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._
 - **Should `warehouse` be split into smaller, more focused modules?**
   _Cohesion score 0.08907563025210084 - nodes in this community are weakly interconnected._
-- **Why does `require_company()` connect `v1/salary_change_orders.py` to `hr.py`, `workflow_request.py`, `save_party`, `How a method is classified`, `workflow_submission_source.py`, `buying.py`, `asoud_floating_detail.py`, `employment_contracts.py`, `save_form`, `forms.py`, `form_excel.py`, `get_personnel`, `person_identity.py`, `office_permission_profiles.py`, `company`, `has_grant`, `setup.py`, `directives.py`, `request_access.py`, `personnel.py`, `sales_orders.py`, `account.py`, `APITestCase`, `v1/employment_certificates.py`, `run_financial_report`, `services/first_office_setup.py`, `organization.py`, `request_mode`, `attendance_capture.py`, `role_access.py`, `calendar.py`, `v1/personnel_introduction_letters.py`, `support.py`, `services/workflow_wait.py`, `pos.py`, `send_employee_invitation`, `validate_rows`, `leave_balance.py`, `auth.py`, `daily_work.py`, `frappe`, `save_stage_routes`, `get_workflow_design`, `services/onboarding.py`, `v1/document_templates.py`, `workflow_user_action.py`, `success`, `company_access`, `start_workflow_instance`, `company`, `services/workflow_templates.py`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+- **Why does `APITestCase` connect `json` to `hr.py`, `warehouse`, `v1/personnel_file.py`, `automatic_action_runtime.py`, `TestRequestVoid`, `save_party`, `get_request`, `execute_mutation`, `buying.py`, `complete_workflow_task`, `.day`, `TestDocumentTemplates`, `setup_tenancy`, `save_form`, `.create`, `require_company`, `NativeResult`, `v1/hiring_orders.py`, `directives.py`, `services/setup_reset.py`, `.submit_confidential`, `request_access.py`, `make_definition`, `TestDirectiveStartProgressAndReminders`, `CertificateCase`, `hr_self_service.py`, `test_request_comment_visibility.py`, `sales_orders.py`, `account.py`, `TestSecretariats`, `v1/employment_certificates.py`, `valid_pdf_bytes`, `save_chart`, `test_confidential_fields.py`, `run_financial_report`, `form_name`, `run`, `TestPersonnelIdentityForms`, `list_offices`, `ensure_erpnext_base_data`, `calendar.py`, `open_task`, `v1/personnel_introduction_letters.py`, `.login`, `support.py`, `personnel_representation.py`, `v1/hr_onboarding.py`, `TestAiAssistant`, `ensure_system_templates`, `UnlinkedWorkflowAccessTest`, `TestAccountOps`, `TestDesignGuard`, `act`, `save_stage_settings`, `frappe`, `_row`, `.submit`, `test_phase_a_acceptance.py`, `v1/secretariat_workflows.py`, `save_stage_routes`, `test_login_onboarding.py`, `record`, `manifest`, `get_workflow_design`, `TestSpecialisedCompletionGuard`, `TestFormRecordSources`, `TestModuleRollback`, `TestRequestList`, `success`, `TestFirstOfficeError`, `start_workflow_instance`, `._submit`, `TestPartyWriteCompanyScope`, `TestWorkflowStartPhase3`, `TestSensitiveValues`, `.approve_form`, `company`, `responses.py`?**
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Should `test_personnel.py` be split into smaller, more focused modules?**
   _Cohesion score 0.09116809116809117 - nodes in this community are weakly interconnected._
