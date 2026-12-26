@@ -247,7 +247,15 @@ def state() -> dict:
 
 
 def ensure() -> dict:
+    from asoud_erp.api.v1.detail_group import seed_default_detail_groups
+
     records = fixture_records()
+    # ERPNext's test company is shared by HTTP fixtures that need an ASOUD office.
+    selected_company = company()
+    if not frappe.db.exists("ASOUD Company Setup", selected_company):
+        frappe.get_doc({"doctype": "ASOUD Company Setup", "company": selected_company,
+                        "office_type": "Legal"}).insert()
+    seed_default_detail_groups()
     approver = frappe.db.get_value("Employee", {"user_id": "asoud.approver@example.com"}, "name")
     ensure_user_roles("e2e.admin@example.com", ["System Manager"])
     ensure_user_roles("e2e.accounts@example.com", ["Accounts Manager"])
@@ -259,9 +267,9 @@ def ensure() -> dict:
     ensure_second_company()
     # System Manager is not office membership. This fixture manages its own
     # explicitly assigned office, not every company created on the test site.
-    ensure_company_permission('e2e.admin@example.com', company())
-    ensure_company_permission("e2e.accounts@example.com", company())
-    ensure_company_permission("e2e.hr@example.com", company())
+    ensure_company_permission('e2e.admin@example.com', selected_company)
+    ensure_company_permission("e2e.accounts@example.com", selected_company)
+    ensure_company_permission("e2e.hr@example.com", selected_company)
     frappe.db.commit()
     result = state()
     result["fixture_approver"] = approver
@@ -366,6 +374,9 @@ def main() -> None:
             people = frappe.get_all(PARTY, filters={"company": selected, "display_name": title},
                                     fields=["name", "person_identity"])
             for record in people:
+                frappe.db.delete("ASOUD Floating Detail", {
+                    "linked_doctype": PARTY, "linked_document": record.name,
+                })
                 frappe.db.delete(PARTY, {"name": record.name})
                 if record.person_identity and not frappe.db.exists(PARTY, {"person_identity": record.person_identity}):
                     frappe.db.delete(IDENTITY, {"name": record.person_identity, "organization": selected})
@@ -537,24 +548,26 @@ def main() -> None:
             unit = frappe.get_doc(dict(doctype="Department", **filters)).insert().name
         frappe.db.commit()
         result = {"unit": unit}
-    elif action in {"secretariat-grant-test-hr", "secretariat-revoke-test-hr"}:
+    elif action in {"secretariat-grant-test-hr", "secretariat-revoke-test-hr",
+                    "person-identity-grant-test-hr", "person-identity-revoke-test-hr"}:
         user = frappe.get_doc("User", "e2e.admin@example.com")
         role = next((row for row in user.roles if row.role == "HR Manager"), None)
         added = False
-        if action == "secretariat-grant-test-hr" and role is None:
+        if action.endswith("-grant-test-hr") and role is None:
             user.add_roles("HR Manager")
             added = True
-        elif action == "secretariat-revoke-test-hr" and role is not None:
+        elif action.endswith("-revoke-test-hr") and role is not None:
             user.remove_roles("HR Manager")
         frappe.db.commit()
         result = {"added": added}
-    elif action in {"secretariat-grant-second-office", "secretariat-revoke-second-office"}:
+    elif action in {"secretariat-grant-second-office", "secretariat-revoke-second-office",
+                    "hr-manager-grant-second-office", "hr-manager-revoke-second-office"}:
         rule = {"user": "e2e.admin@example.com", "allow": "Company", "for_value": ensure_second_company(),
                 "apply_to_all_doctypes": 1}
         name = frappe.db.exists("User Permission", rule)
-        if action == "secretariat-grant-second-office" and not name:
+        if action.endswith("-grant-second-office") and not name:
             name = frappe.get_doc(dict(doctype="User Permission", **rule)).insert(ignore_permissions=True).name
-        elif action == "secretariat-revoke-second-office" and name and name == options.get("grant"):
+        elif action.endswith("-revoke-second-office") and name and name == options.get("grant"):
             frappe.delete_doc("User Permission", name, ignore_permissions=True)
         else:
             name = None

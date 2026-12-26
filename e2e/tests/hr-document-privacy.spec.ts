@@ -22,8 +22,12 @@ test('HR snapshot reads and print mask payroll and enforce office scope over HTT
       const prefix = `asoud_erp.api.v1.${certificate ? 'employment_certificates' : hiring ? 'hiring_orders' : 'salary_change_orders'}.`;
       const detail = certificate ? 'get_certificate' : hiring ? 'get_hiring_order' : 'get_salary_change_order';
       const print = certificate ? detail : hiring ? 'print_hiring_order' : 'print_salary_change_order';
-      // The administrator session has no Employee and still sees authorized payroll data.
-      expect(JSON.stringify(await admin.read(prefix + detail, { name: row.name }))).toContain('987654321');
+      // Office membership applies even to the administrator session without an Employee.
+      if (row.company === state.company) {
+        expect(JSON.stringify(await admin.read(prefix + detail, { name: row.name }))).toContain('987654321');
+      } else {
+        expect((await admin.get(prefix + detail, { name: row.name })).status).toBe(403);
+      }
       for (const method of new Set([detail, print])) {
         expect((await employee.post(prefix + method, { name: row.name })).status).toBe(403);
         const response = await hr.post(prefix + method, { name: row.name });

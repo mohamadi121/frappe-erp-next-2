@@ -134,10 +134,11 @@ test('compensation draft list enforces document and company scope over HTTP', as
   const outsider = await api.login('outsider');
   const office = await signIn(baseURL, extra.office);
   const args = { company: state.company, employee: extra.nativeEmployee };
-  const report = await admin.read<{ employee_id: string; can_edit: boolean; records: unknown[] }>(method, args);
+  const report = await office.read<{ employee_id: string; can_edit: boolean; records: unknown[] }>(method, args);
   expect(report.employee_id).toBe(extra.nativeEmployee);
   expect(report.records).toEqual([]);
   expect(report.can_edit).toBe(false); // The fixture Employee has no payroll assignment.
+  refused(await admin.get(method, args), 'System Manager without native Employee read permission');
   refused(await outsider.get(method, args), 'no HR role');
   refused(await office.get(method, {...args, company: state.second_company}), 'other office');
 });

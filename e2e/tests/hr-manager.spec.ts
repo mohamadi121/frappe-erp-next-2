@@ -9,7 +9,7 @@ import { expect, test } from '../support/fixtures';
 import type { ApiSession } from '../support/api';
 import { ASOUD, METHOD, errorText } from '../support/api';
 import { PREFIX } from '../support/config';
-import { loadState } from '../support/state';
+import { loadState, sitePrep } from '../support/state';
 
 const state = loadState();
 const SECOND_TITLE = `${PREFIX} تعریف شرکت دوم`;
@@ -150,20 +150,24 @@ test.describe('HR Manager read-only manager screens', () => {
   test('another company is refused with 403 "Company access denied"', async ({ api }) => {
     const hr = await api.login('hr');
     const admin = await api.login('admin');
-    const foreign = await secondCompanyDefinition(admin);
-    for (const call of [
-      { method: READS.setupStatus, params: { company: state.second_company } },
-      { method: READS.list, params: { company: state.second_company } },
-      { method: READS.design, params: { definition: foreign } },
-      { method: READS.conditionFields, params: { definition: foreign } },
-    ]) {
-      const result = await hr.get(call.method, call.params);
-      expect(result.status, `${call.method} for the other company`).toBe(403);
-      expect(errorText(result), call.method).toContain('Company access denied');
+    const { grant } = sitePrep<{ grant: string | null }>('hr-manager-grant-second-office');
+    try {
+      const foreign = await secondCompanyDefinition(admin);
+      for (const call of [
+        { method: READS.setupStatus, params: { company: state.second_company } },
+        { method: READS.list, params: { company: state.second_company } },
+        { method: READS.design, params: { definition: foreign } },
+        { method: READS.conditionFields, params: { definition: foreign } },
+      ]) {
+        const result = await hr.get(call.method, call.params);
+        expect(result.status, `${call.method} for the other company`).toBe(403);
+        expect(errorText(result), call.method).toContain('Company access denied');
+      }
+      const design = await admin.read<{ stages: unknown[] }>(READS.design, { definition: foreign });
+      expect(design.stages.length).toBeGreaterThan(0);
+    } finally {
+      if (grant) sitePrep('hr-manager-revoke-second-office', { grant });
     }
-    // The System Manager still reads it: the refusal is the company boundary, not a broken definition.
-    const design = await admin.read<{ stages: unknown[] }>(READS.design, { definition: foreign });
-    expect(design.stages.length).toBeGreaterThan(0);
   });
 
   for (const write of WRITES) {

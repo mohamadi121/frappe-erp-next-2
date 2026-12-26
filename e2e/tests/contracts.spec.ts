@@ -74,10 +74,23 @@ test('employment contracts API enforces permissions, search normalization, and i
     expect(finalPrintBefore.draft_banner).toBeNull();
     expect(finalPrintBefore.html).not.toContain('پیش‌نویس ـ فاقد اعتبار نهایی');
 
-    // Republish contract template with mutated clauses
-    await admin.mutate(prefix + 'publish_contract_template', {
-      company: state.company, template_id: res.template_id, change_note: 'تغییر نسخه پس از صدور قرارداد',
+    // Publish a changed draft and verify that the issued document uses its original snapshot.
+    const template = await admin.read<{
+      version: number; draft_version: number; title: string; clauses: unknown[]; salary_rows: unknown[];
+    }>(prefix + 'get_contract_template', { company: state.company, template_id: res.template_id });
+    const edited = await admin.mutate<{ draft_version: number }>(prefix + 'save_contract_template', {
+      company: state.company, title: template.title, expected_version: template.draft_version,
+      clauses: [...template.clauses, {
+        id: 'e2e_version_clause', title: 'ماده نسخه جدید',
+        body: 'این ماده پس از صدور قرارداد آزمون افزوده شد.', order: template.clauses.length + 1,
+      }],
+      salary_rows: template.salary_rows,
     });
+    const published = await admin.mutate<{ version: number }>(prefix + 'publish_contract_template', {
+      company: state.company, template_id: res.template_id, expected_version: edited.draft_version,
+      change_note: 'تغییر نسخه پس از صدور قرارداد',
+    });
+    expect(published.version).toBeGreaterThan(template.version);
 
     const finalPrintAfter = await hr.read<{ html: string }>(
       prefix + 'get_contract_print', { contract_id: res.id }
