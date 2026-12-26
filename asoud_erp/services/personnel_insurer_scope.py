@@ -1,5 +1,7 @@
 """Eligibility and office policy for the standard Employee Health Insurance master."""
 
+import json
+
 import frappe
 
 from asoud_erp.services.insurance_metadata import (
@@ -200,8 +202,10 @@ def insurer_version_denials(user):
     def denied(doctype, sql):
         return f"(`tabVersion`.ref_doctype = {frappe.db.escape(doctype)} AND {sql})"
 
-    fields = " OR ".join("`tabVersion`.data LIKE " + frappe.db.escape(f'%"{field}"%', percent=False)
-                         for field in INSURANCE_VERSION_FIELDS)
+    fields = " OR ".join(
+        f"LOCATE({frappe.db.escape(json.dumps(field))}, `tabVersion`.data) > 0"
+        for field in INSURANCE_VERSION_FIELDS
+    )
     return [
         denied(PROVIDER, f"{parent} NOT IN (SELECT name FROM `tab{PROVIDER}` "
                f"WHERE COALESCE(`{PROVIDER_OFFICE}`, '') = '' OR `{PROVIDER_OFFICE}` IN ({offices}))"),

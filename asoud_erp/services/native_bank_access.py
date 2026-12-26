@@ -277,8 +277,9 @@ def bank_version_query(user=None):
         return ""
     protected = insurer_version_denials(user)
     for doctype, fields in BANK_FIELDS_BY_DOCTYPE.items():
-        field_terms = " OR ".join("`tabVersion`.data LIKE " + frappe.db.escape(f'%"{field}"%', percent=False)
-                                  for field in fields)
+        field_terms = " OR ".join(
+            f"LOCATE({frappe.db.escape(json.dumps(field))}, `tabVersion`.data) > 0" for field in fields
+        )
         protected.append(f"(`tabVersion`.ref_doctype = {frappe.db.escape(doctype)} AND ({field_terms}))")
     condition = " OR ".join(protected)
     _deny_shared_protected_list("Version", user, condition)
