@@ -37,6 +37,8 @@ def options(company):
 
 
 def add(company, title):
+    if not isinstance(title, str):
+        frappe.throw("عنوان شغلی را با حروف فارسی وارد کنید.")
     title = " ".join((title or "").replace("ي", "ی").replace("ك", "ک").split())
     if not persian_designation(title) or len(title) > 100:
         frappe.throw("عنوان شغلی را با حروف فارسی وارد کنید.")
