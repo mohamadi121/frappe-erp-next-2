@@ -81,7 +81,16 @@ def _is_money(field):
     return field.get('type') == 'Money'
 
 
-def original_request_fields(definition):
+def original_request_fields(definition, *, instance=None):
+    from asoud_erp.services.workflow_graph_snapshot import load, require_stage
+    from asoud_erp.services.workflow_routes import select_route
+
+    snapshot = load(instance) if instance is not None else None
+    if snapshot is not None:
+        start = next((row['name'] for row in snapshot['stages'] if row['stage_type'] == 'Start'), None)
+        target = select_route([row for row in snapshot['transitions'] if row['from_stage'] == start], source_type='Start')
+        stage = require_stage(instance, target) if target else None
+        return json.loads(stage.config_json or '{}').get('form_fields', []) if stage and stage.stage_type == 'User Task' else []
     from asoud_erp.api.v1.workflow_request import _fields_by_name
 
     return _fields_by_name(definition)
@@ -120,13 +129,15 @@ def _fields(fields, source, stage='', stage_title='', currency=None):
     return result
 
 
-def catalog(definition, stage, *, stage_types=('Condition',)):
+def catalog(definition, stage, *, stage_types=('Condition',), instance=None):
     from asoud_erp.services.form_schema import fields
+    from asoud_erp.services.workflow_graph_snapshot import load
 
     workflow = frappe.get_doc('ASOUD Workflow Definition', definition)
-    stages = frappe.get_all('ASOUD Workflow Stage', filters={'workflow_definition': definition},
+    snapshot = load(instance) if instance is not None else None
+    stages = [frappe._dict(row) for row in snapshot['stages']] if snapshot is not None else frappe.get_all('ASOUD Workflow Stage', filters={'workflow_definition': definition},
         fields=['name', 'stage_type', 'stage_title', 'config_json'], limit_page_length=201)
-    edges = frappe.get_all('ASOUD Workflow Transition', filters={'workflow_definition': definition},
+    edges = [frappe._dict(row) for row in snapshot['transitions']] if snapshot is not None else frappe.get_all('ASOUD Workflow Transition', filters={'workflow_definition': definition},
         fields=['from_stage', 'to_stage'], limit_page_length=1001)
     if len(stages) > 200 or len(edges) > 1000:
         frappe.throw('اندازهٔ طراحی گردش کار بیش از حد مجاز است.')
@@ -143,7 +154,7 @@ def catalog(definition, stage, *, stage_types=('Condition',)):
         # Legacy request fields are owned by the existing first form task.
         # Keep its original field keys/options, rather than guessing from labels.
         if workflow.target_doctype == 'ASOUD Workflow Request':
-            legacy = _fields(original_request_fields(definition), 'Original', currency=currency)
+            legacy = _fields(original_request_fields(definition, instance=instance), 'Original', currency=currency)
             result = list({row['source_field']: row for row in [*result, *legacy]}.values())
     prior = guaranteed_predecessors(stages, edges, stage)
     for row in stages:

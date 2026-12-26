@@ -26,7 +26,7 @@ def _leave_graph():
         _stage("S", "Start", "شروع", {"trigger_type": "Manual", "initiator_roles": ["Employee"]}),
         _stage("U", "User Task", "ثبت", {"title": "ثبت", "activity_type": "Task", "assignment_type": "Initiator"}),
         _stage("A", "Approval", "تأیید", {"title": "تأیید", "approval_mode": "All",
-                                          "assignment_type": "Role", "approver_roles": ["Employee"]}),
+                                          "assignment_type": "Role", "approver_roles": ["Employee"], "allow_reject": True, "allow_return": True}),
         _stage("T2", "User Task", "بررسی", {"title": "بررسی", "activity_type": "Task", "assignment_type": "Initiator"}),
         _stage("ER", "End", "رد", {"title": "رد", "outcome": "Rejected"}),
         _stage("EC", "End", "تکمیل", {"title": "تکمیل", "outcome": "Completed"}),
@@ -78,7 +78,7 @@ def test_return_path_goes_back_to_user_task_and_waits():
     assert [step["stage"] for step in result["steps"]] == ["S", "U", "A", "U"]
     assert result["status"] == "needs_decision"
     assert result["waiting_stage"] == "U"
-    assert result["allowed_actions"] == ["Complete", "Reject", "Return"]
+    assert result["allowed_actions"] == ["Complete"]
     assert result["outcome"] is None
 
 
@@ -118,7 +118,7 @@ def test_invalid_action_message_uses_persian_label():
     stages = [
         _stage("S", "Start", "شروع", {"trigger_type": "Manual", "initiator_roles": ["Employee"]}),
         _stage("A", "Approval", "تأیید", {"title": "تأیید", "approval_mode": "All",
-                                          "assignment_type": "Role", "approver_roles": ["Employee"]}),
+                                          "assignment_type": "Role", "approver_roles": ["Employee"], "allow_reject": True, "allow_return": True}),
         _stage("E", "End", "پایان", {"title": "پایان", "outcome": "Completed"}),
     ]
     transitions = [_edge("e1", "S", "A"), _edge("e2", "A", "E", action="Approve", label="تأیید")]
@@ -134,7 +134,7 @@ def test_loop_guard_stops_after_two_hundred_steps():
         _stage("S", "Start", "شروع", {"trigger_type": "Manual", "initiator_roles": ["Employee"]}),
         _stage("U", "User Task", "ثبت", {"title": "ثبت", "activity_type": "Task", "assignment_type": "Initiator"}),
         _stage("A", "Approval", "تأیید", {"title": "تأیید", "approval_mode": "All",
-                                          "assignment_type": "Role", "approver_roles": ["Employee"]}),
+                                          "assignment_type": "Role", "approver_roles": ["Employee"], "allow_reject": True, "allow_return": True}),
     ]
     transitions = [
         _edge("e1", "S", "U", seq=1),

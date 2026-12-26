@@ -21,6 +21,7 @@ from asoud_erp.services.automatic_action_metadata import (
 )
 from asoud_erp.services.automatic_action_policy import VARIABLE, resolve, retry_delay
 from asoud_erp.services.document_templates import build_document
+from asoud_erp.services.workflow_graph_snapshot import require_stage
 
 RECEIPT = "ASOUD Action Execution"
 
@@ -484,7 +485,7 @@ def _finish(receipt, instance, success):
     routes = json.loads(receipt.routes_json)
     target = routes.get("Success" if success else "Error")
     if target:
-        stage = frappe.get_doc("ASOUD Workflow Stage", target)
+        stage = require_stage(instance, target)
         # An error may route to a human task for correction or to an End stage to
         # terminate the process as failed; it must not silently continue elsewhere.
         if stage.workflow_definition != instance.workflow_definition or (

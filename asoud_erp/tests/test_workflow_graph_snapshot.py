@@ -19,7 +19,8 @@ def snap(monkeypatch):
     site = fake.Site()
     frappe, _utils = fake.install(site)
     monkeypatch.setitem(sys.modules, "frappe", frappe)
-    restore = fake.isolate(["asoud_erp.services.workflow_graph_snapshot"])
+    restore = fake.isolate(["asoud_erp.services.workflow_graph_snapshot",
+        "asoud_erp.services.workflow_wait", "asoud_erp.services.workflow_condition_binding"])
     module = importlib.import_module("asoud_erp.services.workflow_graph_snapshot")
     yield module, site, frappe
     restore()
@@ -77,6 +78,32 @@ def test_stage_for_reads_snapshot_not_live(snap):
     site.table("ASOUD Workflow Stage")["s-task"]["config_json"] = json.dumps({"form_fields": [{"key": "changed"}]})
     stage = module.stage_for(instance, "s-task")
     assert json.loads(stage.config_json) == {"form_fields": []}
+
+
+def test_wait_destination_uses_instance_snapshot(snap):
+    module, site, _ = snap
+    _graph(site)
+    instance = _instance(site, module.capture('def-1'))
+    site.table('ASOUD Workflow Transition')['t2']['to_stage'] = 'ghost'
+    from asoud_erp.services.workflow_wait import destination
+    assert destination('def-1', 's-task', instance=instance).name == 's-end'
+
+
+def test_empty_snapshot_is_corrupt(snap):
+    module, site, frappe = snap
+    with pytest.raises(frappe.ValidationError):
+        module.load(_instance(site, '{"stages": [], "transitions": []}'))
+
+
+def test_original_condition_fields_remain_frozen(snap):
+    module, site, _ = snap
+    _graph(site)
+    original = [{'key': 'original', 'type': 'Date'}]
+    site.table('ASOUD Workflow Stage')['s-task']['config_json'] = json.dumps({'form_fields': original})
+    instance = _instance(site, module.capture('def-1'))
+    site.table('ASOUD Workflow Stage')['s-task']['config_json'] = '{}'
+    from asoud_erp.services.workflow_condition_binding import original_request_fields
+    assert original_request_fields('def-1', instance=instance) == original
 
 
 def test_stage_for_falls_back_to_live_for_old_instance(snap):
