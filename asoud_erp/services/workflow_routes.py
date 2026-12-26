@@ -32,13 +32,20 @@ def allowed_actions(stage_type, settings):
 
 def select_route(edges, action=None, source_type=None):
     action = action_code(action)
+    if source_type == 'System Action' and action == 'Complete':
+        action = 'Success'
     if source_type == 'Condition':
         return select_boolean_transition([
             {'to_stage': edge['to_stage'], 'condition': config(edge.get('condition', edge.get('condition_json')))}
             for edge in edges], action == 'True')
     for edge in edges:
-        route = config(edge.get('condition', edge.get('condition_json'))).get('action') or edge.get('transition_label') or ''
+        configured = config(edge.get('condition', edge.get('condition_json'))).get('action')
+        route = configured or edge.get('transition_label') or ''
         route = action_code(route)
+        if source_type == 'System Action' and not configured and route not in {'Success', 'Error'}:
+            # Legacy automatic routes carry a display label (usually "Continue")
+            # but no decision. They remain the default successful route.
+            route = ''
         if action and route.casefold() == action.casefold():
             return edge['to_stage']
         if source_type == 'System Action' and action == 'Success' and not route:

@@ -68,8 +68,9 @@ def _assert_cancelled_own_task(doc) -> None:
         frappe.throw(_("این وظیفه دیگر باز نیست؛ گردش‌کار از این مرحله عبور کرده یا پایان یافته است."))
 
 
-def _assert_task_owner(doc) -> None:
-    _assert_cancelled_own_task(doc)
+def _assert_task_owner(doc, *, check_cancelled=True) -> None:
+    if check_cancelled:
+        _assert_cancelled_own_task(doc)
     _assert_generic_access(doc)
     if doc.assigned_to != frappe.session.user:
         frappe.throw(_("این کار به کاربر دیگری واگذار شده است؛ اجازهٔ تصمیم‌گیری ندارید."), frappe.PermissionError)
@@ -150,8 +151,8 @@ def _instance_summary(instance) -> dict:
 
 
 def _record_activity(doc, action: str, comment: str = "", *, reference_doctype=None, reference_name=None,
-                     change_json=None) -> None:
-    frappe.get_doc(
+                     change_json=None):
+    return frappe.get_doc(
         {
             "doctype": "ASOUD Workflow Activity",
             "workflow_instance": doc.workflow_instance,
@@ -1833,15 +1834,15 @@ def complete_workflow_task(
     instance = frappe.get_doc('ASOUD Workflow Instance', original.workflow_instance, for_update=True)
     current = frappe.get_doc('ASOUD Workflow Task', task, for_update=True)
     if not replay_only:
-        _assert_task_owner(current)
+        _assert_task_owner(current, check_cancelled=False)
     if scoped and current.status != 'Open' and action == 'Complete':
         check_actor(instance, current.workflow_stage, 'Complete', lock=True)
     replay = previous_completion(task, request_id, fingerprint=fingerprint)
     if replay:
         return success(replay)
-    _assert_task_owner(current)
     if instance.status != 'Running' or instance.current_stage != original.workflow_stage:
         frappe.throw('این وظیفه دیگر در مرحلهٔ جاری یک فرایند فعال نیست؛ وضعیت صفحه را تازه کنید.')
+    _assert_task_owner(current)
     original_config = json.loads(stage_for(instance, original.workflow_stage).config_json or '{}')
     versioned_action = original_config.get('action_contract_version') == 1
     if versioned_action:
@@ -1951,10 +1952,13 @@ def complete_workflow_task(
     doc.response_json = json.dumps(normalized_response, ensure_ascii=False)
     doc.completed_on = now_datetime()
     doc.save(ignore_permissions=True)
+    completion_activity = _record_activity(doc, action, doc.comment,
+        change_json=completion_change_json(request_id, fingerprint=fingerprint))
     def completed_result():
         result = {"task": doc.name, "instance_status": instance.status}
-        _record_activity(doc, action, doc.comment, change_json=completion_change_json(
-            request_id, fingerprint=fingerprint, result=result))
+        if request_id:
+            frappe.db.set_value('ASOUD Workflow Activity', completion_activity.name, 'change_json',
+                completion_change_json(request_id, fingerprint=fingerprint, result=result), update_modified=False)
         return success(result)
 
     action_labels = {

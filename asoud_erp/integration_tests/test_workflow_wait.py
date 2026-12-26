@@ -216,6 +216,13 @@ class TestWorkflowWait(APITestCase):
         previous = json.loads(task.config_json)
         previous['form_fields'] = []
         frappe.db.set_value('ASOUD Workflow Stage', task.name, 'config_json', json.dumps(previous))
+        # A frozen execution retains the source field despite live design edits.
+        waits.run(instance.name)
+        instance.reload()
+        self.assertEqual(instance.status, 'Running')
+        self.assertEqual(json.loads(instance.wait_snapshot_json)['scheduled_utc'], saved)
+        # Legacy instances without a graph still fail safely on a missing field.
+        instance.db_set('graph_snapshot_json', None)
         waits.run(instance.name)
         instance.reload()
         self.assertEqual(instance.status, 'Failed')

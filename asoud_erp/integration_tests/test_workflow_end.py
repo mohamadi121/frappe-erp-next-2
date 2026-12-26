@@ -132,9 +132,26 @@ class TestWorkflowEnd(APITestCase):
         end = stages['End3']
         frappe.get_doc({'doctype': 'ASOUD Workflow Transition', 'workflow_definition': definition,
             'from_stage': end.name, 'to_stage': stages['User Task1'].name}).insert(ignore_permissions=True)
+        # Execution validates its frozen graph, not edits to today's definition.
+        snapshot = json.loads(instance.graph_snapshot_json)
+        snapshot['transitions'].append({'from_stage': end.name,
+            'to_stage': stages['User Task1'].name, 'condition_json': '{}'})
+        instance.db_set('graph_snapshot_json', json.dumps(snapshot))
         with self.assertRaises(frappe.ValidationError):
             _activate_stage(instance, end)
         self.assertEqual(frappe.db.get_value('ASOUD Workflow Instance', instance.name, 'status'), 'Running')
+
+    def test_live_outgoing_edit_does_not_change_frozen_terminal(self):
+        from asoud_erp.api.v1.workflow_runtime import _activate_stage
+
+        definition, stages = make_definition(self.company)
+        request = create(self.company, definition=definition)
+        instance = frappe.get_doc('ASOUD Workflow Instance', request['workflow_instance'])
+        end = stages['End3']
+        frappe.get_doc({'doctype': 'ASOUD Workflow Transition', 'workflow_definition': definition,
+            'from_stage': end.name, 'to_stage': stages['User Task1'].name}).insert(ignore_permissions=True)
+        _activate_stage(instance, end)
+        self.assertEqual(frappe.db.get_value('ASOUD Workflow Instance', instance.name, 'status'), 'Completed')
 
     def test_design_save_preserves_title_message_routes_and_creates_no_end_event(self):
         from asoud_erp.api.v1.workflow import get_workflow_design, save_stage_settings

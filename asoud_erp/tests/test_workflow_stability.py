@@ -23,6 +23,8 @@ def test_shared_routing_handles_persian_and_reject_only():
     assert select_route(routes[1:], 'Approve', 'Approval') is None
     assert select_route([{'to_stage': 'next'}], 'Success', 'System Action') == 'next'
     assert select_route([{'to_stage': 'next'}], 'Error', 'System Action') is None
+    assert select_route([{'to_stage': 'next', 'transition_label': 'ادامه'}], 'Success', 'System Action') == 'next'
+    assert select_route([{'to_stage': 'failed', 'transition_label': 'خطا'}], 'Success', 'System Action') is None
 
 
 def test_completion_canonical_payload_and_changed_content(world):
