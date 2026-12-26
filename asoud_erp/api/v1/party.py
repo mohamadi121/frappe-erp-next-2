@@ -254,6 +254,7 @@ def get_form_options(company):
 
     result = dict(can_edit_financial=_may_read_bank_details(company, "write"), warnings=[], coding_policy=load(company),
                   personnel_registration=True, personnel_registration_version=2)
+    from asoud_erp.services.organization_designations import options as designation_options
     from asoud_erp.services.personnel_employee import assignable_departments, chart_jobs
 
     may_see_chart = bool({"System Manager", "HR Manager", "HR User"}.intersection(frappe.get_roles()))
@@ -270,7 +271,11 @@ def get_form_options(company):
             continue
         filters = {"name": ["in", assignable_departments(company)]} if key == "department" else {}
         try:
-            if key == "department":
+            if key == "job_title":
+                designations = designation_options(company)
+                result["job_title_labels"] = {row.name: row.designation_name for row in designations[:300]}
+                rows = [row.name for row in designations]
+            elif key == "department":
                 departments = frappe.get_list(doctype, filters=filters, fields=["name", "department_name"],
                                               order_by="department_name", limit_page_length=301)
                 result["department_labels"] = {row.name: row.department_name for row in departments[:300]}

@@ -5,6 +5,25 @@ const state = loadState();
 const prefix = 'asoud_erp.api.v1.organization.';
 type Chart = {rows: Array<Record<string, unknown>>; revision: number};
 
+test('party title options share the office organization source and keep access gates', async ({api}) => {
+  const admin = await api.login('admin'); // System Manager without Employee
+  const hr = await api.login('hr');
+  const employee = await api.login('employee');
+  const method = 'asoud_erp.api.v1.party.get_form_options';
+  type Titles = {designations: Array<{name: string; designation_name: string}>};
+  type Options = {job_title: string[]; job_title_labels: Record<string, string>};
+  for (const session of [admin, hr]) {
+    const titles = await session.read<Titles>(prefix + 'list_designations', {company: state.company});
+    const options = await session.read<Options>(method, {company: state.company});
+    expect(options.job_title).toEqual(titles.designations.slice(0, 300).map(row => row.name));
+    for (const row of titles.designations.slice(0, 300)) {
+      expect(options.job_title_labels[row.name]).toBe(row.designation_name);
+    }
+  }
+  expect((await employee.get(method, {company: state.company})).status).toBe(403);
+  expect((await hr.get(method, {company: state.second_company})).status).toBe(403);
+});
+
 test('whole-chart reset rejects unauthorized, foreign-company and stale requests over HTTP', async ({api}) => {
   const admin = await api.login('admin');
   const employee = await api.login('employee');
