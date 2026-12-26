@@ -92,9 +92,12 @@ changes nothing.
 ## Corrupt execution snapshots
 
 Only a missing or empty `graph_snapshot_json` uses the legacy live-graph path.
-A populated snapshot that is invalid JSON or lacks stage/transition lists raises
+A populated snapshot that is invalid JSON, lacks stage/transition lists, contains
+malformed rows, duplicate stage names, unknown stage types, dangling routes or
+non-object stage/route settings raises
 a validation error: «نسخهٔ ذخیره‌شدهٔ گردش کار معتبر نیست؛ مدیر گردش کار باید آن را بررسی کند.»
-Readers must not replace it with the current design or change the stored snapshot.
+Readers log the instance identifier without the stored content, and must not
+replace it with the current design or change the stored snapshot.
 This applies to stage lookup, route lookup and route existence checks. Existing
 valid snapshots and the explicit legacy backfill retain their previous behavior.
 No schema change or new migration is required.

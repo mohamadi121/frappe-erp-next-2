@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject malformed workflow execution snapshots with a Persian validation error instead of silently running the current design. Preserve the legacy path for instances without snapshots. No schema migration is required.
+
 ## 0.18.0
 
 - Fix concurrent personnel-registration replay under repeatable-read isolation and return a boolean denial when native personnel permissions reject a private-file download. Align integration fixtures and assertions with the saved-office, native Employee, scoped-access and partitioned-cursor contracts. No schema migration or data backfill is required.

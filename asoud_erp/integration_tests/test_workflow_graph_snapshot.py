@@ -61,3 +61,16 @@ class TestWorkflowGraphSnapshot(APITestCase):
         frappe.db.set_value("ASOUD Workflow Instance", instance.name, "graph_snapshot_json", None)
         act(instance.name, "Approve")
         self.assertEqual(frappe.db.get_value("ASOUD Workflow Instance", instance.name, "status"), "Completed")
+
+    def test_corrupt_snapshot_blocks_completion_without_changing_execution(self):
+        instance = self._start()
+        before = frappe.get_all("ASOUD Workflow Task",
+            filters={"workflow_instance": instance.name}, fields=["name", "status"], order_by="name")
+        frappe.db.set_value("ASOUD Workflow Instance", instance.name, "graph_snapshot_json", "{broken")
+        with self.assertRaises(frappe.ValidationError):
+            act(instance.name, "Approve")
+        instance.reload()
+        self.assertEqual(instance.status, "Running")
+        self.assertEqual(instance.graph_snapshot_json, "{broken")
+        self.assertEqual(before, frappe.get_all("ASOUD Workflow Task",
+            filters={"workflow_instance": instance.name}, fields=["name", "status"], order_by="name"))
