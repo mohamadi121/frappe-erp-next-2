@@ -1,4 +1,5 @@
 from unittest.mock import patch
+from uuid import uuid4
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -208,16 +209,19 @@ class TestPersonnelFileSections(FrappeTestCase):
         self.assertNotIn("department", missing)
 
     def test_promotion_rejects_a_job_title_the_chart_puts_in_another_unit(self):
-        title = f"سمت {frappe.generate_hash(length=8)}"
-        frappe.get_doc({"doctype": "Designation", "designation_name": title}).insert()
+        if not frappe.db.exists("ASOUD Company Setup", {"company": self.company}):
+            frappe.get_doc({"doctype": "ASOUD Company Setup", "company": self.company,
+                            "office_type": "Legal"}).insert()
+        title = f"کارشناس مالی {str(uuid4().int)[:9]}"
+        designation = organization.save_designation(self.company, title)["data"]["name"]
         chart = organization.get_chart(self.company)["data"]
         organization.save_chart({"company": self.company, "revision": chart["revision"], "rows": [
             *chart["rows"], {"code": frappe.generate_hash(length=8), "title": "جایگاه مالی",
-                             "designation_id": title, "department_id": self.units[1], "occupants": []},
+                             "designation_id": designation, "department_id": self.units[1], "occupants": []},
         ]})
         with self.assertRaisesRegex(frappe.ValidationError, "واحد"):
-            personnel_file.add_promotion(self.person.name, nowdate(), designation=title, remarks="آزمون")
-        result = personnel_file.add_promotion(self.person.name, nowdate(), designation=title,
+            personnel_file.add_promotion(self.person.name, nowdate(), designation=designation, remarks="آزمون")
+        result = personnel_file.add_promotion(self.person.name, nowdate(), designation=designation,
                                               department=self.units[1], remarks="آزمون")["data"]
         self.assertEqual(result["docstatus"], 1)
 
