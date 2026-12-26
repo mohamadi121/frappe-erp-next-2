@@ -184,7 +184,7 @@ def save_option(company, kind, label, name=None, native_level=None, rank=None, *
         doc.update({"company": company, "kind": kind, "label": label, "native_level": native_level, "rank": rank})
     try:
         if name:
-            doc.save()
+            doc.save(ignore_version=False if doctype == PROVIDER else None)
         else:
             doc.insert()
     except frappe.DuplicateEntryError:

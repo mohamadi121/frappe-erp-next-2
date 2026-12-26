@@ -242,7 +242,7 @@ def set_office_scope(company, name, restricted, allowed):
         if link:
             doc = frappe.get_doc(OFFICE_PROVIDER, link)
             doc.allowed = allowed
-            doc.save()
+            doc.save(ignore_version=False)
         elif allowed:
             frappe.get_doc({"doctype": OFFICE_PROVIDER, "company": company, "provider": name, "allowed": 1}).insert()
     if restricted:
