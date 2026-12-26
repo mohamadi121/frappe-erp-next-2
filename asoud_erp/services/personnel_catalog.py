@@ -4,18 +4,25 @@ import re
 
 import frappe
 
+from asoud_erp.services.insurance_metadata import PROVIDER_DISABLED, PROVIDER_OFFICE
+from asoud_erp.services.personnel_additional_background import (
+    QUALIFICATION_LEVELS,
+    QUALIFICATION_RANKS,
+    QUALIFICATIONS,
+)
+from asoud_erp.services.personnel_insurer_scope import (
+    OFFICE_PROVIDER,
+    PROVIDER,
+    can_change_provider,
+    policy_enabled,
+    provider_rows,
+    ready,
+    set_office_scope,
+)
+
 CATALOG = "ASOUD Personnel Catalog Option"
-PROVIDER = "Employee Health Insurance"
 KINDS = {"qualification", "field_of_study", "institution", "insurance_type", "insurance_provider"}
 LEVELS = {"Under Graduate", "Graduate", "Post Graduate"}
-QUALIFICATIONS = (
-    ("بدون تحصیلات رسمی", "Under Graduate"), ("ابتدایی", "Under Graduate"),
-    ("متوسطهٔ اول", "Under Graduate"), ("متوسطهٔ دوم", "Under Graduate"),
-    ("دیپلم", "Under Graduate"), ("کاردانی", "Under Graduate"),
-    ("کارشناسی", "Graduate"), ("کارشناسی ارشد", "Post Graduate"),
-    ("دکتری حرفه‌ای", "Post Graduate"), ("دکتری تخصصی", "Post Graduate"),
-    ("سایر", "Under Graduate"),
-)
 PROVIDER_PRESETS = ("سازمان تأمین اجتماعی", "سازمان بیمه سلامت ایران", "بیمه خدمات درمانی نیروهای مسلح")
 PAGE_SIZE = 50
 
@@ -59,13 +66,17 @@ def _scope(company, kind, write=False):
     return PROVIDER if kind == "insurance_provider" else CATALOG
 
 
-def provider_rows(search="", start=0, limit=PAGE_SIZE):
-    filters = {"health_insurance_name": ["like", f"%{search}%"]} if search else {}
-    return frappe.get_list(PROVIDER, filters=filters, fields=["name as id", "health_insurance_name as label"],
-                           order_by="health_insurance_name asc, name asc", start=start, limit_page_length=limit)
+def _boolean(value, label):
+    if value is None:
+        return None
+    if value is True or value == "true" or type(value) is int and value == 1:
+        return True
+    if value is False or value == "false" or type(value) is int and value == 0:
+        return False
+    frappe.throw(f"مقدار {label} معتبر نیست.")
 
 
-def list_catalog(company, kind, search=None, start=0):
+def list_catalog(company, kind, search=None, start=0, *, manage=False):
     doctype = _scope(company, kind)
     if search is not None and (not isinstance(search, str) or len(search) > 140):
         frappe.throw("عبارت جست‌وجو معتبر نیست.")
@@ -78,9 +89,19 @@ def list_catalog(company, kind, search=None, start=0):
     if not frappe.has_permission(doctype, "read"):
         return {"rows": [], "next_start": None, "can_create": False, "state": "forbidden", "presets": []}
     presets = []
+    scope = {}
     if doctype == PROVIDER:
-        rows = provider_rows(term, start, PAGE_SIZE + 1)
+        manage = _boolean(manage, "نمای مدیریت") is True
+        rows = provider_rows(company, term, start, PAGE_SIZE + 1, manage=manage)
         presets = PROVIDER_PRESETS
+        if manage and ready():
+            from asoud_erp.api.v1.personnel import _manager
+
+            scope = {
+                "scope_restricted": policy_enabled(company),
+                "can_manage_scope": _manager(company) and frappe.has_permission(OFFICE_PROVIDER, "write")
+                    and frappe.has_permission(OFFICE_PROVIDER, "create"),
+            }
     else:
         filters = {"company": company, "kind": kind}
         if term:
@@ -90,19 +111,36 @@ def list_catalog(company, kind, search=None, start=0):
     options = rows[:PAGE_SIZE]
     if kind == "qualification" and not start:
         saved = {row.label for row in options}
-        options = [{"id": f"preset:{i}", "label": label, "native_level": level, "rank": i, "preset": True}
+        options = [{"id": f"preset:{i}", "label": label, "native_level": level,
+                    "rank": QUALIFICATION_RANKS[label], "preset": True}
                    for i, (label, level) in enumerate(QUALIFICATIONS) if label not in saved and term in label] + options
     return {"rows": options, "next_start": start + PAGE_SIZE if len(rows) > PAGE_SIZE else None,
             "can_create": frappe.has_permission(doctype, "create"), "can_write": frappe.has_permission(doctype, "write"),
-            "state": "ok" if options else "empty", "presets": presets}
+            "state": "ok" if options else "empty", "presets": presets, **scope}
 
 
-def save_option(company, kind, label, name=None, native_level=None, rank=None):
+def save_option(company, kind, label, name=None, native_level=None, rank=None, *, active=None,
+                action=None, restricted=None, allowed=None):
     doctype = _scope(company, kind, write=True)
-    if not isinstance(label, str) or not 1 <= len(label.strip()) <= 140 or "\0" in label:
-        frappe.throw("عنوان مرجع را به‌صورت متن معتبر وارد کنید.")
     if name is not None and (not isinstance(name, str) or not name.strip() or len(name) > 140):
         frappe.throw("شناسهٔ مرجع معتبر نیست.")
+    if action == "office_scope" and doctype == PROVIDER:
+        if label is not None or native_level is not None or rank is not None or active is not None:
+            frappe.throw("برای محدودهٔ دفتر فقط شناسه و وضعیت مجاز را ارسال کنید.")
+        if (not ready() or not frappe.has_permission(PROVIDER, "read")
+                or not all(frappe.has_permission(OFFICE_PROVIDER, operation) for operation in ("create", "write"))):
+            frappe.throw("مجوز مدیریت محدودهٔ بیمه‌گران وجود ندارد.", frappe.PermissionError)
+        restricted = _boolean(restricted, "محدودهٔ دفتر")
+        allowed = _boolean(allowed, "مجوز تخصیص")
+        if restricted is False or (name is None and (restricted is not True or allowed is not None)):
+            frappe.throw("برای تغییر محدودهٔ دفتر، سیاست محدود یا بیمه‌گر را مشخص کنید.")
+        return set_office_scope(company, name, restricted, allowed)
+    if action is not None or restricted is not None or allowed is not None:
+        frappe.throw("عملیات مرجع معتبر نیست.")
+    if not isinstance(label, str) or not 1 <= len(label.strip()) <= 140 or "\0" in label:
+        frappe.throw("عنوان مرجع را به‌صورت متن معتبر وارد کنید.")
+    if doctype != PROVIDER and active is not None:
+        frappe.throw("وضعیت فعال فقط برای بیمه‌گر قابل ثبت است.")
     if kind == "qualification":
         if not isinstance(native_level, str) or native_level not in LEVELS or not re.fullmatch(r"[0-9]{1,3}", str(rank)):
             frappe.throw("سطح استاندارد و ترتیب معتبر مقطع را مشخص کنید.")
@@ -110,6 +148,8 @@ def save_option(company, kind, label, name=None, native_level=None, rank=None):
     elif native_level is not None or rank is not None:
         frappe.throw("سطح و ترتیب فقط برای مقطع تحصیلی قابل ثبت است.")
     label = label.strip()
+    if kind == "qualification" and label in QUALIFICATION_LEVELS and native_level != QUALIFICATION_LEVELS[label]:
+        frappe.throw("سطح استاندارد با مقطع تحصیلی مطابقت ندارد.")
     if name:
         if not frappe.db.exists(doctype, name):
             frappe.throw("مرجع انتخاب‌شده پیدا نشد.")
@@ -122,6 +162,19 @@ def save_option(company, kind, label, name=None, native_level=None, rank=None):
             frappe.throw("مجوز افزودن مرجع وجود ندارد.", frappe.PermissionError)
         doc = frappe.new_doc(doctype)
     if doctype == PROVIDER:
+        scoped = ready()
+        if not scoped and active is not None:
+            frappe.throw("تنظیمات وضعیت بیمه‌گران هنوز نصب نشده است.")
+        if not scoped and not can_change_provider(None):
+            frappe.throw("مجوز تغییر بیمه‌گران مشترک را ندارید.", frappe.PermissionError)
+        if scoped:
+            if not name:
+                doc.set(PROVIDER_OFFICE, company)
+            owner = doc.get(PROVIDER_OFFICE)
+            if owner not in (None, "", company) or not can_change_provider(owner):
+                frappe.throw("مجوز تغییر این بیمه‌گر را ندارید.", frappe.PermissionError)
+            if active is not None:
+                doc.set(PROVIDER_DISABLED, int(not _boolean(active, "فعال بودن بیمه‌گر")))
         doc.health_insurance_name = label
     else:
         frappe.get_doc("Company", company, for_update=True)
@@ -129,8 +182,16 @@ def save_option(company, kind, label, name=None, native_level=None, rank=None):
         if duplicate and duplicate != name:
             frappe.throw("این عنوان قبلاً در همین گروه شرکت ثبت شده است.")
         doc.update({"company": company, "kind": kind, "label": label, "native_level": native_level, "rank": rank})
-    if name:
-        doc.save()
-    else:
-        doc.insert()
-    return {"id": doc.name, "label": label, "native_level": native_level, "rank": rank}
+    try:
+        if name:
+            doc.save()
+        else:
+            doc.insert()
+    except frappe.DuplicateEntryError:
+        frappe.throw("عنوان دیگری برای مرجع انتخاب کنید.")
+    result = {"id": doc.name, "label": label, "native_level": native_level, "rank": rank}
+    if doctype == PROVIDER and scoped:
+        if not name:
+            set_office_scope(company, doc.name, None, True)
+        result["active"] = not doc.get(PROVIDER_DISABLED)
+    return result

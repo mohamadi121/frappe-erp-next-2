@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Persist new Persian Designation links in the active company and mark dossiers that still require an authorized Persian title selection, while retaining historical assignments.
+- Derive the native education level from the selected qualification and compute the highest degree only from completed records.
+- Keep each insurer on Employee Health Insurance and add office eligibility links. Run `bench migrate` to install the insurer status, company ownership and office allowlist schema. Existing insurer references and workshop settings are preserved.
+
 ## 0.18.0
 
 - Fix concurrent personnel-registration replay under repeatable-read isolation and return a boolean denial when native personnel permissions reject a private-file download. Align integration fixtures and assertions with the saved-office, native Employee, scoped-access and partitioned-cursor contracts. No schema migration or data backfill is required.

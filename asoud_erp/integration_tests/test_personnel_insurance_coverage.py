@@ -4,7 +4,8 @@ import frappe
 
 from asoud_erp.api.v1 import personnel_file
 from asoud_erp.integration_tests import test_personnel_documents as fixtures
-from asoud_erp.services.insurance_metadata import COVERAGE_FIELDS, WORKPLACE_FIELDS
+from asoud_erp.services.insurance_metadata import COVERAGE_FIELDS, PROVIDER_RESTRICTED, WORKPLACE_FIELDS
+from asoud_erp.services.personnel_insurer_scope import OFFICE_PROVIDER, PROVIDER
 
 
 class TestPersonnelInsuranceCoverage(fixtures.PersonnelFixture):
@@ -19,6 +20,54 @@ class TestPersonnelInsuranceCoverage(fixtures.PersonnelFixture):
         state = next(row for row in self.read()["workplace"]["settings"] if row["scope"] == scope)
         return personnel_file.save_insurance_workplace(self.person.name, scope, values,
             state["revision"], frappe.generate_hash(length=24))["data"]
+
+    def test_provider_scope_defaults_and_historical_insurance(self):
+        # Emulate an existing office that had no allowlist before migration.
+        frappe.db.set_value("Company", self.company, PROVIDER_RESTRICTED, 0)
+        label = f"بیمه مشترک {frappe.generate_hash(length=6)}"
+        shared = frappe.get_doc({"doctype": PROVIDER, "health_insurance_name": label}).insert()
+        category = "insurance_provider"
+        search = frappe.generate_hash(length=6)
+        private_label = f"بیمه دفتر {search}"
+        scope_user = self.office_admin("insurance.office.scope@example.com")
+        foreign = self.foreign_hr()
+        foreign_company = "ASOUD Other Office Test"
+        frappe.set_user(scope_user)
+        self.assertIn(shared.name, {row["id"] for row in self.read()["providers"]})
+        with self.assertRaises(frappe.PermissionError):
+            personnel_file.save_personnel_catalog(self.company, category, label, name=shared.name, active=False)
+
+        def policy(**kwargs):
+            return personnel_file.save_personnel_catalog(self.company, category, action="office_scope", **kwargs)["data"]
+
+        policy(restricted=True)
+        empty = self.read()
+        self.assertEqual(empty["provider_access"], "empty")
+        with self.assertRaises(frappe.PermissionError):
+            self.save({"provider_id": shared.name})
+        policy(name=shared.name, allowed=True)
+        row = personnel_file.save_personnel_catalog(self.company, category, private_label)["data"]
+        private = row["id"]
+        opened = self.save({"provider_id": private, "insurance_number": "۰۰۴۲"})
+        self.assertTrue(opened["provider_active"])
+        self.assertEqual(opened["insurance_number"], "0042")
+        personnel_file.save_personnel_catalog(self.company, category, private_label, name=private, active=False)
+        after = self.save({"insurance_number": "۰۰۴۳"})
+        self.assertEqual((after["provider_label"], after["provider_active"]), (private_label, False))
+        self.assertNotIn(private, {option["id"] for option in after["providers"]})
+        self.save({"provider_id": shared.name})
+        with self.assertRaises(frappe.PermissionError):
+            self.save({"provider_id": private})
+        self.assertEqual(frappe.db.count(OFFICE_PROVIDER, {"company": self.company, "provider": shared.name}), 1)
+
+        frappe.set_user(foreign)
+        with self.assertRaises(frappe.PermissionError):
+            personnel_file.get_personnel_catalog(self.company, category)
+        self.assertFalse(personnel_file.get_personnel_catalog(foreign_company, category,
+            search, manage=True)["data"]["rows"])
+        self.assertFalse(frappe.get_list(PROVIDER, filters={"name": private}, pluck="name"))
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_doc(PROVIDER, private).check_permission("read")
 
     def test_coverage_has_native_history_and_rejects_stale_or_inverted_dates(self):
         initial = self.read()

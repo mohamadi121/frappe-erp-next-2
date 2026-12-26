@@ -12,6 +12,30 @@ class TestPersonnelBackground(fixtures.PersonnelFixture):
         return personnel_file.save_background(self.person.name, section, change,
             revision or self.read(section)["revision"], request_id or frappe.generate_hash(length=24))["data"]
 
+    def test_completed_education_highest_and_native_level_are_canonical(self):
+        def add(option, status, **values):
+            return self.write("education", {"operation": "create", "values": {
+                "school": "دانشگاه نمونه", "qualification_option": option, "study_status": status,
+                "year_of_passing": 1399, "passing_year_basis": "Solar Hijri", **values,
+            }})
+
+        with self.assertRaises(frappe.ValidationError):
+            add("preset:6", "Completed", level="Post Graduate")
+        with self.assertRaises(frappe.ValidationError):
+            add("preset:6", "Completed", start_year=1400)
+        with self.assertRaises(frappe.ValidationError):
+            add("preset:6", "Completed", grade="۲۱", grade_scale="20")
+        add("preset:10", "Completed")
+        add("preset:9", "In Progress")
+        best = add("preset:8", "Completed")
+        row = best["highest"]
+        self.assertEqual((row["qualification"], row["level"]), ("دکتری حرفه‌ای", "Post Graduate"))
+        with self.assertRaises(frappe.ValidationError):
+            self.write("education", {"operation": "update", "id": row["id"], "values": {"level": "Graduate"}})
+        edited = self.write("education", {"operation": "update", "id": row["id"], "values": {"major": "پزشکی"}})
+        self.assertEqual(edited["highest"]["id"], row["id"])
+        self.assertEqual(edited["highest"]["major"], "پزشکی")
+
     def test_native_rows_can_be_created_edited_replayed_and_removed_individually(self):
         initial = self.read("education")
         request = frappe.generate_hash(length=24)

@@ -25,6 +25,27 @@ STATUSES = {
     "passing_year_basis": {"Solar Hijri"},
 }
 GRADE_SCALES = {"20": Decimal(20), "100": Decimal(100), "4": Decimal(4)}
+QUALIFICATIONS = (
+    ("بدون تحصیلات رسمی", "Under Graduate"), ("ابتدایی", "Under Graduate"),
+    ("متوسطهٔ اول", "Under Graduate"), ("متوسطهٔ دوم", "Under Graduate"),
+    ("دیپلم", "Under Graduate"), ("کاردانی", "Under Graduate"),
+    ("کارشناسی", "Graduate"), ("کارشناسی ارشد", "Post Graduate"),
+    ("دکتری حرفه‌ای", "Post Graduate"), ("دکتری تخصصی", "Post Graduate"),
+    ("سایر", "Under Graduate"),
+)
+QUALIFICATION_LEVELS = dict(QUALIFICATIONS)
+QUALIFICATION_RANKS = {label: rank for rank, (label, _) in enumerate(QUALIFICATIONS)}
+QUALIFICATION_RANKS["سایر"] = -1
+
+
+def highest_education(rows, catalog_ranks):
+    ranks = {**catalog_ranks, **QUALIFICATION_RANKS}
+    native_ranks = {"Under Graduate": 0, "Graduate": 6, "Post Graduate": 7}
+    completed = (row for row in rows if row.get("qualification") and row.get("study_status") == "Completed")
+    return max(completed, key=lambda row: (
+        ranks.get(row["qualification"], native_ranks.get(row.get("level"), -1)),
+        (row.get("year_of_passing") or 0) if row.get("passing_year_basis") == "Solar Hijri" else 0,
+    ), default=None)
 
 
 def identifiers(value):
@@ -93,10 +114,6 @@ def validate_row(person, employee, section, row, values, fields):
     elif section == "supplementary_insurance":
         if not merged["provider_id"] or not merged["policy_number"]:
             raise ValueError("بیمه‌گر و شماره بیمه‌نامه را وارد کنید.")
-        if fields["provider_id"] in values:
-            if not frappe.has_permission("Employee Health Insurance", "read") or not frappe.get_list(
-                    "Employee Health Insurance", filters={"name": merged["provider_id"]}, pluck="name", limit_page_length=1):
-                raise ValueError("بیمه‌گر را از فهرست مجاز انتخاب کنید.")
         if merged["start_date"] and merged["end_date"] and str(merged["end_date"]) < str(merged["start_date"]):
             raise ValueError("تاریخ پایان پوشش نمی‌تواند قبل از شروع باشد.")
         if fields["family_ids"] in values:
@@ -104,9 +121,18 @@ def validate_row(person, employee, section, row, values, fields):
             if set(identifiers(merged["family_ids"])) - members:
                 raise ValueError("افراد تحت پوشش باید عضو فعال همین پرونده باشند.")
     elif section == "education":
-        if (merged["start_year"] and merged["year_of_passing"] and merged["passing_year_basis"] == "Solar Hijri"
-                and merged["start_year"] > merged["year_of_passing"]):
-            raise ValueError("سال فراغت نمی‌تواند قبل از شروع تحصیل باشد.")
+        changed_dates = {fields[key] for key in ("start_year", "year_of_passing", "passing_year_basis", "study_status")}
+        if changed_dates.intersection(values):
+            from asoud_erp.services.jalali import current_jalali_year
+
+            passing = merged["year_of_passing"]
+            if merged["study_status"] == "Completed" and not passing:
+                raise ValueError("برای سابقهٔ تکمیل‌شده سال فراغت را مشخص کنید.")
+            if passing and merged["passing_year_basis"] == "Solar Hijri":
+                if merged["start_year"] and passing < merged["start_year"]:
+                    raise ValueError("سال فراغت نمی‌تواند قبل از شروع تحصیل باشد.")
+                if merged["study_status"] == "Completed" and passing > current_jalali_year():
+                    raise ValueError("سال فراغت سابقهٔ تکمیل‌شده نمی‌تواند در آینده باشد.")
         if merged["grade"] is not None and merged["grade_scale"] and set(values).intersection(
                 {fields["grade"], fields["grade_scale"]}):
             try:

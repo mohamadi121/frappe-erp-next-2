@@ -6,6 +6,7 @@ from asoud_erp.services.permission_catalog import PROTECTED_HR_DOCTYPES
 PERSONNEL_SCOPE = frozenset({"Employee", "ASOUD Party Profile"})
 PAYMENT_SCOPE = frozenset({"Bank Account", "Bank Transaction", "Payment Entry", "Payment Request"})
 PERSONNEL_TECHNICAL = frozenset({"ASOUD Person Identity", "ASOUD Checkin Review"})
+DOSSIER_CATALOGS = frozenset({"ASOUD Personnel Catalog Option", "ASOUD Office Insurance Provider"})
 PERSONNEL_DENIED = "این اطلاعات پرسنلی در محدودهٔ دسترسی شما نیست."
 
 
@@ -289,7 +290,7 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
     # Workflow task/instance permissions remain owned by the existing runtime.
     if doc.doctype.startswith('ASOUD Workflow'):
         return None
-    grant_doctype = "ASOUD Party Profile" if doc.doctype == "ASOUD Personnel Catalog Option" else doc.doctype
+    grant_doctype = "ASOUD Party Profile" if doc.doctype in DOSSIER_CATALOGS else doc.doctype
     grant_action = "write" if grant_doctype != doc.doctype and action == "create" else action
     return None if has_grant(user, company, grant_doctype, grant_action) else _scope_denied(doc.doctype)
 
@@ -324,7 +325,7 @@ def query(user=None, doctype=None):
     companies = [name for name in frappe.get_all('Company', pluck='name') if company_access(name, user)]
     personal = doctype == 'Employee' or linked_employee
     if managed(user) and doctype != 'Company' and not doctype.startswith('ASOUD Workflow'):
-        grant_doctype = "ASOUD Party Profile" if doctype == "ASOUD Personnel Catalog Option" else doctype
+        grant_doctype = "ASOUD Party Profile" if doctype in DOSSIER_CATALOGS else doctype
         companies = [c for c in companies if has_grant(user, c, grant_doctype, 'read') or (
             personal and frappe.db.exists('Employee', {'company': c, 'user_id': user}))]
     if not companies:
