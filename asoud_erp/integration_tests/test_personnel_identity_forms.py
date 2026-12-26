@@ -58,8 +58,8 @@ class TestPersonnelIdentityForms(APITestCase):
         self.other_unit = ensure(
             "Department", {"department_name": f"واحد ب {suffix}", "company": self.company},
             {"department_name": f"واحد ب {suffix}", "company": self.company})
-        self.designation = ensure("Designation", {"name": f"کارشناس {suffix}"},
-                                  {"designation_name": f"کارشناس {suffix}"})
+        title = f"کارشناس {str(uuid4().int)[:10]}"
+        self.designation = organization.save_designation(self.company, title)["data"]["name"]
 
     # helpers -------------------------------------------------------------
 
