@@ -375,6 +375,7 @@ class TestEmploymentContracts(APITestCase):
                 "email": "asoud.test-hr-user@example.com",
                 "first_name": "کارشناس",
                 "last_name": "منابع انسانی",
+                "send_welcome_email": 0,
                 "roles": [{"role": "HR User"}],
             })
             user.flags.ignore_permissions = True
