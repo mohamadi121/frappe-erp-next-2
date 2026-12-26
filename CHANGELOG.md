@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a permission-scoped monthly attendance directory and shared minute report over native HRMS facts, including daily surplus/deficit, matched approved overtime, partial totals and overnight grouping. Preserve manual capture/review and existing request flows. No schema migration; deploy paired backend/app. Overtime payment policy and submission on behalf of another employee remain outside existing authorization.
+
 - Preserve new and existing office Designations under the existing setup-row lock, reject non-text titles with validation, and share office-scoped titles across organization, personnel and party forms. Chart options report remaining capacity and inactive or missing units while retaining current assignments. Deploy with the paired Flutter changes; no schema migration or data deletion is required.
 - Persist new Persian Designation links in the active company and mark dossiers that still require an authorized Persian title selection, while retaining historical assignments.
 - Derive the native education level from the selected qualification and compute the highest degree only from completed records.

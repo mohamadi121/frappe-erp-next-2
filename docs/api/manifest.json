@@ -5507,6 +5507,12 @@
           "required": true,
           "type": "str"
         },
+        "report": {
+          "default": 0,
+          "name": "report",
+          "required": false,
+          "type": "int"
+        },
         "to_date": {
           "default": null,
           "name": "to_date",
@@ -8245,6 +8251,18 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.personnel_file.get_attendance",
       "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
+        "department": {
+          "default": null,
+          "name": "department",
+          "required": false,
+          "type": "str | None"
+        },
         "from_date": {
           "default": null,
           "name": "from_date",
@@ -8254,8 +8272,8 @@
         "name": {
           "default": null,
           "name": "name",
-          "required": true,
-          "type": "str"
+          "required": false,
+          "type": "str | None"
         },
         "page_length": {
           "default": 50,
@@ -8268,6 +8286,12 @@
           "name": "query",
           "required": false,
           "type": "str | None"
+        },
+        "review_only": {
+          "default": 0,
+          "name": "review_only",
+          "required": false,
+          "type": "int"
         },
         "start": {
           "default": 0,

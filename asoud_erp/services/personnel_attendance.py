@@ -174,3 +174,386 @@ def audit_for(employee, checkins):
             "notes": details.get("notes"),
         }
     return result
+
+
+def work_reports(company, employees, first, last):
+    """Batch native facts once for the whole authorized employee set.
+
+    No stored totals: cancellation, correction and shift changes are reflected on
+    the next read. Native Attendance owns processed working hours and break policy.
+    """
+    from collections import defaultdict
+
+    from asoud_erp.services.attendance_work import calculate_day, clock_minutes, minutes, overlap, summarize
+    from asoud_erp.services.employee_schedule import covers
+    from asoud_erp.services.employment_periods import employee_periods
+    from asoud_erp.services.form_execution.exit import ended_employees
+    from asoud_erp.services.personnel_file import ATTENDANCE_LABELS, LOG_TYPE_LABELS
+
+    if not employees:
+        return {}
+    names = [e.name for e in employees]
+    ended = ended_employees(company, names)
+    scope = {'employee': ['in', names], 'company': company}
+    attendance = frappe.get_all('Attendance', filters={**scope, 'docstatus': 1,
+        'attendance_date': ['between', [first, last]]}, fields=['name', 'employee', 'attendance_date',
+        'status', 'shift', 'working_hours', 'in_time', 'out_time', 'late_entry', 'early_exit',
+        'leave_application', 'attendance_request'], limit_page_length=0)
+    by_day, by_id, logs = defaultdict(list), {}, defaultdict(list)
+    for row in attendance:
+        by_day[row.employee, getdate(row.attendance_date)].append(row)
+        by_id[row.name] = row
+    checkins = frappe.get_all('Employee Checkin', filters=[['employee', 'in', names],
+        ['time', '>=', first - timedelta(days=1)], ['time', '<', last + timedelta(days=2)]],
+        fields=['name', 'employee', 'time', 'log_type', 'shift', 'shift_start', 'attendance',
+                'skip_auto_attendance', 'device_id', 'creation'], order_by='time asc', limit_page_length=0)
+    for row in checkins:
+        native = by_id.get(row.attendance)
+        work_day = getdate(native.attendance_date if native else row.shift_start or row.time)
+        if first <= work_day <= last:
+            logs[row.employee, work_day].append(row)
+    assignments = frappe.get_all('Shift Assignment', filters={**scope, 'docstatus': 1,
+        'status': 'Active', 'start_date': ['<=', last]},
+        or_filters=[['end_date', '>=', first], ['end_date', 'is', 'not set']],
+        fields=['employee', 'shift_type', 'start_date', 'end_date'],
+        order_by='start_date asc, creation asc', limit_page_length=0)
+    assigned = defaultdict(list)
+    for row in assignments:
+        assigned[row.employee].append(dict(row, start_date=getdate(row.start_date),
+            end_date=getdate(row.end_date) if row.end_date else None))
+    shift_names = {r.shift_type for r in assignments} | {e.default_shift for e in employees} | {r.shift for r in attendance}
+    shift_names.discard(None)
+    shift_names.discard('')
+    shifts = {r.name: r for r in frappe.get_all('Shift Type', filters={'name': ['in', sorted(shift_names)]},
+        fields=['name', 'start_time', 'end_time', 'holiday_list', 'working_hours_calculation_based_on',
+                'determine_check_in_and_check_out'], limit_page_length=0)} if shift_names else {}
+    default_holiday = frappe.db.get_value('Company', company, 'default_holiday_list')
+    lists = {e.holiday_list for e in employees} | {s.holiday_list for s in shifts.values()} | {default_holiday}
+    lists -= {None, ''}
+    holidays = {(r.parent, getdate(r.holiday_date)) for r in frappe.get_all('Holiday',
+        filters={'parent': ['in', sorted(lists)], 'parenttype': 'Holiday List',
+                 'holiday_date': ['between', [first, last]]}, fields=['parent', 'holiday_date'],
+        limit_page_length=0)} if lists else set()
+    leaves = frappe.get_all('Leave Application', filters={**scope, 'docstatus': 1, 'status': 'Approved',
+        'from_date': ['<=', last], 'to_date': ['>=', first]},
+        fields=['name', 'employee', 'from_date', 'to_date', 'half_day', 'half_day_date'], limit_page_length=0)
+    leave_by_employee = defaultdict(list)
+    for row in leaves:
+        leave_by_employee[row.employee].append(row)
+    approvals, request_issues = _approved_periods(company, employees, first, last)
+    hourly_leaves = _hourly_leaves(company, names, first, last)
+    travel = defaultdict(list)
+    if frappe.db.exists('DocType', 'Travel Request'):
+        for leg in frappe.db.sql('''
+            select t.name, t.employee, d.departure_date, d.arrival_date
+            from `tabTravel Request` t join `tabTravel Itinerary` d
+              on d.parent=t.name and d.parenttype='Travel Request'
+            where t.company=%(company)s and t.employee in %(names)s and t.docstatus=1
+              and d.departure_date < %(end)s
+              and (d.arrival_date >= %(first)s or d.arrival_date is null)
+        ''', {'company': company, 'names': names, 'first': first, 'end': last + timedelta(days=1)}, as_dict=True):
+            travel[leg.employee].append(leg)
+    reviews = defaultdict(list)
+    if frappe.db.exists('DocType', 'ASOUD Checkin Review'):
+        from asoud_erp.services.attendance_capture import _site_time, parse_device_time
+
+        for review in frappe.get_all('ASOUD Checkin Review', filters={**scope,
+            'status': ['in', ['pending_review', 'rejected']],
+            'occurred_at': ['between', [str(first - timedelta(days=1)), str(last + timedelta(days=2))]]},
+            fields=['employee', 'occurred_at', 'status', 'log_type'], limit_page_length=0):
+            try:
+                stamp = _site_time(parse_device_time(review.occurred_at))
+            except ValueError:
+                continue
+            reviews[review.employee, stamp.date()].append((review, stamp))
+    output = {}
+    today = getdate()
+    for employee in employees:
+        days = []
+        periods, employment_issue = employee_periods(employee.date_of_joining, employee.relieving_date,
+                                                       employee.status, today, exit_ended=employee.name in ended)
+        current = first
+        while current <= min(last, today):
+            if periods and not any(p['start'] <= current and (p['end'] is None or current <= p['end']) for p in periods):
+                current += timedelta(days=1)
+                continue
+            native = by_day[employee.name, current]
+            events = logs[employee.name, current]
+            active = [r for r in assigned[employee.name] if covers(r, current)]
+            shift_name = native[0].shift if len(native) == 1 and native[0].shift else (
+                active[-1]['shift_type'] if active else employee.default_shift)
+            shift = shifts.get(shift_name)
+            issues = list(request_issues.get(employee.name, []))
+            pending = reviews[employee.name, current]
+            if any(r.status == 'pending_review' for r, _ in pending):
+                issues.append('تردد در انتظار بررسی منابع انسانی است و در کارکرد قطعی محاسبه نمی‌شود.')
+            if employment_issue:
+                issues.append('بازهٔ همکاری نیازمند بررسی است.')
+            if len(active) > 1 or len(native) > 1:
+                issues.append('تداخل شیفت یا چند رکورد حضور در یک روز نیازمند بررسی است.')
+            required, window = None, None
+            holiday_list = (shift and shift.holiday_list) or employee.holiday_list or default_holiday
+            holiday = (holiday_list, current) in holidays
+            if shift and shift.start_time is not None and shift.end_time is not None and len(active) <= 1:
+                start, end = clock_minutes(shift.start_time), clock_minutes(shift.end_time)
+                if end < start:
+                    end += 1440
+                if end > start:
+                    window = (start, end)
+                    required = end - start
+            if holiday:
+                required = 0
+            if not holiday_list:
+                issues.append('تقویم تعطیلات مشخص نشده است.')
+                required = None
+            if employment_issue or len(native) > 1:
+                required = None
+            related = []
+            for leg in travel[employee.name]:
+                if getdate(leg.departure_date) <= current <= getdate(leg.arrival_date or last):
+                    related.append({'doctype': 'Travel Request', 'name': leg.name, 'label': 'مأموریت ثبت‌شده'})
+                    issues.append('اعتبار ساعات مأموریت باید با سند حضور و سیاست شرکت تطبیق داده شود.')
+                    required = None
+            leave_fraction = 0
+            for leave in leave_by_employee[employee.name]:
+                if getdate(leave.from_date) <= current <= getdate(leave.to_date):
+                    related.append({'doctype': 'Leave Application', 'name': leave.name, 'label': 'مرخصی تأییدشده'})
+                    half = leave.half_day and getdate(leave.half_day_date or leave.from_date) == current
+                    leave_fraction = max(leave_fraction, .5 if half else 1)
+            if required is not None:
+                required = int(required * (1 - leave_fraction))
+            hourly = hourly_leaves.get((employee.name, current), [])
+            related.extend({'doctype': 'ASOUD Workflow Request', 'name': r['name'],
+                            'label': 'مرخصی ساعتی تأییدشده'} for r in hourly)
+            if any(r['interval'] is None for r in hourly):
+                required = None
+                issues.append('بازهٔ مرخصی ساعتی نیازمند بررسی است.')
+            elif hourly and window and required is not None and leave_fraction == 0:
+                required = max(0, required - overlap([window], [r['interval'] for r in hourly]))
+            actual, worked, rest = None, [], None
+            row = native[0] if len(native) == 1 else None
+            if row:
+                if row.status in ('Absent', 'On Leave'):
+                    actual = minutes(row.working_hours)
+                elif row.in_time and row.out_time and row.out_time > row.in_time:
+                    actual = minutes(row.working_hours)
+                    origin = datetime.combine(current, time.min)
+                    def offset(value):
+                        return int((value - origin).total_seconds() // 60)
+                    # HRMS owns the choice between first/last and every valid pair.
+                    if shift and shift.working_hours_calculation_based_on == 'Every Valid Check-in and Check-out':
+                        pair_in = None
+                        valid = [e for e in events if e.attendance == row.name and not e.skip_auto_attendance]
+                        alternating = shift.determine_check_in_and_check_out == 'Alternating entries as IN and OUT during the same shift'
+                        for index, event in enumerate(valid):
+                            kind = ('IN' if index % 2 == 0 else 'OUT') if alternating else event.log_type
+                            if kind == 'IN':
+                                if pair_in is not None:
+                                    issues.append('تردد تکراری نیازمند بررسی است.')
+                                pair_in = event.time
+                            elif kind == 'OUT' and pair_in is not None:
+                                worked.append((offset(pair_in), offset(event.time)))
+                                pair_in = None
+                        if pair_in is not None:
+                            issues.append('تردد ناقص نیازمند بررسی است.')
+                        if actual is not None and abs(sum(b-a for a, b in worked) - actual) > 1:
+                            issues.append('جزئیات تردد با کارکرد پردازش‌شده تطبیق ندارد.')
+                            worked = []
+                    else:
+                        worked = [(offset(row.in_time), offset(row.out_time))]
+                    if actual is not None:
+                        rest = max(0, offset(row.out_time) - offset(row.in_time) - actual)
+                if row.attendance_request:
+                    related.append({'doctype': 'Attendance Request', 'name': row.attendance_request,
+                                    'label': 'درخواست حضور یا مأموریت'})
+                    if actual is None:
+                        issues.append('کارکرد مأموریت باید طبق سند حضور و سیاست شرکت بررسی شود.')
+            if any(not e.attendance and not e.skip_auto_attendance for e in events):
+                issues.append('تردد پردازش‌نشده در این روز وجود دارد.')
+                actual = None
+                worked = []
+            approved = approvals.get((employee.name, current), [])
+            related.extend({'doctype': 'ASOUD Workflow Request', 'name': r['name'], 'label': r['label']} for r in approved)
+            values = calculate_day(day=current, required=required, actual=actual, worked=worked,
+                                   approved=[r['interval'] for r in approved if r['kind'] == 'overtime'], issues=issues,
+                                   approvals_known=not request_issues.get(employee.name))
+            days.append({**values, 'status': row.status if row else None,
+                'status_label': ATTENDANCE_LABELS.get(row.status, 'نیازمند بررسی') if row else 'پردازش‌نشده',
+                'in_time': str(row.in_time) if row and row.in_time else None,
+                'out_time': str(row.out_time) if row and row.out_time else None,
+                'working_hours': row.working_hours if row and actual is not None else None,
+                'late_entry': bool(row and row.late_entry), 'early_exit': bool(row and row.early_exit),
+                'shift': shift_name, 'break_minutes': rest, 'holiday': holiday, 'requests': related,
+                'checkins': [{'time': str(e.time), 'log_type': e.log_type,
+                    'log_type_label': LOG_TYPE_LABELS.get(e.log_type, 'تردد'), 'shift': e.shift,
+                    'recorded_at': str(e.creation), 'source': 'ثبت دستی' if e.device_id == DEVICE else '',
+                    'processed': bool(e.attendance), 'excluded': bool(e.skip_auto_attendance)} for e in events] + [
+                    {'time': str(stamp), 'log_type': r.log_type, 'log_type_label': LOG_TYPE_LABELS.get(r.log_type, 'تردد'),
+                     'shift': shift_name, 'source': 'در انتظار بررسی' if r.status == 'pending_review' else 'رد شده',
+                     'processed': False, 'excluded': True, 'review_status': r.status} for r, stamp in pending]})
+            current += timedelta(days=1)
+        output[employee.name] = {'rows': list(reversed(days)), 'work_summary': summarize(days)}
+    return output
+
+
+def _approved_periods(company, employees, first, last):
+    """Resolve existing immutable form mappings in batches; never infer approval from a title."""
+    from collections import defaultdict
+
+    from asoud_erp.services.attendance_work import approved_request_values
+    from asoud_erp.services.form_execution.parameters import collect_parameters
+    from asoud_erp.services.form_execution.period import clock_minutes
+
+    names = {e.name for e in employees}
+    entries = frappe.db.sql('''
+        select r.name, r.requester_employee, r.owner, r.workflow_instance,
+               e.values_json, r.values_json as request_values, v.schema_json, i.graph_snapshot_json
+        from `tabASOUD Workflow Request` r
+        join `tabASOUD Workflow Instance` i on i.name=r.workflow_instance and i.company=r.company
+        join `tabASOUD Form Entry` e on e.reference_doctype='ASOUD Workflow Request'
+             and e.reference_name=r.name and e.company=r.company
+        join `tabASOUD Form Revision` v on v.name=e.revision
+        where r.company=%s and r.status='Completed' and i.status='Completed'
+          and r.native_status in ('Created', 'Needs Review')
+          and json_value(v.schema_json, '$.execution.kind')='overtime'
+    ''', (company,), as_dict=True)
+    instances = sorted({r.workflow_instance for r in entries})
+    tasks = frappe.get_all('ASOUD Workflow Task', filters={'workflow_instance': ['in', instances],
+        'status': 'Completed'}, fields=['name', 'workflow_instance', 'workflow_stage', 'status',
+            'completed_on', 'response_json'], order_by='completed_on asc, name asc', limit_page_length=0) if instances else []
+    grouped = defaultdict(list)
+    for task in tasks:
+        grouped[task.workflow_instance].append(task)
+    results, issues = defaultdict(list), defaultdict(list)
+    for entry in entries:
+        try:
+            schema, values = json.loads(entry.schema_json), json.loads(entry.values_json or '{}')
+        except (ValueError, TypeError):
+            if entry.requester_employee in names:
+                issues[entry.requester_employee].append('نسخهٔ درخواست نیازمند بررسی است.')
+            continue
+        employee = entry.requester_employee or values.get('applicant_employee')
+        if employee not in names:
+            continue
+        try:
+            snapshot = json.loads(entry.graph_snapshot_json or '{}')
+            configs = {s['name']: json.loads(s.get('config_json') or '{}') for s in snapshot.get('stages', [])}
+            if not configs:
+                raise ValueError('missing_snapshot')
+            fields = [f for section in schema.get('sections', []) for f in section.get('fields', [])]
+            effective = approved_request_values(entry.request_values, snapshot, grouped[entry.workflow_instance])
+            for field in fields:
+                source = field.get('workflow_key')
+                if source in effective:
+                    values[field['key']] = effective[source]
+                    if f'{source}__next_day' in effective:
+                        values[f"{field['key']}__next_day"] = effective[f'{source}__next_day']
+            params = collect_parameters(fields, values, [dict(t,
+                fields=configs[t.workflow_stage].get('form_fields', []),
+                values=json.loads(t.response_json or '{}')) for t in grouped[entry.workflow_instance]])
+            work_day = date.fromisoformat(params['work_date'])
+            if not first <= work_day <= last:
+                continue
+            start = clock_minutes(params['start_time'], 'ساعت نامعتبر') + (1440 if params.get('start_time__next_day') else 0)
+            end = clock_minutes(params['end_time'], 'ساعت نامعتبر') + (1440 if params.get('end_time__next_day') else 0)
+            if not 0 < end - start <= 1440:
+                raise ValueError('invalid_interval')
+            results[employee, work_day].append({'name': entry.name, 'kind': 'overtime',
+                'label': 'اضافه‌کاری تأییدشده؛ مستقل از پرداخت', 'interval': (start, end)})
+        except (ValueError, KeyError, TypeError):
+            issues[employee].append('اطلاعات درخواست اضافه‌کاری نیازمند بررسی است.')
+    return results, issues
+
+
+def _hourly_leaves(company, names, first, last):
+    """Only submitted native ledger entries, never an unapproved form duration."""
+    from collections import defaultdict
+
+    from asoud_erp.services.attendance_work import approved_request_values, clock_minutes
+
+    rows = frappe.db.sql('''
+        select r.name, r.values_json, r.workflow_instance, i.graph_snapshot_json, l.employee, l.from_date, l.to_date
+        from `tabLeave Ledger Entry` l
+        join `tabASOUD Workflow Request` r on r.name=l.transaction_name
+        join `tabASOUD Workflow Instance` i on i.name=r.workflow_instance and i.company=r.company
+        where l.company=%(company)s and l.employee in %(names)s and l.docstatus=1
+          and l.transaction_type='ASOUD Workflow Request' and l.leaves<0
+          and r.company=l.company and r.status='Completed' and i.status='Completed'
+          and r.native_status='Created' and r.native_doctype='Leave Ledger Entry'
+          and l.from_date >= %(first)s and l.from_date <= %(last)s
+    ''',
+        {'company': company, 'names': names, 'first': first, 'last': last}, as_dict=True)
+    result = defaultdict(list)
+    instances = sorted({row.workflow_instance for row in rows})
+    tasks = frappe.get_all('ASOUD Workflow Task', filters={'workflow_instance': ['in', instances],
+        'status': 'Completed'}, fields=['name', 'workflow_instance', 'workflow_stage', 'status',
+            'completed_on', 'response_json'], limit_page_length=0) if instances else []
+    grouped = defaultdict(list)
+    for task in tasks:
+        grouped[task.workflow_instance].append(task)
+    for row in rows:
+        try:
+            values = approved_request_values(row.values_json, json.loads(row.graph_snapshot_json or '{}'),
+                                               grouped[row.workflow_instance])
+        except (ValueError, KeyError, TypeError):
+            result[row.employee, getdate(row.from_date)].append({'name': row.name, 'interval': None})
+            continue
+        # A ledger from an older ambiguous format is not converted using today's
+        # company hours. Only the explicit, same-day approved clock interval is used.
+        if values.get('request_kind') != 'Hourly' or row.from_date != row.to_date:
+            result[row.employee, getdate(row.from_date)].append({'name': row.name, 'interval': None})
+            continue
+        try:
+            start, end = clock_minutes(values['start_time']), clock_minutes(values['end_time'])
+        except (KeyError, ValueError, TypeError):
+            result[row.employee, getdate(row.from_date)].append({'name': row.name, 'interval': None})
+            continue
+        if end > start:
+            result[row.employee, getdate(row.from_date)].append({'name': row.name, 'interval': (start, end)})
+        else:
+            result[row.employee, getdate(row.from_date)].append({'name': row.name, 'interval': None})
+    return result
+
+
+def attendance_directory(company, first, last, start, length, query=None, department=None, review_only=False):
+    from asoud_erp.api.v1 import personnel
+    from asoud_erp.services.attendance_work import MINUTE_KEYS
+    from asoud_erp.services.personnel_directory import directory_page, page_lookups
+
+    personnel._company(company)
+    if not personnel._manager(company, 'read') or not all(
+        hr_subject_access(company, None, dt) for dt in ('Employee', 'Attendance', 'Employee Checkin')
+    ) or not all(frappe.has_permission(dt, 'read') for dt in ('Attendance', 'Employee Checkin')):
+        frappe.throw('مجوز مدیریت حضور و کارکرد این دفتر را ندارید.', frappe.PermissionError)
+    if any(v is not None and (not isinstance(v, str) or len(v) > 140) for v in (query, department)):
+        frappe.throw('فیلترهای حضور و کارکرد معتبر نیستند.')
+    all_people, cursor = [], None
+    while True:
+        people, cursor = directory_page(company, 200, cursor, search=query or '', branch=None,
+            status=None, department=department, manager=True, native_manager=True, admin_profiles=[], own=[])
+        all_people.extend(item for item in people if item[3])
+        if not cursor or cursor.startswith('legacy:'):
+            break
+    names = [e.name for _, _, _, e in all_people]
+    employees = frappe.get_all('Employee', filters={'company': company, 'name': ['in', names]},
+        fields=['name', 'company', 'default_shift', 'holiday_list', 'date_of_joining', 'relieving_date', 'status'],
+        limit_page_length=0) if names else []
+    reports = work_reports(company, employees, first, last)
+    selected = [item for item in all_people if reports.get(item[3].name, {}).get('rows')]
+    if review_only:
+        selected = [item for item in selected if reports[item[3].name]['work_summary']['review_days']]
+    totals = [reports[item[3].name]['work_summary'] for item in selected]
+    summary = {k: sum(s[k] for s in totals if s[k] is not None)
+               if any(s[k] is not None for s in totals) else None for k in MINUTE_KEYS}
+    summary.update(review_days=sum(s['review_days'] for s in totals),
+        unprocessed_days=sum(s['unprocessed_days'] for s in totals), partial=any(s['partial'] for s in totals))
+    page = selected[start:start + length]
+    context = page_lookups(company, page)
+    rows = [dict(personnel._row(person, employee=employee, page_context=context),
+                 work_summary=reports[employee.name]['work_summary']) for _, _, person, employee in page]
+    return {'state': 'ok' if selected else 'not_recorded', 'company': company,
+        'today': str(getdate()),
+        'from_date': str(first), 'to_date': str(last), 'rows': rows, 'total': len(selected),
+        'start': start, 'page_length': length, 'work_summary': summary,
+        'departments': frappe.get_list('Department', filters={'company': company, 'disabled': 0},
+            fields=['name', 'department_name'], order_by='department_name asc', limit_page_length=0)}

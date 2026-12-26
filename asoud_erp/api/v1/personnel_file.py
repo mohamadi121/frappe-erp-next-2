@@ -42,14 +42,12 @@ from asoud_erp.services.personnel_employee import (
     employee_for,
 )
 from asoud_erp.services.personnel_file import (
-    ATTENDANCE_LABELS,
     CONTRACT_STATE_LABELS,
     CORE_FIELD_LABELS,
     HISTORY_FIELD_LABELS,
     HISTORY_FIELDS,
     HISTORY_LIMIT,
     HISTORY_TITLES,
-    LOG_TYPE_LABELS,
     VALUE_LABELS,
     as_date,
     attendance_card,
@@ -1133,14 +1131,19 @@ def _read_only_self_file(profile):
 # ---------------------------------------------------------------- attendance
 
 @frappe.whitelist()
-def get_attendance(name: str, from_date: str | None = None, to_date: str | None = None, start: int = 0,
-                   page_length: int = 50, query: str | None = None) -> dict:
+def get_attendance(name: str | None = None, from_date: str | None = None, to_date: str | None = None, start: int = 0,
+                   page_length: int = 50, query: str | None = None, company: str | None = None,
+                   department: str | None = None, review_only: int = 0) -> dict:
     """Attendance and check-ins of one person per day, newest first, in a bounded date range."""
     from asoud_erp.services.jalali import gregorian_to_jalali, jalali_to_gregorian
     from asoud_erp.services.office_permission_scope import hr_subject_access
     from asoud_erp.services.personnel_attendance import REASONS, audit_for, can_create, shift_assignments
 
-    person = personnel_api._person(name)
+    person = personnel_api._person(name) if name else None
+    if person is None:
+        personnel_api._company(company)
+    elif company and person.company != company:
+        frappe.throw("دفتر پرونده با دفتر انتخاب‌شده مطابقت ندارد.", frappe.PermissionError)
     today = getdate()
     year, month, _day = gregorian_to_jalali(today)
     try:
@@ -1153,9 +1156,14 @@ def get_attendance(name: str, from_date: str | None = None, to_date: str | None 
     if (last - first).days >= ATTENDANCE_MAX_DAYS:
         frappe.throw("بازهٔ تاریخ نباید بیشتر از یک سال باشد.")
     start, length = max(cint(start), 0), min(max(cint(page_length), 1), 100)
+    if person is None:
+        from asoud_erp.services.personnel_attendance import attendance_directory
+
+        return success(attendance_directory(company, first, last, start, length, query, department, bool(cint(review_only))))
     result = {"state": "ok", "from_date": str(first), "to_date": str(last), "rows": [], "total": 0,
+              "today": str(today),
               "start": start, "page_length": length, "summary": None,
-              # HRMS v15 has no overtime record, so none is calculated.
+              # Filled only after native attendance and approved requests are resolved.
               "overtime": {"state": "not_configured", "value": None}}
     if not person.get("employee"):
         return success({**result, "state": "unavailable"})
@@ -1168,41 +1176,29 @@ def get_attendance(name: str, from_date: str | None = None, to_date: str | None 
     if can_create(employee):
         result["manual_reasons"] = REASONS
     result["company"] = employee.company
+    result["can_request"] = employee.user_id == frappe.session.user
     result["workplace"] = _label("Branch", employee.branch, "branch") or employee.company
     result["default_shift"] = employee.get("default_shift")
     result["shifts"] = shift_assignments(employee, first, last)
-    attendance = frappe.get_all(
-        "Attendance", filters={"employee": employee.name, "company": employee.company, "docstatus": 1,
-                               "attendance_date": ["between", [first, last]]},
-        fields=["attendance_date", "status", "late_entry", "early_exit", "in_time", "out_time", "working_hours"],
-        limit_page_length=0)
-    days: dict = {}
+    from asoud_erp.services.personnel_attendance import work_reports
 
-    def day(value):
-        return days.setdefault(str(value), {
-            "date": str(value), "status": None, "status_label": "پردازش‌نشده", "late_entry": None,
-            "early_exit": None, "in_time": None, "out_time": None, "working_hours": None, "checkins": []})
-
-    for row in attendance:
-        day(row.attendance_date).update(
-            status=row.status, status_label=ATTENDANCE_LABELS.get(row.status, row.status),
-            late_entry=bool(row.late_entry), early_exit=bool(row.early_exit),
-            in_time=str(row.in_time) if row.in_time else None,
-            out_time=str(row.out_time) if row.out_time else None, working_hours=flt(row.working_hours))
-    checkins = frappe.get_all(
-            "Employee Checkin", filters=[["employee", "=", employee.name], ["time", ">=", first],
-                                         ["time", "<", last + timedelta(days=1)]],
-            fields=["name", "time", "log_type", "shift", "device_id", "creation"],
-            order_by="time asc", limit_page_length=0)
-    audit = audit_for(employee, checkins)
-    for row in checkins:
-        day(row.time.date())["checkins"].append({
-            "time": str(row.time), "log_type": row.log_type,
-            "log_type_label": LOG_TYPE_LABELS.get(row.log_type, "تردد"),
-            "shift": row.shift, "recorded_at": str(row.creation),
-            **({"source": "ثبت دستی", **audit[row.name]} if row.name in audit else {}),
-        })
-    statuses = [row.status for row in attendance]
+    report = work_reports(employee.company, [employee], first, last)[employee.name]
+    days = {row['date']: row for row in report['rows']}
+    result['work_summary'] = report['work_summary']
+    result['overtime'] = {'state': 'partial' if report['work_summary']['partial'] else 'ok',
+                          'value': report['work_summary']['approved_minutes']}
+    result['person'] = personnel_api._row(person, employee=employee)
+    # Existing manual audit details remain available only to authorized HR staff.
+    manual_logs = frappe.get_all('Employee Checkin', filters={
+        'employee': employee.name, 'device_id': 'ASOUD HR manual',
+        'time': ['between', [first, last + timedelta(days=2)]]},
+        fields=['name', 'time', 'device_id'], limit_page_length=0)
+    audit = audit_for(employee, manual_logs)
+    by_time = {str(row.time): audit.get(row.name, {}) for row in manual_logs}
+    for row in days.values():
+        for event in row['checkins']:
+            event.update(by_time.get(event['time'], {}))
+    statuses = [row['status'] for row in days.values()]
     search = str(query or "").strip().casefold()[:120]
     matching = []
     for key in sorted(days, reverse=True):
@@ -1223,8 +1219,8 @@ def get_attendance(name: str, from_date: str | None = None, to_date: str | None 
         summary={"present": statuses.count("Present") + statuses.count("Work From Home"),
                  "absent": statuses.count("Absent"), "on_leave": statuses.count("On Leave"),
                  "half_day": statuses.count("Half Day"),
-                 "late_entries": sum(1 for row in attendance if row.late_entry),
-                 "early_exits": sum(1 for row in attendance if row.early_exit),
+                 "late_entries": sum(1 for row in days.values() if row["late_entry"]),
+                 "early_exits": sum(1 for row in days.values() if row["early_exit"]),
                  "unprocessed_days": sum(1 for row in days.values() if row["status"] is None)} if days else None)
     return success(result)
 

@@ -96,6 +96,22 @@ test('employee directory shows a native Employee to office HR without a personal
   refused(await (await api.anonymous()).get(`${FILE}get_personnel`, params), 'anonymous');
 });
 
+test('attendance management keeps company and employee role boundaries', async ({ api, baseURL }) => {
+  const endpoint = 'asoud_erp.api.v1.personnel_file.get_attendance';
+  const office = await signIn(baseURL, extra.office);
+  const params = { company: state.company, page_length: 1 };
+  const admin = await api.login('admin');
+  const report = await admin.read<{ company: string; rows: unknown[]; work_summary: Record<string, unknown> }>(
+    endpoint, { ...params, query: extra.nativeEmployee },
+  );
+  expect(report.company).toBe(state.company);
+  expect(report.work_summary).toHaveProperty('actual_minutes');
+  expect(report.work_summary).toHaveProperty('partial');
+  refused(await office.get(endpoint, { company: state.second_company }), 'foreign company');
+  refused(await (await api.login('outsider')).get(endpoint, { company: state.company }), 'no HR role');
+  refused(await (await api.anonymous()).get(endpoint, { company: state.company }), 'anonymous');
+});
+
 test('verified person search and native insurance enforce scope over HTTP', async ({ api, baseURL }) => {
   const search = 'asoud_erp.api.v1.hr_onboarding.search_verified_personnel';
   const insurance = 'asoud_erp.api.v1.personnel_file.';
