@@ -4,8 +4,17 @@ import json
 
 from asoud_erp.services.digits import to_ascii_digits
 from asoud_erp.services.personnel_additional_background import SECTIONS as EXTRA_SECTIONS
-from asoud_erp.services.personnel_additional_background import clean_value, identifiers, settings, validate_row
-from asoud_erp.services.personnel_dossier_metadata import EDUCATION_EXTENSIONS, EDUCATION_YEAR_BASIS, MARRIAGE_FIELD
+from asoud_erp.services.personnel_additional_background import (
+    clean_value,
+    identifiers,
+    settings,
+    validate_row,
+)
+from asoud_erp.services.personnel_dossier_metadata import (
+    EDUCATION_EXTENSIONS,
+    EDUCATION_YEAR_BASIS,
+    MARRIAGE_FIELD,
+)
 
 SECTIONS = {
     "education": ("education", "Employee Education", {
