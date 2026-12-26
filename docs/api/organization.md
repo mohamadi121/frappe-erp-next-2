@@ -211,6 +211,18 @@ office registrations and historical English titles are excluded from those
 choices. The original links and historical values remain available to the
 records that already use them.
 
+`save_designation(company, title)` (POST, existing System Manager/HR Manager
+organization write access and native Designation create permission) returns
+`{name, designation_name}`. It normalizes Persian/Arabic letter variants, reuses
+an existing native title, and merges its ID into the locked office setup row
+before saving. Repeated calls preserve earlier choices; other offices are not
+modified. Invalid or non-text titles return a Persian validation error.
+`list_designations(company)` returns `{designations, can_add, templates}`;
+its office source is shared with personnel and general-party form options.
+`personnel.get_profile_options` and `party.get_form_options` retain full chart
+positions in `chart_jobs`, with additive `available_capacity` and
+`department_disabled` fields for new-assignment filtering.
+
 On chart save, optional row `reporting_changes` contains
 `employee`, `mode` (automatic/manual), `manager` for manual, `reason`,
 and ISO `effective_date`. The server validates current office, active

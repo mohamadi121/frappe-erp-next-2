@@ -56,6 +56,50 @@ class TestOrganization(APITestCase):
         finally:
             frappe.set_user("Administrator")
 
+    def test_designation_roundtrip_preserves_office_choices_and_shared_form_sources(self):
+        from asoud_erp.api.v1 import party
+        from asoud_erp.services.personnel_employee import profile_options
+
+        setup_name = frappe.db.get_value("ASOUD Company Setup", {"company": self.company}, "name")
+        if not setup_name:
+            setup_name = frappe.get_doc({"doctype": "ASOUD Company Setup", "company": self.company,
+                                         "office_type": "Legal"}).insert().name
+        previous = set(json.loads(frappe.db.get_value("ASOUD Company Setup", setup_name, "designation_ids") or "[]"))
+        suffix = str(frappe.utils.now_datetime().timestamp()).replace(".", "")
+        first = organization.save_designation(self.company, "عنوان آزمون " + suffix)["data"]
+        second = organization.save_designation(self.company, "عنوان دیگر " + suffix)["data"]
+        repeated = organization.save_designation(self.company, first["designation_name"])["data"]
+        self.assertEqual(first, repeated)
+        stored = set(json.loads(frappe.get_doc("ASOUD Company Setup", setup_name).designation_ids))
+        self.assertEqual(stored, previous | {first["name"], second["name"]})
+        unrelated = frappe.get_doc({"doctype": "Designation", "designation_name": "عنوان نامرتبط " + suffix}).insert()
+        listed = {row.name for row in organization.list_designations(self.company)["data"]["designations"]}
+        self.assertTrue({first["name"], second["name"]} <= listed)
+        self.assertNotIn(unrelated.name, listed)
+        options = party.get_form_options(self.company)["data"]
+        self.assertIn(first["name"], options["job_title"])
+        self.assertEqual(options["job_title_labels"][first["name"]], first["designation_name"])
+        self.assertNotIn(unrelated.name, options["job_title"])
+        self.assertEqual({row["name"] for row in profile_options(self.company)["job_title"]}, listed)
+        self.assertEqual(frappe.db.count("Designation", {"designation_name": first["designation_name"]}), 1)
+
+    def test_chart_jobs_report_native_department_and_capacity_without_hiding_current_assignment(self):
+        from asoud_erp.services.personnel_employee import chart_jobs
+
+        prefix = frappe.generate_hash(length=7)
+        unit = organization.save_unit(self.company, {"title": "واحد ظرفیت " + prefix})["data"]
+        employee = frappe.get_doc({"doctype": "Employee", "first_name": "Capacity test", "gender": "Male",
+                                   "date_of_birth": "1990-01-01", "date_of_joining": "2020-01-01",
+                                   "company": self.company}).insert()
+        saved = organization.get_chart(self.company)["data"]
+        rows = [*saved["rows"], {"code": prefix, "title": "جایگاه پر", "department_id": unit["name"],
+                                "capacity": 1, "occupants": ["employee:" + employee.name]}]
+        organization.save_chart({"company": self.company, "revision": saved["revision"], "rows": rows})
+        current = next(row for row in chart_jobs(self.company) if row["code"] == prefix)
+        self.assertEqual(current["available_capacity"], 0)
+        self.assertFalse(current["department_disabled"])
+        self.assertEqual(current["department"], unit["name"])
+
     def test_dated_promotion_keeps_the_source_vacant_and_retains_native_scope(self):
         employee = frappe.get_doc({"doctype": "Employee", "first_name": "Dated placement", "gender": "Male",
                                    "date_of_birth": "1990-01-01", "date_of_joining": "2020-01-01",

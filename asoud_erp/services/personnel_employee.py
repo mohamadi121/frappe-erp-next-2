@@ -79,9 +79,18 @@ def chart_jobs(company):
     if not company:
         return []
     raw = frappe.db.get_value("ASOUD Organization Chart", {"company": company}, "structure_json")
+    rows = json.loads(raw or "[]")
+    units = {row.get("department_id") for row in rows if row.get("department_id")}
+    active_units = set(frappe.get_all(
+        "Department", filters={"company": company, "disabled": 0, "name": ["in", sorted(units)]},
+        pluck="name", limit_page_length=0,
+    )) if units else set()
     return [{"code": row.get("code"), "title": row["title"], "department": row.get("department_id") or "",
-             "designation": row.get("designation_id")}
-            for row in json.loads(raw or "[]") if row.get("title")]
+             "designation": row.get("designation_id"),
+             "available_capacity": max(0, row.get("capacity", 1) - len(
+                 row.get("occupants", [row["employee"]] if row.get("employee") else []))),
+             "department_disabled": row.get("department_id") not in active_units}
+            for row in rows if row.get("title")]
 
 def chart_assignment(company, employee, *, chart=None):
     """Only explicit native links; never infer an assignment from names or dates."""

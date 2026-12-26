@@ -132,7 +132,13 @@ API response.
 
 - `get_form_options(company)` returns native `gender`, `employment_type`,
   `job_title`, `department`, `bank` lists, `can_edit_financial` and
-  `warnings`. IDs are native names. Department is company-filtered; no position
+  `warnings`. IDs are native names. `job_title` uses the same office-scoped
+  `organization_designations.options` source as the organization and personnel
+  forms; `job_title_labels` maps those IDs to native Designation labels.
+  `chart_jobs` additionally returns `available_capacity` (nonnegative integer)
+  and `department_disabled` (true for disabled, missing or foreign departments).
+  Full positions stay in the response to preserve current assignments; clients
+  exclude them only from new-assignment candidates. Department is company-filtered; no position
   assignment is created by this form. Each list is limited to 300 rows.
 - A changed `iban`, `card_number` or `account_number` is normalised and checked
   with the rules and messages of [`save_bank_details`](personnel_bank.md)
