@@ -3,7 +3,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
 
-from asoud_erp.services.organization_labels import persian_designation
+from asoud_erp.services.organization_labels import organization_label, persian_designation
 
 
 def test_add_persists_native_id_before_returning(monkeypatch):
@@ -36,3 +36,4 @@ def test_persian_designation_is_the_recorded_label():
     assert persian_designation("Associate") == ""
     assert persian_designation("کارشناس IT") == ""
     assert persian_designation(None) == ""
+    assert organization_label("Associate") == "نیازمند تعیین عنوان فارسی"
