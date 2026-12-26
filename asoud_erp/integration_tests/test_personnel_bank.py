@@ -80,7 +80,8 @@ class TestPersonnelBank(base.PersonnelFixture):
     def test_values_are_normalised_masked_and_revealed_with_an_audit_row(self):
         good, number = iban("017"), card("603799")
         saved = self.save(bank_name=MELLI, iban=persian(f"{good[2:6]} {good[6:]}"),
-                          card_number=persian(number), account_number="۰۰۱۲۳۴۵")
+                          card_number=persian(number), account_number="۰۰۱۲۳۴۵",
+                          cmd="asoud_erp.api.v1.personnel_bank.save_bank_details")
         self.assertEqual(frappe.db.get_value("Employee", self.employee.name,
                          ["iban", "asoud_card_number", "bank_ac_no"]), (good, number, "0012345"))
         self.assertEqual((saved["state"], saved["masked"], saved["source"]), ("ok", True, "employee"))
@@ -109,7 +110,13 @@ class TestPersonnelBank(base.PersonnelFixture):
         with self.assertRaisesRegex(frappe.ValidationError, "فهرست"):
             self.save(bank_name="بانک ناموجود")
         with self.assertRaisesRegex(frappe.ValidationError, "CVV2"):
-            personnel_bank.save_bank_details(self.person.name, cvv2="000")
+            personnel_bank.save_bank_details(
+                self.person.name, cvv2="000", cmd="asoud_erp.api.v1.personnel_bank.save_bank_details",
+            )
+        with self.assertRaisesRegex(frappe.ValidationError, "فقط فیلدهای اطلاعات بانکی"):
+            personnel_bank.save_bank_details(
+                self.person.name, extra_field="unknown", cmd="asoud_erp.api.v1.personnel_bank.save_bank_details",
+            )
         saved = self.save(bank_name=MELLI, iban=iban("012"), card_number=card("999999"))
         self.assertEqual([row["code"] for row in saved["warnings"]], ["iban_bank_mismatch"])
 
