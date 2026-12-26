@@ -532,6 +532,8 @@ def _deadline_policy(raw: dict[str, Any]) -> dict[str, Any]:
     unit = raw.get("deadline_unit") or "Hour"
     if unit not in {"Minute", "Hour", "Day"}:
         raise ValueError("Invalid deadline unit")
+    if reminder > value * {"Minute": 1, "Hour": 60, "Day": 1440}[unit]:
+        raise ValueError("زمان یادآوری نباید قبل از شروع مهلت باشد.")
     roles = _unique_strings(raw.get("escalation_roles"))
     reassign = bool(raw.get("reassign_on_overdue", False))
     if reassign and not roles:

@@ -25,7 +25,7 @@ from asoud_erp.services.stage_supplementary_form import (
     without_required,
 )
 from asoud_erp.services.workflow_assignment import assignment_values
-from asoud_erp.services.workflow_condition import evaluate_condition, select_boolean_transition
+from asoud_erp.services.workflow_condition import evaluate_condition
 from asoud_erp.services.workflow_end import _end_outcomes
 from asoud_erp.services.workflow_graph_snapshot import (
     capture as capture_graph,
@@ -68,8 +68,9 @@ def _assert_cancelled_own_task(doc) -> None:
         frappe.throw(_("این وظیفه دیگر باز نیست؛ گردش‌کار از این مرحله عبور کرده یا پایان یافته است."))
 
 
-def _assert_task_owner(doc) -> None:
-    _assert_cancelled_own_task(doc)
+def _assert_task_owner(doc, *, check_cancelled=True) -> None:
+    if check_cancelled:
+        _assert_cancelled_own_task(doc)
     _assert_generic_access(doc)
     if doc.assigned_to != frappe.session.user:
         frappe.throw(_("این کار به کاربر دیگری واگذار شده است؛ اجازهٔ تصمیم‌گیری ندارید."), frappe.PermissionError)
@@ -150,8 +151,8 @@ def _instance_summary(instance) -> dict:
 
 
 def _record_activity(doc, action: str, comment: str = "", *, reference_doctype=None, reference_name=None,
-                     change_json=None) -> None:
-    frappe.get_doc(
+                     change_json=None):
+    return frappe.get_doc(
         {
             "doctype": "ASOUD Workflow Activity",
             "workflow_instance": doc.workflow_instance,
@@ -330,43 +331,23 @@ def _next_stage(instance, current_stage: str, action: str | None = None):
     transitions = transitions_for(instance, current_stage)
     if not transitions:
         return None
-    selected = None
-    if action:
-        for transition in transitions:
-            condition = json.loads(transition.condition_json or "{}")
-            route_action = str(condition.get("action") or transition.transition_label or "")
-            # A route may be labelled in Persian (e.g. «ادامه» for a User Task or
-            # System Action) while the runtime action is the English canonical name.
-            # Translate for every source type, not only Approval, or a multi-route
-            # human/system stage would never match and the workflow would stall.
-            route_action = {'تأیید': 'Approve', 'رد': 'Reject', 'بازگشت برای اصلاح': 'Return',
-                'ادامه': 'Complete'}.get(route_action, route_action)
-            if route_action.casefold() == action.casefold():
-                selected = transition
-                break
-    # Only forward decisions fall back to the single default route; a rejection
-    # or return without its own route must not continue the process.
-    if not selected and len(transitions) == 1 and (action or "Complete") in {"Complete", "Approve"}:
-        default = transitions[0]
-        if source_type != 'Approval' or (
-                not json.loads(default.condition_json or '{}').get('action') and not default.transition_label):
-            selected = default
-    if not selected:
+    from asoud_erp.services.workflow_routes import select_route, validate_destination
+
+    target = select_route([dict(row) for row in transitions], action, source_type)
+    if not target:
         return None
-    destination = stage_for(instance, selected.to_stage)
-    if not destination:
-        frappe.throw('مرحلهٔ مقصد حذف شده است؛ مدیر گردش کار باید مسیر را اصلاح کند.')
-    if source_type == 'Approval' and (destination.workflow_definition != instance.workflow_definition
-            or destination.name == current_stage or destination.stage_type == 'Start'):
-        frappe.throw('مقصد مسیر معتبر نیست؛ تنظیمات گردش کار باید بازبینی شود.')
+    destination = stage_for(instance, target)
     if source_type == 'Approval':
-        if action == 'Approve' and destination.stage_type == 'End' and json.loads(
-                destination.config_json or '{}').get('outcome', 'Completed') != 'Completed':
-            frappe.throw('مسیر تأیید نمی‌تواند به پایان رد یا توقف فرایند متصل شود.')
-        if action == 'Return' and (destination.stage_type not in {'User Task', 'Approval'}
-                or not frappe.db.exists('ASOUD Workflow Task', {'workflow_instance': instance.name,
-                    'workflow_stage': destination.name, 'status': 'Completed'})):
-            frappe.throw('مقصد اصلاح باید مرحلهٔ انسانی قبلی در همین اجرای درخواست باشد.')
+        completed = [target] if action == 'Return' and frappe.db.exists('ASOUD Workflow Task', {
+            'workflow_instance': instance.name, 'workflow_stage': target, 'status': 'Completed'}) else []
+        try:
+            validate_destination(source, destination, action,
+                completed_stages=completed)
+        except ValueError as error:
+            frappe.throw(str(error))
+    elif destination is None:
+        require_stage(instance, target)
+
     return destination
 
 
@@ -522,6 +503,8 @@ def _guard_auto_chain(instance) -> None:
 
 
 def _activate_stage(instance, stage, source_task=None, automatic_trigger=None) -> None:
+    if getattr(instance, 'graph_snapshot_json', None) not in (None, ''):
+        stage = require_stage(instance, stage.name)
     previous_stage = instance.current_stage
     if stage.stage_type == 'End':
         from asoud_erp.services.workflow_end import finish
@@ -547,7 +530,7 @@ def _activate_stage(instance, stage, source_task=None, automatic_trigger=None) -
             from asoud_erp.services.workflow_condition_binding import catalog, resolver, validate_bindings
 
             try:
-                available = catalog(instance.workflow_definition, stage.name)
+                available = catalog(instance.workflow_definition, stage.name, instance=instance)
                 validate_bindings(config, available)
                 result = evaluate_group(config, resolver(instance, config, available))
             except ValueError as error:
@@ -573,20 +556,13 @@ def _activate_stage(instance, stage, source_task=None, automatic_trigger=None) -
                     config.get("operator"), actual, config.get("compare_value")
                 )
             rows = transitions_for(instance, stage.name)
-            destination = select_boolean_transition(
-                [
-                    {
-                        "to_stage": row.to_stage,
-                        "condition": json.loads(row.condition_json or "{}"),
-                    }
-                    for row in rows
-                ],
-                result,
-            )
+            from asoud_erp.services.workflow_routes import select_route
+
+            destination = select_route([dict(row) for row in rows], 'True' if result else 'False', 'Condition')
         except ValueError as error:
             frappe.throw(_(str(error)))
         instance.save(ignore_permissions=True)
-        destination_title = frappe.db.get_value("ASOUD Workflow Stage", destination, "stage_title") or destination
+        destination_title = require_stage(instance, destination).stage_title or destination
         comment = ('نتیجه: برقرار است؛ مسیر: ' if result else 'نتیجه: برقرار نیست؛ مسیر: ') + destination_title
         frappe.get_doc(
             {
@@ -774,12 +750,18 @@ def _execute_system_action(instance, stage, config: dict) -> tuple[str, str | No
 
 def _system_route(instance, stage_name: str, outcome: str):
     """The route for Success/Error; an unlabeled route counts as Success."""
-    rows = transitions_for(instance, stage_name)
-    for row in rows:
-        action = str(json.loads(row.condition_json or "{}").get("action") or "")
-        if action.casefold() == outcome.casefold() or (outcome == "Success" and not action):
-            return stage_for(instance, row.to_stage)
-    return None
+    from asoud_erp.services.workflow_routes import select_route, validate_destination
+
+    target = select_route([dict(row) for row in transitions_for(instance, stage_name)], outcome, 'System Action')
+    if not target:
+        return None
+    destination = require_stage(instance, target)
+    source = require_stage(instance, stage_name)
+    try:
+        validate_destination(source, destination, outcome)
+    except ValueError as error:
+        frappe.throw(str(error))
+    return destination
 
 
 def _run_system_action(instance, stage, config: dict, source_task=None) -> None:
@@ -842,6 +824,15 @@ def _start_receipt_name(definition: str, request_id: str) -> str:
     return hashlib.sha256(f"{frappe.session.user}|{definition}|{request_id}".encode()).hexdigest()[:40]
 
 
+def _assert_start_receipt(raw, fingerprint):
+    try:
+        data = json.loads(raw or '{}')
+    except (ValueError, TypeError):
+        data = {}
+    if not isinstance(data, dict) or data.get('fingerprint') != fingerprint:
+        frappe.throw('این شناسهٔ شروع قبلاً ثبت شده و محتوای آن با درخواست فعلی قابل تطبیق نیست؛ وضعیت اجرای قبلی را بررسی کنید.')
+
+
 def _validate_request_id(request_id: str | None) -> None:
     try:
         validate_request_id(request_id)
@@ -860,6 +851,8 @@ def start_workflow_instance(
     request_id: str | None = None,
 ) -> dict:
     _validate_request_id(request_id)
+    if not isinstance(reason, str):
+        frappe.throw('توضیح شروع گردش کار معتبر نیست.')
     if (not isinstance(definition, str) or not definition or len(definition) > 140
             or not isinstance(subject, str) or len(subject.strip()) < 3 or len(subject) > 140):
         frappe.throw('گردش‌کار و عنوان اجرا معتبر نیست؛ عنوان باید بین ۳ تا ۱۴۰ نویسه باشد.')
@@ -945,11 +938,17 @@ def start_workflow_instance(
 
     assert_design_valid(definition)
 
+    from asoud_erp.services.workflow_task_completion import payload_fingerprint
+
+    fingerprint = payload_fingerprint([definition, subject.strip(), reference_doctype,
+        reference_name, reason.strip(), restarting])
     receipt_name = _start_receipt_name(definition, request_id) if request_id else None
     if request_id:
         # Locking reads: this transaction's snapshot predates a start committed while it waited for the lock.
-        started = frappe.db.get_value('ASOUD Workflow Activity', receipt_name, 'workflow_instance', for_update=True)
+        receipt = frappe.db.get_value('ASOUD Workflow Activity', receipt_name, ['workflow_instance', 'change_json'], as_dict=True, for_update=True)
+        started = receipt.workflow_instance if receipt else None
         if started:
+            _assert_start_receipt(receipt.change_json, fingerprint)
             status = frappe.db.get_value('ASOUD Workflow Instance', started, 'status', for_update=True)
             return success({"name": started, "status": status})
         # Receipts written before they had a derived name.
@@ -967,10 +966,11 @@ def start_workflow_instance(
         for row in activity_rows:
             try:
                 cjson = json.loads(row.change_json or "{}")
-                if cjson.get("request_id") == request_id:
-                    return success({"name": row.workflow_instance, "status": row.status})
-            except Exception:
-                pass
+            except (TypeError, ValueError):
+                continue
+            if isinstance(cjson, dict) and cjson.get("request_id") == request_id:
+                _assert_start_receipt(row.change_json, fingerprint)
+                return success({"name": row.workflow_instance, "status": row.status})
 
     if configured_start:
         if reference_doctype == 'ASOUD Workflow Request' and reference_name:
@@ -1045,6 +1045,7 @@ def start_workflow_instance(
                               if reference_name else None)
         change_data = start_change_data(start_config.get('trigger_type', 'Manual'),
             existing.name if restarting and existing else None, request_id, reference_modified)
+        change_data['fingerprint'] = fingerprint
         frappe.get_doc({'doctype': 'ASOUD Workflow Activity', 'workflow_instance': instance.name,
             'workflow_stage': start, 'actor': frappe.session.user, 'action': 'Workflow Started',
             'comment': reason.strip(), 'created_on': instance.started_on,
@@ -1129,8 +1130,16 @@ def _mark_followups(items: list) -> None:
         row["followup"] = kinds.get(row["name"])
 
 
+def _workflow_query(query):
+    if query is None:
+        return ''
+    if not isinstance(query, str) or len(query) > 200:
+        frappe.throw('عبارت جست‌وجو باید متن و حداکثر ۲۰۰ نویسه باشد.')
+    return query.strip()
+
+
 @frappe.whitelist()
-def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=None, all_offices=False) -> dict:
+def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=None, all_offices=False, cartable_counts=False, query="") -> dict:
     """Open/closed workflow tasks assigned to the current user.
 
     `paged=1` returns `{items, next_cursor}` with `meta.total`; without it the legacy list
@@ -1148,6 +1157,13 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     user = frappe.session.user
     office = open_tasks.resolve_office(company, all_offices=_is_paged(all_offices))
     where, params = open_tasks.where_clause(user, company=office, status=status)
+    query = _workflow_query(query)
+    if query:
+        params['query'] = '%' + query + '%'
+        where += (" AND (task_title LIKE %(query)s OR name LIKE %(query)s OR workflow_instance IN "
+                  "(SELECT name FROM `tabASOUD Workflow Instance` WHERE subject LIKE %(query)s "
+                  "OR name LIKE %(query)s OR reference_doctype LIKE %(query)s OR name IN "
+                  "(SELECT workflow_instance FROM `tabASOUD Workflow Task` WHERE assigned_to LIKE %(query)s)))")
     start = max(0, int(start))
     rows = frappe.db.sql(
         "SELECT name, workflow_instance, workflow_stage, task_title, status, action, assigned_on, completed_on, "
@@ -1165,12 +1181,19 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     if _is_paged(paged):
         total = open_tasks.count(user, company=office) if status == "Open" else \
             frappe.db.sql("SELECT COUNT(*) FROM `tabASOUD Workflow Task` WHERE " + where, params)[0][0]
-        return success(dict(items=items, next_cursor=cursor), meta={"total": total})
+        if status == "Open" and params.get('query'):
+            matched = frappe.db.sql("SELECT name, workflow_instance, workflow_stage FROM "
+                "`tabASOUD Workflow Task` WHERE " + where, params, as_dict=True)
+            total = len(open_tasks.actionable_rows(matched, user))
+        data = dict(items=items, next_cursor=cursor, total=total)
+        if status == "Open" and start == 0 and _is_paged(cartable_counts):
+            data['cartable_counts'] = open_tasks.cartable_counts(user, company=office)
+        return success(data, meta={"total": total})
     return success(items, meta={"total": len(items)})
 
 
 @frappe.whitelist()
-def list_my_workflow_instances(status: str | None = None, start=0, paged=False) -> dict:
+def list_my_workflow_instances(status: str | None = None, start=0, paged=False, company=None, all_offices=False, query="") -> dict:
     """Workflow instances started by the current user, with the same paging contract as
     `list_my_workflow_tasks`: access is filtered in SQL, `next_cursor` is null on the last
     visible page and `meta.total` counts all visible rows in paged mode.
@@ -1184,6 +1207,18 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False) 
     where = ("started_by=%(user)s AND " + ("status=%(status)s AND " if status else "") + instance_clause()
              + " AND (" + guarded_instance_clause() + ")")
     params = {"user": frappe.session.user, "status": status}
+    from asoud_erp.services import open_tasks
+
+    office = open_tasks.resolve_office(company, all_offices=_is_paged(all_offices))
+    if office:
+        params['company'] = office
+        where += " AND workflow_definition IN (SELECT name FROM `tabASOUD Workflow Definition` WHERE company=%(company)s)"
+    query = _workflow_query(query)
+    if query:
+        params['query'] = '%' + query + '%'
+        where += (" AND (subject LIKE %(query)s OR name LIKE %(query)s OR reference_doctype LIKE %(query)s "
+                  "OR name IN (SELECT workflow_instance FROM `tabASOUD Workflow Task` "
+                  "WHERE assigned_to LIKE %(query)s OR task_title LIKE %(query)s))")
     start = max(0, int(start))
     names = frappe.db.sql_list(
         "SELECT name FROM `tabASOUD Workflow Instance` WHERE " + where +
@@ -1193,7 +1228,7 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False) 
     rows = _instance_summaries(names)
     if _is_paged(paged):
         total = frappe.db.sql("SELECT COUNT(*) FROM `tabASOUD Workflow Instance` WHERE " + where, params)[0][0]
-        return success(dict(items=rows, next_cursor=cursor), meta={"total": total})
+        return success(dict(items=rows, next_cursor=cursor, total=total), meta={"total": total})
     return success(rows, meta={"total": len(rows)})
 
 
@@ -1822,42 +1857,39 @@ def complete_workflow_task(
     _validate_request_id(request_id)
     original = frappe.get_doc("ASOUD Workflow Task", task)
     reject_generic(original)
-    _assert_task_owner(original)
     scope_instance = frappe.get_doc('ASOUD Workflow Instance', original.workflow_instance)
+    replay_only = bool(request_id and action == 'Reassign' and original.assigned_to != frappe.session.user)
+    if replay_only:
+        _assert_instance_access(scope_instance)
+    else:
+        _assert_task_owner(original)
     scoped = marked_instance(scope_instance)
-    fingerprint = completion_fingerprint(action, comment, response, assignee, supplementary_values) if scoped else None
-    if not scoped and original.status != "Open":
-        # A network retry re-sends the same request_id after the decision was
-        # already applied; return the stored result instead of a validation error.
-        replay = previous_completion(task, request_id)
-        if replay:
-            return success(replay)
+    fingerprint = completion_fingerprint(action, comment, response, assignee, supplementary_values)
     instance = frappe.get_doc('ASOUD Workflow Instance', original.workflow_instance, for_update=True)
-    if scoped:
-        current = frappe.get_doc('ASOUD Workflow Task', task, for_update=True)
-        _assert_task_owner(current)
-        if current.status != 'Open':
-            if action == 'Complete':
-                check_actor(instance, current.workflow_stage, 'Complete', lock=True)
-                replay = previous_completion(task, request_id, fingerprint=fingerprint)
-                if replay:
-                    return success(replay)
-            frappe.throw('این اقدام دیگر باز نیست.')
+    current = frappe.get_doc('ASOUD Workflow Task', task, for_update=True)
+    if not replay_only:
+        _assert_task_owner(current, check_cancelled=False)
+    if scoped and current.status != 'Open' and action == 'Complete':
+        check_actor(instance, current.workflow_stage, 'Complete', lock=True)
+    replay = previous_completion(task, request_id, fingerprint=fingerprint)
+    if replay:
+        return success(replay)
     if instance.status != 'Running' or instance.current_stage != original.workflow_stage:
         frappe.throw('این وظیفه دیگر در مرحلهٔ جاری یک فرایند فعال نیست؛ وضعیت صفحه را تازه کنید.')
+    _assert_task_owner(current)
     original_config = json.loads(stage_for(instance, original.workflow_stage).config_json or '{}')
     versioned_action = original_config.get('action_contract_version') == 1
     if versioned_action:
         from asoud_erp.services.workflow_user_action import assert_writable, handle, prepare
 
         if action in ('Claim', 'Follow Up', 'Blocked', 'Reassign'):
-            return success(handle(task, action, response, comment, assignee))
+            return success(handle(task, action, response, comment, assignee, request_id=request_id, fingerprint=fingerprint))
         if action != 'Complete':
             frappe.throw('برای این اقدام فقط ثبت نتیجه و تکمیل مجاز است؛ رد درخواست اصلی از این بخش انجام نمی‌شود.')
     if action not in {"Complete", "Approve", "Reject", "Return"}:
         frappe.throw(_("عمل وظیفهٔ گردش‌کار نامعتبر است."))
     frappe.db.sql("select name from `tabASOUD Workflow Task` where name = %s for update", task)
-    doc = frappe.get_doc("ASOUD Workflow Task", task)
+    doc = current
     _assert_task_owner(doc)
     if doc.status != "Open":
         frappe.throw(_("این وظیفه از پیش انجام شده است."))
@@ -1865,14 +1897,10 @@ def complete_workflow_task(
     config = json.loads(stage.config_json or "{}")
     if versioned_action:
         assert_writable(doc, config)
-    allowed_actions = (
-        {"Approve", "Reject", "Return"}
-        if stage.stage_type == "Approval"
-        else {"Complete", "Reject", "Return"}
-    )
-    if action not in allowed_actions:
+    from asoud_erp.services.workflow_routes import allowed_actions
+
+    if action not in allowed_actions(stage.stage_type, config):
         frappe.throw(_("این عمل برای این مرحلهٔ گردش‌کار مجاز نیست."))
-    instance = frappe.get_doc("ASOUD Workflow Instance", doc.workflow_instance)
     if stage.stage_type == "Approval" and instance.started_by == frappe.session.user:
         frappe.throw(_("تأیید درخواست خودتان مجاز نیست."), frappe.PermissionError)
     if not versioned_action and config.get("comment_required") and not (comment or "").strip():
@@ -1958,7 +1986,15 @@ def complete_workflow_task(
     doc.response_json = json.dumps(normalized_response, ensure_ascii=False)
     doc.completed_on = now_datetime()
     doc.save(ignore_permissions=True)
-    _record_activity(doc, action, doc.comment, change_json=completion_change_json(request_id, fingerprint=fingerprint))
+    completion_activity = _record_activity(doc, action, doc.comment,
+        change_json=completion_change_json(request_id, fingerprint=fingerprint))
+    def completed_result():
+        result = {"task": doc.name, "instance_status": instance.status}
+        if request_id:
+            frappe.db.set_value('ASOUD Workflow Activity', completion_activity.name, 'change_json',
+                completion_change_json(request_id, fingerprint=fingerprint, result=result), update_modified=False)
+        return success(result)
+
     action_labels = {
         "Complete": _("Workflow stage completed"),
         "Approve": _("Workflow request approved"),
@@ -1994,7 +2030,7 @@ def complete_workflow_task(
             instance.status = "Rejected"
             instance.completed_on = now_datetime()
             instance.save(ignore_permissions=True)
-        return success({"task": doc.name, "instance_status": instance.status})
+        return completed_result()
     if action == "Return":
         frappe.db.set_value(
             "ASOUD Workflow Task",
@@ -2018,7 +2054,7 @@ def complete_workflow_task(
             except ValueError as error:
                 frappe.throw(_(str(error)))
             _activate_stage(instance, stage_for(instance, previous_stage))
-        return success({"task": doc.name, "instance_status": instance.status})
+        return completed_result()
     open_count = frappe.db.count(
         "ASOUD Workflow Task",
         {"workflow_instance": instance.name, "workflow_stage": stage.name, "status": "Open"},
@@ -2060,7 +2096,7 @@ def complete_workflow_task(
                 _record_activity(doc, "Approve", partial)
                 _notify_user(instance.started_by, "یک تأیید ثبت شد؛ درخواست هنوز در مرحلهٔ تأیید است", instance,
                              message=partial)
-                return success({"task": doc.name, "instance_status": instance.status})
+                return completed_result()
         except ValueError as error:
             frappe.throw(_(str(error)))
         _notify_user(
@@ -2079,12 +2115,12 @@ def complete_workflow_task(
     elif open_count != 0:
         # A User Task stage with several assignees advances only when every
         # assignee has completed their task.
-        return success({"task": doc.name, "instance_status": instance.status})
+        return completed_result()
     next_stage = _next_stage(instance, stage.name, action)
     if not next_stage:
         frappe.throw(_("گردش‌کار مرحلهٔ بعدی ندارد."))
     _activate_stage(instance, next_stage, source_task=doc)
-    return success({"task": doc.name, "instance_status": instance.status})
+    return completed_result()
 
 
 def next_keyset_cursor(names, page_size: int):
@@ -2131,7 +2167,9 @@ def _deadline_task_names(filters):
 
 
 def process_workflow_deadlines() -> None:
-    """Send one reminder/escalation per open task; invoked by the hourly scheduler."""
+    """Send one reminder/escalation per open task; invoked by the minute scheduler."""
+    from frappe.utils import get_datetime
+
     from asoud_erp.services.workflow_secretariat_members import marked_instance
 
     current = now_datetime()
@@ -2143,13 +2181,21 @@ def process_workflow_deadlines() -> None:
     }):
         frappe.db.savepoint("asoud_deadline_reminder")
         try:
-            task = frappe.get_doc("ASOUD Workflow Task", name)
-            instance = frappe.get_doc("ASOUD Workflow Instance", task.workflow_instance)
+            instance_name = frappe.db.get_value('ASOUD Workflow Task', name, 'workflow_instance')
+            instance = frappe.get_doc('ASOUD Workflow Instance', instance_name, for_update=True)
+            task = frappe.get_doc('ASOUD Workflow Task', name, for_update=True)
+            current = now_datetime()
+            if task.status != 'Open' or task.reminder_sent_on or not task.reminder_on or not task.due_on:
+                continue
+            if get_datetime(task.reminder_on) > current or get_datetime(task.due_on) <= current:
+                continue
             if marked_instance(instance):
                 continue
             if task.get('directive_kind'):
                 from asoud_erp.api.v1.directives import notify_reminder
                 notify_reminder(task)
+                continue
+            if instance.status != 'Running' or instance.current_stage != task.workflow_stage:
                 continue
             _notify_user(
                 task.assigned_to,
@@ -2170,15 +2216,21 @@ def process_workflow_deadlines() -> None:
     }):
         frappe.db.savepoint("asoud_deadline_overdue")
         try:
-            task = frappe.get_doc("ASOUD Workflow Task", name)
-            instance = frappe.get_doc("ASOUD Workflow Instance", task.workflow_instance)
+            instance_name = frappe.db.get_value('ASOUD Workflow Task', name, 'workflow_instance')
+            instance = frappe.get_doc('ASOUD Workflow Instance', instance_name, for_update=True)
+            task = frappe.get_doc('ASOUD Workflow Task', name, for_update=True)
+            current = now_datetime()
+            if task.status != 'Open' or task.escalated_on or not task.due_on or get_datetime(task.due_on) > current:
+                continue
             if marked_instance(instance):
                 continue
             if task.get("directive_kind"):
                 from asoud_erp.api.v1.directives import notify_overdue
                 notify_overdue(task)
                 continue
-            stage = frappe.get_doc("ASOUD Workflow Stage", task.workflow_stage)
+            if instance.status != 'Running' or instance.current_stage != task.workflow_stage:
+                continue
+            stage = require_stage(instance, task.workflow_stage)
             config = json.loads(stage.config_json or "{}")
             if config.get('action_contract_version') == 1:
                 from asoud_erp.services.workflow_user_action import escalate

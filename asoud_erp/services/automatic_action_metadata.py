@@ -81,7 +81,7 @@ def identity(company):
         frappe.set_user(previous)
 
 
-def request_fields(name, company, *, writable=False):
+def request_fields(name, company, *, writable=False, instance=None):
     from asoud_erp.api.v1.workflow_request import _fields_by_name
     from asoud_erp.services.form_schema import fields
 
@@ -94,7 +94,12 @@ def request_fields(name, company, *, writable=False):
         values = fields(schema)
     else:
         # A metadata read must not enforce the legacy create_request entry path.
-        values = _fields_by_name(doc.name)
+        if instance is not None and instance.workflow_definition == name:
+            from asoud_erp.services.workflow_condition_binding import original_request_fields
+
+            values = original_request_fields(name, instance=instance)
+        else:
+            values = _fields_by_name(doc.name)
     return [{"key": "subject", "label": "عنوان", "type": "Text", "required": True},
         *[field for field in values if not field.get('sensitive') and not field.get('hidden') and
             (not writable or not (field.get('editable') is False or field.get('readonly') or
@@ -129,13 +134,14 @@ def record_fields(doctype, *, writable=False):
     return fields
 
 
-def prior_stages(definition, stage):
+def prior_stages(definition, stage, *, instance=None):
     """Graph ancestry, not visual position. Cyclic/self references are excluded."""
-    edges = frappe.get_all(
-        "ASOUD Workflow Transition",
-        filters={"workflow_definition": definition},
-        fields=["from_stage", "to_stage"],
-    )
+    from asoud_erp.services.workflow_graph_snapshot import load
+
+    snapshot = load(instance) if instance is not None else None
+    edges = [frappe._dict(row) for row in snapshot['transitions']] if snapshot is not None else frappe.get_all(
+        'ASOUD Workflow Transition', filters={'workflow_definition': definition},
+        fields=['from_stage', 'to_stage'], limit_page_length=0)
 
     def reachable(start, backwards):
         seen, pending = set(), [start]
@@ -153,7 +159,7 @@ def prior_stages(definition, stage):
     return reachable(stage, True) - reachable(stage, False) - {stage}
 
 
-def _output_type(row, workflow, visited=None):
+def _output_type(row, workflow, visited=None, *, instance=None):
     visited = set(visited or ())
     if row.name in visited or row.workflow_definition != workflow.name:
         raise ValueError("Invalid stage output dependency")
@@ -171,23 +177,28 @@ def _output_type(row, workflow, visited=None):
         return None, None
     if op["target"]["source"] == "current":
         return ('ASOUD Form Entry' if workflow.get('source_revision') else workflow.target_doctype), workflow.name
-    previous = frappe.get_doc("ASOUD Workflow Stage", op["target"]["stage"])
-    return _output_type(previous, workflow, visited)
+    from asoud_erp.services.workflow_graph_snapshot import require_stage
+
+    previous = require_stage(instance, op['target']['stage']) if instance is not None else frappe.get_doc(
+        'ASOUD Workflow Stage', op['target']['stage'])
+    return _output_type(previous, workflow, visited, instance=instance)
 
 
-def schemas(definition, stage):
+def schemas(definition, stage, *, instance=None):
+    from asoud_erp.services.workflow_graph_snapshot import require_stage
+
     workflow = frappe.get_doc("ASOUD Workflow Definition", definition)
     # An unsupported source must not prevent editing unrelated action settings.
     # Do not expand the execution allowlist or invent writable fields here.
     current = record_fields(workflow.target_doctype) if workflow.target_doctype in RECORDS else []
     if workflow.target_doctype == "ASOUD Workflow Request":
-        current = request_fields(definition, workflow.company) + [
+        current = request_fields(definition, workflow.company, instance=instance) + [
             {"key": "name", "label": "شماره درخواست", "type": "Text"},
             *([] if workflow.get('source_revision') else [{"key": "status", "label": "وضعیت", "type": "Text"}]),
         ]
     prior = []
-    for name in sorted(prior_stages(definition, stage)):
-        row = frappe.get_doc("ASOUD Workflow Stage", name)
+    for name in sorted(prior_stages(definition, stage, instance=instance)):
+        row = require_stage(instance, name) if instance is not None else frappe.get_doc("ASOUD Workflow Stage", name)
         config = json.loads(row.config_json or "{}")
         fields, doctype, request_type = [], None, None
         if row.stage_type in {"User Task", "Approval"}:
@@ -202,16 +213,16 @@ def schemas(definition, stage):
                 fields = config.get("form_fields", [])
             fields = [field for field in fields if not field.get('sensitive') and not field.get('hidden')]
         elif row.stage_type == "System Action" and config.get("schema_version") == 2:
-            doctype, request_type = _output_type(row, workflow)
+            doctype, request_type = _output_type(row, workflow, instance=instance)
             if doctype in {"ASOUD Workflow Request", 'ASOUD Form Entry'}:
-                fields = request_fields(request_type, workflow.company) + [
+                fields = request_fields(request_type, workflow.company, instance=instance) + [
                     {"key": "name", "label": "شماره درخواست", "type": "Text"},
                     *([] if doctype == 'ASOUD Form Entry' else [{"key": "status", "label": "وضعیت", "type": "Text"}]),
                 ]
             elif doctype:
                 fields = record_fields(doctype)
         writable = (
-            request_fields(request_type, workflow.company, writable=True)
+            request_fields(request_type, workflow.company, writable=True, instance=instance)
             if doctype == "ASOUD Workflow Request"
             else record_fields(doctype, writable=True)
             if doctype in RECORDS
@@ -226,7 +237,7 @@ def schemas(definition, stage):
         "current": current,
         "stages": prior,
         "writable": (
-            (request_fields(definition, workflow.company, writable=True) if not workflow.get('source_revision') else [])
+            (request_fields(definition, workflow.company, writable=True, instance=instance) if not workflow.get('source_revision') else [])
             if workflow.target_doctype == "ASOUD Workflow Request"
             else record_fields(workflow.target_doctype, writable=True)
             if workflow.target_doctype in RECORDS
@@ -300,10 +311,10 @@ def validate_mapping(mapping, fields, sources, *, require_all=True):
             raise ValueError(f"Source field does not exist or has an incompatible type: {key}")
 
 
-def validate_config(definition, stage, raw):
+def validate_config(definition, stage, raw, *, instance=None):
     config = normalize_action(raw)
     workflow = frappe.get_doc("ASOUD Workflow Definition", definition)
-    sources = schemas(definition, stage)
+    sources = schemas(definition, stage, instance=instance)
     op, kind = config["operation"], config["action_type"]
     if kind == "Create Document":
         if op["doctype"] not in DOCUMENTS:

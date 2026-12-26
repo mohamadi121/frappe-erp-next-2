@@ -67,7 +67,7 @@ def load(instance) -> dict | None:
 def _valid_snapshot(data) -> bool:
     """Check stored structure without normalizing or consulting today's design."""
     if not isinstance(data, dict) or not isinstance(data.get("stages"), list) \
-            or not isinstance(data.get("transitions"), list):
+            or not data['stages'] or not isinstance(data.get("transitions"), list):
         return False
     names = set()
     for row in data["stages"]:
@@ -77,6 +77,8 @@ def _valid_snapshot(data) -> bool:
         if not isinstance(name, str) or not name or name in names:
             return False
         if row.get("stage_type") not in STAGE_TYPES | {"Start"}:
+            return False
+        if 'config_json' not in row:
             return False
         if not isinstance(json.loads(row.get("config_json") or "{}"), dict):
             return False

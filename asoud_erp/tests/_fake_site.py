@@ -221,6 +221,15 @@ class FakeDB:
         values = {field: row.get(field) for field in fieldname}
         return Dict(values) if as_dict else tuple(values.values())
 
+    def get_values(self, doctype, filters=None, fieldname='name', as_dict=False, order_by=None, **kwargs):
+        rows = self._rows(doctype, filters)
+        if order_by:
+            field, _, direction = order_by.partition(' ')
+            rows.sort(key=lambda row: str(row.get(field) or ''), reverse=direction == 'desc')
+        fields = [fieldname] if isinstance(fieldname, str) else fieldname
+        values = [Dict({key: row.get(key) for key in fields}) for row in rows]
+        return values if as_dict else [tuple(row.values()) for row in values]
+
     def exists(self, doctype, filters=None):
         rows = self._rows(doctype, filters)
         return rows[0]["name"] if rows else None

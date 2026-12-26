@@ -13,17 +13,17 @@ def finish(instance, stage, *, previous_stage, source_task=None):
         return  # Retrying a committed end cannot overwrite it or repeat hooks.
     if stage.stage_type != 'End' or stage.workflow_definition != locked.workflow_definition:
         frappe.throw('مرحلهٔ پایان متعلق به این گردش کار نیست.')
-    from asoud_erp.services.workflow_graph_snapshot import has_transition
+    from asoud_erp.services.workflow_graph_snapshot import has_transition, require_stage
+
+    if getattr(locked, 'graph_snapshot_json', None) not in (None, ''):
+        stage = require_stage(locked, stage.name)
 
     # The incoming route is a frozen-route check: a running instance keeps the route
     # it started with, so it is read from the snapshot (live rows for old instances).
     if not has_transition(locked, previous_stage, to_stage=stage.name):
         frappe.throw('مسیر ورودی معتبر برای پایان عملیات پیدا نشد.')
-    # The outgoing-route guard is a design-structure invariant (an End is terminal),
-    # not a frozen route: it reads the live graph so a designer error is caught even
-    # if it postdates the instance's snapshot.
-    if frappe.db.exists('ASOUD Workflow Transition', {'workflow_definition': locked.workflow_definition,
-            'from_stage': stage.name}):
+    # Terminal structure belongs to this execution's graph, too.
+    if has_transition(locked, stage.name):
         frappe.throw('مرحلهٔ پایان نمی‌تواند مسیر خروجی داشته باشد.')
     from asoud_erp.services.workflow_stage_policy import normalize_stage_config
 
@@ -38,7 +38,7 @@ def finish(instance, stage, *, previous_stage, source_task=None):
     # Preserve the existing Reject execution override, not a shared End rewrite.
     if (source_task and source_task.action == 'Reject' and previous_stage == source_task.workflow_stage
             and source_task.workflow_instance == locked.name and source_task.status == 'Rejected'
-            and frappe.db.get_value('ASOUD Workflow Stage', previous_stage, 'stage_type') == 'Approval'):
+            and require_stage(locked, previous_stage).stage_type == 'Approval'):
         outcome = 'Rejected'
     ended = now_datetime()
     cancelled = frappe.db.count('ASOUD Workflow Task', {'workflow_instance': locked.name, 'status': 'Open'})

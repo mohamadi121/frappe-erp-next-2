@@ -2,10 +2,14 @@
 
 ## Unreleased
 
+- Reconcile workflow cartable search and independent card totals with frozen automatic-action metadata. Preserve directive reminders and existing retry guards. Paging adds `data.total` while keeping `meta.total` and legacy list responses; no schema change.
+
 - Preserve new and existing office Designations under the existing setup-row lock, reject non-text titles with validation, and share office-scoped titles across organization, personnel and party forms. Chart options report remaining capacity and inactive or missing units while retaining current assignments. Deploy with the paired Flutter changes; no schema migration or data deletion is required.
 - Persist new Persian Designation links in the active company and mark dossiers that still require an authorized Persian title selection, while retaining historical assignments.
 - Derive the native education level from the selected qualification and compute the highest degree only from completed records.
 - Keep each insurer on Employee Health Insurance and add office eligibility links. Run `bench migrate` to install the insurer status, company ownership and office allowlist schema. Existing insurer references and workshop settings are preserved.
+- Stabilize workflow execution: pin background destinations and user actions to the instance graph; bind start/completion/status retries to their payload under transaction locks; share routing with the simulator; process deadlines every minute with locked rechecks. No schema change or data backfill. On deployment run `bench migrate` to synchronize scheduler events; restart workers as usual.
+
 - Reject malformed workflow execution snapshots with a Persian validation error instead of silently running the current design. Preserve the legacy path for instances without snapshots. No schema migration is required.
 
 ## 0.18.0
