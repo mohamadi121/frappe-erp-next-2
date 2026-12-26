@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin wait and automatic-stage execution to the existing instance graph; share decision routing with simulation; bind retry receipts to canonical payloads; serialize deadline handling every minute. Cartable endpoints return cursor pages and independent totals. No schema migration; synchronize scheduler hooks on deployment.
+
 - Persist new Persian Designation links in the active company and mark dossiers that still require an authorized Persian title selection, while retaining historical assignments.
 - Derive the native education level from the selected qualification and compute the highest degree only from completed records.
 - Keep each insurer on Employee Health Insurance and add office eligibility links. Run `bench migrate` to install the insurer status, company ownership and office allowlist schema. Existing insurer references and workshop settings are preserved.

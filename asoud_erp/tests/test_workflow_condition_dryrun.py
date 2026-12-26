@@ -64,7 +64,7 @@ def env(monkeypatch):
              target_doctype="ASOUD Workflow Request")
     site.add("ASOUD Workflow Stage", "GATE", workflow_definition="DEF", stage_type="Condition", config_json="{}")
     binding = importlib.import_module("asoud_erp.services.workflow_condition_binding")
-    monkeypatch.setattr(binding, "catalog", lambda definition, stage: CATALOG)
+    monkeypatch.setattr(binding, "catalog", lambda definition, stage, **kwargs: CATALOG)
     module = importlib.import_module("asoud_erp.api.v1.workflow")
     env = Env()
     env.site, env.frappe, env.module = site, frappe, module
@@ -154,6 +154,7 @@ def test_endpoint_writes_nothing(env, monkeypatch):
 # The runtime test below imports the real `workflow_runtime` (not the stub the dry-run
 # fixture installs) so it exercises the actual `frappe.log_error` call in `_activate_stage`.
 RELOADED_RT = [
+    "asoud_erp.services.workflow_graph_snapshot",
     "asoud_erp.api.v1.workflow_runtime", "asoud_erp.services.workflow_condition_binding",
     "asoud_erp.services.request_access", "asoud_erp.services.erp_documents",
     "asoud_erp.services.request_link_values", "asoud_erp.api.v1.document_templates",
@@ -192,7 +193,9 @@ def test_failing_v2_condition_logs_with_defer_insert_and_instance_reference(runt
                                      reference_doctype=None, reference_name=None,
                                      current_stage=None, save=lambda **kwargs: None)
     stage = types.SimpleNamespace(name="GATE", stage_type="Condition", config_json=json.dumps(config))
-    monkeypatch.setattr(env.binding, "catalog", lambda definition, stage: [])
+    env.site.add("ASOUD Workflow Stage", "GATE", workflow_definition="DEF",
+                 stage_type="Condition", config_json=json.dumps(config))
+    monkeypatch.setattr(env.binding, "catalog", lambda definition, stage, **kwargs: [])
 
     def boom(cfg, available):
         raise ValueError("شرط ۱: منبع یا فیلد حذف شده یا در این مسیر معتبر نیست.")

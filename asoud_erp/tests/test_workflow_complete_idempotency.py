@@ -29,11 +29,13 @@ def world(monkeypatch):
 
 
 def test_complete_replays_previous_result_on_request_id_retry(world):
+    from asoud_erp.services.workflow_task_completion import completion_fingerprint
     site = world.site
     _completed_task(site)
     site.add("ASOUD Workflow Activity", "ACT-1", workflow_task="T1", workflow_instance="WFI-1",
              actor="sara@example.com", action="Approve",
-             change_json=json.dumps({"request_id": "req-12345678"}),
+             change_json=json.dumps({"request_id": "req-12345678", "fingerprint": completion_fingerprint("Approve"),
+                 "result": {"task": "T1", "instance_status": "Completed", "action": "Approve"}}),
              created_on="2026-10-05 10:00:00")
     result = world.runtime.complete_workflow_task("T1", "Approve", request_id="req-12345678")
     assert result["ok"] is True

@@ -484,7 +484,9 @@ def _finish(receipt, instance, success):
     routes = json.loads(receipt.routes_json)
     target = routes.get("Success" if success else "Error")
     if target:
-        stage = frappe.get_doc("ASOUD Workflow Stage", target)
+        from asoud_erp.services.workflow_graph_snapshot import require_stage
+
+        stage = require_stage(instance, target)
         # An error may route to a human task for correction or to an End stage to
         # terminate the process as failed; it must not silently continue elsewhere.
         if stage.workflow_definition != instance.workflow_definition or (
@@ -621,7 +623,7 @@ def run(execution):
     try:
         with identity(_company(instance)) as user:
             receipt.service_user = user
-            validate_config(instance.workflow_definition, receipt.workflow_stage, config)
+            validate_config(instance.workflow_definition, receipt.workflow_stage, config, instance=instance)
             result = perform(receipt, instance, config, _company(instance))
         receipt.result_json = _json(result)
         channel_errors = any(row["status"] == "failed" for row in result.get("notifications", []))

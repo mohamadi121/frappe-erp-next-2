@@ -120,14 +120,21 @@ def _fields(fields, source, stage='', stage_title='', currency=None):
     return result
 
 
-def catalog(definition, stage, *, stage_types=('Condition',)):
+def catalog(definition, stage, *, stage_types=('Condition',), instance=None):
     from asoud_erp.services.form_schema import fields
 
     workflow = frappe.get_doc('ASOUD Workflow Definition', definition)
-    stages = frappe.get_all('ASOUD Workflow Stage', filters={'workflow_definition': definition},
-        fields=['name', 'stage_type', 'stage_title', 'config_json'], limit_page_length=201)
-    edges = frappe.get_all('ASOUD Workflow Transition', filters={'workflow_definition': definition},
-        fields=['from_stage', 'to_stage'], limit_page_length=1001)
+    from asoud_erp.services.workflow_graph_snapshot import load
+
+    snapshot = load(instance) if instance is not None else None
+    if snapshot is not None:
+        stages = [frappe._dict(row) for row in snapshot['stages']]
+        edges = [frappe._dict(row) for row in snapshot['transitions']]
+    else:
+        stages = frappe.get_all('ASOUD Workflow Stage', filters={'workflow_definition': definition},
+            fields=['name', 'stage_type', 'stage_title', 'config_json'], limit_page_length=201)
+        edges = frappe.get_all('ASOUD Workflow Transition', filters={'workflow_definition': definition},
+            fields=['from_stage', 'to_stage'], limit_page_length=1001)
     if len(stages) > 200 or len(edges) > 1000:
         frappe.throw('اندازهٔ طراحی گردش کار بیش از حد مجاز است.')
     current = next((row for row in stages if row.name == stage and row.stage_type in stage_types), None)

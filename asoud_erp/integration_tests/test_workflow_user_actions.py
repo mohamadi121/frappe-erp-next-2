@@ -394,3 +394,76 @@ class TestWorkflowUserActions(APITestCase):
         instance, _ = self.start(definition)
         assignees = frappe.get_all('ASOUD Workflow Task', filters={'workflow_instance': instance}, pluck='assigned_to')
         self.assertIn(acct_user, assignees)
+
+
+    def test_action_receipts_bind_payload_and_preserve_original_result(self):
+        definition, _ = self.make_action()
+        _, task = self.start(definition)
+        for action, value in [('Follow Up', 'follow_up'), ('Blocked', 'blocked')]:
+            request_id = uuid4().hex
+            values = {'action_result': value, 'action_note': 'retry receipt'}
+            first = workflow_runtime.complete_workflow_task(task, action, response=values, request_id=request_id)
+            second = workflow_runtime.complete_workflow_task(task, action, response=json.dumps(values), request_id=request_id)
+            self.assertEqual(first, second)
+            self.assertEqual(frappe.db.count('ASOUD Workflow Activity',
+                {'workflow_task': task, 'action': action}), 1)
+            with self.assertRaises(frappe.ValidationError):
+                workflow_runtime.complete_workflow_task(task, action,
+                    response={**values, 'action_note': 'changed'}, request_id=request_id)
+            workflow_runtime.complete_workflow_task(task, action, response=values, request_id=uuid4().hex)
+            self.assertEqual(frappe.db.count('ASOUD Workflow Activity',
+                {'workflow_task': task, 'action': action}), 2)
+
+    def test_concurrent_start_and_followup_share_one_receipt(self):
+        # Independent connections require commits: opt in only on a disposable test site.
+        if not frappe.conf.allow_tests or not frappe.conf.get('allow_workflow_concurrency_tests'):
+            self.skipTest('requires disposable site with allow_workflow_concurrency_tests')
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        from asoud_erp.integration_tests.test_action_permission_race import _connection
+
+        definition, _ = self.make_action()
+        site, sites_path = frappe.local.site, frappe.local.sites_path
+        request_id = uuid4().hex
+        frappe.db.commit()
+        try:
+            def race(callback):
+                barrier = Barrier(2, timeout=15)
+                def run():
+                    frappe.set_user(EMPLOYEE_USER)
+                    barrier.wait()
+                    return callback()
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    jobs = [pool.submit(_connection, site, sites_path, run) for _ in range(2)]
+                    return [job.result(timeout=45) for job in jobs]
+
+            starts = race(lambda: workflow_runtime.start_workflow_instance(
+                definition, 'concurrent start', reason='test', request_id=request_id)['data'])
+            self.assertEqual(starts[0]['name'], starts[1]['name'])
+            frappe.db.rollback()
+            self.assertEqual(frappe.db.count('ASOUD Workflow Instance', {'workflow_definition': definition}), 1)
+            task = frappe.db.get_value('ASOUD Workflow Task',
+                {'workflow_instance': starts[0]['name'], 'assigned_to': EMPLOYEE_USER}, 'name')
+            values = {'action_result': 'follow_up', 'action_note': 'concurrent retry'}
+            answers = race(lambda: workflow_runtime.complete_workflow_task(
+                task, 'Follow Up', response=values, request_id=request_id))
+            self.assertEqual(answers[0], answers[1])
+            frappe.db.rollback()
+            self.assertEqual(frappe.db.count('ASOUD Workflow Activity',
+                {'workflow_task': task, 'action': 'Follow Up'}), 1)
+        finally:
+            frappe.db.rollback()
+            frappe.set_user('Administrator')
+            instances = frappe.get_all('ASOUD Workflow Instance',
+                filters={'workflow_definition': definition}, pluck='name')
+            if instances:
+                for doctype in ('ASOUD Workflow Activity', 'ASOUD Workflow Task'):
+                    frappe.db.delete(doctype, {'workflow_instance': ['in', instances]})
+                frappe.db.delete('Notification Log', {'document_type': 'ASOUD Workflow Instance',
+                    'document_name': ['in', instances]})
+                frappe.db.delete('ASOUD Workflow Instance', {'name': ['in', instances]})
+            for doctype in ('ASOUD Workflow Transition', 'ASOUD Workflow Stage'):
+                frappe.db.delete(doctype, {'workflow_definition': definition})
+            frappe.db.delete('ASOUD Workflow Definition', {'name': definition})
+            frappe.db.commit()

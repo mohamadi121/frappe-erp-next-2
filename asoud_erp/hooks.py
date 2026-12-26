@@ -91,8 +91,8 @@ scheduler_events = {
     "cron": {"* * * * *": ["asoud_erp.services.automatic_action_runtime.dispatch",
                             "asoud_erp.services.workflow_wait.dispatch",
                             "asoud_erp.api.v1.calendar.dispatch_reminders",
-                            "asoud_erp.api.v1.directives.dispatch_reminders"]},
-    "hourly": ["asoud_erp.api.v1.workflow_runtime.process_workflow_deadlines"]
+                            "asoud_erp.api.v1.directives.dispatch_reminders",
+                            "asoud_erp.api.v1.workflow_runtime.process_workflow_deadlines"]}
 }
 
 has_permission = {

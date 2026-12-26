@@ -25,7 +25,7 @@ def _leave_graph():
     stages = [
         _stage("S", "Start", "شروع", {"trigger_type": "Manual", "initiator_roles": ["Employee"]}),
         _stage("U", "User Task", "ثبت", {"title": "ثبت", "activity_type": "Task", "assignment_type": "Initiator"}),
-        _stage("A", "Approval", "تأیید", {"title": "تأیید", "approval_mode": "All",
+        _stage("A", "Approval", "تأیید", {"title": "تأیید", "approval_mode": "All", "allow_reject": True, "allow_return": True,
                                           "assignment_type": "Role", "approver_roles": ["Employee"]}),
         _stage("T2", "User Task", "بررسی", {"title": "بررسی", "activity_type": "Task", "assignment_type": "Initiator"}),
         _stage("ER", "End", "رد", {"title": "رد", "outcome": "Rejected"}),
@@ -78,7 +78,7 @@ def test_return_path_goes_back_to_user_task_and_waits():
     assert [step["stage"] for step in result["steps"]] == ["S", "U", "A", "U"]
     assert result["status"] == "needs_decision"
     assert result["waiting_stage"] == "U"
-    assert result["allowed_actions"] == ["Complete", "Reject", "Return"]
+    assert result["allowed_actions"] == ["Complete"]
     assert result["outcome"] is None
 
 
@@ -117,7 +117,7 @@ def test_condition_stage_uses_caller_true_false():
 def test_invalid_action_message_uses_persian_label():
     stages = [
         _stage("S", "Start", "شروع", {"trigger_type": "Manual", "initiator_roles": ["Employee"]}),
-        _stage("A", "Approval", "تأیید", {"title": "تأیید", "approval_mode": "All",
+        _stage("A", "Approval", "تأیید", {"title": "تأیید", "approval_mode": "All", "allow_reject": True, "allow_return": True,
                                           "assignment_type": "Role", "approver_roles": ["Employee"]}),
         _stage("E", "End", "پایان", {"title": "پایان", "outcome": "Completed"}),
     ]
@@ -133,7 +133,7 @@ def test_loop_guard_stops_after_two_hundred_steps():
     stages = [
         _stage("S", "Start", "شروع", {"trigger_type": "Manual", "initiator_roles": ["Employee"]}),
         _stage("U", "User Task", "ثبت", {"title": "ثبت", "activity_type": "Task", "assignment_type": "Initiator"}),
-        _stage("A", "Approval", "تأیید", {"title": "تأیید", "approval_mode": "All",
+        _stage("A", "Approval", "تأیید", {"title": "تأیید", "approval_mode": "All", "allow_reject": True, "allow_return": True,
                                           "assignment_type": "Role", "approver_roles": ["Employee"]}),
     ]
     transitions = [

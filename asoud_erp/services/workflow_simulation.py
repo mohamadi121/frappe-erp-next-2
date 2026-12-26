@@ -7,22 +7,18 @@ against data; the caller supplies True/False. Nothing is written.
 """
 import json
 
+from asoud_erp.services.stage_supplementary_form import read_binding
 from asoud_erp.services.workflow_condition import select_boolean_transition
+from asoud_erp.services.workflow_history import select_return_stage
+from asoud_erp.services.workflow_paths import (
+    ACTION_LABELS,
+    allowed_decisions,
+    normalize_decision,
+    select_decision_transition,
+    validate_decision_destination,
+)
 
 MAX_STEPS = 200
-# Actions the runtime accepts per stage type (mirrors complete_workflow_task / _system_route).
-_ALLOWED_ACTIONS = {
-    'User Task': ['Complete', 'Reject', 'Return'],
-    'Approval': ['Approve', 'Reject', 'Return'],
-    'System Action': ['Success', 'Error'],
-    'Condition': ['True', 'False'],
-}
-# Persian labels for user-facing messages; the route/action fields stay English codes.
-ACTION_LABELS = {
-    'Approve': 'تأیید', 'Reject': 'رد', 'Return': 'بازگشت', 'Complete': 'انجام',
-    'Success': 'موفق', 'Error': 'خطا', 'True': 'درست', 'False': 'نادرست',
-}
-
 
 def _as_dict(value):
     if isinstance(value, dict):
@@ -40,28 +36,13 @@ def _stage_config(stage):
     return _as_dict(stage.get('config', stage.get('config_json')))
 
 
-def _route_action(edge):
-    condition = _as_dict(edge.get('condition', edge.get('condition_json')))
-    return str(condition.get('action') or edge.get('transition_label') or '')
-
-
-def _select_route(edges, action):
-    """Mirror of the runtime ``_next_stage`` selection, returning the target name."""
-    if not edges:
-        return None
-    selected = None
-    if action:
-        for edge in edges:
-            if _route_action(edge).casefold() == action.casefold():
-                selected = edge
-                break
-    if not selected and len(edges) == 1 and (action or 'Complete') in {'Complete', 'Approve'}:
-        selected = edges[0]
+def _select_route(edges, action, stage_type=None):
+    selected = select_decision_transition(edges, action, stage_type)
     return selected['to_stage'] if selected else None
 
 
-def _allowed_actions(stage_type):
-    return list(_ALLOWED_ACTIONS.get(stage_type, []))
+def _allowed_actions(stage):
+    return allowed_decisions(stage)
 
 
 def _error(steps, message):
@@ -102,7 +83,10 @@ def simulate_workflow(stages, transitions, decisions):
             status = 'finished'
             break
         if kind == 'Start':
-            next_stage = _select_route(edges_by_from.get(current, []), None)
+            try:
+                next_stage = _select_route(edges_by_from.get(current, []), None)
+            except ValueError as error:
+                return _error(steps, str(error))
             if not next_stage:
                 return _error(steps, 'مسیر خروجی مرحلهٔ شروع تعریف نشده است.')
             steps.append({'stage': current, 'title': title, 'stage_type': kind,
@@ -118,7 +102,7 @@ def simulate_workflow(stages, transitions, decisions):
             return _error(steps, 'اجرای مرحلهٔ انتظار هنوز پشتیبانی نمی‌شود؛ آن را جایگزین کنید.')
 
         if pointer < len(decisions) and decisions[pointer].get('stage') == current:
-            action = decisions[pointer].get('action')
+            action = normalize_decision(decisions[pointer].get('action'))
             pointer += 1
         else:
             steps.append({'stage': current, 'title': title, 'stage_type': kind,
@@ -127,7 +111,7 @@ def simulate_workflow(stages, transitions, decisions):
             status = 'needs_decision'
             break
 
-        allowed = _allowed_actions(kind)
+        allowed = _allowed_actions(stage)
         if allowed and action not in allowed:
             return _error(steps, f'اقدام «{ACTION_LABELS.get(action, action)}» برای مرحلهٔ «{title}» معتبر نیست.')
         if kind == 'Condition':
@@ -139,7 +123,10 @@ def simulate_workflow(stages, transitions, decisions):
             except ValueError:
                 return _error(steps, 'مسیر خروجی مرحلهٔ شرط کامل نیست.')
         else:
-            next_stage = _select_route(edges_by_from.get(current, []), action)
+            try:
+                next_stage = _select_route(edges_by_from.get(current, []), action, kind)
+            except ValueError as error:
+                return _error(steps, str(error))
             if not next_stage:
                 if action == 'Reject':
                     # The runtime ends the instance as Rejected when Reject has no route.
@@ -149,8 +136,29 @@ def simulate_workflow(stages, transitions, decisions):
                     status = 'finished'
                     break
                 if action == 'Return':
-                    return _error(steps, 'مسیر بازگشت تعریف نشده و مرحلهٔ قبلی برای بازگشت در دسترس نیست.')
-                return _error(steps, 'مسیر خروجی این مرحله تعریف نشده است.')
+                    history = []
+                    for step in reversed(steps):
+                        if step.get('action') not in {'Complete', 'Approve'}:
+                            continue
+                        prior = stages_by_name[step['stage']]
+                        config = _stage_config(prior)
+                        history.append({'workflow_stage': step['stage'],
+                            'stage_type': prior.get('stage_type'),
+                            'has_form_fields': bool(config.get('form_fields') or config.get('result_schema')
+                                or config.get('action_contract_version') == 1),
+                            'has_supplementary_form': bool(read_binding(config))})
+                    try:
+                        next_stage = select_return_stage(history)
+                    except ValueError as error:
+                        return _error(steps, str(error))
+                else:
+                    return _error(steps, 'مسیر خروجی این مرحله تعریف نشده است.')
+
+        try:
+            validate_decision_destination(stage, stages_by_name.get(next_stage), action,
+                completed_stages={step['stage'] for step in steps if step.get('action') in {'Complete', 'Approve'}})
+        except ValueError as error:
+            return _error(steps, str(error))
         steps.append({'stage': current, 'title': title, 'stage_type': kind,
                       'action': action, 'next': next_stage})
         current = next_stage
@@ -158,5 +166,5 @@ def simulate_workflow(stages, transitions, decisions):
         return _error(steps, 'مسیر بیش از ۲۰۰ مرحله طول کشید؛ احتمالاً حلقه‌ای وجود دارد.')
 
     return {'steps': steps, 'status': status, 'waiting_stage': waiting_stage,
-            'allowed_actions': _allowed_actions(stages_by_name[waiting_stage].get('stage_type'))
+            'allowed_actions': _allowed_actions(stages_by_name[waiting_stage])
             if waiting_stage else [], 'outcome': outcome, 'errors': []}

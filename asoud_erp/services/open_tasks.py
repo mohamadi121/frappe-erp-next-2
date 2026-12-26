@@ -150,3 +150,41 @@ def count(user, company=None):
         as_dict=True,
     )
     return len(actionable_rows(rows, user))
+
+
+def cartable_counts(user, company=None):
+    """Distinct workflow-card totals, independent of the loaded page.
+
+    Directive cards are counted by their existing dedicated list, never twice.
+    Reuse the exact task visibility and assignee rules used by the inbox.
+    """
+    from frappe.utils import get_datetime, now_datetime
+
+    from asoud_erp.services.directive_access import instance_clause
+    from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
+
+    where, params = where_clause(user, company=company)
+    ordinary = ("(COALESCE(workflow_instance,'')='' OR workflow_instance IN "
+                "(SELECT name FROM " + INSTANCE_TABLE + " WHERE "
+                "COALESCE(reference_doctype,'') != 'ASOUD Internal Communication'))")
+    rows = frappe.db.sql("SELECT name, workflow_instance, workflow_stage, due_on FROM "
+        + TASK_TABLE + " WHERE " + where + " AND " + ordinary, params, as_dict=True)
+    actionable = actionable_rows(rows, user)
+    def key(row):
+        return row.workflow_instance or 'task:' + row.name
+    actions = {key(row) for row in actionable}
+    related_tasks = where.replace("status=%(status)s",
+        "status IN ('Completed','Rejected','Cancelled')")
+    params['action_instances'] = tuple({row.workflow_instance for row in actionable if row.workflow_instance}) or ('',)
+    own = "started_by=%(user)s AND " + instance_clause(user) + " AND (" + guarded_instance_clause() + ")"
+    if company:
+        own += " AND workflow_definition IN (SELECT name FROM " + DEFINITION_TABLE + " WHERE company=%(company)s)"
+    running = set(frappe.db.sql_list("SELECT name FROM " + INSTANCE_TABLE
+        + " WHERE status='Running' AND COALESCE(reference_doctype,'') != 'ASOUD Internal Communication'"
+        + " AND (name IN (SELECT workflow_instance FROM " + TASK_TABLE + " WHERE "
+        + related_tasks + ") OR name IN %(action_instances)s OR (" + own + "))", params))
+    current = now_datetime()
+    overdue = {key(row) for row in actionable if row.due_on and get_datetime(row.due_on) < current
+               and (not row.workflow_instance or row.workflow_instance in running)}
+    return {'open': len(running | {key(row) for row in actionable if not row.workflow_instance}),
+            'action': len(actions), 'overdue': len(overdue)}

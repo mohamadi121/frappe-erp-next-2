@@ -55,6 +55,9 @@ def load(instance) -> dict | None:
     try:
         data = json.loads(raw)
         valid = _valid_snapshot(data)
+        if valid:
+            definition = getattr(instance, 'workflow_definition', None)
+            valid = all(row.get('workflow_definition') in (None, definition) for row in data['stages'])
     except (ValueError, TypeError):
         valid = False
     if not valid:
@@ -69,6 +72,8 @@ def _valid_snapshot(data) -> bool:
     if not isinstance(data, dict) or not isinstance(data.get("stages"), list) \
             or not isinstance(data.get("transitions"), list):
         return False
+    if not data["stages"]:
+        return False
     names = set()
     for row in data["stages"]:
         if not isinstance(row, dict):
@@ -78,7 +83,7 @@ def _valid_snapshot(data) -> bool:
             return False
         if row.get("stage_type") not in STAGE_TYPES | {"Start"}:
             return False
-        if not isinstance(json.loads(row.get("config_json") or "{}"), dict):
+        if "config_json" not in row or not isinstance(json.loads(row.get("config_json") or "{}"), dict):
             return False
         names.add(name)
     for row in data["transitions"]:

@@ -523,8 +523,11 @@ def _deadline_policy(raw: dict[str, Any]) -> dict[str, Any]:
             "reassign_on_overdue": False,
         }
     try:
+        reminder = raw.get("reminder_before_minutes") or 0
+        if isinstance(value, bool) or isinstance(reminder, bool) or str(value).strip() != str(int(value)) or str(reminder).strip() != str(int(reminder)):
+            raise ValueError("Deadline and reminder must be integers")
         value = int(value)
-        reminder = int(raw.get("reminder_before_minutes") or 0)
+        reminder = int(reminder)
     except (TypeError, ValueError) as error:
         raise ValueError("Invalid deadline value") from error
     if not 1 <= value <= 3650 or not 0 <= reminder <= 525600:
@@ -532,6 +535,8 @@ def _deadline_policy(raw: dict[str, Any]) -> dict[str, Any]:
     unit = raw.get("deadline_unit") or "Hour"
     if unit not in {"Minute", "Hour", "Day"}:
         raise ValueError("Invalid deadline unit")
+    if reminder >= value * {"Minute": 1, "Hour": 60, "Day": 1440}[unit]:
+        raise ValueError("Reminder must precede the deadline")
     roles = _unique_strings(raw.get("escalation_roles"))
     reassign = bool(raw.get("reassign_on_overdue", False))
     if reassign and not roles:
