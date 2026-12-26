@@ -44,6 +44,9 @@ class TestPersonnelIdentityForms(APITestCase):
 
     def setUp(self):
         super().setUp()
+        # Native Designation read permission belongs to HR User, which is a
+        # separate role from HR Manager on ERPNext v15.
+        frappe.get_doc("User", PERSONNEL_USER).add_roles("HR User")
         if not frappe.db.exists("ASOUD Company Setup", self.company):
             frappe.get_doc({"doctype": "ASOUD Company Setup", "company": self.company,
                             "office_type": "Legal"}).insert()
