@@ -136,22 +136,24 @@ def get_insurance(person, *, employee=None):
 
     from asoud_erp.api.v1.personnel import _manager
     from asoud_erp.services.office_permission_scope import hr_subject_access
-    from asoud_erp.services.personnel_catalog import provider_rows
     from asoud_erp.services.personnel_dossier_metadata import SUPPLEMENTARY_FIELD
     from asoud_erp.services.personnel_employee import profile_revision
+    from asoud_erp.services.personnel_insurer_scope import provider_rows, provider_state
 
     employee = employee or _employee(person)
     editable = bool(_manager(employee.company) and hr_subject_access(employee.company, employee.name, "Employee", "write")
                     and frappe.has_permission("Employee", "write", doc=employee))
     provider = employee.get(FIELDS["provider_id"]) or None
     provider_readable = editable and frappe.has_permission(PROVIDER, "read")
-    providers = provider_rows(limit=200) if provider_readable else []
+    providers = provider_rows(employee.company, limit=200) if provider_readable else []
+    label, active, assignable = provider_state(employee.company, provider) if provider else (None, None, None)
     return {
         "employee_id": employee.name,
         "company_id": employee.company,
-        "provider_id": provider,
-        "provider_label": (frappe.db.get_value(PROVIDER, provider, "health_insurance_name") or provider)
-                          if provider else None,
+        "provider_id": provider if label is not None else None,
+        "provider_label": label,
+        "provider_active": active,
+        "provider_assignable": assignable,
         "insurance_number": employee.get(FIELDS["insurance_number"]) or None,
         "revision": profile_revision(person),
         "can_edit": editable,
@@ -193,11 +195,6 @@ def save_insurance(name, values, revision, request_id):
     if profile_revision(person, lock=True) != revision:
         frappe.throw("پروندهٔ بیمه تغییر کرده است؛ پیش از ذخیره دوباره بارگیری کنید.",
                      frappe.TimestampMismatchError)
-    if "provider_id" in changes and (provider := changes["provider_id"]) and provider != employee.health_insurance_provider:
-        if not frappe.has_permission(PROVIDER, "read") or not frappe.get_list(
-            PROVIDER, filters={"name": provider}, pluck="name", limit_page_length=1,
-        ):
-            frappe.throw("بیمه‌گر را از فهرست معتبر انتخاب کنید.")
     if any(not employee.meta.has_field(EDITABLE_FIELDS[key]) for key in changes):
         frappe.throw("فیلدهای تکمیلی بیمه در این سایت هنوز نصب نشده‌اند.")
     try:

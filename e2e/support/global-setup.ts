@@ -284,6 +284,7 @@ export default async function globalSetup(): Promise<void> {
       STATE_FILE,
       JSON.stringify(
         {
+          ...state,
           ...sitePrep('status'),
           request_type: mainDef.name,
           doc_request_type: docDef.name,

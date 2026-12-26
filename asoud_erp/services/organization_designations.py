@@ -1,15 +1,11 @@
 import json
-import re
 
 import frappe
 
-PERSIAN_TITLE = re.compile(r"[آاأإءئؤبپتثجچحخدذرزژسشصضطظعغفقکگلمنوهیيكۀة]")
+from asoud_erp.services.organization_labels import persian_designation
+
 TEMPLATES = ("مدیرعامل", "مدیر مالی", "مدیر منابع انسانی", "کارشناس منابع انسانی",
              "حسابدار", "کارشناس فروش", "کارشناس پشتیبانی", "کارشناس فناوری اطلاعات")
-
-
-def _persian(value):
-    return bool(value and PERSIAN_TITLE.search(value) and not re.search(r"[a-z]", value, re.I))
 
 
 def _configured(setup):
@@ -37,12 +33,12 @@ def options(company):
     rows = frappe.get_list("Designation", filters={"name": ["in", sorted(names)]},
                            fields=["name", "designation_name"], order_by="designation_name",
                            limit_page_length=0)
-    return [row for row in rows if _persian(row.designation_name)]
+    return [row for row in rows if persian_designation(row.designation_name)]
 
 
 def add(company, title):
     title = " ".join((title or "").replace("ي", "ی").replace("ك", "ک").split())
-    if not _persian(title) or len(title) > 100:
+    if not persian_designation(title) or len(title) > 100:
         frappe.throw("عنوان شغلی را با حروف فارسی وارد کنید.")
     setup_name = frappe.db.get_value("ASOUD Company Setup", {"company": company}, "name")
     if not setup_name or not frappe.get_meta("ASOUD Company Setup").has_field("designation_ids"):
@@ -59,5 +55,6 @@ def add(company, title):
         name = frappe.get_doc({"doctype": "Designation", "designation_name": title}).insert().name
     if name not in names:
         # The organization endpoint already verifies the office and management role.
+        names.add(name)
         setup.db_set("designation_ids", json.dumps(sorted(names), ensure_ascii=False))
     return {"name": name, "designation_name": title}

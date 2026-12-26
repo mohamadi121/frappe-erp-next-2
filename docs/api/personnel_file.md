@@ -130,6 +130,14 @@ the private File and personnel history remain. This action is online-only.
 
 ### File object
 
+The optional header keys `designation_persian_label` and
+`designation_requires_review` distinguish an actual Persian Designation
+from an existing title that needs a manager to select the correct Persian
+title. The native `designation` ID and historical value are preserved.
+`position_label` is the separate chart assignment. The existing detail
+profile's `office_label`, `organization_label` and `branch_label` describe
+the employing company, authorized parent organization and workplace.
+
 ```json
 {
   "profile_id": "PARTY-0042", "can_edit": true, "revision": "…",
@@ -339,11 +347,19 @@ Home quick actions map to: درخواست‌ها → `workflow_request` / [reque
 `get_my_personnel_file`, مدارک → `get_my_personnel_file().documents`.
 ## تکمیل پرونده و مراجع پرسنلی
 
+برای `kind=insurance_provider`، درخواست عادی فقط بیمه‌گران فعالِ قابل تخصیص در دفتر را برمی‌گرداند. `get_personnel_catalog(company, kind, search?, start?, manage?)` با `manage=true` وضعیت فعال و مجاز بودن گزینه‌ها و کلیدهای `scope_restricted` و `can_manage_scope` را نیز می‌دهد. پاسخ هر گزینه در این حالت شامل `active`، `allowed` و `can_edit` است. کاربری که مجوز مدیریت دفتر دارد با `save_personnel_catalog` و `action=office_scope`، مقدار `restricted=true` را برای اعمال محدوده و `allowed=true|false` همراه شناسهٔ بیمه‌گر برای عضویت همان دفتر ارسال می‌کند. محدودسازی دفتر پذیرفته‌شده حتی با فهرست خالی پابرجاست. دفاتر قبلی که هنوز محدوده‌ای ثبت نکرده‌اند از مراجع مشترک فعال استفاده می‌کنند. دفتر جدید از فهرست محدود آغاز می‌کند.
+
+`save_personnel_catalog(company, kind, label, name?, native_level?, rank?, active?)` برای ایجاد و ویرایش بیمه‌گر از مرجع بومی Employee Health Insurance استفاده می‌کند. ایجاد از تنظیمات دفتر یک بیمه‌گر خصوصی همان دفتر می‌سازد. ویرایش نام یا وضعیت بیمه‌گر مشترک نیازمند مدیر سیستم سراسری با مجوز نوشتن بومی است. بیمه‌گر غیرفعال یا خارج از محدوده در تخصیص جدید رد می‌شود. در سوابق موجود، پاسخ برچسب و وضعیت مرجع را حفظ می‌کند و ویرایش سایر فیلدها به تخصیص دوباره وابسته نیست. `get_insurance` در صورت دریافت مرجع فعلی، `provider_active` و `provider_assignable` را نیز برمی‌گرداند.
+
+در بخش `education`، `qualification_option` سطح استاندارد را تعیین می‌کند. اگر نسخهٔ قدیمی `qualification` و `level` را هم بفرستد، مقادیر باید با گزینهٔ مرجع یکسان باشند. تغییر مستقیم سطح یا ثبت مقطع جدید ناشناخته پذیرفته نمی‌شود. سطح‌های قدیمی هنگام ویرایش فیلد نامرتبط دست‌نخورده باقی می‌مانند. بالاترین مدرک صرفاً از ردیف‌های دارای وضعیت تکمیل‌شده محاسبه می‌شود و گزینهٔ «سایر» در رتبه‌بندی پیش‌فرض پایین‌تر از دکتری است.
+
+تاریخچهٔ بومی تغییر بیمه‌گر خصوصی، پیوند مجوز دفتر و فیلدهای بیمهٔ Employee در فهرست و خواندن مستقیم `Version` به همان دفتر محدود است.
+
 `get_background` و `save_background` علاوه بر بخش‌های قبلی، کلیدهای `family` و `supplementary_insurance` را برای جداول فرزند Employee می‌پذیرند. همان محدودیت شرکت، مجوز Employee، شناسهٔ ردیف، نسخهٔ پرونده و رسید درخواست برقرار است. اطلاعات خانوادگی در فهرست عمومی پرسنل قرار نمی‌گیرد. `family` تعداد فرزندان و افراد تحت تکفل را از ردیف‌های ثبت‌شده استخراج می‌کند. حذف عضو دارای پیوند پوشش رد می‌شود. در جداول تکمیلی حذف به معنی بایگانی است. شناسهٔ افراد تحت پوشش فقط از اعضای همان Employee پذیرفته می‌شود.
 
 بخش `education` فیلدهای اختیاری `start_year`، `study_status`، `grade_scale` و `document_id` را اضافه می‌کند. سال‌های جدید شمسی هستند و سال‌های قدیمی بدون تبدیل حفظ می‌شوند. گزینهٔ مقطع، `qualification` و `level` استاندارد را بدون تعویض ردیف پر می‌کند. `document_id` فقط سند قابل خواندن همان Employee است و فایل دوباره ذخیره نمی‌شود. بالاترین مدرک از ردیف‌های تکمیل‌شدهٔ قابل رتبه‌بندی مشتق می‌شود.
 
-`get_personnel_catalog(company, kind, search?, start?)` گزینه‌های مراجع مجاز و صفحه‌بندی‌شده را می‌دهد. `save_personnel_catalog(company, kind, label, name?, native_level?, rank?)` گزینهٔ شرکت را ایجاد یا ویرایش می‌کند. `kind` یکی از `qualification`، `field_of_study`، `institution`، `insurance_type` یا `insurance_provider` است. ایجاد و ویرایش مراجع به مجوز مدیریت شرکت و بیمه‌گر به مجوز بومی DocType Employee Health Insurance نیاز دارند. بیمه‌گر به‌صورت مرجع استاندارد مشترک ذخیره می‌شود. هیچ قالبی خودکار ثبت نمی‌شود.
+`get_personnel_catalog` گزینه‌های مراجع مجاز و صفحه‌بندی‌شده را می‌دهد. `save_personnel_catalog` گزینهٔ شرکت را ایجاد یا ویرایش می‌کند. `kind` یکی از `qualification`، `field_of_study`، `institution`، `insurance_type` یا `insurance_provider` است. ایجاد و ویرایش مراجع به مجوز مدیریت شرکت و بیمه‌گر به مجوز بومی DocType Employee Health Insurance نیاز دارند. هیچ قالبی خودکار ثبت نمی‌شود.
 
 `get_insurance` بدنهٔ سازگار را با `provider_access` (یکی از `ok`، `empty` یا `forbidden`)، `supplementary_available` و `coverage.coverage_reason` توسعه می‌دهد. شمارهٔ بیمه همچنان رشته است و اطلاعات کارگاه طبق اولویت شعبه و شرکت خوانده می‌شود. `family_available` آمادگی جدول خانواده را در پاسخ پرونده اعلام می‌کند. خواندن و ویرایش بیمه پایه در نصب‌های قدیمی از فیلدهای استاندارد Employee امکان‌پذیر است.
 

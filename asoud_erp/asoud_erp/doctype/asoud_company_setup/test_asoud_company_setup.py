@@ -40,6 +40,23 @@ class TestASOUDCompanySetup(FrappeTestCase):
         second = save_office("Personal", self.company_name)
         self.assertEqual(first["data"]["company"], second["data"]["company"])
 
+    def test_company_tree_and_workshop_branch_settings_round_trip(self):
+        independent = save_office("Personal", self.company_name)["data"]
+        holding = save_office("Legal", f"{self.company_name} Holding", is_group=True)["data"]
+        branch_label = f"{self.company_name} Branch"
+        branch = {"label": branch_label, "workshop_code": "۱۲۳", "insurance_branch_code": "۴۵"}
+        member = save_office("Legal", f"{self.company_name} Member", parent_company=holding["company"],
+                             workshop_code="۹۸۷", new_branches=[branch])["data"]
+        self.assertEqual(independent["structure"], "independent")
+        self.assertEqual(holding["structure"], "group")
+        self.assertEqual(member["structure"], "member")
+        self.assertEqual(member["parent_company"], holding["company"])
+        self.assertEqual(member["workshop_code"], "987")
+        self.assertEqual(member["branches"], [branch_label])
+        self.assertEqual(member["branch_settings"][0]["workshop_code"], "123")
+        self.assertEqual(member["branch_settings"][0]["insurance_branch_code"], "45")
+        self.assertEqual(frappe.db.get_value("Branch", branch_label, "company"), member["company"])
+
     def test_user_can_select_default_office(self):
         office = save_office("Personal", self.company_name)
         company = office["data"]["company"]

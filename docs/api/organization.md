@@ -202,6 +202,15 @@ The existing chart row `code` is the position identity. Optional
 display title and may be the same on several rows. Legacy titles without a
 Designation link are not matched automatically.
 
+`POST asoud_erp.api.v1.organization.save_designation(company, title)` adds the
+returned native `name` to the authorized company's choices. The company
+manager can enter a Persian title or select one of the returned Persian
+templates. `list_designations(company)` and the personnel form's
+`profile_options.job_title` include the new choice immediately. Foreign
+office registrations and historical English titles are excluded from those
+choices. The original links and historical values remain available to the
+records that already use them.
+
 On chart save, optional row `reporting_changes` contains
 `employee`, `mode` (automatic/manual), `manager` for manual, `reason`,
 and ISO `effective_date`. The server validates current office, active

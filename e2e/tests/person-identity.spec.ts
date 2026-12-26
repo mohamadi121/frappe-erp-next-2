@@ -17,12 +17,12 @@ test('keyed person registration and review honor the real HTTP office and role g
     const accounts = await api.login('accounts');
     const payload = {
       company, party_type: 'Individual', display_name: displayName,
-      roles: ['Other'], identity_request_id: randomUUID(),
+      roles: ['Employee'], identity_request_id: randomUUID(),
     };
     const first = await admin.mutate<{
       name: string; shared_person_code: string; identity_verification_status: string; can_review_identity: boolean;
     }>(save, payload);
-    expect(first.shared_person_code).toMatch(/^ASOUD-PERSON-\d{8,}$/);
+    expect(first.shared_person_code).toMatch(/^\d+$/);
     expect(first.identity_verification_status).toBe('Pending');
     expect(first.can_review_identity).toBe(true);
     const replay = await admin.mutate<typeof first>(save, payload);
@@ -52,7 +52,14 @@ test('branch gates enforce office access before validating the name', async ({ a
   const accounts = await api.login('accounts');
   expect((await employee.post(method, { company, branch: ' ' })).status).toBe(403);
   expect((await accounts.post(method, { company: second_company, branch: ' ' })).status).toBe(403);
-  expect((await admin.post(method, { company, branch: ' ' })).status).toBe(417);
+  expect((await admin.post(method, { company, branch: ' ' })).status).toBe(403);
+  const { added } = sitePrep<{ added: boolean }>('person-identity-grant-test-hr');
+  try {
+    expect((await admin.post(method, { company, branch: ' ' })).status).toBe(417);
+    expect((await admin.post(method, { company: second_company, branch: ' ' })).status).toBe(403);
+  } finally {
+    if (added) sitePrep('person-identity-revoke-test-hr');
+  }
 });
 
 test('policy writes reject insufficient roles and stale revisions', async ({ api }) => {

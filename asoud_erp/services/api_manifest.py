@@ -63,6 +63,18 @@ PERSONNEL_REFERENCE = {
 }
 
 _RESPONSE_FIELDS = {
+    "asoud_erp.api.v1.employment_contracts.get_contract_template": {
+        "data": {"template_id": "string", "version": "integer", "can_edit_template": "boolean",
+                 "is_published": "boolean in issuance mode", "published_revision": "string, when available"},
+    },
+    "asoud_erp.api.v1.employment_contracts.save_contract_draft": {
+        "data": {"contract_id": "string on successful save", "template_version": "integer on successful save",
+                 "requires_overlap_confirmation": "boolean when no write was performed",
+                 "overlap_token": "string when confirmation is required", "overlapping_contracts": "array"},
+    },
+    "asoud_erp.api.v1.personnel_file.save_contract": {
+        "data": "Contract array on successful save, or overlap confirmation object when no write was performed",
+    },
     "asoud_erp.api.v1.organization.save_designation": {"data": {"name": "string", "designation_name": "string"}},
     "asoud_erp.api.v1.personnel_file.get_personnel_catalog": {
         "data": {"next_start": "integer | null", "can_create": "boolean", "state": "string", "presets": "array"},

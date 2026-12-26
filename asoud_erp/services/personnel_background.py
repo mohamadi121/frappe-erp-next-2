@@ -3,13 +3,16 @@
 import json
 
 from asoud_erp.services.digits import to_ascii_digits
-from asoud_erp.services.personnel_additional_background import SECTIONS as EXTRA_SECTIONS
 from asoud_erp.services.personnel_additional_background import (
+    QUALIFICATION_LEVELS,
+    QUALIFICATIONS,
     clean_value,
+    highest_education,
     identifiers,
     settings,
     validate_row,
 )
+from asoud_erp.services.personnel_additional_background import SECTIONS as EXTRA_SECTIONS
 from asoud_erp.services.personnel_dossier_metadata import (
     EDUCATION_EXTENSIONS,
     EDUCATION_YEAR_BASIS,
@@ -108,6 +111,47 @@ def rows(employee, section):
             for row in (employee.get(table) or [] if employee else []) if not row.get("archived")]
 
 
+def _resolve_education(employee, row, values, *, lookup_catalog):
+    option = values.pop("qualification_option", None)
+    if not option and "qualification" not in values and "level" not in values:
+        return
+    before_label = row.get("qualification") if row else None
+    before_level = row.get("level") if row else None
+    label = values.get("qualification", before_label)
+    supplied_level = values.get("level", before_level)
+    if not option and row and (label, supplied_level) == (before_label, before_level):
+        return
+    if "level" in values and not option and "qualification" not in values:
+        raise ValueError("سطح استاندارد فقط از مقطع تحصیلی تعیین می‌شود.")
+    if option and option.startswith("preset:"):
+        key = option.removeprefix("preset:")
+        if not key.isascii() or not key.isdigit() or len(key) > 2 or int(key) >= len(QUALIFICATIONS):
+            raise ValueError("مقطع تحصیلی معتبر نیست.")
+        expected_label, level = QUALIFICATIONS[int(key)]
+    else:
+        expected_label = label
+        level = QUALIFICATION_LEVELS.get(label)
+        if lookup_catalog and (option or label and not level):
+            import frappe
+
+            from asoud_erp.services.personnel_catalog import CATALOG
+
+            identity = {"name": option} if option else {"label": label}
+            entry = (frappe.db.get_value(CATALOG, {
+                **identity, "company": employee.company, "kind": "qualification",
+            }, ["label", "native_level"], as_dict=True) if frappe.db.exists("DocType", CATALOG) else None)
+            if entry:
+                expected_label = entry.label
+                level = QUALIFICATION_LEVELS.get(entry.label, entry.native_level)
+            elif option:
+                raise ValueError("مقطع به این شرکت تعلق ندارد.")
+    if not expected_label or not level:
+        raise ValueError("برای تعیین سطح استاندارد، مقطع را از فهرست معتبر انتخاب کنید.")
+    if ("qualification" in values and label != expected_label) or ("level" in values and supplied_level != level):
+        raise ValueError("سطح استاندارد یا عنوان مقطع با گزینهٔ انتخاب‌شده مطابقت ندارد.")
+    values.update(qualification=expected_label, level=level)
+
+
 def apply_change(employee, section, change, *, person=None):
     table, doctype, fields = _section(section)
     operation, values = change["operation"], dict(change["values"])
@@ -122,24 +166,14 @@ def apply_change(employee, section, change, *, person=None):
             raise ValueError("تاریخ ازدواج برای وضعیت متأهل ثبت می‌شود.")
         employee.update(values)
         return bool(values)
-    if "qualification_option" in values:
-        from asoud_erp.services.personnel_catalog import CATALOG, QUALIFICATIONS
-
-        option = values.pop("qualification_option")
-        if option.startswith("preset:"):
-            key = option.removeprefix("preset:")
-            if not key.isascii() or not key.isdigit() or len(key) > 2 or int(key) >= len(QUALIFICATIONS):
-                raise ValueError("مقطع تحصیلی معتبر نیست.")
-            qualification, level = QUALIFICATIONS[int(key)]
-        else:
-            import frappe
-
-            entry = frappe.db.get_value(CATALOG, {"name": option, "company": employee.company, "kind": "qualification"},
-                                        ["label", "native_level"], as_dict=True)
-            if not entry:
-                raise ValueError("مقطع به این شرکت تعلق ندارد.")
-            qualification, level = entry.label, entry.native_level
-        values.update(qualification=qualification, level=level)
+    row = None
+    if operation != "create":
+        row = next((item for item in employee.get(table) or [] if item.name == change["id"]
+                    and not item.get("archived")), None)
+        if row is None:
+            raise ValueError("این ردیف سابقه به این پرونده تعلق ندارد.")
+    if section == "education":
+        _resolve_education(employee, row, values, lookup_catalog=person is not None)
     if person is not None:
         import frappe
 
@@ -150,9 +184,6 @@ def apply_change(employee, section, change, *, person=None):
             validate_row(person, employee, section, None, values, fields)
         employee.append(table, values)
         return True
-    row = next((item for item in employee.get(table) or [] if item.name == change["id"] and not item.get("archived")), None)
-    if row is None:
-        raise ValueError("این ردیف سابقه به این پرونده تعلق ندارد.")
     if operation == "delete":
         if section == "family" and any(row.name in identifiers(item.family_ids)
                                        for item in employee.get(EXTRA_SECTIONS["supplementary_insurance"][0]) or []):
@@ -199,21 +230,15 @@ def read_background(person, section, *, employee=None):
     if available and section == "family":
         result["settings"] = settings(employee)
     if available and section == "education":
-        from asoud_erp.services.personnel_catalog import CATALOG, QUALIFICATIONS
+        from asoud_erp.services.personnel_catalog import CATALOG
 
-        ranks = {label: rank for rank, (label, _) in enumerate(QUALIFICATIONS)}
+        ranks = {}
         labels = {row["qualification"] for row in result["rows"] if row["qualification"]}
         if labels and frappe.db.exists("DocType", CATALOG):
             ranks.update(frappe.db.get_all(CATALOG,
                 filters={"company": employee.company, "kind": "qualification", "label": ["in", list(labels)]},
                 fields=["label", "rank"], as_list=True))
-        native_ranks = {"Under Graduate": 0, "Graduate": 6, "Post Graduate": 7}
-        completed = [row for row in result["rows"] if row["qualification"] and (
-            row["study_status"] == "Completed" or not row["study_status"] and row["year_of_passing"])]
-        result["highest"] = max(completed, key=lambda row: (
-            ranks.get(row["qualification"], native_ranks.get(row["level"], -1)),
-            row["year_of_passing"] or 0 if row["passing_year_basis"] == "Solar Hijri" else 0,
-        ), default=None)
+        result["highest"] = highest_education(result["rows"], ranks)
         education_meta = frappe.get_meta(doctype)
         result["extended"] = all(education_meta.has_field(field)
                                  for field in (*EDUCATION_EXTENSIONS.values(), EDUCATION_YEAR_BASIS))
@@ -225,15 +250,18 @@ def read_background(person, section, *, employee=None):
             result["documents"] = [{"id": row["id"], "label": row["title"]}
                                    for row in list_documents(person, employee, date.today())]
     if available and section == "supplementary_insurance":
+        from asoud_erp.services.personnel_insurer_scope import historical_providers
+
         result["members"] = [{"id": row["id"], "label": f"{row['first_name']} {row['last_name']}"}
                              for row in rows(employee, "family")]
         provider_ids = {row["provider_id"] for row in result["rows"] if row["provider_id"]}
-        if provider_ids:
-            providers = dict(frappe.get_all("Employee Health Insurance", as_list=True,
-                filters={"name": ["in", list(provider_ids)]}, fields=["name", "health_insurance_name"],
-                limit_page_length=len(provider_ids)))
-            for row in result["rows"]:
-                row["provider_label"] = providers.get(row["provider_id"])
+        providers = historical_providers(employee.company, provider_ids)
+        for row in result["rows"]:
+            provider = providers.get(row["provider_id"])
+            if provider:
+                row["provider_label"], row["provider_active"] = provider
+            else:
+                row["provider_id"] = None
     return result
 
 

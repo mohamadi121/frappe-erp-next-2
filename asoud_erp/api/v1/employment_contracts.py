@@ -22,17 +22,20 @@ from asoud_erp.services.employment_contract import (
     build_company_context,
     build_personnel_context,
     calculate_salary_items,
+    contract_overlap_confirmation,
+    contract_signature_method,
     contract_terms_at,
     generate_contract_print_data,
     get_field_catalog,
     mask_contract_salary,
     normalize_addendum,
     normalize_search_term,
+    published_template_schema,
     render_contract_articles_with_findings,
     validate_contract_template,
     visible_contract_terms,
 )
-from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services.erp_documents import has_roles, require_roles
 from asoud_erp.services.hr_template_identity import template_name
 from asoud_erp.services.jalali import gregorian_to_jalali
 from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
@@ -42,12 +45,6 @@ from asoud_erp.services.request_access import require_company
 TEMPLATE_DESIGNERS = ("System Manager", "HR Manager")
 HR_OPERATIONAL_ROLES = ("System Manager", "HR Manager", "HR User")
 PAYROLL_ROLES = ("System Manager", "Payroll Manager", "Accounts Manager")
-
-
-def _is_designer() -> bool:
-    if frappe.session.user == "Administrator":
-        return True
-    return bool(set(frappe.get_roles()) & set(TEMPLATE_DESIGNERS))
 
 
 def _has_payroll_permission(company: str) -> bool:
@@ -106,67 +103,51 @@ def _letterhead(company: str) -> str | None:
     return head.content or None
 
 
-def _ensure_company_contract_template(company: str) -> str:
+def _published_template(company: str, *, revision=None, version=None) -> dict | None:
     name = _template_name(company)
     if not frappe.db.exists("ASOUD Form", name):
-        normalized = validate_contract_template(DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS)
-        encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True)
-        doc = frappe.get_doc({
-            "doctype": "ASOUD Form",
-            "name": name,
-            "company": company,
-            "kind": "Document",
-            "module_key": "HR",
-            "title": normalized["title"],
-            "draft_json": encoded,
-            "draft_version": 1,
-        })
-        doc.flags.form_service = True
-        doc.flags.ignore_permissions = True
-        doc.insert(set_name=name)
-    return name
+        return None
+    doc = frappe.get_doc("ASOUD Form", name)
+    if doc.company != company or doc.kind != "Document" or doc.module_key != "HR":
+        return None
+    revision = revision or (frappe.db.get_value("ASOUD Form Revision", {"form": name, "version": version}, "name")
+                            if version else doc.active_revision)
+    if not revision or not frappe.db.exists("ASOUD Form Revision", revision):
+        return None
+    rev = frappe.get_doc("ASOUD Form Revision", revision)
+    if rev.form != name or not rev.published_on or not rev.version:
+        return None
+    try:
+        schema = published_template_schema(rev.schema_json)
+    except (TypeError, ValueError):
+        return None
+    return {**schema, "template_id": name, "company": company, "version": rev.version,
+            "published_revision": rev.name, "is_published": True}
 
 
-def _get_active_template_data(company: str) -> dict[str, Any]:
-    name = _ensure_company_contract_template(company)
-    if frappe.db.exists("ASOUD Form", name):
-        doc = frappe.get_doc("ASOUD Form", name)
-        if doc.active_revision:
-            rev = frappe.get_doc("ASOUD Form Revision", doc.active_revision)
-            try:
-                parsed = json.loads(rev.schema_json)
-                parsed["template_id"] = doc.name
-                parsed["company"] = company
-                parsed["version"] = rev.version
-                return parsed
-            except Exception:
-                pass
-        if doc.draft_json:
-            try:
-                parsed = json.loads(doc.draft_json)
-                parsed["template_id"] = doc.name
-                parsed["company"] = company
-                parsed["version"] = doc.draft_version or 1
-                return parsed
-            except Exception:
-                pass
-    return {
-        "template_id": name,
-        "company": company,
-        "title": "قالب قرارداد کار",
-        "version": 1,
-        "clauses": DEFAULT_CLAUSES,
-        "salary_rows": DEFAULT_SALARY_ROWS,
-    }
+def _required_template(company, *, revision=None, version=None):
+    template = _published_template(company, revision=revision, version=version)
+    if not template:
+        frappe.throw(_("برای صدور قرارداد، ابتدا یک قالب معتبر در فرمساز منتشر کنید."),
+                     title="PUBLISHED_CONTRACT_TEMPLATE_REQUIRED")
+    return template
 
 
 @frappe.whitelist()
-def get_contract_template(company: str, template_id: str | None = None) -> dict:
+def get_contract_template(company: str, template_id: str | None = None,
+                          published_only: int = 0, version: int | None = None) -> dict:
     require_company(company)
     require_roles(HR_OPERATIONAL_ROLES, company=company)
 
     name = template_id or _template_name(company)
-    designer = _is_designer()
+    designer = has_roles(TEMPLATE_DESIGNERS, company)
+    if cint(published_only):
+        if name != _template_name(company):
+            frappe.throw(_("دسترسی به قالب این شرکت مجاز نیست."), frappe.PermissionError)
+        published = _published_template(company, version=version)
+        return success({"template_id": name, "company": company, "can_edit_template": designer,
+                        "version": 0, "clauses": [], "salary_rows": [], "is_published": False,
+                        **(published or {})})
 
     if frappe.db.exists("ASOUD Form", name):
         doc = frappe.get_doc("ASOUD Form", name)
@@ -218,12 +199,13 @@ def get_contract_template(company: str, template_id: str | None = None) -> dict:
         "template_id": name,
         "title": "قالب قرارداد کار",
         "company": company,
-        "version": 1,
+        "version": 0,
         "draft_version": 1,
         "has_draft": False,
         "can_edit_template": designer,
-        "clauses": DEFAULT_CLAUSES,
-        "salary_rows": DEFAULT_SALARY_ROWS,
+        "is_published": False,
+        "clauses": [],
+        "salary_rows": [],
     })
 
 
@@ -302,20 +284,19 @@ def publish_contract_template(company: str, template_id: str | None = None, expe
 
     name = template_id or _template_name(company)
     if not frappe.db.exists("ASOUD Form", name):
-        save_contract_template(company, DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS)
+        frappe.throw(_("ابتدا پیش‌نویس قالب قرارداد را در فرمساز ذخیره کنید."))
 
-    doc = frappe.get_doc("ASOUD Form", name)
-    if doc.company != company:
+    doc = frappe.get_doc("ASOUD Form", name, for_update=True)
+    if doc.company != company or name != _template_name(company) or doc.kind != "Document" or doc.module_key != "HR":
         frappe.throw(_("دسترسی به قالب این شرکت مجاز نیست."), frappe.PermissionError)
 
     if int(expected_version) != 0 and int(expected_version) != doc.draft_version:
         frappe.throw(_("نسخه پیش‌نویس قالب تغییر کرده است؛ لطفاً صفحه را تازه‌سازی کنید."))
 
-    schema_json = doc.draft_json or json.dumps({
-        "title": doc.title or "قالب قرارداد کار",
-        "clauses": DEFAULT_CLAUSES,
-        "salary_rows": DEFAULT_SALARY_ROWS,
-    }, ensure_ascii=False)
+    try:
+        schema_json = json.dumps(published_template_schema(doc.draft_json), ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        frappe.throw(_("پیش‌نویس معتبر قالب قرارداد را در فرمساز ذخیره کنید."))
 
     version = int(frappe.db.count("ASOUD Form Revision", {"form": doc.name})) + 1
     rev = frappe.get_doc({
@@ -383,9 +364,9 @@ def prepare_contract(company: str, employee: str, template_version: int | None =
         as_dict=True,
     )
 
-    template_data = _get_active_template_data(company)
-    clauses = template_data.get("clauses", DEFAULT_CLAUSES)
-    salary_rows = template_data.get("salary_rows", DEFAULT_SALARY_ROWS)
+    template_data = _required_template(company, version=template_version)
+    clauses = template_data["clauses"]
+    salary_rows = template_data["salary_rows"]
 
     has_payroll = _has_payroll_permission(company)
     salary_values: dict[str, Any] = {}
@@ -470,7 +451,8 @@ def list_contracts(company: str, search: str | None = None, status: str | None =
         filters["start_date"] = ["<=", upper]
 
     contract_meta = frappe.get_meta("Contract")
-    optional_fields = [field for field in ("custom_asoud_external_number", "custom_asoud_physical_signature")
+    optional_fields = [field for field in ("custom_asoud_external_number", "custom_asoud_physical_signature",
+                                           "custom_asoud_external_signature_method")
                        if contract_meta.has_field(field)]
     contracts = frappe.get_all(
         "Contract",
@@ -549,7 +531,7 @@ def list_contracts(company: str, search: str | None = None, status: str | None =
             "docstatus": c.docstatus,
             "is_signed": cint(c.is_signed),
             "signed_on": str(c.signed_on or ""),
-            "signature_method": "physical" if c.get("custom_asoud_physical_signature") else None,
+            "signature_method": contract_signature_method(c),
             "external_record": c.name not in entries,
             "renewed_from": snap.get("renewed_from"),
             "can_renew": c.docstatus == 1 and bool(c.is_signed and c.end_date and snap.get("status") == "final" and not snap.get("addendum")),
@@ -590,7 +572,7 @@ def _addendum_base(company, employee, parent, effective, *, lock=False):
         ["party_type", "party_name", "docstatus", "is_signed", "start_date", "end_date"], as_dict=True, for_update=lock)
     entries = frappe.get_all("ASOUD Form Entry",
         filters={"reference_doctype": "Contract", "reference_name": parent},
-        fields=["company", "values_json"], limit_page_length=2)
+        fields=["company", "form", "values_json"], limit_page_length=2)
     if (not doc or doc.party_type != "Employee" or doc.party_name != employee
             or len(entries) != 1 or entries[0].company != company):
         frappe.throw(_("قرارداد مبنای الحاقیه برای این پرسنل و دفتر معتبر نیست."), frappe.PermissionError)
@@ -599,7 +581,7 @@ def _addendum_base(company, employee, parent, effective, *, lock=False):
         frappe.throw(_("الحاقیه فقط به قرارداد معتبر و نهایی متصل می‌شود."))
     if effective < getdate(doc.start_date) or (doc.end_date and effective > getdate(doc.end_date)):
         frappe.throw(_("تاریخ اثر الحاقیه باید در دورهٔ قرارداد مبنا باشد."))
-    return base, doc.end_date
+    return {**base, "_template_form": entries[0].form}, doc.end_date
 
 
 def _contract_addenda(company, employee, parent, *, lock=False):
@@ -640,7 +622,8 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
                         salary_values: Any = None, contract_id: str | None = None,
                         client_id: str | None = None, revision: int = 0,
                         workflow: str | None = None, renewed_from: str | None = None,
-                        addendum: dict | str | None = None) -> dict:
+                        addendum: dict | str | None = None, template_version: int | None = None,
+                        overlap_confirmation: str | None = None) -> dict:
     require_company(company)
     require_roles(HR_OPERATIONAL_ROLES, company=company)
     from asoud_erp.services.office_permission_scope import hr_subject_access
@@ -653,20 +636,31 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
     if len(str(work_location or "")) > 500:
         frappe.throw(_("طول محل کار بیش از حد مجاز است."))
 
-    if not frappe.db.exists("Employee", employee):
-        frappe.throw(_("پرسنل مورد نظر در سیستم یافت نشد."))
+    if not frappe.db.get_value("Employee", {"name": employee, "company": company}, "name", for_update=True):
+        frappe.throw(_("پرسنل مورد نظر در این شرکت یافت نشد."), frappe.PermissionError)
     emp = _employee_for_contract(employee)
     if emp.company != company:
         frappe.throw(_("این پرسنل متعلق به شرکت دیگری است."), frappe.PermissionError)
     preceding_data = {}
     if contract_id:
+        contract = frappe.get_doc("Contract", contract_id, for_update=True)
+        if contract.party_type != "Employee" or contract.party_name != employee:
+            frappe.throw(_("این قرارداد متعلق به این پرسنل نیست."), frappe.PermissionError)
+        if contract.docstatus != 0:
+            frappe.throw(_("قرارداد نهایی‌شده قابل ویرایش نیست."))
         preceding = frappe.db.get_value("ASOUD Form Entry", {"company": company,
-            "reference_doctype": "Contract", "reference_name": contract_id}, "values_json")
+            "reference_doctype": "Contract", "reference_name": contract_id}, "values_json", for_update=True)
         preceding_data = json.loads(preceding or "{}")
+        if not preceding_data:
+            frappe.throw(_("پیش‌نویس صدور قرارداد در این شرکت یافت نشد."), frappe.PermissionError)
         existing_parent = preceding_data.get("renewed_from")
         if renewed_from and renewed_from != existing_parent:
             frappe.throw(_("قرارداد مبنای پیش‌نویس قابل تغییر نیست."))
         renewed_from = existing_parent
+    else:
+        contract = frappe.new_doc("Contract")
+        contract.party_type = "Employee"
+        contract.party_name = employee
 
     renewal_key = None
     parent_number = None
@@ -751,17 +745,46 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
     if client_id and not contract_id and not renewed_from and not amendment:
         existing_entry = frappe.db.get_value(
             "ASOUD Form Entry",
-            {"fingerprint": client_id, "company": company},
+            {"fingerprint": client_id, "company": company, "reference_doctype": "Contract"},
             ["reference_name"],
-            as_dict=True,
+            as_dict=True, for_update=True,
         )
-        if existing_entry and frappe.db.exists("Contract", existing_entry.reference_name):
+        if existing_entry:
+            existing = frappe.db.get_value("Contract", {"name": existing_entry.reference_name,
+                "party_type": "Employee", "party_name": employee}, ["start_date", "end_date"],
+                for_update=True)
+            if not existing or tuple(existing) != (getdate(start_date), getdate(end_date) if end_date else None):
+                frappe.throw(_("شناسهٔ این درخواست قبلاً برای قرارداد دیگری ثبت شده است."))
             return get_contract(existing_entry.reference_name)
 
+    start = getdate(start_date) if start_date else None
+    end = getdate(end_date) if end_date else None
+    if not start or (end and end < start):
+        frappe.throw(_("بازهٔ تاریخ قرارداد معتبر نیست."))
+
     # Stored amounts are resolved at the effective date; client amounts are never authoritative.
-    template_data = _get_active_template_data(company)
-    clauses = template_data.get("clauses", DEFAULT_CLAUSES)
-    salary_rows = [] if amendment else template_data.get("salary_rows", DEFAULT_SALARY_ROWS)
+    if amendment:
+        template_data = _published_template(company) or {
+            "template_id": base["_template_form"], "version": base.get("template_version", 1),
+            "published_revision": base.get("template_snapshot", {}).get("revision"),
+            "workflow": base.get("template_snapshot", {}).get("workflow") or base.get("workflow"),
+        }
+        template_data.update(clauses=[], salary_rows=[])
+    else:
+        pinned = preceding_data.get("template_snapshot", {}).get("revision")
+        template_data = _required_template(company, revision=pinned)
+        if template_version and int(template_version) != template_data["version"]:
+            frappe.throw(_("نسخهٔ منتشرشدهٔ قالب تغییر کرده است؛ قرارداد را دوباره بارگیری کنید."))
+
+    same_period = contract_id and contract.start_date and (getdate(contract.start_date),
+        getdate(contract.end_date) if contract.end_date else None) == (start, end)
+    if not amendment and not same_period:
+        warning = contract_overlap_confirmation(company, employee, start, end, contract_id, overlap_confirmation)
+        if warning:
+            return success(warning)
+
+    clauses = template_data["clauses"]
+    salary_rows = template_data["salary_rows"]
 
     salary_values, currency = ({}, None) if amendment else _contract_salary_source(
         company, employee, getdate(start_date),
@@ -782,17 +805,6 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
     rendered_clauses, _findings = render_contract_articles_with_findings(clauses, context)
     if amendment:
         rendered_clauses = []  # Amounts are rendered from the classified delta, not persisted as text.
-
-    if contract_id:
-        contract = frappe.get_doc("Contract", contract_id, for_update=True) if amendment else frappe.get_doc("Contract", contract_id)
-        if contract.party_type != "Employee" or contract.party_name != employee:
-            frappe.throw(_("این قرارداد متعلق به این پرسنل نیست."), frappe.PermissionError)
-        if contract.docstatus != 0:
-            frappe.throw(_("قرارداد نهایی‌شده قابل ویرایش نیست."))
-    else:
-        contract = frappe.new_doc("Contract")
-        contract.party_type = "Employee"
-        contract.party_name = employee
 
     contract.update({
         "party_full_name": emp.employee_name,
@@ -830,7 +842,7 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
         "work_location": work_location or company,
         "notes": notes or "",
         "template_version": template_data.get("version", 1),
-        "template_snapshot": {"workflow": contract_wf},
+        "template_snapshot": {"workflow": contract_wf, "revision": template_data.get("published_revision")},
         "workflow": contract_wf,
         "rendered_clauses": rendered_clauses,
         "salary_table": salary_calc["items"],
@@ -844,7 +856,7 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
     if amendment:
         snapshot["addendum"] = amendment
 
-    template_name = template_data.get("template_id") or _template_name(company)
+    template_name = template_data["template_id"]
     existing_entry_name = frappe.db.get_value(
         "ASOUD Form Entry",
         {"reference_doctype": "Contract", "reference_name": contract.name},
@@ -891,6 +903,8 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
         "status": "پیش‌نویس",
         "is_draft": True,
         "revision": current_rev,
+        "template_version": template_data["version"],
+        "published_revision": template_data.get("published_revision"),
         "renewed_from": renewed_from,
         "addendum": ({**amendment, "changes": visible_contract_terms(amendment["changes"], _has_payroll_permission(company))}
                      if amendment else None),
@@ -911,6 +925,21 @@ def finalize_contract(contract_id: str, client_id: str | None = None,
 
     if not hr_subject_access(emp_company, contract.party_name, "Contract", "submit"):
         frappe.throw(_("مجوز ارسال یا نهایی‌کردن قرارداد در این دفتر وجود ندارد."), frappe.PermissionError)
+
+    if not frappe.db.get_value("Employee", {"name": contract.party_name, "company": emp_company}, "name", for_update=True):
+        frappe.throw(_("پرسنل مورد نظر در این شرکت یافت نشد."), frappe.PermissionError)
+    entry = frappe.db.get_value("ASOUD Form Entry",
+        {"reference_doctype": "Contract", "reference_name": contract_id},
+        ["company", "values_json"], as_dict=True)
+    if not entry or entry.company != emp_company or contract.party_type != "Employee":
+        frappe.throw(_("این سند از مسیر صدور قرارداد این دفتر ایجاد نشده است."), frappe.PermissionError)
+    snapshot = json.loads(entry.values_json or "{}")
+    if (contract.docstatus == 0 and not snapshot.get("addendum")
+            and snapshot.get("status") not in {"final", "pending", "in_progress", "rejected"}):
+        pinned = (snapshot.get("template_snapshot") or {}).get("revision")
+        if not pinned or not _published_template(emp_company, revision=pinned):
+            frappe.throw(_("پیش‌نویس قرارداد را پس از انتشار قالب معتبر دوباره در فرم صدور ذخیره کنید."),
+                         title="PUBLISHED_CONTRACT_TEMPLATE_REQUIRED")
 
     from asoud_erp.services.employment_contract_workflow import submit
 
@@ -1004,6 +1033,7 @@ def get_contract(contract_id: str) -> dict:
         "renewal_parent_number": snapshot.get("renewal_parent_number"),
         "contract_type": snapshot.get("contract_type"),
         "work_location": snapshot.get("work_location"),
+        "notes": snapshot.get("notes"),
         "can_addendum": can_addendum,
         "addendum_fields": [{"key": key, **field, "value": values.get(key)}
                              for key, field in visible_contract_terms(ADDENDUM_FIELDS, can_payroll).items()] if can_addendum else [],
@@ -1021,12 +1051,13 @@ def get_contract(contract_id: str) -> dict:
         "docstatus": contract.docstatus,
         "is_signed": cint(contract.is_signed),
         "signed_on": str(contract.signed_on or ""),
-        "signature_method": "physical" if contract.get("custom_asoud_physical_signature") else None,
+        "signature_method": contract_signature_method(contract),
         "external_record": not bool(entry),
         "external_terms": external_terms,
         "external_revision": str(contract.modified) if external_terms is not None else None,
         "revision": snapshot.get("revision", 1),
         "template_version": snapshot.get("template_version", 1),
+        "published_revision": (snapshot.get("template_snapshot") or {}).get("revision"),
         "rendered_clauses": clauses,
         "salary_table": snapshot.get("salary_table", []),
         "total_monthly": snapshot.get("total_monthly", 0),

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Persist new Persian Designation links in the active company and mark dossiers that still require an authorized Persian title selection, while retaining historical assignments.
+- Derive the native education level from the selected qualification and compute the highest degree only from completed records.
+- Keep each insurer on Employee Health Insurance and add office eligibility links. Run `bench migrate` to install the insurer status, company ownership and office allowlist schema. Existing insurer references and workshop settings are preserved.
 - Reject malformed workflow execution snapshots with a Persian validation error instead of silently running the current design. Preserve the legacy path for instances without snapshots. No schema migration is required.
 
 ## 0.18.0

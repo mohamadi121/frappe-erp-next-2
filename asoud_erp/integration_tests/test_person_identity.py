@@ -426,5 +426,11 @@ class TestPersonIdentity(APITestCase):
         office = setup.save_office("Legal", "دفتر آزمایشی هویت", parent_company=root)["data"]["company"]
         self.assertEqual(frappe.db.get_value("Company", office, "parent_company"), root)
         self.assertEqual(person_identity.organization_for(office, *person_identity._structure()), root)
+        same = setup.save_office("Legal", office, company=office, parent_company=root)["data"]
+        self.assertEqual(same["parent_company"], root)
+        frappe.get_doc({"doctype": "ASOUD Party Profile", "party_type": "Individual",
+                        "display_name": "پرونده آزمایشی عضو گروه", "roles_text": "[]",
+                        "company": office}).insert()
         with self.assertRaises(frappe.ValidationError):
-            setup.save_office("Legal", office, company=office, parent_company=root)
+            setup.save_office("Legal", office, company=office, parent_company="")
+        self.assertEqual(frappe.db.get_value("Company", office, "parent_company"), root)

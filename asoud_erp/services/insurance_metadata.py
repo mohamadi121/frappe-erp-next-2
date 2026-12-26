@@ -12,6 +12,9 @@ WORKPLACE_FIELDS = {
     "insurance_branch_code": "custom_asoud_insurance_branch_code",
 }
 COVERAGE_STATUSES = ("Active", "Suspended", "Ended")
+PROVIDER_DISABLED = "custom_asoud_insurer_disabled"
+PROVIDER_OFFICE = "custom_asoud_insurer_office"
+PROVIDER_RESTRICTED = "custom_asoud_insurers_restricted"
 
 
 def _field(fieldname, label, fieldtype, insert_after, **options):
@@ -41,6 +44,15 @@ def ensure_insurance_fields():
         ] for doctype, anchor in (("Company", "company_name"), ("Branch", "branch"))
     }
     settings["Employee"] = coverage
+    settings["Company"].append(_field(
+        PROVIDER_RESTRICTED, "Restrict Personnel Insurers", "Check",
+        WORKPLACE_FIELDS["insurance_branch_code"], default="0", hidden=1,
+    ))
+    settings["Employee Health Insurance"] = [
+        _field(PROVIDER_OFFICE, "Insurer Office", "Link", "health_insurance_name",
+               options="Company", read_only=1, search_index=1),
+        _field(PROVIDER_DISABLED, "Disabled for New Personnel Assignments", "Check", PROVIDER_OFFICE, default="0"),
+    ]
     available = {doctype: fields for doctype, fields in settings.items()
                  if frappe.db.exists("DocType", doctype)}
     if any(not frappe.db.has_column(doctype, field["fieldname"])

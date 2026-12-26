@@ -1,0 +1,17 @@
+{
+  "doctype": "DocType",
+  "name": "ASOUD Office Insurance Provider",
+  "module": "ASOUD ERP",
+  "autoname": "hash",
+  "track_changes": 1,
+  "field_order": ["company", "provider", "allowed"],
+  "fields": [
+    {"fieldname": "company", "label": "دفتر", "fieldtype": "Link", "options": "Company", "reqd": 1, "search_index": 1},
+    {"fieldname": "provider", "label": "بیمه‌گر", "fieldtype": "Link", "options": "Employee Health Insurance", "reqd": 1},
+    {"fieldname": "allowed", "label": "مجاز برای تخصیص", "fieldtype": "Check", "default": "1"}
+  ],
+  "permissions": [
+    {"role": "HR Manager", "read": 1, "write": 1, "create": 1},
+    {"role": "System Manager", "read": 1, "write": 1, "create": 1}
+  ]
+}

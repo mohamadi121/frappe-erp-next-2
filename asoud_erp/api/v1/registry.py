@@ -69,6 +69,8 @@ QUEUED_EXACT: frozenset[str] = frozenset(
 
 
 DOSSIER_ONLINE_ONLY = frozenset({
+    "asoud_erp.api.v1.employment_contracts.save_contract_draft",
+    "asoud_erp.api.v1.personnel_file.save_contract",
     "asoud_erp.api.v1.payroll.create_salary_setup_draft",
     "asoud_erp.api.v1.personnel_file.save_personnel_catalog",
     "asoud_erp.api.v1.personnel_file.create_manual_checkins",

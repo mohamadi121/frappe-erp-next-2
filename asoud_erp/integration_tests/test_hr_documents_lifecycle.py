@@ -7,7 +7,7 @@ import json
 from uuid import uuid4
 
 import frappe
-from frappe.utils import nowdate
+from frappe.utils import add_days, nowdate
 
 from asoud_erp.api.v1 import employment_certificates as certificates
 from asoud_erp.api.v1 import employment_contracts as contracts
@@ -76,12 +76,13 @@ class TestHRDocumentsLifecycle(APITestCase):
                 clauses=template["clauses"], workflow=workflow)["data"]
             api.publish_template(comp, revision=saved["revision"])
 
-    def _save(self, kind, employee, previous=None):
+    def _save(self, kind, employee, previous=None, *, contract_start):
         data = dict(company=company(), employee=employee)
         if previous:
             data["revision"] = previous["revision"]
         if kind == "contract":
-            return contracts.save_contract_draft(**data, start_date=nowdate(),
+            return contracts.save_contract_draft(**data, start_date=contract_start,
+                end_date=add_days(contract_start, 1),
                 client_id=uuid4().hex, contract_id=previous["contract_id"] if previous else None)["data"]
         if kind in {"hiring", "salary"}:
             endpoint = hiring.save_hiring_order if kind == "hiring" else salary.save_salary_change_order
@@ -131,22 +132,25 @@ class TestHRDocumentsLifecycle(APITestCase):
         self._templates(definition)
         prefixes = {"contract": "CNT", "hiring": "HIRE", "salary": "SAL", "certificate": "CERT", "letter": "INTRO"}
         for kind in prefixes:
-            for label, user in actors.items():
+            for index, (label, user) in enumerate(actors.items()):
                 with self.subTest(document=kind, role=label):
+                    # Every actor gets a qualifying draft without overlapping a
+                    # previous case's already issued contract for this person.
+                    contract_start = add_days(nowdate(), index * 2)
                     writable = label == "designer" or (label == "operational" and kind != "salary")
                     readable = writable or (label == "payroll" and kind == "salary")
                     frappe.set_user(user)
                     if not writable:
-                        self._denied(lambda: self._save(kind, employee))
+                        self._denied(lambda: self._save(kind, employee, contract_start=contract_start))
                         frappe.set_user(actors["designer"])
-                    draft = self._save(kind, employee)
+                    draft = self._save(kind, employee, contract_start=contract_start)
                     self.assertIn(draft["status"], {"draft", "Draft", "پیش‌نویس"})
                     if not writable:
                         frappe.set_user(user)
-                        self._denied(lambda: self._save(kind, employee, draft))
+                        self._denied(lambda: self._save(kind, employee, draft, contract_start=contract_start))
                         self._denied(lambda: self._send(kind, draft, uuid4().hex))
                         frappe.set_user(actors["designer"])
-                    draft = self._save(kind, employee, draft)
+                    draft = self._save(kind, employee, draft, contract_start=contract_start)
                     send_key = uuid4().hex
                     pending = self._send(kind, draft, send_key)
                     self.assertIn(pending["status"], {"pending", "Pending", "در جریان"})

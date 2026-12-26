@@ -2,6 +2,13 @@
 
 import re
 
+PERSIAN_TITLE = re.compile(r"[آاأإءئؤبپتثجچحخدذرزژسشصضطظعغفقکگلمنوهیيكۀة]")
+
+
+def persian_designation(value):
+    text = str(value or "").strip()
+    return text if PERSIAN_TITLE.search(text) and not re.search(r"[a-z]", text, re.I) else ""
+
 LABELS = {
     "all departments": "همهٔ واحدها",
     "administration": "امور اداری",
@@ -102,7 +109,7 @@ def organization_label(value):
     text = str(value or "")
     key = re.sub(r"\s+", " ", text.strip()).casefold()
     if key == "associate":
-        return "عنوان شغلی قدیمی"
+        return "نیازمند تعیین عنوان فارسی"
     return LABELS.get(key, text)
 
 

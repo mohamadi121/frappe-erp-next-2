@@ -184,9 +184,10 @@ class TestPersonnelFile(FrappeTestCase):
     def test_future_native_contract_does_not_replace_current_contract_end(self):
         end = add_days(nowdate(), 8)
         personnel_file.save_contract(self.person.name, add_days(nowdate(), -2), "دورهٔ جاری",
-                                     end_date=end, is_signed=1, submit=1)
+                                     end_date=end, is_signed=1, signed_on=nowdate(), submit=1)
         rows = personnel_file.save_contract(self.person.name, add_days(nowdate(), 9), "دورهٔ آتی",
-                                             end_date=add_days(nowdate(), 20), is_signed=1, submit=1)["data"]
+                                             end_date=add_days(nowdate(), 20), is_signed=1,
+                                             signed_on=nowdate(), submit=1)["data"]
         self.assertIn("upcoming", [row["state"] for row in rows])
         self.assertEqual(str(frappe.db.get_value("Employee", self.employee.name, "contract_end_date")), str(end))
 
@@ -214,7 +215,7 @@ class TestPersonnelFile(FrappeTestCase):
             "document_category": "Identity", "document_number": "0012345678",
             "expiry_date": add_days(nowdate(), 10)}, "file-doc-request-1")["data"]["id"]
         contracts = personnel_file.save_contract(self.person.name, "2026-01-01", "شرح وظایف و مزایا",
-                                                 end_date="2026-12-31", is_signed=1, file=PDF,
+                                                 end_date="2026-12-31", is_signed=1, signed_on="2026-01-01", file=PDF,
                                                  filename="contract.pdf", submit=1)["data"]
         self.assertEqual((contracts[0]["state"], contracts[0]["file"]["filename"]), ("active", "contract.pdf"))
         promotion = personnel_file.add_promotion(self.person.name, nowdate(), designation="سرپرست فروش",
@@ -396,10 +397,11 @@ class TestPersonnelFile(FrappeTestCase):
     def test_contract_file_download_is_limited_to_its_own_employee_and_hr(self):
         secret, other_secret = _pdf(), _pdf(pages=2)
         self.assertNotEqual(base64.b64decode(secret), base64.b64decode(other_secret))
-        own = personnel_file.save_contract(self.person.name, "2026-01-01", "terms", is_signed=1, file=secret,
+        own = personnel_file.save_contract(self.person.name, "2026-01-01", "terms", is_signed=1,
+                                          signed_on="2026-01-01", file=secret,
                                            filename="mine.pdf", submit=1)["data"][0]["name"]
         other_user, _, other_person = self._other_employee("file.other@example.com", "Other")
-        other = personnel_file.save_contract(other_person.name, "2026-01-01", "terms", is_signed=1,
+        other = personnel_file.save_contract(other_person.name, "2026-01-01", "terms", is_signed=1, signed_on="2026-01-01",
                                              file=other_secret, filename="other.pdf",
                                              submit=1)["data"][0]["name"]
         own_file = frappe.get_doc("File", frappe.db.get_value("File", {"attached_to_doctype": "Contract",
@@ -508,6 +510,27 @@ class TestPersonnelFile(FrappeTestCase):
             personnel_file.save_contract(self.person.name, "2026-01-01", "terms", file="bm90IGEgcGRm")
         with self.assertRaises(frappe.ValidationError):
             personnel_file.add_promotion(self.person.name, nowdate(), designation="کارشناس فروش")
+
+    def test_existing_contract_records_actual_signature_method_and_date(self):
+        from asoud_erp.api.v1 import employment_contracts
+
+        with self.assertRaisesRegex(frappe.ValidationError, "تاریخ واقعی امضا"):
+            personnel_file.save_contract(self.person.name, nowdate(), "متن", is_signed=1)
+        with self.assertRaisesRegex(frappe.ValidationError, "آینده"):
+            personnel_file.save_contract(self.person.name, nowdate(), "متن", is_signed=1,
+                                         signed_on=add_days(nowdate(), 1))
+        signed = add_days(nowdate(), -1)
+        external = personnel_file.save_contract(self.person.name, nowdate(), "متن", is_signed=1,
+                                                signed_on=signed, signature_method="digital")["data"][0]
+        self.assertEqual(external["signature_method"], "digital")
+        self.assertEqual(external["signed_on"][:10], signed)
+        with self.assertRaises(frappe.PermissionError):
+            employment_contracts.finalize_contract(external["name"])
+        physical = personnel_file.save_contract(self.person.name, nowdate(), "متن", is_signed=1,
+                                                 signed_on=signed, signature_method="physical",
+                                                 contract=external["name"])["data"][0]
+        self.assertEqual(physical["signature_method"], "physical")
+        self.assertEqual(physical["signed_on"][:10], signed)
 
     def test_contract_requires_employee_and_personnel_show_department_title(self):
         profile = personnel.get_personnel(self.person.name)["data"]["profile"]
