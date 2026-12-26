@@ -165,3 +165,19 @@ under instance/task locks. Reusing an id with different content is rejected;
 legacy receipts without a fingerprint cannot safely replay and are rejected.
 The existing activity stores the request and original response atomically.
 
+
+
+### Unified cartable paging and search
+
+The existing `list_my_workflow_tasks` and `list_my_workflow_instances` RPCs accept
+optional `query` (text, maximum 200 characters). Instance lists also accept
+`company` and `all_offices`, using the existing authorized office scope.
+`paged=1` returns `{items, next_cursor, total}` in `data` and preserves `meta.total`;
+the legacy unpaged response remains a list. These response keys are additive.
+Task `cartable_counts=1` on the first Open page adds `cartable_counts` with distinct
+non-directive card totals (`open`, `action`, `overdue`), independent of search and
+loaded pages. Directive cards retain their own API and deadline behavior.
+Clients use one existing paging interface, retain successful pages after errors,
+retry only failed cursors, and invalidate pending responses when scope or search
+changes. Workflow decisions require an online response and are never queued for
+automatic offline replay. No schema migration is required.
