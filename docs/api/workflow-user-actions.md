@@ -156,3 +156,29 @@ remain untouched. Pending v1 action copies validate the config's structure;
 published-form/subject bindings must be explicitly reviewed before activation.
 
 Candidate resolution queries (Role and Unit bases) filter candidates by enabled system users and company/department scope directly in the database query. The assignee cap (default 1000, site config `asoud_workflow_max_assignees`) applies to the final company/form/reference-authorised list, so a common role with more than 200 holders no longer blocks activation; above the cap activation fails with «تعداد مسئولان مجاز این اقدام بیش از حد مجاز است؛ نقش یا واحد را محدودتر کنید.» Overdue escalation (`escalate`) notifies all configured escalation roles (avoiding duplicate notifications) and sorts escalation candidates deterministically. Background deadline processing (`process_workflow_deadlines`) isolates each task in a database savepoint with error logging (`frappe.log_error`), preventing a failure in one task from interrupting execution of others. It walks due tasks in bounded keyset pages (500 per page, ordered by name) rather than one unbounded read, so a single run never loads the whole task table into memory while processing the same set of tasks.
+
+
+### Retry safety
+
+`workflow_runtime.complete_workflow_task` accepts optional `request_id` (8–64 ASCII letters,
+digits, `_`, `-`) for completion, Claim, Follow Up and Blocked. The existing Activity
+receipt binds actor + task + request ID to canonical action/comment/response/assignee/
+supplementary values; JSON text and object payloads are equivalent. A reused ID with
+different content, or a historical receipt without a verifiable fingerprint, is rejected.
+Instance then task locks serialize receipt lookup and effects. Duplicate replies preserve
+the stored result (`task`, `instance_status`, and `action` for terminal decisions;
+`claimed`/`saved` for nonterminal actions). No DocType or schema change is required.
+
+
+### Cursor inbox reads
+
+The existing task/instance list RPCs return only the requested page. `paged=1`
+adds `items`, `next_cursor` and `total` in `data`, retaining `meta.total`.
+Both accept optional `query`; instance lists also accept `company`/`all_offices`
+with the existing office checks. Task `cartable_counts=1` on the first Open page
+adds distinct non-directive card totals (`open`, `action`, `overdue`), independent
+of the loaded page and search. Directive totals remain owned by their API.
+Clients must retain successful pages on next-page errors and retry the failed
+cursor; older servers may omit these additive totals.
+
+Legacy receipts without a verifiable fingerprint or stored result fail closed; the caller must refresh the task/history rather than infer a successful retry from the instance's current status.

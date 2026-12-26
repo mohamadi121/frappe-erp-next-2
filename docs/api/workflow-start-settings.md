@@ -34,7 +34,7 @@ idempotently without creating another one. Malformed request IDs are rejected wi
 The 'Workflow Started' activity is the idempotency receipt: it is written for every configured
 (v1) start, and for a non-configured start whenever a `request_id` is supplied, so the
 duplicate-start lookup works for non-configured starts too. A non-configured start **without** a
-`request_id` still writes no activity (unchanged); no caller sends `request_id` today.
+`request_id` still writes no activity (unchanged); the manual-start client now supplies `request_id` and retains it across uncertain retries.
 Manual mode cannot be started by submitted Form Entry. A v1 Document Event workflow requires its
 validated original Form Entry. Legacy workflows keep their existing entry paths.
 
