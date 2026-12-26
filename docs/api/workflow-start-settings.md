@@ -87,3 +87,11 @@ module `test_workflow_start_settings` is registered in the integration CI loop;
 `e2e/tests/workflow-start-settings.spec.ts` is included in `test:api` and has a
 dedicated `test:workflow-start` script. These live suites were not run locally
 (Bench/Frappe and Node/npm are absent); no production execution or reset was made.
+# Retry safety
+
+`start_workflow_instance` accepts optional `request_id`. Keep it for retries of
+the same payload; use a new id for an intentional new start. The existing start
+activity stores a canonical payload fingerprint under the definition lock.
+Reusing an id with different content, or an unverifiable legacy receipt, is a
+validation error. No additional DocType or column is required.
+
