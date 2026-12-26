@@ -2,12 +2,19 @@
 
 import frappe
 
-from asoud_erp.services.insurance_metadata import PROVIDER_DISABLED, PROVIDER_OFFICE, PROVIDER_RESTRICTED
+from asoud_erp.services.insurance_metadata import (
+    COVERAGE_FIELDS,
+    PROVIDER_DISABLED,
+    PROVIDER_OFFICE,
+    PROVIDER_RESTRICTED,
+)
 from asoud_erp.services.personnel_dossier_metadata import SUPPLEMENTARY_FIELD
 
 PROVIDER = "Employee Health Insurance"
 OFFICE_PROVIDER = "ASOUD Office Insurance Provider"
 DENIED_PROVIDER = "این بیمه‌گر برای تخصیص در این دفتر فعال و مجاز نیست."
+INSURANCE_VERSION_FIELDS = ("health_insurance_provider", "health_insurance_no", SUPPLEMENTARY_FIELD,
+                            *COVERAGE_FIELDS.values())
 
 
 def ready():
@@ -163,6 +170,46 @@ def historical_providers(company, names):
     return {row.name: (row.health_insurance_name, not row.get(PROVIDER_DISABLED))
             for row in frappe.get_all(PROVIDER, filters={"name": ["in", list(names)]}, fields=fields)
             if row.get(PROVIDER_OFFICE) in (None, "", company)}
+
+
+def guard_insurer_version(version, user):
+    doctype = version.ref_doctype
+    employee_insurance = doctype == "Employee" and any(
+        f'"{field}"' in (version.data or "") for field in INSURANCE_VERSION_FIELDS)
+    if user == "Administrator" or (doctype not in {PROVIDER, OFFICE_PROVIDER} and not employee_insurance) or not ready():
+        return
+    if doctype == PROVIDER:
+        owner = frappe.db.get_value(PROVIDER, version.docname, [PROVIDER_OFFICE], as_dict=True)
+        if owner and (not owner.get(PROVIDER_OFFICE) or _office_grant(owner[PROVIDER_OFFICE], user, "read")):
+            return
+    else:
+        company = frappe.db.get_value(doctype, version.docname, "company")
+        if company and _office_grant(company, user, "read"):
+            return
+    frappe.throw("مجوز مشاهدهٔ تاریخچهٔ بیمهٔ این دفتر وجود ندارد.", frappe.PermissionError)
+
+
+def insurer_version_denials(user):
+    if not ready():
+        return []
+    companies = [company for company in frappe.get_all("Company", pluck="name")
+                 if _office_grant(company, user, "read")]
+    offices = ", ".join(frappe.db.escape(company) for company in companies) or "NULL"
+    parent = "`tabVersion`.docname"
+
+    def denied(doctype, sql):
+        return f"(`tabVersion`.ref_doctype = {frappe.db.escape(doctype)} AND {sql})"
+
+    fields = " OR ".join("`tabVersion`.data LIKE " + frappe.db.escape(f'%"{field}"%', percent=False)
+                         for field in INSURANCE_VERSION_FIELDS)
+    return [
+        denied(PROVIDER, f"{parent} NOT IN (SELECT name FROM `tab{PROVIDER}` "
+               f"WHERE COALESCE(`{PROVIDER_OFFICE}`, '') = '' OR `{PROVIDER_OFFICE}` IN ({offices}))"),
+        denied(OFFICE_PROVIDER, f"{parent} NOT IN (SELECT name FROM `tab{OFFICE_PROVIDER}` "
+               f"WHERE company IN ({offices}))"),
+        denied("Employee", f"({fields}) AND {parent} NOT IN "
+               f"(SELECT name FROM `tabEmployee` WHERE company IN ({offices}))"),
+    ]
 
 
 def require_assignable(company, provider):

@@ -69,6 +69,17 @@ class TestPersonnelInsuranceCoverage(fixtures.PersonnelFixture):
         with self.assertRaises(frappe.PermissionError):
             frappe.get_doc(PROVIDER, private).check_permission("read")
 
+        frappe.set_user("Administrator")
+        versions = frappe.get_all("Version", filters={"ref_doctype": PROVIDER, "docname": private}, pluck="name")
+        self.assertTrue(versions)
+        outside_system = fixtures.account("outside.insurance.version@example.com", "System Manager", "HR Manager")
+        frappe.get_doc({"doctype": "User Permission", "user": outside_system, "allow": "Company",
+                        "for_value": foreign_company, "apply_to_all_doctypes": 1}).insert()
+        frappe.set_user(outside_system)
+        self.assertFalse(frappe.get_list("Version", filters={"name": ["in", versions]}, pluck="name"))
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_doc("Version", versions[0]).check_permission("read")
+
     def test_coverage_has_native_history_and_rejects_stale_or_inverted_dates(self):
         initial = self.read()
         started = self.save({"coverage_type": "تأمین اجتماعی", "coverage_status": "Active",

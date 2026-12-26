@@ -254,8 +254,12 @@ def _redact_fields(value, fields):
 
 
 def protect_bank_version(doc, user=None, **kwargs):
+    from asoud_erp.services.personnel_insurer_scope import guard_insurer_version
+
+    user = user or frappe.session.user
+    guard_insurer_version(doc, user)
     fields = BANK_FIELDS_BY_DOCTYPE.get(doc.ref_doctype)
-    if (user or frappe.session.user) != "Administrator" and fields:
+    if user != "Administrator" and fields:
         try:
             data = json.loads(doc.data or "{}")
         except (ValueError, TypeError):
@@ -265,12 +269,13 @@ def protect_bank_version(doc, user=None, **kwargs):
 
 
 def bank_version_query(user=None):
+    from asoud_erp.services.personnel_insurer_scope import insurer_version_denials
     from asoud_erp.services.request_access import _deny_shared_protected_list
 
     user = user or frappe.session.user
     if user == "Administrator":
         return ""
-    protected = []
+    protected = insurer_version_denials(user)
     for doctype, fields in BANK_FIELDS_BY_DOCTYPE.items():
         field_terms = " OR ".join("`tabVersion`.data LIKE " + frappe.db.escape(f'%"{field}"%', percent=False)
                                   for field in fields)
