@@ -1,7 +1,7 @@
 # Graph Report - arch01-backend  (2026-12-26)
 
 ## Corpus Check
-- 1073 files · ~758,860 words
+- 1073 files · ~758,883 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 5 file(s) not represented in the graph (top: (none) 3, .in 1, .lock 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `14d7ff31`
+- Built from commit: `aac33d9a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -518,16 +518,16 @@
 10. `company()` - 109 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `برنامهٔ انتشار و تطبیق داده‌ها` --references--> `ensure_insurance_fields()`  [INFERRED]
+  docs/arch04-personnel-data.md → asoud_erp/services/insurance_metadata.py
 - `تکمیل پس از تحویل آزمایشی` --references--> `save_party()`  [INFERRED]
   docs/person-identity-implementation.md → asoud_erp/api/v1/party.py
 - `زمان و بازبینی تردد برای HR-407` --references--> `review_flags()`  [INFERRED]
   docs/arch04-organization-attendance-fa.md → asoud_erp/services/attendance_capture.py
-- `Tests` --references--> `structural_issues()`  [INFERRED]
-  docs/api/workflow-check.md → asoud_erp/services/workflow_contract.py
 - `Findings and minimal repair` --references--> `save_stage_routes()`  [INFERRED]
   docs/audits/approval-destinations-2026-11-11.md → asoud_erp/api/v1/workflow.py
-- `سرور` --references--> `submit_form()`  [INFERRED]
-  docs/audits/automatic-actions-2026-11-11.md → asoud_erp/api/v1/forms.py
+- `Tests` --references--> `structural_issues()`  [INFERRED]
+  docs/api/workflow-check.md → asoud_erp/services/workflow_contract.py
 
 ## Import Cycles
 - 2-file cycle: `asoud_erp/api/v1/workflow_request.py -> asoud_erp/api/v1/workflow_runtime.py -> asoud_erp/api/v1/workflow_request.py`
@@ -2261,13 +2261,13 @@ Nodes (10): leave_type_category(), category_label(), leave_subject(), cached_val
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `success()` connect `success` to `hr.py`, `v1/personnel_file.py`, `workflow_request.py`, `access_profiles.py`, `save_party`, `get_attachment`, `responses.py`, `v1/document_templates.py`, `paging`, `erp_documents.py`, `complete_workflow_task`, `TestOfficePermissionProfiles`, `employment_contracts.py`, `save_form`, `forms.py`, `form_excel.py`, `personnel_documents.py`, `get_personnel`, `person_identity.py`, `require_company`, `v1/hiring_orders.py`, `setup.py`, `directives.py`, `services/setup_reset.py`, `list_my_workflow_tasks`, `hr_self_service.py`, `personnel.py`, `sales_orders.py`, `account.py`, `TestSecretariats`, `role_management.py`, `json`, `company`, `base64`, `self_service.py`, `save_chart`, `automatic_action_metadata.py`, `create_request`, `directive_access.py`, `run_financial_report`, `services/first_office_setup.py`, `organization.py`, `open_builtin`, `payroll.py`, `role_access.py`, `calendar.py`, `v1/personnel_introduction_letters.py`, `.login`, `test_directive_paging.py`, `support.py`, `services/workflow_wait.py`, `v1/hr_onboarding.py`, `pos.py`, `TestAccountOps`, `save_stage_routes`, `send_employee_invitation`, `_mutation`, `act`, `TestPersonnelIntroductionLetters`, `save_stage_settings`, `leave_balance.py`, `auth.py`, `is_system_admin`, `TestRecovery`, `services/personnel_bank.py`, `v1/secretariat_workflows.py`, `sync.py`, `manifest`, `get_workflow_design`, `change_password`, `whitelist`, `v1/secretariat_members.py`, `get_link_options`, `services/secretariat_coverage.py`, `workflow_task_recovery.py`, `get_request`, `services/workflow_templates.py`?**
-  _High betweenness centrality (0.036) - this node is a cross-community bridge._
+  _High betweenness centrality (0.035) - this node is a cross-community bridge._
 - **What connects `PYTHONPATH`, `asoud_erp`, `API route: request` to the rest of the system?**
   _622 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `hr.py` be split into smaller, more focused modules?**
   _Cohesion score 0.07744107744107744 - nodes in this community are weakly interconnected._
 - **Why does `APITestCase` connect `json` to `warehouse`, `automatic_action_runtime.py`, `TestRequestVoid`, `save_party`, `get_attachment`, `paging`, `erp_documents.py`, `complete_workflow_task`, `.day`, `TestDocumentTemplates`, `setup_tenancy`, `employment_contracts.py`, `save_form`, `open_task`, `.create`, `require_company`, `make_event`, `v1/hiring_orders.py`, `setup.py`, `services/setup_reset.py`, `.submit_confidential`, `list_my_workflow_tasks`, `make_definition`, `TestDirectiveStartProgressAndReminders`, `CertificateCase`, `hr_self_service.py`, `CommentVisibilityCase`, `sales_orders.py`, `account.py`, `TestSecretariats`, `company`, `base64`, `save_chart`, `.submit`, `run_financial_report`, `open_builtin`, `TestWorkflowWait`, `TestPersonnelIdentityForms`, `payroll.py`, `_row`, `ensure_erpnext_base_data`, `calendar.py`, `test_request_legacy_stage_confidential.py`, `.login`, `support.py`, `next_detail_code`, `personnel_representation.py`, `v1/hr_onboarding.py`, `TestAiAssistant`, `ensure_system_templates`, `UnlinkedWorkflowAccessTest`, `TestAccountOps`, `save_stage_routes`, `TestStageSupplementaryForm`, `_mutation`, `act`, `TestPersonnelIntroductionLetters`, `save_stage_settings`, `record`, `TestAutomaticActionAudit`, `workflow_graph_snapshot.py`, `.submit`, `test_workflow_design_guard.py`, `v1/secretariat_workflows.py`, `TestSecurityRecordAccess`, `manifest`, `get_workflow_design`, `TestSpecialisedCompletionGuard`, `whitelist`, `get_link_options`, `TestSyncReplayPilot`, `success`, `TestFirstOfficeError`, `execute_mutation`, `._submit`, `TestPartyWriteCompanyScope`, `TestWorkflowStartPhase3`, `DocumentRunAccessTest`, `get_request`, `services/workflow_templates.py`, `.tearDown`, `TestVoidThroughSyncQueue`?**
-  _High betweenness centrality (0.022) - this node is a cross-community bridge._
+  _High betweenness centrality (0.031) - this node is a cross-community bridge._
 - **Should `warehouse` be split into smaller, more focused modules?**
   _Cohesion score 0.14 - nodes in this community are weakly interconnected._
 - **Why does `require_company()` connect `require_company` to `hr.py`, `workflow_request.py`, `save_party`, `responses.py`, `v1/document_templates.py`, `paging`, `erp_documents.py`, `asoud_floating_detail.py`, `complete_workflow_task`, `employment_contracts.py`, `save_form`, `forms.py`, `form_excel.py`, `person_identity.py`, `services/hr_onboarding.py`, `office_permission_profiles.py`, `v1/hiring_orders.py`, `setup.py`, `directives.py`, `workflow_condition_binding.py`, `list_my_workflow_tasks`, `personnel.py`, `sales_orders.py`, `account.py`, `services/onboarding.py`, `json`, `company`, `automatic_action_metadata.py`, `create_request`, `run_financial_report`, `services/first_office_setup.py`, `organization.py`, `open_builtin`, `attendance_capture.py`, `payroll.py`, `role_access.py`, `calendar.py`, `v1/personnel_introduction_letters.py`, `support.py`, `services/workflow_wait.py`, `next_detail_code`, `pos.py`, `save_stage_routes`, `send_employee_invitation`, `asoud_organization_chart.py`, `TestPersonnelIntroductionLetters`, `save_stage_settings`, `leave_balance.py`, `auth.py`, `record`, `is_system_admin`, `personnel_compensation.py`, `get_workflow_design`, `workflow_user_action.py`, `get_link_options`, `success`, `frappe`, `user_task_output.py`, `services/workflow_templates.py`?**

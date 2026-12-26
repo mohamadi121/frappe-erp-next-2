@@ -147,7 +147,7 @@ test.describe('HR Manager read-only manager screens', () => {
     expect(JSON.stringify(catalog).length).toBeGreaterThan(50);
   });
 
-  test('another company is refused with 403 "Company access denied"', async ({ api }) => {
+  test('another company is refused with a Persian company access error', async ({ api }) => {
     const hr = await api.login('hr');
     const admin = await api.login('admin');
     const { grant } = sitePrep<{ grant: string | null }>('hr-manager-grant-second-office');
@@ -161,7 +161,7 @@ test.describe('HR Manager read-only manager screens', () => {
       ]) {
         const result = await hr.get(call.method, call.params);
         expect(result.status, `${call.method} for the other company`).toBe(403);
-        expect(errorText(result), call.method).toContain('Company access denied');
+        expect(errorText(result), call.method).toContain('شما به اطلاعات این شرکت دسترسی ندارید.');
       }
       const design = await admin.read<{ stages: unknown[] }>(READS.design, { definition: foreign });
       expect(design.stages.length).toBeGreaterThan(0);

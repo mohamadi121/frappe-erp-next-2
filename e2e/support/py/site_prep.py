@@ -254,7 +254,7 @@ def ensure() -> dict:
     selected_company = company()
     if not frappe.db.exists("ASOUD Company Setup", selected_company):
         frappe.get_doc({"doctype": "ASOUD Company Setup", "company": selected_company,
-                        "office_type": "Legal"}).insert()
+                        "office_type": "Legal", "office_saved": 1}).insert()
     seed_default_detail_groups()
     approver = frappe.db.get_value("Employee", {"user_id": "asoud.approver@example.com"}, "name")
     ensure_user_roles("e2e.admin@example.com", ["System Manager"])

@@ -34,10 +34,12 @@ def setup(company: str, other: str, suffix: str) -> dict:
         "ASOUD Personnel Record": ["read", "write", "create"]}, operator["token"])
     frappe.db.set_value("User", operator["user"], "enabled", 1)
     update_password(operator["user"], PASSWORD)
-    # The office person of the general form: accounting plus HR, without an Employee of their own.
+    # Office-scoped accounting and HR, without an Employee of their own.
+    # HR User supplies the native Additional Salary read permission exercised by the dossier.
     office = frappe.get_doc({"doctype": "User", "email": f"e2e.office.{suffix}@example.com",
                              "first_name": "E2E- Office", "send_welcome_email": 0,
-                             "roles": [{"role": "Accounts Manager"}, {"role": "HR Manager"}]}).insert().name
+                             "roles": [{"role": "Accounts Manager"}, {"role": "HR Manager"},
+                                       {"role": "HR User"}]}).insert().name
     update_password(office, PASSWORD)
     frappe.permissions.add_user_permission("Company", company, office, ignore_permissions=True)
     foreign = frappe.get_doc({"doctype": "ASOUD Party Profile", "company": other, "party_type": "Individual",
