@@ -62,9 +62,11 @@ def test_load_returns_none_when_absent(snap):
 
 
 def test_load_rejects_corrupt_snapshot(snap):
-    module, site, _ = snap
-    assert module.load(fake.FakeDoc(site, {"graph_snapshot_json": "{not json"})) is None
-    assert module.load(fake.FakeDoc(site, {"graph_snapshot_json": json.dumps({"stages": "x"})})) is None
+    module, site, frappe = snap
+    # Corruption now fails closed; only an absent legacy snapshot may fall back.
+    for raw in ("{not json", json.dumps({"stages": "x"})):
+        with pytest.raises(frappe.ValidationError, match="نسخه"):
+            module.load(fake.FakeDoc(site, {"graph_snapshot_json": raw}))
 
 
 def test_stage_for_reads_snapshot_not_live(snap):
@@ -185,3 +187,48 @@ def test_backfill_snapshot_uses_capture_and_marks_source(snap):
     assert [row["name"] for row in data["transitions"]] == ["t1", "t2"]
     # A reader must still parse the backfilled snapshot (unknown key ignored).
     assert module.load(_instance(site, module.backfill_snapshot("def-1"))) is not None
+
+
+@pytest.mark.parametrize("raw", ["{not json", "null", "[]", '{"stages": "x"}', "false", "0", False, 0])
+@pytest.mark.parametrize("reader", ["stage_for", "transitions_for", "has_transition"])
+def test_corrupt_snapshot_never_reads_live_graph(snap, monkeypatch, raw, reader):
+    module, site, frappe = snap
+    _graph(site)
+    instance = _instance(site, raw)
+    def forbidden(*args, **kwargs):
+        pytest.fail("Corrupt snapshot must not read the live graph")
+    monkeypatch.setattr(frappe, "get_all", forbidden)
+    monkeypatch.setattr(frappe, "get_doc", forbidden)
+    monkeypatch.setattr(frappe.db, "exists", forbidden)
+    with pytest.raises(frappe.ValidationError, match="نسخه"):
+        getattr(module, reader)(instance, "s-task")
+
+
+@pytest.mark.parametrize("change", [
+    lambda data: data["stages"].append(None),
+    lambda data: data["stages"].append(dict(data["stages"][0])),
+    lambda data: data["stages"][0].pop("name"),
+    lambda data: data["stages"][0].update(stage_type="Unknown"),
+    lambda data: data["stages"][0].update(config_json="{broken"),
+    lambda data: data["transitions"].append(None),
+    lambda data: data["transitions"][0].pop("from_stage"),
+    lambda data: data["transitions"][0].update(to_stage="missing"),
+    lambda data: data["transitions"][0].update(condition_json="[]"),
+])
+def test_partial_snapshot_has_managed_error(snap, change):
+    module, site, frappe = snap
+    _graph(site)
+    data = json.loads(module.capture("def-1"))
+    change(data)
+    with pytest.raises(frappe.ValidationError, match="نسخه"):
+        module.load(_instance(site, json.dumps(data)))
+
+
+def test_corrupt_snapshot_logs_instance_without_snapshot_content(snap, monkeypatch):
+    module, site, frappe = snap
+    entries = []
+    monkeypatch.setattr(frappe, "log_error", lambda **entry: entries.append(entry))
+    with pytest.raises(frappe.ValidationError):
+        module.load(_instance(site, "{private-form-values"))
+    assert entries == [{"title": "Invalid workflow graph snapshot",
+        "message": "Workflow instance: wfi-1; stored graph requires review."}]

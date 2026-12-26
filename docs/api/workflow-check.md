@@ -89,6 +89,19 @@ inconsistent it leaves the instance untouched and writes one `Error Log` entry
 (`PA-015 snapshot backfill needs review`) listing the names. Idempotent: a re-run
 changes nothing.
 
+## Corrupt execution snapshots
+
+Only a missing or empty `graph_snapshot_json` uses the legacy live-graph path.
+A populated snapshot that is invalid JSON, lacks stage/transition lists, contains
+malformed rows, duplicate stage names, unknown stage types, dangling routes or
+non-object stage/route settings raises
+a validation error: «نسخهٔ ذخیره‌شدهٔ گردش کار معتبر نیست؛ مدیر گردش کار باید آن را بررسی کند.»
+Readers log the instance identifier without the stored content, and must not
+replace it with the current design or change the stored snapshot.
+This applies to stage lookup, route lookup and route existence checks. Existing
+valid snapshots and the explicit legacy backfill retain their previous behavior.
+No schema change or new migration is required.
+
 ## Tests
 
 - Pure: `asoud_erp/tests/test_workflow_check.py`, `asoud_erp/tests/test_workflow_simulation.py`,
