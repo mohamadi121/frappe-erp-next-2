@@ -30,6 +30,7 @@ def published_template_schema(raw: str) -> dict:
 def contract_period_conflicts(company, employee, start, end, current):
     """Called under the employee row lock by both contract write entry points."""
     import frappe
+    from frappe.utils import getdate
 
     rows = frappe.db.sql("""
         select c.name, c.start_date, c.end_date, e.values_json
@@ -50,7 +51,7 @@ def contract_period_conflicts(company, employee, start, end, current):
             snapshot = {}
         if isinstance(snapshot, dict) and (snapshot.get("addendum") or snapshot.get("status") == "rejected"):
             continue
-        duplicate = row.start_date == start and row.end_date == end
+        duplicate = getdate(row.start_date) == start and (getdate(row.end_date) if row.end_date else None) == end
         clashes[row.name] = {"name": row.name, "start_date": str(row.start_date),
                              "end_date": str(row.end_date or ""), "duplicate": duplicate}
     return list(clashes.values())

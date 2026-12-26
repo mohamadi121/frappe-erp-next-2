@@ -776,7 +776,9 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
         if template_version and int(template_version) != template_data["version"]:
             frappe.throw(_("نسخهٔ منتشرشدهٔ قالب تغییر کرده است؛ قرارداد را دوباره بارگیری کنید."))
 
-    if not amendment and (not contract_id or (contract.start_date, contract.end_date) != (start, end)):
+    same_period = contract_id and contract.start_date and (getdate(contract.start_date),
+        getdate(contract.end_date) if contract.end_date else None) == (start, end)
+    if not amendment and not same_period:
         warning = contract_overlap_confirmation(company, employee, start, end, contract_id, overlap_confirmation)
         if warning:
             return success(warning)

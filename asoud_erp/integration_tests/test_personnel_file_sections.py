@@ -173,10 +173,16 @@ class TestPersonnelFileSections(FrappeTestCase):
         self.assertIn("جایگاه الف", [c["new"] for e in self.file()["history"] for c in e.get("changes", [])])
 
     def test_duplicate_contract_is_rejected_and_overlap_needs_confirmation(self):
+        from asoud_erp.integration_tests.fixtures import publish_test_contract_template
+
         first = personnel_file.save_contract(self.person.name, "2026-01-01", "متن", end_date="2026-06-30")
         self.assertNotIn("warnings", first["meta"])
         with self.assertRaisesRegex(frappe.ValidationError, "همین تاریخ"):
             personnel_file.save_contract(self.person.name, "2026-01-01", "متن دیگر", end_date="2026-06-30")
+        publish_test_contract_template(self.company)
+        with self.assertRaisesRegex(frappe.ValidationError, "همین تاریخ"):
+            employment_contracts.save_contract_draft(self.company, self.employee.name, "2026-01-01",
+                                                    end_date="2026-06-30")
         name = first["data"][0]["name"]
         personnel_file.save_contract(self.person.name, "2026-01-01", "اصلاح متن", end_date="2026-06-30",
                                      contract=name)
