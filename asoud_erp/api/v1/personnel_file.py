@@ -24,6 +24,7 @@ from frappe.utils import cint, flt, getdate, strip_html
 from asoud_erp.api.v1 import personnel as personnel_api
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services import personnel_bank, personnel_documents
+from asoud_erp.services.employment_contract import contract_overlap_confirmation, contract_signature_method
 from asoud_erp.services.employment_periods import (
     collaboration_status,
     employee_periods,
@@ -33,7 +34,7 @@ from asoud_erp.services.employment_periods import (
 )
 from asoud_erp.services.geo import country_label
 from asoud_erp.services.onboarding import own_admin_person
-from asoud_erp.services.organization_labels import organization_label
+from asoud_erp.services.organization_labels import organization_label, persian_designation
 from asoud_erp.services.personnel_contract import employment_type_label
 from asoud_erp.services.personnel_employee import (
     EMPLOYEE_FIELD_LABELS,
@@ -120,13 +121,17 @@ def _standing(person, employee, row, today):
 
 
 def _header(person, employee, row, standing):
-    designation_label = organization_label(row.get("job_title_label"))
+    title = row.get("job_title_label") or ""
+    designation_label = organization_label(title)
+    persian_title = persian_designation(title)
     return {
         "name": row.get("display_name") or person.get("display_name") or "",
         "employee_code": employee.name if employee else None,
         "shared_person_code": row.get("shared_person_code"),
         "designation": row.get("job_title") or "",
         "designation_label": designation_label,
+        "designation_persian_label": persian_title,
+        "designation_requires_review": bool((row.get("job_title") or title) and not persian_title),
         "position_label": row.get("position_label") or "",
         "job_label": designation_label or organization_label(row.get("position_label")),
         "department": row.get("department") or "",
@@ -376,7 +381,8 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
     if detail_name:
         filters["name"] = detail_name
     meta = frappe.get_meta("Contract")
-    optional = [field for field in ("custom_asoud_external_number", "custom_asoud_physical_signature")
+    optional = [field for field in ("custom_asoud_external_number", "custom_asoud_physical_signature",
+                                    "custom_asoud_external_signature_method")
                 if meta.has_field(field)]
     rows = frappe.get_all("Contract", filters=filters,
                           fields=["name", "start_date", "end_date", "status", "is_signed", "signed_on",
@@ -384,10 +390,15 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
                           order_by="start_date desc, creation desc")
     snapshots = {}
     if rows:
-        for entry in frappe.get_all("ASOUD Form Entry", filters={"company": employee.company,
+        entries = frappe.get_all("ASOUD Form Entry", filters={
             "reference_doctype": "Contract", "reference_name": ["in", [row.name for row in rows]]},
-            fields=["reference_name", "values_json", "creation"],
-            order_by="creation asc, name asc", limit_page_length=0):
+            fields=["company", "reference_name", "values_json", "creation"],
+            order_by="creation asc, name asc", limit_page_length=0)
+        outside = {entry.reference_name for entry in entries if entry.company != employee.company}
+        rows = [row for row in rows if row.name not in outside]
+        for entry in entries:
+            if entry.reference_name in outside:
+                continue
             try:
                 data = json.loads(entry.values_json or "{}")
             except (TypeError, ValueError):
@@ -403,7 +414,7 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
         "docstatus": row.docstatus,
         "number": row.get("custom_asoud_external_number") or (
             snapshots.get(row.name, {}).get("contract_number") if row.docstatus in (1, 2) else None),
-        "signature_method": "physical" if row.get("custom_asoud_physical_signature") else None,
+        "signature_method": contract_signature_method(row),
         "external_record": row.name not in snapshots,
         "registered_on": snapshots.get(row.name, {}).get("registered_on"),
         "creation": str(row.creation), "modified": str(row.modified),
@@ -1056,17 +1067,19 @@ def get_insurance(name: str) -> dict:
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def get_personnel_catalog(company: str, kind: str, search=None, start=0) -> dict:
+def get_personnel_catalog(company: str, kind: str, search=None, start=0, manage=False) -> dict:
     from asoud_erp.services.personnel_catalog import list_catalog
 
-    return success(list_catalog(company, kind, search, start))
+    return success(list_catalog(company, kind, search, start, manage=manage))
 
 
 @frappe.whitelist(methods=["POST"])
-def save_personnel_catalog(company: str, kind: str, label: str, name=None, native_level=None, rank=None) -> dict:
+def save_personnel_catalog(company: str, kind: str, label: str | None = None, name=None, native_level=None, rank=None,
+                           active=None, action=None, restricted=None, allowed=None) -> dict:
     from asoud_erp.services.personnel_catalog import save_option
 
-    return success(save_option(company, kind, label, name, native_level, rank))
+    return success(save_option(company, kind, label, name, native_level, rank, active=active,
+                               action=action, restricted=restricted, allowed=allowed))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -1252,28 +1265,12 @@ def _attach(doctype: str, name: str, content_base64: str, filename: str | None):
                            "attached_to_doctype": doctype, "attached_to_name": name}).insert(ignore_permissions=True)
 
 
-def _reject_duplicate(employee: str, start, end, current: str) -> None:
-    """Called under the Employee lock; the locking read also sees a contract committed meanwhile."""
-    names = frappe.db.sql(
-        """select name from `tabContract` where party_type='Employee' and party_name=%s and docstatus<2
-           and start_date=%s and end_date<=>%s and name!=%s order by name for update""",
-        (employee, start, end, current), pluck=True)
-    if not names:
-        return
-    addenda = set()
-    for entry in frappe.get_all("ASOUD Form Entry", filters={"reference_doctype": "Contract",
-                                "reference_name": ["in", names]}, fields=["reference_name", "values_json"]):
-        if (frappe.parse_json(entry.values_json or "{}") or {}).get("addendum"):
-            addenda.add(entry.reference_name)
-    if set(names) - addenda:
-        frappe.throw("برای این پرسنل قراردادی با همین تاریخ شروع و پایان ثبت شده است.")
-
-
 @frappe.whitelist(methods=["POST"])
 def save_contract(name: str, start_date: str, terms: str, end_date: str | None = None, contract: str | None = None,
                   is_signed: int = 0, file: str | None = None, filename: str | None = None,
                   submit: int = 0, external_number: str | None = None, signed_on: str | None = None,
-                  external_revision: str | None = None) -> dict:
+                  external_revision: str | None = None, signature_method: str | None = None,
+                  overlap_confirmation: str | None = None) -> dict:
     """Creates or edits (while draft) an ERPNext Contract with the employee as party.
 
     ``file`` is an optional base64 PDF/PNG/JPEG of the signed contract, stored privately.
@@ -1304,10 +1301,10 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
             frappe.throw(_("A submitted contract cannot be edited; cancel and amend it in ERPNext"))
         if external_revision is not None and external_revision != str(doc.modified):
             frappe.throw("پیش‌نویس قرارداد تغییر کرده است. آن را دوباره بارگیری کنید.", frappe.TimestampMismatchError)
-        existing = frappe.db.get_value("ASOUD Form Entry", {"company": employee.company,
-            "reference_doctype": "Contract", "reference_name": doc.name}, "values_json")
-        snapshot = json.loads(existing or "{}")
-        if snapshot:
+        offices = _contract_offices(doc.name)
+        if offices and offices != {employee.company}:
+            frappe.throw("دفتر قرارداد و دفتر پرسنل یکسان نیستند.", frappe.PermissionError)
+        if offices:
             frappe.throw(_("پیش‌نویس این سند را از فرم صدور قرارداد ویرایش کنید."))
     else:
         doc = frappe.new_doc("Contract")
@@ -1321,32 +1318,45 @@ def save_contract(name: str, start_date: str, terms: str, end_date: str | None =
             "name", for_update=True):
             frappe.throw("این شمارهٔ قرارداد خارجی برای همین پرسنل قبلاً ثبت شده است.")
         doc.custom_asoud_external_number = external_number
-    if signed_on is not None or (external_number is not None and cint(is_signed)):
-        if not cint(is_signed) or not signed_on or not doc.meta.has_field("custom_asoud_physical_signature"):
-            frappe.throw("تاریخ واقعی امضای فیزیکی را ثبت کنید.")
+    if cint(is_signed):
+        if not signed_on:
+            frappe.throw("تاریخ واقعی امضای قرارداد را ثبت کنید.")
         try:
             actual_date = as_date(signed_on)
         except (ValueError, TypeError):
             actual_date = None
         if not actual_date or actual_date > getdate():
             frappe.throw("تاریخ واقعی امضا معتبر نیست یا در آینده است.")
-        doc.custom_asoud_physical_signature = 1
+        method = signature_method or contract_signature_method(doc) or "physical"
+        if method not in {"physical", "digital"}:
+            frappe.throw("روش امضا باید فیزیکی یا دیجیتال باشد.")
+        if method == "digital" and not doc.meta.has_field("custom_asoud_external_signature_method"):
+            frappe.throw("ثبت امضای دیجیتال به نصب فیلد روش امضا نیاز دارد.")
+        if doc.meta.has_field("custom_asoud_external_signature_method"):
+            doc.custom_asoud_external_signature_method = method
+        if doc.meta.has_field("custom_asoud_physical_signature"):
+            doc.custom_asoud_physical_signature = int(method == "physical")
         doc.signed_on = actual_date
+        doc.signee = doc.signee or employee.employee_name
+    elif signed_on or signature_method:
+        frappe.throw("تاریخ و روش امضا را فقط برای قرارداد امضاشده وارد کنید.")
+    elif doc.is_signed:
+        if doc.meta.has_field("custom_asoud_external_signature_method"):
+            doc.custom_asoud_external_signature_method = ""
+        if doc.meta.has_field("custom_asoud_physical_signature"):
+            doc.custom_asoud_physical_signature = 0
+        doc.signed_on = None
+        doc.signee = None
     # Editing other text of an existing record must not be blocked by older duplicates.
     if not contract or (as_date(doc.start_date), as_date(doc.end_date)) != (start, end):
-        _reject_duplicate(employee.name, start, end, contract or "")
+        warning = contract_overlap_confirmation(employee.company, employee.name, start, end, contract, overlap_confirmation)
+        if warning:
+            return success(warning)
     doc.update({
         "start_date": start, "end_date": end,
         "contract_terms": html.escape(terms.strip()).replace("\n", "<br>"),
         "is_signed": cint(is_signed), "party_full_name": employee.employee_name,
     })
-    if cint(is_signed):
-        doc.signee = doc.signee or employee.employee_name
-        doc.signed_on = doc.signed_on or frappe.utils.now_datetime()
-    elif doc.get("custom_asoud_physical_signature"):
-        doc.custom_asoud_physical_signature = 0
-        doc.signed_on = None
-        doc.signee = None
     doc.save()
     if file:
         _attach("Contract", doc.name, file, filename)

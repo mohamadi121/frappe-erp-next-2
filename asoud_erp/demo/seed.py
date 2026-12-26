@@ -280,13 +280,12 @@ def _ensure_departments() -> dict:
 
 
 def _ensure_designations() -> None:
+    from asoud_erp.api.v1.organization import save_designation
+
     for name in m.DESIGNATIONS:
-        if frappe.db.exists("Designation", name):
-            _count("designations", skipped=1)
-            continue
-        frappe.get_doc({"doctype": "Designation", "designation_name": name,
-                        "description": name}).insert(ignore_permissions=True)
-        _count("designations", created=1)
+        existing = bool(frappe.db.exists("Designation", name))
+        save_designation(m.COMPANY, name)
+        _count("designations", skipped=int(existing), created=int(not existing))
 
 
 def _ensure_employees(departments: dict) -> dict:

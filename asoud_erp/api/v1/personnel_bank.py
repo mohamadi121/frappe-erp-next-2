@@ -37,6 +37,9 @@ def get_full_bank_details(name: str) -> dict:
 def save_bank_details(name: str, bank_name: str | None = None, account_holder: str | None = None,
                       iban: str | None = None, account_number: str | None = None, card_number: str | None = None,
                       revision: str | None = None, **extra) -> dict:
+    # Frappe v15 adds the selected RPC command to the keyword arguments.
+    if extra.get("cmd") == f"{__name__}.save_bank_details":
+        extra.pop("cmd")
     if any(str(key).strip().lower() in FORBIDDEN for key in extra):
         frappe.throw("CVV2، رمز کارت، رمز پویا و تاریخ انقضای کارت دریافت و ذخیره نمی‌شوند.")
     if extra:

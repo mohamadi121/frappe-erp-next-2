@@ -36,6 +36,9 @@ class TestHRDocumentPrivacy(FrappeTestCase):
                 self.assertIn("LEGACY-123", result[html_key].translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")))
                 self.assertEqual(frappe.db.get_value("ASOUD Form Entry", entry.name, "values_json"), original)
         employee = frappe.db.get_value("Employee", {"company": company(), "status": "Active"}, "name")
+        from asoud_erp.integration_tests.fixtures import publish_test_contract_template
+
+        publish_test_contract_template(company())
         draft = employment_contracts.save_contract_draft(company(), employee, nowdate(), client_id=uuid4().hex)["data"]
         name = draft["contract_id"]
         entry = frappe.db.get_value("ASOUD Form Entry", {"reference_name": name}, "name")

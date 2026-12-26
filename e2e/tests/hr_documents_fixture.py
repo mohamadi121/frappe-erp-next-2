@@ -35,8 +35,9 @@ if __name__ == "__main__":
 
             if doc_kind == "contracts":
                 from asoud_erp.api.v1 import employment_contracts as api
+                from asoud_erp.integration_tests.fixtures import publish_test_contract_template
 
-                tmpl_pub = api.publish_contract_template(company=company)
+                template = publish_test_contract_template(company)
                 saved = api.save_contract_draft(
                     company=company,
                     employee=emp.name,
@@ -47,7 +48,7 @@ if __name__ == "__main__":
                     "id": saved["contract_id"],
                     "employee": emp.name,
                     "employee_name": emp.employee_name,
-                    "template_id": tmpl_pub["data"]["template_id"],
+                    "template_id": template["template_id"],
                     "revision": saved.get("revision", 1),
                 }
 

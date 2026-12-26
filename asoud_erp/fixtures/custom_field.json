@@ -102,6 +102,18 @@
   },
   {
     "doctype": "Custom Field",
+    "name": "Contract-custom_asoud_external_signature_method",
+    "dt": "Contract",
+    "module": "ASOUD ERP",
+    "fieldname": "custom_asoud_external_signature_method",
+    "label": "External Signature Method",
+    "fieldtype": "Select",
+    "options": "\nphysical\ndigital",
+    "insert_after": "custom_asoud_physical_signature",
+    "no_copy": 1
+  },
+  {
+    "doctype": "Custom Field",
     "name": "Employee-custom_asoud_planned_end_date",
     "dt": "Employee",
     "module": "ASOUD ERP",

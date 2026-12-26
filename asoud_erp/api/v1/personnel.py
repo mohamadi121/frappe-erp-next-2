@@ -396,6 +396,12 @@ def personnel_detail(doc, profile=None):
         profile["office_label"] = company.company_name
         if label := _organization_label(doc.company, company):
             profile["organization_label"] = label
+    if branch := profile.get("branch"):
+        from asoud_erp.services.secretariat_scope import branch_has_company
+
+        if branch_has_company():
+            profile["branch_label"] = frappe.db.get_value(
+                "Branch", {"name": branch, "company": doc.company}, "branch")
     from asoud_erp.services.personnel_employee import chart_assignment
 
     assignment = chart_assignment(doc.company, doc.employee)

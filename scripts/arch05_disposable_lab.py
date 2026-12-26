@@ -188,9 +188,26 @@ def snapshot(site, *, omit_profile_pointer=False):
         return ({kind: len(rows) for kind, rows in values.items()}, values, files)
 
 
+def migrate_restored():
+    from frappe.migrate import SiteMigration
+
+    with connection(RESTORE):
+        pass
+    migration = SiteMigration()
+    try:
+        migration.run(RESTORE)
+    finally:
+        # Frappe stops its polling loop before returning, but the thread can
+        # still query with the old credentials while a restore replaces them.
+        monitor = getattr(migration, "db_monitor", None)
+        if monitor is not None and monitor.is_alive():
+            monitor.join(timeout=20)
+            if monitor.is_alive():
+                raise RuntimeError("The restored-site migration monitor did not stop")
+
+
 def backup_and_rehearse(root, sites, socket, password, company):
     from frappe.installer import extract_files
-    from frappe.migrate import SiteMigration
     from frappe.utils.backups import backup
 
     from asoud_erp.patches.v0_22.person_policy import execute as ensure_policy_fields
@@ -220,7 +237,7 @@ def backup_and_rehearse(root, sites, socket, password, company):
 
     restore()
     for _ in range(2):
-        SiteMigration().run(RESTORE)
+        migrate_restored()
     with connection(RESTORE) as frappe:
         ensure_policy_fields()
         ensure_policy_fields()
@@ -317,11 +334,7 @@ def main():
         os.chdir(sites)
         if options.resume_lab:
             if options.migrate_restored:
-                from frappe.migrate import SiteMigration
-
-                with connection(RESTORE):
-                    pass
-                SiteMigration().run(RESTORE)
+                migrate_restored()
             run_modules(options.modules)
             return
         root_password = secrets.token_hex(24)

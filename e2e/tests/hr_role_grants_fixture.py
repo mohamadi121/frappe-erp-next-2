@@ -54,10 +54,11 @@ if __name__ == "__main__":
             frappe.db.delete("ASOUD Access Assignment", {"managed_role": ["in", codes]})
             frappe.db.delete("ASOUD Office Role Assignment", {"role_definition": ["in", codes]})
             employee = frappe.db.get_value("Employee", {"company": company, "first_name": employee_title})
+            for user in (actor, target):
+                frappe.db.delete("User Permission", {"user": user})
             if employee:
                 frappe.delete_doc("Employee", employee, ignore_permissions=True)
             for user in (actor, target):
-                frappe.db.delete("User Permission", {"user": user})
                 if frappe.db.exists("User", user):
                     frappe.delete_doc("User", user, ignore_permissions=True)
             for code in codes:

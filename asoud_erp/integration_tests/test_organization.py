@@ -1,16 +1,61 @@
 """Run on an installed Frappe/ERPNext/HRMS test site, not production."""
 import json
 from unittest.mock import patch
+from uuid import uuid4
 
 import frappe
 from frappe.utils import add_days, nowdate
 
 from asoud_erp.api.v1 import organization
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, APITestCase, _employee, _user
-from asoud_erp.integration_tests.tenancy import setup_tenancy
+from asoud_erp.integration_tests.tenancy import HR_MANAGER_USER, SECOND_COMPANY, setup_tenancy
 
 
 class TestOrganization(APITestCase):
+    def test_registered_designations_appear_only_in_authorized_office(self):
+        from asoud_erp.api.v1.personnel_file import get_personnel_file
+        from asoud_erp.services.personnel_employee import profile_options
+
+        setup_tenancy()
+        for company in (self.company, SECOND_COMPANY):
+            if not frappe.db.exists("ASOUD Company Setup", company):
+                frappe.get_doc({"doctype": "ASOUD Company Setup", "company": company,
+                                "office_type": "Legal"}).insert()
+        suffix = str(uuid4().int)[:9]
+        local_title = f"کارشناس منابع انسانی {suffix}"
+        foreign = organization.save_designation(SECOND_COMPANY, f"کارشناس فروش {suffix}")["data"]["name"]
+        frappe.set_user(HR_MANAGER_USER)
+        try:
+            local = organization.save_designation(self.company, local_title)["data"]["name"]
+            options = organization.list_designations(self.company)["data"]["designations"]
+            self.assertIn({"name": local, "designation_name": local_title}, options)
+            self.assertNotIn(foreign, {row.name for row in options})
+            self.assertIn({"name": local, "label": local_title}, profile_options(self.company)["job_title"])
+            with self.assertRaises(frappe.PermissionError):
+                organization.save_designation(SECOND_COMPANY, local_title)
+        finally:
+            frappe.set_user("Administrator")
+        self.assertEqual(frappe.db.get_value("Designation", local, "designation_name"), local_title)
+        legacy = frappe.db.get_value("Designation", {"designation_name": "Associate"}, "name")
+        if not legacy:
+            legacy = frappe.get_doc({"doctype": "Designation", "designation_name": "Associate"}).insert().name
+        employee = frappe.get_doc({
+            "doctype": "Employee", "first_name": "Legacy Designation", "gender": "Male",
+            "date_of_birth": "1990-01-01", "date_of_joining": "2020-01-01",
+            "company": self.company, "designation": legacy,
+        }).insert()
+        header = get_personnel_file(employee.name)["data"]["header"]
+        self.assertEqual(header["designation"], legacy)
+        self.assertEqual(header["designation_persian_label"], "")
+        self.assertTrue(header["designation_requires_review"])
+        self.assertNotIn(legacy, {row["name"] for row in profile_options(self.company)["job_title"]})
+        frappe.set_user(EMPLOYEE_USER)
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                organization.save_designation(self.company, local_title)
+        finally:
+            frappe.set_user("Administrator")
+
     def test_dated_promotion_keeps_the_source_vacant_and_retains_native_scope(self):
         employee = frappe.get_doc({"doctype": "Employee", "first_name": "Dated placement", "gender": "Male",
                                    "date_of_birth": "1990-01-01", "date_of_joining": "2020-01-01",

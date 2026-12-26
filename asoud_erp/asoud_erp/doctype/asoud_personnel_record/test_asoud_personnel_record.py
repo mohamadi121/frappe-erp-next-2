@@ -146,14 +146,15 @@ class TestASOUDPersonnelNative(FrappeTestCase):
                                        before["revision"], "profile-stale-request")
 
     def test_insurance_uses_native_fields_revision_idempotency_and_online_scope(self):
-        provider = frappe.get_doc({"doctype": "Employee Health Insurance",
-            "health_insurance_name": f"ARCH03 {frappe.generate_hash(length=8)}"}).insert()
+        provider_id = personnel_file.save_personnel_catalog(
+            self.company, "insurance_provider", f"ARCH03 {frappe.generate_hash(length=8)}",
+        )["data"]["id"]
         initial = personnel_file.get_insurance(self.person.name)["data"]
-        values = {"provider_id": provider.name, "insurance_number": "۰۰۰۷۹"}
+        values = {"provider_id": provider_id, "insurance_number": "۰۰۰۷۹"}
         saved = personnel_file.save_insurance(self.person.name, values,
                                                initial["revision"], "phase-three-insurance")
         self.assertEqual(saved["data"]["insurance_number"], "00079")
-        self.assertEqual(saved["data"]["provider_id"], provider.name)
+        self.assertEqual(saved["data"]["provider_id"], provider_id)
         self.assertEqual(frappe.db.get_value("Employee", self.employee.name, "health_insurance_no"), "00079")
         self.assertEqual(personnel_file.save_insurance(self.person.name, values,
                          initial["revision"], "phase-three-insurance"), saved)

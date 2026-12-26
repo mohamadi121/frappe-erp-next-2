@@ -122,6 +122,15 @@ def setup_records() -> dict:
     return {"company": company(), "employee": employee, "approver": approver}
 
 
+def publish_test_contract_template(office: str) -> dict:
+    """Provide an explicitly published form for synthetic issuance tests."""
+    from asoud_erp.api.v1 import employment_contracts
+    from asoud_erp.services.employment_contract import DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS
+
+    employment_contracts.save_contract_template(office, DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS)
+    return employment_contracts.publish_contract_template(office)["data"]
+
+
 class APITestCase(FrappeTestCase):
     """Rolls back everything a test wrote, and always returns to Administrator."""
 
