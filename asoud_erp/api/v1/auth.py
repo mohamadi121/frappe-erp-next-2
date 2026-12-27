@@ -45,8 +45,8 @@ def current_user() -> dict:
     if company and company_access(company, user_id):
         if site_admin or 'ASOUD Role Assigner' in effective_roles(user_id, company):
             permissions.append('access.manage')
-        from asoud_erp.services.salary_setup_templates import permitted
         from asoud_erp.api.v1.salary_change_orders import _permissions as salary_permissions
+        from asoud_erp.services.salary_setup_templates import permitted
 
         if any(permitted(company, dt, 'read') for dt in ('Salary Structure', 'Salary Component')):
             permissions.append('salary.settings.read')

@@ -122,4 +122,3 @@ test_request_attachments
 test_sync_replay_pilot
 test_personnel_link_migration
 test_personnel_attendance
-test_personnel_compensation

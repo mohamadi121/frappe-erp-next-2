@@ -256,7 +256,7 @@ def list_salary_change_order_people(
 def get_salary_change_order_payroll(
     company: str, employee: str, effective_date: str
 ) -> dict:
-    from asoud_erp.services.personnel_compensation import _subject, _assignment, _definition, _source_revision
+    from asoud_erp.services.personnel_compensation import _assignment, _definition, _source_revision, _subject
     from asoud_erp.services.salary_setup_templates import require
 
     require(company, 'Salary Structure Assignment', 'read')
@@ -797,8 +797,8 @@ def _apply_salary_change_order(name, operation_id):
     entry = frappe.get_doc("ASOUD Form Entry", name)
     require_company(entry.company)
 
-    from asoud_erp.services.salary_setup_templates import require
     from asoud_erp.services.personnel_compensation import _subject
+    from asoud_erp.services.salary_setup_templates import require
 
     require(entry.company, 'Salary Structure Assignment', 'create')
     require(entry.company, 'Salary Structure Assignment', 'submit')
@@ -826,7 +826,7 @@ def _apply_salary_change_order(name, operation_id):
         frappe.throw(_("تاریخ اثر حکم حقوق ثبت نشده است."))
     effective_dt = getdate(data["effective_date"])
 
-    from asoud_erp.services.personnel_compensation import _save_fixed, _assignment, _source_revision
+    from asoud_erp.services.personnel_compensation import _assignment, _save_fixed, _source_revision
     from asoud_erp.services.salary_setup_templates import order_values
 
     subject = _subject(company, emp_id)

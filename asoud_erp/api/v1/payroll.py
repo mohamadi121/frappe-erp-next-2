@@ -235,7 +235,7 @@ def _create_assignment(employee, salary_structure, from_date, base, variable,
         if not cint(initial_only) or not structure_revision:
             frappe.throw('اقلام اختصاصی فقط با نسخهٔ معتبر ساختار در تخصیص اولیه قابل ثبت هستند.')
         updates = frappe.parse_json(components) if isinstance(components, str) else components
-        structure, _ = setup.private_structure(company, structure, updates, draft)
+        structure = setup.private_structure(company, structure, updates, draft)[0]
         salary_structure = structure.name
     if cint(submit):
         setup.require(company, ASSIGNMENT, 'submit')
@@ -276,9 +276,8 @@ def save_employee_compensation_record(company: str, employee: str, values, reque
                                       name: str | None = None, revision: str | None = None,
                                       reason: str | None = None) -> dict:
     """Create or edit an authorized Additional Salary draft."""
-    from asoud_erp.services.personnel_compensation import save
-
     from asoud_erp.services.action_permissions import atomic
+    from asoud_erp.services.personnel_compensation import save
 
     with atomic("compensation_write"):
         return success(save(company, employee, values, request_id, name=name, revision=revision, reason=reason))

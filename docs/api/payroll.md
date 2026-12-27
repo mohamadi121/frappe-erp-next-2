@@ -155,9 +155,8 @@ read + report (report is now selectively grantable); Additional Salary audit his
 requires its report permission. Existing personal history remains available to its
 owner. Fixed Version history uses the independent paging cursor described above.
 
-The integration module inventory now includes the existing personnel compensation
-module so its regressions actually run in CI; workflow configuration, SDK and
-dependencies are unchanged. New salary orders capture `payroll_source_revision`;
+Personnel compensation already has its own integration workflow step; no duplicate
+module inventory entry is needed. CI configuration, SDK and dependencies are unchanged. New salary orders capture `payroll_source_revision`;
 application refuses a stale source. Legacy orders lacking that field retain their
 published contract. `fixed_total` sums only distinct known Salary Detail rows,
 subtracting deductions; base/variable inputs are not counted a second time.

@@ -331,7 +331,13 @@ def change_state(company, kind, name, revision, action, reason):
             if action == 'submit' and frappe.db.get_value('Employee', doc.employee, 'status') != 'Active':
                 frappe.throw('همکاری پرسنل فعال نیست.')
         if kind == 'additional' and action == 'submit':
-            from asoud_erp.services.personnel_compensation import _assignment, _dates, _references, _subject, validate_effective
+            from asoud_erp.services.personnel_compensation import (
+                _assignment,
+                _dates,
+                _references,
+                _subject,
+                validate_effective,
+            )
 
             subject = _subject(company, doc.employee)
             effective = _dates(doc)
