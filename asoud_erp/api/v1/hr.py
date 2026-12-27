@@ -19,10 +19,14 @@ def _employee_for_user(user: str | None = None):
     from asoud_erp.services.form_execution.exit import live_employee_links
 
     user = user or frappe.session.user
-    rows = live_employee_links(user)
+    company = frappe.defaults.get_defaults_for(user).get('company')
+    rows = live_employee_links(user, company if isinstance(company, str) and company else None)
     if len(rows) != 1:
         frappe.throw(_("No active Employee is linked to this user"))
-    return frappe.get_doc("Employee", rows[0].name)
+    require_company(rows[0].company)
+    employee = frappe.get_doc("Employee", rows[0].name)
+    employee.check_permission("read")
+    return employee
 
 
 def _employee_row(doc) -> dict:
@@ -39,7 +43,7 @@ def _employee_row(doc) -> dict:
     }
 
 
-def _unread_dashboard(user):
+def _unread_dashboard(user, company=None):
     from asoud_erp.services.communication_access import office, query
     from asoud_erp.services.directive_access import communication_query
     from asoud_erp.services.request_access import company_access
@@ -49,11 +53,16 @@ def _unread_dashboard(user):
         "SELECT COUNT(*) FROM `tabASOUD Workflow Task` WHERE assigned_to=%s AND status='Open' "
         "AND (workflow_instance IS NULL OR workflow_instance NOT IN "
         "(SELECT name FROM `tabASOUD Workflow Instance` WHERE NOT ("
-        + guarded_instance_clause() + ")))", user)[0][0]
+        + guarded_instance_clause() + "))) "
+        "AND (%s IS NULL OR workflow_instance IN (SELECT i.name FROM `tabASOUD Workflow Instance` i "
+        "JOIN `tabASOUD Workflow Definition` d ON d.name=i.workflow_definition WHERE d.company=%s))",
+        (user, company, company))[0][0]
     selected = office(user, confidential=True)
-    company = selected or office(user)
+    correspondence_company = selected or office(user)
+    company = company or correspondence_company
     received = 0
-    if company and frappe.db.exists("Company", company) and company_access(company, user):
+    if (company and company == correspondence_company and frappe.db.exists("Company", company)
+            and company_access(company, user)):
         # Preserve ordinary correspondence's existing single-office fallback only.
         where = communication_query(user) if selected else query(user)
         received = frappe.db.sql(
@@ -66,33 +75,44 @@ def _unread_dashboard(user):
 
 @frappe.whitelist()
 def get_dashboard(company: str | None = None):
+    from asoud_erp.api.v1.personnel import _manager
     from asoud_erp.services.form_execution.exit import live_employee_links
+    from asoud_erp.services.office_permission_scope import hr_subject_access, managed, native_roles
 
-    rows = live_employee_links(frappe.session.user, company)
-    if len(rows) != 1:
-        roles = set(frappe.get_roles(frappe.session.user))
-        if not roles.intersection({"System Manager", "HR Manager"}):
-            frappe.throw(_("No active Employee is linked to this user"))
-        selected_company = company or frappe.defaults.get_user_default("company")
-        if not selected_company:
-            companies = frappe.get_all("Company", limit=1, pluck="name")
-            selected_company = companies[0] if companies else None
-        if selected_company:
-            require_company(selected_company)
-        unread, pending, received = _unread_dashboard(frappe.session.user)
-        return success({
-            "manager_access": True,
-            "company": selected_company,
-            "pending_tasks": pending,
-            "unread_notifications": unread,
-            "unread_communications": received,
-        })
-    employee = frappe.get_doc("Employee", rows[0].name)
-    selected_company = employee.company
-    today_report = frappe.db.get_value("ASOUD Work Report", {"company": selected_company, "employee": employee.name,
-        "report_date": nowdate()}, ["name", "status"], as_dict=True)
-    unread, pending, received = _unread_dashboard(frappe.session.user)
-    return success({"employee": _employee_row(employee), "company": selected_company, "today_report": today_report, "pending_tasks": pending, "unread_notifications": unread, "unread_communications": received})
+    user = frappe.session.user
+    selected_company = company or frappe.defaults.get_user_default('company')
+    rows = live_employee_links(user, selected_company)
+    if not selected_company and len(rows) == 1:
+        selected_company = rows[0].company
+    if not selected_company:
+        frappe.throw('برای مشاهدهٔ منابع انسانی، دفتر معتبر را انتخاب کنید.')
+    require_company(selected_company)
+    roles = set(native_roles(user, selected_company) if managed(user) and user != 'Administrator'
+                else frappe.get_roles(user))
+    can_manage = _manager(selected_company, 'read')
+    access = {
+        'personnel': can_manage or len(rows) == 1,
+        'organization': bool(roles.intersection({'System Manager', 'HR Manager', 'HR User'}))
+            and frappe.has_permission('Company', 'read', doc=selected_company),
+        'attendance': can_manage and all(hr_subject_access(selected_company, None, dt)
+            and frappe.has_permission(dt, 'read') for dt in ('Employee', 'Attendance', 'Employee Checkin')),
+        'references': _manager(selected_company, 'write'),
+        'leave_requests': bool(roles.intersection({'System Manager', 'HR Manager', 'HR User'})),
+    }
+    manager_access = can_manage or access['organization']
+    if len(rows) != 1 and not manager_access:
+        frappe.throw('رابطهٔ استخدامی فعال و یکتایی در این دفتر یافت نشد؛ انتخاب دفتر یا پرونده را بررسی کنید.')
+    employee = frappe.get_doc('Employee', rows[0].name) if len(rows) == 1 else None
+    if employee:
+        employee.check_permission('read')
+    today_report = frappe.db.get_value('ASOUD Work Report', {'company': selected_company, 'employee': employee.name,
+        'report_date': nowdate()}, ['name', 'status'], as_dict=True) if employee else None
+    unread, pending, received = _unread_dashboard(user, selected_company)
+    return success({'employee': _employee_row(employee) if employee else None, 'company': selected_company,
+        'manager_access': manager_access, 'access': access, 'office_roles': sorted(roles),
+        'employment_state': 'linked' if employee else 'ambiguous' if rows else 'unlinked',
+        'today_report': today_report, 'pending_tasks': pending,
+        'unread_notifications': unread, 'unread_communications': received})
 
 
 @frappe.whitelist()

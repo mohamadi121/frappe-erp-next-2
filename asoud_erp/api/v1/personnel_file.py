@@ -1134,7 +1134,8 @@ def _read_only_self_file(profile):
 @frappe.whitelist()
 def get_attendance(name: str | None = None, from_date: str | None = None, to_date: str | None = None, start: int = 0,
                    page_length: int = 50, query: str | None = None, company: str | None = None,
-                   department: str | None = None, review_only: int = 0, include_summary: int = 1) -> dict:
+                   department: str | None = None, review_only: int = 0, include_summary: int = 1,
+                   day_filter: str | None = None) -> dict:
     """Attendance and check-ins of one person per day, newest first, in a bounded date range."""
     from asoud_erp.services.jalali import gregorian_to_jalali, jalali_to_gregorian
     from asoud_erp.services.office_permission_scope import hr_subject_access
@@ -1157,6 +1158,8 @@ def get_attendance(name: str | None = None, from_date: str | None = None, to_dat
     if (last - first).days >= ATTENDANCE_MAX_DAYS:
         frappe.throw("بازهٔ تاریخ نباید بیشتر از یک سال باشد.")
     start, length = max(cint(start), 0), min(max(cint(page_length), 1), 100)
+    if day_filter not in (None, '', 'all', 'excess', 'deficit', 'review'):
+        frappe.throw('فیلتر روزهای کارکرد معتبر نیست.')
     if person is None:
         from asoud_erp.services.personnel_attendance import attendance_directory
 
@@ -1172,13 +1175,19 @@ def get_attendance(name: str | None = None, from_date: str | None = None, to_dat
     if not _has("Attendance") or not _has("Employee Checkin"):
         return success({**result, "state": "not_configured"})
     if not all(hr_subject_access(person.company, person.employee, doctype)
+               and frappe.has_permission(doctype, 'read')
                for doctype in ("Attendance", "Employee Checkin")):
         return success({**result, "state": "not_permitted"})
     employee = employee_for(person)
+    personnel_api._employee_permission(employee.name, employee.company, employee=employee)
     if can_create(employee):
         result["manual_reasons"] = REASONS
     result["company"] = employee.company
-    result["can_request"] = employee.user_id == frappe.session.user
+    from asoud_erp.services.form_execution.exit import live_employee_links
+
+    own_links = live_employee_links(frappe.session.user, employee.company)
+    result["can_request"] = (employee.user_id == frappe.session.user and len(own_links) == 1
+                             and own_links[0].name == employee.name)
     result["workplace"] = _label("Branch", employee.branch, "branch") or employee.company
     result["default_shift"] = employee.get("default_shift")
     result["shifts"] = shift_assignments(employee, first, last)
@@ -1187,6 +1196,7 @@ def get_attendance(name: str | None = None, from_date: str | None = None, to_dat
     report = work_reports(employee.company, [employee], first, last)[employee.name]
     days = {row['date']: row for row in report['rows']}
     result['work_summary'] = report['work_summary']
+    result['request_warnings'] = report['request_warnings']
     result['overtime'] = {'state': 'partial' if report['work_summary']['partial'] else 'ok',
                           'value': report['work_summary']['approved_minutes']}
     result['person'] = personnel_api._row(person, employee=employee)
@@ -1207,6 +1217,10 @@ def get_attendance(name: str | None = None, from_date: str | None = None, to_dat
     matching = []
     for key in sorted(days, reverse=True):
         row = days[key]
+        if ((day_filter == 'excess' and not (row.get('excess_minutes') or 0) > 0)
+                or (day_filter == 'deficit' and not (row.get('deficit_minutes') or 0) > 0)
+                or (day_filter == 'review' and not row.get('needs_review'))):
+            continue
         jalali = gregorian_to_jalali(getdate(key))
         date_text = f"{jalali[0]:04d}/{jalali[1]:02d}/{jalali[2]:02d}"
         haystack = " ".join(str(value or "") for value in [

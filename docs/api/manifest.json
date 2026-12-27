@@ -8293,6 +8293,12 @@
           "required": false,
           "type": "str | None"
         },
+        "day_filter": {
+          "default": null,
+          "name": "day_filter",
+          "required": false,
+          "type": "str | None"
+        },
         "department": {
           "default": null,
           "name": "department",

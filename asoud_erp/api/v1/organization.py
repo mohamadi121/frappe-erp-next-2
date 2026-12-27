@@ -18,13 +18,20 @@ from asoud_erp.services.organization_units import (
 )
 
 
+def _office_roles(company):
+    from asoud_erp.services.office_permission_scope import managed, native_roles
+
+    user = frappe.session.user
+    return native_roles(user, company) if managed(user) and user != 'Administrator' else frappe.get_roles()
+
+
 def _access(company, write=False):
     from asoud_erp.services.request_access import require_company
 
     require_company(company)
     frappe.get_doc("Company", company).check_permission("read")
     allowed = {"System Manager", "HR Manager"} if write else {"System Manager", "HR Manager", "HR User"}
-    if not allowed.intersection(frappe.get_roles()):
+    if not allowed.intersection(_office_roles(company)):
         frappe.throw("Not permitted", frappe.PermissionError)
 
 
@@ -157,7 +164,7 @@ def list_designations(company):
     from asoud_erp.services.organization_designations import TEMPLATES, legacy_review, options
 
     _access(company)
-    can_add = (bool({"System Manager", "HR Manager"}.intersection(frappe.get_roles()))
+    can_add = (bool({"System Manager", "HR Manager"}.intersection(_office_roles(company)))
                and frappe.has_permission("Designation", "create")
                and frappe.get_meta("ASOUD Company Setup").has_field("designation_ids"))
     return success({"designations": options(company), "can_add": can_add,
@@ -213,7 +220,7 @@ def list_units(company):
         order_by="lft asc", limit_page_length=0)
     return success({"units": [{**row, "display_name": organization_label(row.department_name),
         "description": row.get(DESCRIPTION_FIELD) or ""} for row in rows], "can_manage":
-        bool({"System Manager", "HR Manager"}.intersection(frappe.get_roles()))
+        bool({"System Manager", "HR Manager"}.intersection(_office_roles(company)))
         and frappe.has_permission("Department", "write")})
 
 

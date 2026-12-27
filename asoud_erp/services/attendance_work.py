@@ -43,8 +43,38 @@ def overlap(left, right):
     return sum(max(0, min(b, d) - max(a, c)) for a, b in union(left) for c, d in union(right))
 
 
+def intersection(left, right):
+    return union((max(a, c), min(b, d)) for a, b in union(left) for c, d in union(right)
+                 if max(a, c) < min(b, d))
+
+
+def timestamp_work_date(stamp, assignments, default_shift, shifts):
+    """Resolve unprocessed evidence against the same effective shift windows."""
+    from asoud_erp.services.employee_schedule import covers
+
+    candidates = []
+    for day in (stamp.date() - timedelta(days=1), stamp.date()):
+        active = [row for row in assignments if covers(row, day)]
+        if len(active) > 1:
+            continue
+        shift = shifts.get(active[0]['shift_type'] if active else default_shift)
+        if not shift or shift.get('start_time') is None or shift.get('end_time') is None:
+            continue
+        start, end = clock_minutes(shift['start_time']), clock_minutes(shift['end_time'])
+        if end < start:
+            end += 1440
+        if end == start:
+            continue
+        origin = datetime.combine(day, time.min)
+        lower = origin + timedelta(minutes=start - (shift.get('begin_check_in_before_shift_start_time') or 0))
+        upper = origin + timedelta(minutes=end + (shift.get('allow_check_out_after_shift_end_time') or 0))
+        if lower <= stamp <= upper:
+            candidates.append(day)
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def calculate_day(*, day, required, actual, worked=(), approved=(), issues=(), rounding=None, cap=None,
-                  approvals_known=True):
+                  approvals_known=True, eligible=None):
     issues = list(issues)
     if required is None:
         issues.append('برنامه یا سیاست موظفی نیازمند تنظیمات است.')
@@ -53,7 +83,13 @@ def calculate_day(*, day, required, actual, worked=(), approved=(), issues=(), r
     excess = deficit = accepted = unapproved = None
     if required is not None and actual is not None:
         excess, deficit = max(0, actual - required), max(0, required - actual)
-        accepted = min(excess, overlap(worked, approved))
+        accepted = 0
+        if excess and approved:
+            if eligible is None:
+                issues.append('سیاست بازهٔ واجد شرایط اضافه‌کاری نیازمند تنظیمات است.')
+                accepted = None
+            else:
+                accepted = min(excess, overlap(intersection(worked, eligible), approved))
         if not approvals_known:
             accepted = None
         if approved and actual and not worked:
@@ -77,6 +113,7 @@ def summarize(rows):
     result['unprocessed_days'] = sum(row.get('actual_minutes') is None for row in rows)
     result['review_days'] = sum(bool(row.get('needs_review')) for row in rows)
     result['partial'] = any(row.get(key) is None for row in rows for key in MINUTE_KEYS)
+    result['partial_metrics'] = {key: any(row.get(key) is None for row in rows) for key in MINUTE_KEYS}
     return result
 
 

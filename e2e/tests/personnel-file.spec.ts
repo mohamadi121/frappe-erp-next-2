@@ -107,6 +107,7 @@ test('attendance management keeps company and employee role boundaries', async (
   expect(report.company).toBe(state.company);
   expect(report.work_summary).toHaveProperty('actual_minutes');
   expect(report.work_summary).toHaveProperty('partial');
+  expect(report.work_summary).toHaveProperty('partial_metrics');
   refused(await admin.get(endpoint, params), 'System Manager without native attendance permissions');
   refused(await office.get(endpoint, { company: state.second_company }), 'foreign company');
   refused(await (await api.login('outsider')).get(endpoint, { company: state.company }), 'no HR role');
@@ -280,4 +281,25 @@ test('get_record refuses a financial document without the grant', async ({ api, 
   await noGrant.read(`${FILE}get_record`, { name: ordinary.id });
   refused(await noGrant.get(`${FILE}get_record`, { name: financial.id }), 'no grant');
   refused(await (await api.login('outsider')).get(`${FILE}get_record`, { name: financial.id }), 'employee');
+});
+
+
+test('HR dashboard uses office capabilities for a manager without an Employee', async ({ api, baseURL }) => {
+  const method = 'asoud_erp.api.v1.hr.get_dashboard';
+  const office = await signIn(baseURL, extra.office);
+  const dashboard = await office.read<{
+    employee: unknown; today_report: unknown; employment_state: string;
+    access: Record<string, boolean>; office_roles: string[];
+  }>(
+    method, { company: state.company },
+  );
+  expect(dashboard.employee).toBeNull();
+  expect(dashboard.today_report).toBeNull();
+  expect(dashboard.employment_state).toBe('unlinked');
+  expect(dashboard.access.personnel).toBe(true);
+  expect(Array.isArray(dashboard.office_roles)).toBe(true);
+  refused(await office.get(method, { company: state.second_company }), 'foreign company');
+  refused(await (await api.anonymous()).get(method, { company: state.company }), 'anonymous');
+  refused(await (await api.login('outsider')).get('asoud_erp.api.v1.personnel_file.get_attendance',
+    { name: extra.nativeEmployee, day_filter: 'review' }), 'another employee through direct filtered API');
 });
