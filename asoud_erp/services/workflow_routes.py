@@ -9,9 +9,24 @@ def config(value):
 
 
 def action_code(value):
-    return {'تأیید': 'Approve', 'رد': 'Reject', 'بازگشت برای اصلاح': 'Return',
-        'بازگشت': 'Return', 'ادامه': 'Complete', 'انجام': 'Complete',
-        'موفق': 'Success', 'خطا': 'Error', 'درست': 'True', 'نادرست': 'False'}.get(value, value)
+    value = str(value or '').strip()
+    canonical = {item.casefold(): item for item in
+                 ('Approve', 'Reject', 'Return', 'Complete', 'Success', 'Error', 'Forward', 'True', 'False')}
+    return {'تأیید': 'Approve', 'تایید': 'Approve', 'رد': 'Reject', 'بازگشت برای اصلاح': 'Return',
+        'بازگشت': 'Return', 'ادامه': 'Complete', 'انجام': 'Complete', 'ارجاع': 'Forward',
+        'موفق': 'Success', 'خطا': 'Error', 'درست': 'True', 'نادرست': 'False'}.get(value,
+            canonical.get(value.casefold(), value))
+
+
+def route_action(edge, source_type=None):
+    settings = config(edge.get('condition', edge.get('condition_json')))
+    if not isinstance(settings, dict):
+        return ''
+    explicit = settings.get('action')
+    action = action_code(explicit or edge.get('transition_label'))
+    if source_type == 'System Action' and not explicit and action not in {'Success', 'Error'}:
+        return ''
+    return action
 
 
 def allowed_actions(stage_type, settings):
@@ -39,13 +54,7 @@ def select_route(edges, action=None, source_type=None):
             {'to_stage': edge['to_stage'], 'condition': config(edge.get('condition', edge.get('condition_json')))}
             for edge in edges], action == 'True')
     for edge in edges:
-        configured = config(edge.get('condition', edge.get('condition_json'))).get('action')
-        route = configured or edge.get('transition_label') or ''
-        route = action_code(route)
-        if source_type == 'System Action' and not configured and route not in {'Success', 'Error'}:
-            # Legacy automatic routes carry a display label (usually "Continue")
-            # but no decision. They remain the default successful route.
-            route = ''
+        route = route_action(edge, source_type)
         if action and route.casefold() == action.casefold():
             return edge['to_stage']
         if source_type == 'System Action' and action == 'Success' and not route:

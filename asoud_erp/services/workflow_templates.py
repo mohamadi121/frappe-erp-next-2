@@ -41,7 +41,7 @@ def catalog(company, search="", module_key="", start=0, page_length=20, *, inclu
 
 
 def create_from_template(company, source, source_modified, workflow_title,
-                         process_description="", icon_key="hub", color_hex="#315CF5"):
+                         process_description="", icon_key="hub", color_hex="#315CF5", *, version_root=None):
     access(company)
     if not isinstance(source, str) or not source or not isinstance(source_modified, str):
         frappe.throw("الگوی انتخاب‌شده یا نسخهٔ آن معتبر نیست.")
@@ -49,7 +49,7 @@ def create_from_template(company, source, source_modified, workflow_title,
         frappe.throw("الگوی انتخاب‌شده دیگر در دسترس نیست.")
     original = frappe.get_doc(DEFINITION, source, for_update=True)
     original.check_permission("read")
-    if original.company != company or original.status == "Archived":
+    if original.company != company or (original.status == "Archived" and not version_root):
         frappe.throw("استفاده از این الگو در دفتر انتخاب‌شده مجاز نیست.", frappe.PermissionError)
     if str(original.modified) != str(source_modified):
         frappe.throw("الگو تغییر کرده است؛ آن را دوباره انتخاب کنید.", frappe.TimestampMismatchError)
@@ -58,6 +58,7 @@ def create_from_template(company, source, source_modified, workflow_title,
             frappe.throw("اجازهٔ کپی مراحل گردش کار را ندارید.", frappe.PermissionError)
     stages = frappe.get_all(STAGE, filters={"workflow_definition": source},
         fields=["name", "stage_type", "stage_subtype", "stage_title", "sequence_no", "config_json",
+                "configuration_status",
                 "position_x", "position_y"], order_by="sequence_no asc", limit_page_length=201)
     transitions = frappe.get_all(TRANSITION, filters={"workflow_definition": source},
         fields=["from_stage", "to_stage", "transition_label", "condition_json", "sequence_no"],
@@ -78,12 +79,22 @@ def create_from_template(company, source, source_modified, workflow_title,
         "missing_requirements_json": json.dumps(["بررسی مراحل", "اتصال گردش کار"], ensure_ascii=False),
         "version_no": 1, "steps_count": max(0, len(stages) - 1), "icon_key": icon_key,
         "color_hex": color_hex, "request_category": original.request_category,
-        "is_system_template": 0, "show_in_request_list": 0, "allow_user_submission": 0,
-    }).insert()
+        "is_system_template": 0, "show_in_request_list": original.show_in_request_list if version_root else 0,
+        "allow_user_submission": original.allow_user_submission if version_root else 0,
+        "short_title": original.short_title if version_root else None,
+        "version_root": version_root,
+    })
+    doc.flags.workflow_version_service = bool(version_root)
+    doc.insert()
+    source_stages = {identities[row.name]: row for row in stages}
     for row in copied_stages:
         name = row.pop("name")
+        source_stage = source_stages[name]
+        if version_root:
+            row["configuration_status"] = source_stage.configuration_status
         frappe.get_doc({"doctype": STAGE, **row, "workflow_definition": doc.name,
-            "stage_key": f"copy-{frappe.generate_hash(length=24)}"}).insert(set_name=name)
+            "stage_key": f"copy-{frappe.generate_hash(length=24)}"
+        }).insert(set_name=name)
     for row in copied_edges:
         frappe.get_doc({"doctype": TRANSITION, **row, "workflow_definition": doc.name}).insert()
     return serialize_workflow(doc.as_dict())

@@ -9,6 +9,7 @@ from asoud_erp.api.v1.responses import success
 from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.jalali import current_jalali_year
 from asoud_erp.services.modules import MODULE_DOCTYPES, normalize_module_key
+from asoud_erp.services.open_tasks import accessible_companies
 from asoud_erp.services.request_access import require_company
 from asoud_erp.services.workflow_contract import (
     ALLOWED_WORKFLOW_STATUSES,
@@ -81,6 +82,9 @@ def list_workflows(
     status: str | None = None,
     company: str | None = None,
     order_by: str = "modified desc",
+    start: int = 0,
+    page_length: int = 50,
+    paged: bool = False,
 ) -> dict:
     require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     if status and status not in ALLOWED_STATUSES:
@@ -91,12 +95,21 @@ def list_workflows(
         "title asc": "workflow_title asc",
         "code asc": "workflow_code asc",
     }
+    use_page = bool(cint(paged))
+    start = max(0, cint(start)) if use_page else 0
+    size = max(1, min(cint(page_length) or 50, 200)) if use_page else 200
     filters: dict = {}
     if status:
         filters["status"] = status
     if company:
         require_company(company)
         filters["company"] = company
+    else:
+        companies = accessible_companies(frappe.session.user)
+        if not companies:
+            data = {"items": [], "next_cursor": None, "total": 0} if use_page else []
+            return success(data, meta={"total": 0})
+        filters["company"] = ["in", companies]
     or_filters = None
     if search:
         term = f"%{search.strip()}%"
@@ -109,18 +122,21 @@ def list_workflows(
             "name", "workflow_code", "workflow_title", "company", "target_doctype",
             "process_description", "module_key", "creation_mode",
             "frappe_workflow", "status", "readiness_status", "pending_reason",
-            "missing_requirements_json", "version_no", "steps_count", "icon_key",
+            "missing_requirements_json", "version_no", "version_root", "published_version", "steps_count", "icon_key",
             "color_hex", "short_title", "request_category", "show_in_request_list",
             "allow_user_submission", "modified", "modified_by", "is_system_template", "template_key",
         ],
-        order_by=allowed_order.get(order_by, "modified desc"),
-        limit_page_length=200,
+        order_by=allowed_order.get(order_by, "modified desc") + ", name asc",
+        limit_start=start,
+        limit_page_length=size + int(use_page),
     )
+    next_cursor = start + size if len(rows) > size else None
+    rows = rows[:size]
     from asoud_erp.services.workflow_contract import is_system_workflow
 
     can_delete = bool(frappe.has_permission('ASOUD Workflow Definition', 'delete'))
     starts = frappe.get_all('ASOUD Workflow Stage', filters={'workflow_definition': ['in', [r.name for r in rows] or ['']],
-        'stage_type': 'Start'}, fields=['workflow_definition', 'config_json'], limit_page_length=200)
+        'stage_type': 'Start'}, fields=['workflow_definition', 'config_json'], limit_page_length=0)
     start_configs = {}
     for start in starts:
         try:
@@ -137,7 +153,12 @@ def list_workflows(
         row['can_start_manual'] = (row.status == 'Active' and row.readiness_status == 'Ready'
             and config.get('start_settings_version') == 1 and config.get('trigger_type') == 'Manual'
             and bool(user_roles.intersection(allowed_roles)))
-    return success([serialize_workflow(row) for row in rows], meta={"total": len(rows)})
+    items = [serialize_workflow(row) for row in rows]
+    if not use_page:
+        return success(items, meta={"total": len(items)})
+    total = frappe.get_all("ASOUD Workflow Definition", filters=filters, or_filters=or_filters,
+                          fields=["count(name) as total"])[0].total
+    return success({"items": items, "next_cursor": next_cursor, "total": total}, meta={"total": total})
 
 
 @frappe.whitelist()
@@ -184,9 +205,18 @@ def workflow_form_options() -> dict:
 def create_workflow_draft(
     workflow_title: str, module_key: str, target_doctype: str, company: str | None = None,
     process_description: str | None = None, creation_mode: str = 'Custom',
-    icon_key: str | None = None, color_hex: str | None = None, start_settings=None,
+    icon_key: str | None = None, color_hex: str | None = None, start_settings=None, request_id: str | None = None,
 ) -> dict:
+    from asoud_erp.api.v1.workflow_operations import run_design
+
     require_roles(('System Manager', 'Accounts Manager'))
+    values = (workflow_title, module_key, target_doctype, company, process_description,
+              creation_mode, icon_key, color_hex, start_settings)
+    return run_design(company, "draft", request_id, values, lambda: _draft_with_start(*values))
+
+
+def _draft_with_start(workflow_title, module_key, target_doctype, company, process_description,
+                      creation_mode, icon_key, color_hex, start_settings):
     if start_settings is not None:
         from asoud_erp.services.workflow_start_settings import validate_selection
 
@@ -280,8 +310,7 @@ def _create_workflow_draft(
 def get_workflow_design(definition: str) -> dict:
     require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     doc = frappe.get_doc("ASOUD Workflow Definition", definition)
-    if doc.company:
-        require_company(doc.company)
+    require_company(doc.company)
     return success(_design_payload(definition))
 
 
@@ -515,14 +544,9 @@ def connect_workflow_stages(
     raw_condition = json.loads(condition) if isinstance(condition, str) else (condition or {})
     if not isinstance(raw_condition, dict):
         frappe.throw(_("شرط مسیر باید یک شیء باشد."))
-    canonical_actions = {
-        "تأیید": "Approve",
-        "رد": "Reject",
-        "بازگشت برای اصلاح": "Return",
-        "ارجاع": "Forward",
-        "ادامه": "Complete",
-    }
-    raw_condition.setdefault("action", canonical_actions.get(action, action))
+    from asoud_erp.services.workflow_routes import action_code
+
+    raw_condition["action"] = action_code(raw_condition.get("action") or action)
     sequence = frappe.db.count(
         "ASOUD Workflow Transition",
         {"workflow_definition": definition, "from_stage": from_stage},
@@ -630,8 +654,7 @@ def workflow_condition_fields(definition: str, stage: str | None = None,
         value_source_stage: str = '', query: str = '') -> dict:
     require_roles(("System Manager", "Accounts Manager", "HR Manager"))
     company = frappe.db.get_value("ASOUD Workflow Definition", definition, "company")
-    if company:
-        require_company(company)
+    require_company(company)
     target_doctype = frappe.db.get_value("ASOUD Workflow Definition", definition, "target_doctype")
     if not target_doctype or not frappe.db.exists("DocType", target_doctype):
         frappe.throw(_("نوع سند هدف گردش‌کار وجود ندارد."))
@@ -696,8 +719,7 @@ def test_workflow_condition(definition: str, stage: str, config: str | dict, sam
     if not frappe.db.exists('ASOUD Workflow Definition', definition):
         frappe.throw('گردش‌کار انتخاب‌شده پیدا نشد؛ صفحه را دوباره دریافت کنید.')
     company = frappe.db.get_value("ASOUD Workflow Definition", definition, "company")
-    if company:
-        require_company(company)
+    require_company(company)
     try:
         raw = json.loads(config) if isinstance(config, str) else config
         raw_samples = json.loads(samples) if isinstance(samples, str) else samples
@@ -1067,9 +1089,13 @@ def save_stage_routes(definition: str, stage: str, routes: str | dict) -> dict:
     allowed = ROUTE_ACTIONS.get(source.stage_type)
     if not allowed:
         frappe.throw(_("این مرحله مسیر تصمیمی ندارد."))
+    from asoud_erp.services.workflow_routes import action_code, route_action
+
     raw = json.loads(routes) if isinstance(routes, str) else routes
-    if not isinstance(raw, dict) or set(raw) - set(allowed):
+    normalized = {action_code(action): target for action, target in raw.items()} if isinstance(raw, dict) else {}
+    if not isinstance(raw, dict) or len(normalized) != len(raw) or set(normalized) - set(allowed):
         frappe.throw(_("مسیرهای گردش‌کار نامعتبر است."))
+    raw = normalized
     existing = frappe.get_all(
         "ASOUD Workflow Transition",
         filters={"workflow_definition": definition, "from_stage": stage},
@@ -1115,11 +1141,7 @@ def save_stage_routes(definition: str, stage: str, routes: str | dict) -> dict:
         for row in existing:
             if row.name in removed:
                 continue
-            row_action = str(json.loads(row.condition_json or "{}").get("action") or "")
-            if not row_action:
-                row_action = {label: key for key, label in ROUTE_LABELS.items()}.get(
-                    row.transition_label or "", row.transition_label or ""
-                )
+            row_action = route_action(row)
             if row_action.casefold() == action.casefold() or (action == allowed[0] and not row_action):
                 frappe.delete_doc("ASOUD Workflow Transition", row.name, ignore_permissions=True)
                 removed.add(row.name)
@@ -1285,14 +1307,11 @@ def _graph_rows(definition: str):
 def validate_workflow(definition: str) -> dict:
     require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     doc = frappe.get_doc("ASOUD Workflow Definition", definition)
-    if doc.company:
-        require_company(doc.company)
+    require_company(doc.company)
     from asoud_erp.services.workflow_check import validate_workflow as check
 
     stages, transitions = _graph_rows(definition)
-    form_filters = {"disabled": 0}
-    if doc.company:
-        form_filters["company"] = doc.company
+    form_filters = {"disabled": 0, "company": doc.company}
     existing_forms = set(frappe.get_all("ASOUD Form", filters=form_filters, pluck="name", limit_page_length=0))
     return success(check(stages, transitions, existing_forms=existing_forms))
 
@@ -1301,8 +1320,7 @@ def validate_workflow(definition: str) -> dict:
 def simulate_workflow(definition: str, decisions: str | list | None = None) -> dict:
     require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     doc = frappe.get_doc("ASOUD Workflow Definition", definition)
-    if doc.company:
-        require_company(doc.company)
+    require_company(doc.company)
     from asoud_erp.services.workflow_simulation import simulate_workflow as walk
 
     if decisions is None:

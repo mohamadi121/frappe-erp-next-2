@@ -101,7 +101,11 @@ def _download(filename, **args):
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def get_catalog(company, start=0):
+def get_catalog(company, start=0, mode=None):
+    if mode == "workflow":
+        from asoud_erp.services.workflow_excel import catalog
+
+        return catalog(company, start)
     _scope(company)
     # Selector authorizes each candidate explicitly; never rely on selected IDs on export.
     matches = frappe.get_all(_FORM, filters={"company": company, "kind": ["in", codec.GENERAL_KINDS]},
@@ -115,7 +119,11 @@ def get_catalog(company, start=0):
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def get_template(company, include_hr=0):
+def get_template(company, include_hr=0, mode=None):
+    if mode == "workflow":
+        from asoud_erp.services.workflow_excel import template
+
+        return template(company)
     _scope(company)
     ticket = origin.issue_origin(_key(), site=_site(), company=company, purpose="template", sources=[])
     payload = []
@@ -138,7 +146,11 @@ def get_template(company, include_hr=0):
 
 
 @frappe.whitelist(methods=["POST"])
-def export_workbook(company, selections, basis="draft"):
+def export_workbook(company, selections, basis="draft", mode=None):
+    if mode == "workflow":
+        from asoud_erp.services.workflow_excel import export
+
+        return export(company, selections, basis)
     _scope(company)
     if isinstance(selections, str):
         try:
@@ -286,7 +298,11 @@ def _validate(company, rows, *, check_versions=True):
 
 
 @frappe.whitelist(methods=["POST"])
-def preview_workbook(company, content):
+def preview_workbook(company, content, mode=None):
+    if mode == "workflow":
+        from asoud_erp.services.workflow_excel import preview
+
+        return preview(company, content)
     _scope(company)
     try:
         rows, fingerprint = _decode(content, company)
@@ -309,7 +325,11 @@ def _receipt(key, method, fingerprint, result):
 
 
 @frappe.whitelist(methods=["POST"])
-def commit_workbook(company, content, confirmation):
+def commit_workbook(company, content, confirmation, mode=None):
+    if mode == "workflow":
+        from asoud_erp.services.workflow_excel import commit
+
+        return commit(company, content, confirmation)
     _scope(company)
     try:
         rows, fingerprint = _decode(content, company)
@@ -361,7 +381,11 @@ def commit_workbook(company, content, confirmation):
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def list_history(company, start=0):
+def list_history(company, start=0, mode=None):
+    if mode == "workflow":
+        from asoud_erp.services.workflow_excel import history
+
+        return history(company, start)
     _scope(company)
     receipts = frappe.get_all(_RECEIPT, filters={"method": _receipt_method(company), "status": "Completed",
                                                  "owner": frappe.session.user},

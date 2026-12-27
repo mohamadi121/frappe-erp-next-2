@@ -5,7 +5,8 @@ import frappe
 
 from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.request_access import require_company
-from asoud_erp.services.workflow_contract import activation_requirements, is_system_workflow
+from asoud_erp.services.workflow_check import validate_workflow
+from asoud_erp.services.workflow_contract import is_system_workflow
 
 DEFINITION = 'ASOUD Workflow Definition'
 
@@ -22,7 +23,8 @@ def require_activation_ready(doc):
         (doc.name,), as_dict=True)
     if len(stages) > 200 or len(edges) > 1000:
         frappe.throw('اندازهٔ طراحی گردش‌کار بیش از حد مجاز است.')
-    errors = activation_requirements(stages, edges)
+    errors = [issue["message"] for issue in validate_workflow(stages, edges)["issues"]
+              if issue["severity"] == "error"]
     if errors:
         frappe.throw('فعال‌سازی ممکن نیست: ' + ' '.join(errors))
     if any(stage.stage_type == 'Start' and json.loads(stage.config_json or '{}').get('source_route') == 'Conditional' for stage in stages):
@@ -66,6 +68,8 @@ def delete_definition(doc):
     resetting = allows_workflow_cleanup(locked)
     if is_system_workflow(locked) and not resetting:
         frappe.throw('گردش‌کار پیش‌فرض سیستمی قابل حذف نیست.')
+    if locked.get("published_version") and not resetting:
+        frappe.throw("نسخهٔ منتشرشدهٔ گردش‌کار قابل حذف نیست.")
     for doctype in ('ASOUD Workflow Instance', 'ASOUD Workflow Request'):
         if frappe.db.sql(f'select name from `tab{doctype}` where workflow_definition=%s limit 1 for update',
                 (doc.name,)):
