@@ -1,6 +1,6 @@
 # Access management delivery notes
 
-**Expanded request status: incomplete; not approved for release or merge.**
+**Expanded request status: incomplete. The user subsequently explicitly requested publication to GitHub main; publication does not certify implementation completeness or passing CI.**
 
 The working tree consolidates the existing profile/account services and UI. Deploy
 both repositories together after CI review and run `bench migrate` for the guarded
@@ -46,7 +46,7 @@ record-level access remains the server's decision on each actual operation.
 Static Dart analysis of lib/test reported no code issues; its telemetry write outside
 the sandbox failed after analysis. Ruff and Python AST/JSON parsing are checked
 separately. Tests, application build, bench migration, runtime/emulator inspection,
-deployment, commit and push were not executed. In particular these static checks
+deployment, commit and push had not been executed at the initial implementation review. In particular these static checks
 are not evidence that CI or a real-site migration passes.
 
 The committed dependency graph was consulted. Graphify CLI and Python package are
@@ -65,7 +65,7 @@ Still unresolved (not implied complete by metadata or static analysis):
 
 - A complete business-permission mapping of all current API methods, frontend
   routes/buttons, custom/native DocTypes and reports. The current manifest counts
-  462 non-guest, non-protocol methods; that count is not permission coverage.
+  466 non-guest, non-protocol methods after the upstream main merge; that count is not permission coverage.
 - Site designation grants company scope and ASOUD role gates, but does not yet
   provision every necessary native document permission. Therefore universal
   operational access for a named site administrator is not proven or complete.
@@ -80,6 +80,17 @@ Still unresolved (not implied complete by metadata or static analysis):
   for the new designation and dynamic-form rules. No test files remain deleted;
   compatibility of the updated scenarios still requires the authorized GitHub CI run.
 
-No test, bench migration, runtime deployment, commit or push was executed. Static
+No test, bench migration or runtime deployment was executed. The source was committed
+and synchronized with upstream main for the subsequent explicit publication request. Static
 checks do not establish that the full integration suite passes. The source changes
 must not be deployed as a completed implementation of the expanded request.
+
+## Publication preparation
+
+The user explicitly requested direct publication to main in both repositories.
+Upstream main was fetched and merged without force: eight frontend commits and
+seventeen backend commits were preserved. The frontend changelog conflict was
+resolved by retaining both histories. Backend Ruff passed, and the API manifest
+was regenerated from the merged source (466 methods). Tests remain unexecuted.
+Temporary worker files and the unrelated local backend .gitignore change are not
+part of this publication. Outstanding implementation requirements above remain.
