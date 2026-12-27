@@ -326,8 +326,9 @@ class TestHrManagerAccess(APITestCase):
         self.assertIsNone(frappe.db.get_value("Employee", {"user_id": "Administrator", "status": "Active"}))
         res_admin = hr.get_dashboard(company=self.first)
         self.assertTrue(res_admin["data"].get("manager_access"))
-        self.assertNotIn("employee", res_admin["data"])
-        self.assertNotIn("today_report", res_admin["data"])
+        self.assertIsNone(res_admin["data"]["employee"])
+        self.assertIsNone(res_admin["data"]["today_report"])
+        self.assertEqual(res_admin["data"]["employment_state"], "unlinked")
         self.assertEqual(res_admin["data"]["company"], self.first)
 
         # Employee-only user without linked Employee record keeps current error
@@ -341,6 +342,8 @@ class TestHrManagerAccess(APITestCase):
             "enabled": 1,
             "roles": [{"role": "Employee"}],
         }).insert(ignore_permissions=True)
+        frappe.get_doc({"doctype": "User Permission", "user": no_record_user, "allow": "Company",
+                        "for_value": self.first, "apply_to_all_doctypes": 1}).insert()
         try:
             frappe.set_user(no_record_user)
             with self.assertRaises(frappe.ValidationError):

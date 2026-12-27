@@ -286,10 +286,15 @@ test('get_record refuses a financial document without the grant', async ({ api, 
 test('HR dashboard uses office capabilities for a manager without an Employee', async ({ api, baseURL }) => {
   const method = 'asoud_erp.api.v1.hr.get_dashboard';
   const office = await signIn(baseURL, extra.office);
-  const dashboard = await office.read<{ employee: unknown; access: Record<string, boolean>; office_roles: string[] }>(
+  const dashboard = await office.read<{
+    employee: unknown; today_report: unknown; employment_state: string;
+    access: Record<string, boolean>; office_roles: string[];
+  }>(
     method, { company: state.company },
   );
   expect(dashboard.employee).toBeNull();
+  expect(dashboard.today_report).toBeNull();
+  expect(dashboard.employment_state).toBe('unlinked');
   expect(dashboard.access.personnel).toBe(true);
   expect(Array.isArray(dashboard.office_roles)).toBe(true);
   refused(await office.get(method, { company: state.second_company }), 'foreign company');

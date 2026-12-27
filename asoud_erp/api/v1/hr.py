@@ -58,9 +58,11 @@ def _unread_dashboard(user, company=None):
         "JOIN `tabASOUD Workflow Definition` d ON d.name=i.workflow_definition WHERE d.company=%s))",
         (user, company, company))[0][0]
     selected = office(user, confidential=True)
-    company = company or selected or office(user)
+    correspondence_company = selected or office(user)
+    company = company or correspondence_company
     received = 0
-    if company and frappe.db.exists("Company", company) and company_access(company, user):
+    if (company and company == correspondence_company and frappe.db.exists("Company", company)
+            and company_access(company, user)):
         # Preserve ordinary correspondence's existing single-office fallback only.
         where = communication_query(user) if selected else query(user)
         received = frappe.db.sql(

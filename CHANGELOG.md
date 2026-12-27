@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve the selected correspondence office when counting unread messages on HR home. Align HR integration fixtures with native Company/Employee permissions and the nullable manager dashboard contract. No migration required.
+
 - Align HR home and personal employment with office permissions; localize unknown attendance policy/request data, validate holiday coverage, group night evidence/hourly leave, and expose whole-period day filters and per-metric partial totals. Preserve native records, snapshots and review receipts. Deploy with the paired Flutter app; no migration or new financial policy.
 
 - Correct the HR Excel integration test to count actual document/request tables, retaining the check that template imports create no operational records. No migration required.

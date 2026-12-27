@@ -134,8 +134,11 @@ class TestHRSelfService(APITestCase):
     def test_self_service_refuses_another_selected_company(self):
         frappe.set_user("Administrator")
         setup_tenancy()
-        frappe.get_doc({"doctype": "User Permission", "user": EMPLOYEE_USER, "allow": "Company",
-                        "for_value": SECOND_COMPANY, "apply_to_all_doctypes": 1}).insert()
+        # Native User Permissions must allow both companies; office selection is
+        # the boundary under test, not a denial of the Employee's own company.
+        for company in (self.company, SECOND_COMPANY):
+            frappe.get_doc({"doctype": "User Permission", "user": EMPLOYEE_USER, "allow": "Company",
+                            "for_value": company, "apply_to_all_doctypes": 1}).insert()
         frappe.defaults.set_user_default("company", SECOND_COMPANY, user=EMPLOYEE_USER)
         frappe.set_user(EMPLOYEE_USER)
         with self.assertRaises(frappe.PermissionError):

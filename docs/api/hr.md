@@ -7,3 +7,5 @@ The existing success envelope adds `company`, `access` (personnel, organization,
 `get_my_profile()` keeps its signature and selects the unique active employment in the current office, checking company and native Employee read permission. Missing or ambiguous employment is an explicit error. Foreign company access is denied. Organization read/write now uses the same existing office role source as the home page.
 
 Deploy together with the Flutter client. No schema migration or new permission assignment is required.
+
+Correspondence retains its own selected-office boundary: an explicit HR company cannot override it. The unread communication count is zero when that company differs from the correspondence office. An inaccessible HR company raises PermissionError; a manager without employment receives `employee: null`, `today_report: null`, and `employment_state: unlinked`.
