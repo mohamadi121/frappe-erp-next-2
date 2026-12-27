@@ -128,7 +128,7 @@ def get_template(company, include_hr=0):
             validate_contract_template,
         )
         from asoud_erp.services.salary_change_orders import default_template
-        templates = [('contract', validate_contract_template(DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS), 'قالب قرارداد کار'),
+        templates = [('contract', validate_contract_template(DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS), 'قالب قرارداد، تمدید و الحاقیه'),
                      ('salary', default_template(), 'قالب تغییر حقوق و مزایا'),
                      ('certificate', employment_certificates.validate_template(employment_certificates.DEFAULT_TEMPLATE), 'قالب گواهی اشتغال'),
                      ('introduction', personnel_introduction_letters.validate_template(personnel_introduction_letters.DEFAULT_TEMPLATE), 'قالب معرفی‌نامه')]

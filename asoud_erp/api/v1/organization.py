@@ -166,10 +166,15 @@ def list_designations(company):
 
 
 @frappe.whitelist(methods=["POST"])
-def save_designation(company: str, title: str | None = None, changes=None, confirmed: int = 0):
+def save_designation(company: str, title: str | None = None, changes=None, confirmed: int = 0,
+                     preview: int = 0, expected_preview: str | None = None):
     from asoud_erp.services.organization_designations import add, correct_legacy
 
     _access(company, write=True)
+    if changes is not None and (frappe.utils.cint(preview) or expected_preview is not None):
+        from asoud_erp.services.organization_designations import replace_preview_or_apply
+        return success(replace_preview_or_apply(company, changes, confirmed=frappe.utils.cint(confirmed) == 1,
+            preview=frappe.utils.cint(preview) == 1, expected_preview=expected_preview))
     if changes is not None:
         return success(correct_legacy(company, changes, frappe.utils.cint(confirmed) == 1))
     if not frappe.has_permission("Designation", "create"):

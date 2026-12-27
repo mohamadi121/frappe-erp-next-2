@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- HR completion: expose existing salary action permissions; load fixed-pay source by effective date, preserve omitted/zero/formula values and reject stale source/date conflicts; preview and audit office-only shared designation replacement without renaming/deleting native titles.
+- Clarify Excel 0.4 contract/renewal/addendum shared draft coverage. No editable work-report/notification definition or approved company attendance-policy source exists; both require product decisions. No new defaults or payroll calculations.
+- Correct the personnel attendance E2E success actor to the fixture with native HR permissions and retain an explicit denied actor assertion. Other existing main E2E failures (workflow/cleanup, request error text, receipts and Desk Journal Entry) are outside this package.
+- Deployment: no DocType/field/site-config change or migration. Pair with frontend `fix/hr-completion`. Local tests/build/analyze were not run by explicit user instruction; validation is delegated to GitHub CI.
+
 - Correct the HR Excel integration test to count actual document/request tables, retaining the check that template imports create no operational records. No migration required.
 
 - Complete native fixed-pay drafts, confirmed legacy designation label review, HR template Excel drafts and attendance page calculations. Require published salary-order templates; preserve company scope, existing IDs and snapshots.

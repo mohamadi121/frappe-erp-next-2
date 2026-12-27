@@ -101,12 +101,13 @@ test('attendance management keeps company and employee role boundaries', async (
   const office = await signIn(baseURL, extra.office);
   const params = { company: state.company, page_length: 1 };
   const admin = await api.login('admin');
-  const report = await admin.read<{ company: string; rows: unknown[]; work_summary: Record<string, unknown> }>(
+  const report = await office.read<{ company: string; rows: unknown[]; work_summary: Record<string, unknown> }>(
     endpoint, { ...params, query: extra.nativeEmployee },
   );
   expect(report.company).toBe(state.company);
   expect(report.work_summary).toHaveProperty('actual_minutes');
   expect(report.work_summary).toHaveProperty('partial');
+  refused(await admin.get(endpoint, params), 'System Manager without native attendance permissions');
   refused(await office.get(endpoint, { company: state.second_company }), 'foreign company');
   refused(await (await api.login('outsider')).get(endpoint, { company: state.company }), 'no HR role');
   refused(await (await api.anonymous()).get(endpoint, { company: state.company }), 'anonymous');
