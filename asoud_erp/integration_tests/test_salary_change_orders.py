@@ -546,3 +546,46 @@ class TestSalaryChangeOrders(APITestCase):
                 self.assertEqual(permissions['reject'], issue)
                 self.assertEqual(permissions['apply_financial'], apply)
                 self.assertFalse(api._permissions(self.company, {'workflow_instance': 'WF-1'})['approve'])
+
+
+    def test_apply_all_components_atomically_and_replay_whole_order(self):
+        from asoud_erp.api.v1 import payroll
+        from asoud_erp.integration_tests.test_payroll import STRUCTURE, payroll_employee, setup_payroll
+
+        frappe.set_user('Administrator')
+        setup_payroll(self.company)
+        _, person, _ = payroll_employee(self.company)
+        name = 'مسکن آزمون ' + frappe.generate_hash(length=8)
+        component = frappe.get_doc({'doctype': 'Salary Component', 'salary_component': name,
+            'salary_component_abbr': frappe.generate_hash(length=8), 'type': 'Earning',
+            'depends_on_payment_days': 0}).insert()
+        payroll.create_salary_structure_assignment(person, STRUCTURE, nowdate(), 1000)
+        order = api.save_salary_change_order(self.company, 'multi-pay-' + frappe.generate_hash(length=12),
+            employee=person, effective_date=str(add_days(nowdate(), 7)))['data']
+        entry = frappe.get_doc('ASOUD Form Entry', order['name'])
+        approved = json.loads(entry.values_json)
+        approved['status'] = 'final'  # Approved workflow snapshot: test only the payroll application boundary.
+        valid_rows = [{'id': 'base_salary', 'new_amount': 1100, 'period': 'monthly'},
+                      {'id': 'housing_test', 'salary_component': component.name, 'type': 'Earning',
+                       'new_amount': 12.25, 'period': 'monthly'}]
+        approved['comparison_table'] = {'rows': valid_rows + [{'id': 'unmapped_item', 'new_amount': 10}]}
+        frappe.db.set_value('ASOUD Form Entry', entry.name, 'values_json', json.dumps(approved))
+        before = {dt: frappe.db.count(dt) for dt in ('Salary Structure', 'Salary Structure Assignment',
+                   'ASOUD Personnel Operation', 'Salary Slip', 'Payroll Entry', 'Journal Entry')}
+        with self.assertRaises(frappe.ValidationError):
+            api.apply_salary_change_order_to_payroll(entry.name, 'failed-component-map')
+        self.assertEqual(before, {dt: frappe.db.count(dt) for dt in before})
+        self.assertNotEqual(json.loads(frappe.db.get_value('ASOUD Form Entry', entry.name, 'values_json'))['application_status'], 'applied')
+        approved['comparison_table'] = {'rows': valid_rows}
+        frappe.db.set_value('ASOUD Form Entry', entry.name, 'values_json', json.dumps(approved))
+        applied = api.apply_salary_change_order_to_payroll(entry.name, 'apply-all-components')['data']
+        assignment = frappe.get_doc('Salary Structure Assignment', applied['applied_salary_assignment'])
+        self.assertEqual((assignment.docstatus, assignment.base), (1, 1100))
+        structure = frappe.get_doc('Salary Structure', assignment.salary_structure)
+        self.assertEqual(structure.docstatus, 1)
+        self.assertEqual(next(r.amount for r in structure.earnings if r.salary_component == component.name), 12.25)
+        count = frappe.db.count('Salary Structure Assignment')
+        self.assertEqual(api.apply_salary_change_order_to_payroll(entry.name, 'another-retry')['data']['applied_salary_assignment'], assignment.name)
+        self.assertEqual(frappe.db.count('Salary Structure Assignment'), count)
+        for dt in ('Salary Slip', 'Payroll Entry', 'Journal Entry'):
+            self.assertEqual(frappe.db.count(dt), before[dt])

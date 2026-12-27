@@ -189,8 +189,8 @@ def calculate_comparison_row(
         "period_label": PERIOD_LABELS.get(period, period),
         "old_ref": old_ref,
         "new_ref": new_ref,
-        "previous_amount": int(prev) if prev is not None else None,
-        "new_amount": int(nxt) if nxt is not None else None,
+        "previous_amount": float(prev) if prev is not None else None,
+        "new_amount": float(nxt) if nxt is not None else None,
         "difference": None,
         "percent_change": None,
         "percent_label": None,
@@ -203,7 +203,7 @@ def calculate_comparison_row(
         return result
 
     diff = nxt - prev
-    result["difference"] = int(diff)
+    result["difference"] = float(diff)
 
     if prev == 0:
         result["percent_label"] = NOT_CALCULABLE_MESSAGE
@@ -223,6 +223,8 @@ def calculate_comparison_table(rows: list[dict]) -> dict:
     monthly_prev = Decimal(0)
     monthly_nxt = Decimal(0)
     has_monthly = False
+    incomplete_monthly = False
+    identities = set()
 
     for r in rows:
         row_id = r.get("id") or ""
@@ -242,20 +244,29 @@ def calculate_comparison_table(rows: list[dict]) -> dict:
             previous_amount=prev,
             new_amount=nxt,
         )
+        for key in ("salary_component", "type"):
+            if r.get(key):
+                row_calc[key] = r[key]
         processed.append(row_calc)
 
+        identity = r.get('salary_component') or old_ref or row_id
+        if period == 'monthly' and (identity in identities or row_calc['previous_amount'] is None or row_calc['new_amount'] is None):
+            incomplete_monthly = True
+        identities.add(identity)
         if period == "monthly" and row_calc["previous_amount"] is not None and row_calc["new_amount"] is not None:
             has_monthly = True
-            monthly_prev += Decimal(row_calc["previous_amount"])
-            monthly_nxt += Decimal(row_calc["new_amount"])
+            sign = -1 if r.get("type") == "Deduction" else 1
+            monthly_prev += sign * Decimal(str(row_calc["previous_amount"]))
+            monthly_nxt += sign * Decimal(str(row_calc["new_amount"]))
 
+    has_monthly = has_monthly and not incomplete_monthly
     monthly_diff = (monthly_nxt - monthly_prev) if has_monthly else Decimal(0)
 
     return {
         "rows": processed,
-        "monthly_previous_total": int(monthly_prev) if has_monthly else None,
-        "monthly_new_total": int(monthly_nxt) if has_monthly else None,
-        "monthly_difference": int(monthly_diff) if has_monthly else None,
+        "monthly_previous_total": float(monthly_prev) if has_monthly else None,
+        "monthly_new_total": float(monthly_nxt) if has_monthly else None,
+        "monthly_difference": float(monthly_diff) if has_monthly else None,
     }
 
 

@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 466,
+  "method_count": 469,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -7327,6 +7327,54 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.payroll.change_salary_record_state": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.payroll.change_salary_record_state",
+      "parameters": {
+        "action": {
+          "default": null,
+          "name": "action",
+          "required": true,
+          "type": "str"
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "kind": {
+          "default": null,
+          "name": "kind",
+          "required": true,
+          "type": "str"
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": "str"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.payroll.create_payroll_entry": {
       "description": "Runs payroll for a period: HRMS picks the employees with an active structure and",
       "effectful": false,
@@ -7432,7 +7480,7 @@
       }
     },
     "asoud_erp.api.v1.payroll.create_salary_structure_assignment": {
-      "description": "Gives an employee a salary structure from a date, with its base (and variable) pay.",
+      "description": null,
       "effectful": false,
       "http": [
         "POST"
@@ -7445,6 +7493,18 @@
           "name": "base",
           "required": true,
           "type": null
+        },
+        "components": {
+          "default": null,
+          "name": "components",
+          "required": false,
+          "type": null
+        },
+        "currency": {
+          "default": null,
+          "name": "currency",
+          "required": false,
+          "type": "str | None"
         },
         "draft": {
           "default": null,
@@ -7487,6 +7547,12 @@
           "name": "salary_structure",
           "required": true,
           "type": "str"
+        },
+        "structure_revision": {
+          "default": null,
+          "name": "structure_revision",
+          "required": false,
+          "type": "str | None"
         },
         "submit": {
           "default": 1,
@@ -7531,6 +7597,12 @@
           "required": true,
           "type": "str"
         },
+        "history_start": {
+          "default": 0,
+          "name": "history_start",
+          "required": false,
+          "type": "int"
+        },
         "limit_page_length": {
           "default": 20,
           "name": "limit_page_length",
@@ -7542,6 +7614,12 @@
           "name": "limit_start",
           "required": false,
           "type": "int"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
         }
       },
       "pilot": false,
@@ -7593,6 +7671,61 @@
           "default": null,
           "name": "name",
           "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.payroll.get_salary_setup": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.payroll.get_salary_setup",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "kind": {
+          "default": "structure",
+          "name": "kind",
+          "required": false,
+          "type": "str"
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": false,
+          "type": "str | None"
+        },
+        "page_length": {
+          "default": 50,
+          "name": "page_length",
+          "required": false,
+          "type": "int"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        },
+        "state": {
+          "default": "",
+          "name": "state",
+          "required": false,
           "type": "str"
         }
       },
@@ -7774,6 +7907,48 @@
           "revision": "string"
         }
       }
+    },
+    "asoud_erp.api.v1.payroll.save_salary_setup": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.payroll.save_salary_setup",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "kind": {
+          "default": null,
+          "name": "kind",
+          "required": true,
+          "type": "str"
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": false,
+          "type": "str | None"
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": false,
+          "type": "str | None"
+        },
+        "values": {
+          "default": null,
+          "name": "values",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
     },
     "asoud_erp.api.v1.payroll.submit_payroll_salary_slips": {
       "description": "Submits the draft slips of a payroll entry; HRMS books the payroll accrual journal entry.",
@@ -10257,8 +10432,8 @@
       "pilot": false
     },
     "asoud_erp.api.v1.salary_change_orders.apply_salary_change_order_to_payroll": {
-      "description": "Applies the approved salary change to the payroll subsystem idempotently with audit trail.",
-      "effectful": false,
+      "description": null,
+      "effectful": true,
       "http": [
         "GET",
         "POST"

@@ -239,6 +239,11 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
         technical_permission(doc, user=user)
     if user == 'Administrator':
         return None
+    if doc.doctype == 'Salary Component' and (ptype or permission_type or 'read') not in {'read', 'select', 'print', 'report', 'export'}:
+        from asoud_erp.services.system_admin import is_system_admin
+
+        if not is_system_admin(user):
+            return False
     if doc.doctype in PERSONNEL_TECHNICAL:
         frappe.throw(PERSONNEL_DENIED, frappe.PermissionError)
     if user == 'Guest' and doc.doctype not in PERSONNEL_SCOPE | PAYMENT_SCOPE:
@@ -362,6 +367,11 @@ def query(user=None, doctype=None):
 
 
 def guard_write(doc, method=None):
+    if doc.doctype == 'Salary Component':
+        from asoud_erp.services.system_admin import is_system_admin
+
+        if not is_system_admin():
+            frappe.throw('تغییر اقلام مشترک حقوق نیازمند مجوز مدیر سامانه است.', frappe.PermissionError)
     if frappe.session.user in {'Administrator', 'Guest'} or not managed(frappe.session.user):
         return
     if doc.doctype in {'ASOUD Access Assignment', 'ASOUD Role Definition', 'ASOUD Security Audit'}:

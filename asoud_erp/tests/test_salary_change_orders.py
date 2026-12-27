@@ -203,3 +203,17 @@ def test_format_salary_change_order_print_shows_draft_watermark_when_not_final()
     html_final = format_salary_change_order_print(final_data)
     assert "پیش‌نویس ـ فاقد اعتبار نهایی" not in html_final
     assert to_persian_digits("SAL-1405-001") in html_final
+
+
+def test_component_identity_decimal_amount_and_unknown_total_survive_comparison():
+    row = {'id': 'housing', 'title': 'مسکن', 'period': 'monthly', 'old_ref': 'component.Housing',
+           'new_ref': 'document.new.housing', 'salary_component': 'Housing', 'type': 'Earning',
+           'previous_amount': '0', 'new_amount': '12.25'}
+    table = calculate_comparison_table([row])
+    assert table['rows'][0]['salary_component'] == 'Housing'
+    assert table['rows'][0]['previous_amount'] == 0
+    assert table['rows'][0]['new_amount'] == 12.25
+    assert table['monthly_new_total'] == 12.25
+    unknown = {**row, 'id': 'unknown', 'old_ref': 'component.Other', 'salary_component': 'Other', 'previous_amount': None}
+    assert calculate_comparison_table([row, unknown])['monthly_previous_total'] is None
+    assert calculate_comparison_table([row, row])['monthly_new_total'] is None

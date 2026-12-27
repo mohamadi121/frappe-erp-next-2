@@ -121,3 +121,39 @@ class TestPayroll(APITestCase):
                                          str(get_last_day(nowdate())))
         with self.assertRaises(frappe.PermissionError):
             payroll.payroll_options(self.company)
+
+
+    def test_settings_drafts_survive_reload_and_native_lifecycle(self):
+        from asoud_erp.services.salary_setup_templates import PRESET
+
+        name = 'تنظیمات آزمون ' + frappe.generate_hash(length=8)
+        created = payroll.create_salary_setup_draft(self.company, name, PRESET)['data']
+        listing = payroll.get_salary_setup(self.company, state='draft', search=name)['data']
+        self.assertEqual([r['name'] for r in listing['rows']], [created['name']])
+        detail = payroll.get_salary_setup(self.company, name=name)['data']['record']
+        self.assertEqual(detail['docstatus'], 0)
+        approved = payroll.change_salary_record_state(self.company, 'structure', name,
+            detail['revision'], 'submit', 'تأیید ساختار')['data']['record']
+        self.assertEqual(approved['docstatus'], 1)
+        self.assertEqual(approved['is_active'], 'Yes')
+        with self.assertRaises(frappe.TimestampMismatchError):
+            payroll.change_salary_record_state(self.company, 'structure', name,
+                detail['revision'], 'disable', 'نسخه قدیمی')
+        inactive = payroll.change_salary_record_state(self.company, 'structure', name,
+            approved['revision'], 'disable', 'غیرفعال‌سازی')['data']['record']
+        self.assertEqual(inactive['is_active'], 'No')
+        self.assertTrue(payroll.get_salary_setup(self.company, state='inactive', search=name)['data']['rows'])
+
+    def test_initial_fixed_values_create_private_structure_and_resume(self):
+        component = frappe.get_doc({'doctype': 'Salary Component', 'salary_component': 'مبلغ ثابت ' + frappe.generate_hash(length=8),
+            'salary_component_abbr': frappe.generate_hash(length=8), 'type': 'Earning', 'depends_on_payment_days': 0}).insert()
+        original = frappe.get_doc('Salary Structure', STRUCTURE)
+        result = payroll.create_salary_structure_assignment(self.employee, STRUCTURE, nowdate(), 100,
+            initial_only=1, structure_revision=str(original.modified), currency=original.currency,
+            components=[{'salary_component': component.name, 'amount': '0'}])['data']
+        self.assertNotEqual(result['salary_structure'], STRUCTURE)
+        resumed = payroll.payroll_options(self.company, initial_employee=self.employee, resume_draft=1)['data']
+        self.assertEqual(resumed['assignment_draft']['name'], result['name'])
+        definition = resumed['structure_definitions'][result['salary_structure']]
+        self.assertEqual(float(next(r['amount'] for r in definition['components'] if r['salary_component'] == component.name)), 0)
+        self.assertEqual(frappe.get_doc('Salary Structure', STRUCTURE).as_dict(), original.as_dict())

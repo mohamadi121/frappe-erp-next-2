@@ -29,6 +29,7 @@ class TestPersonnelCompensation(APITestCase):
         self.assertNotIn("formula", report["structure_components"][0])
         request = {
             "company": self.company, "employee": self.employee, "request_id": "compensation-create-test",
+            "reason": "ثبت قلم موردی",
             "values": {"salary_component": "ASOUD Basic", "amount": "۱۲.۵",
                        "payroll_date": nowdate(), "ref_doctype": "Contract", "ref_docname": reference.name},
         }
@@ -42,10 +43,10 @@ class TestPersonnelCompensation(APITestCase):
         self.assertEqual((native.company, native.employee, native.type), (self.company, self.employee, "Earning"))
         with self.assertRaises(frappe.TimestampMismatchError):
             payroll.save_employee_compensation_record(self.company, self.employee, {"amount": "16"},
-                "compensation-stale-edit", name=created["name"], revision="stale")
+                "compensation-stale-edit", name=created["name"], revision="stale", reason="اصلاح مبلغ")
         updated = payroll.save_employee_compensation_record(self.company, self.employee,
             {"amount": "16", "is_recurring": True, "from_date": nowdate(), "to_date": str(add_days(nowdate(), 8))},
-            "compensation-fresh-edit", name=created["name"], revision=created["revision"])["data"]
+            "compensation-fresh-edit", name=created["name"], revision=created["revision"], reason="اصلاح دوره و مبلغ")["data"]
         self.assertIsNone(updated["payroll_date"])
         self.assertEqual(updated["from_date"], nowdate())
         self.assertEqual(float(updated["amount"]), 16)
@@ -109,12 +110,13 @@ class TestPersonnelCompensation(APITestCase):
             effective_date=effective)['data']
         original = frappe.get_doc('Salary Structure', STRUCTURE).as_dict()
         created = payroll.save_employee_compensation_record(self.company, self.employee,
-            {'record_type': 'fixed', 'from_date': effective, 'variable': '0',
+            {'record_type': 'fixed', 'from_date': effective, 'variable': '25',
              'source_revision': report['fixed_source_revision']},
             'fixed-partial-values', reason='حفظ مقادیر تغییرنیافته')['data']
         draft = frappe.get_doc('Salary Structure Assignment', created['name'])
         self.assertEqual(draft.base, 1000)
-        self.assertEqual(draft.variable, 0)
+        self.assertEqual(draft.variable, 25)
+        self.assertEqual(draft.salary_structure, STRUCTURE)
         self.assertEqual(draft.docstatus, 0)
         copied = frappe.get_doc('Salary Structure', draft.salary_structure)
         self.assertEqual([(r.salary_component, r.formula, r.amount) for r in copied.earnings],
@@ -131,3 +133,51 @@ class TestPersonnelCompensation(APITestCase):
             effective_date=str(add_days(get_year_start(nowdate()), -1)))['data']
         self.assertIsNone(initial['assignment'])
         self.assertFalse(initial['can_edit_fixed'])
+
+
+    def test_base_only_no_copy_noop_and_missing_reason(self):
+        effective = str(add_days(nowdate(), 4))
+        count = frappe.db.count('Salary Structure')
+        with self.assertRaises(frappe.ValidationError):
+            payroll.save_employee_compensation_record(self.company, self.employee,
+                {'record_type': 'fixed', 'from_date': effective, 'base': '1000'},
+                'salary-noop-rejected', reason='بدون تغییر')
+        result = payroll.save_employee_compensation_record(self.company, self.employee,
+            {'record_type': 'fixed', 'from_date': effective, 'base': '1001'},
+            'salary-base-only-change', reason='تغییر پایه')['data']
+        self.assertEqual(frappe.db.count('Salary Structure'), count)
+        self.assertEqual(frappe.db.get_value(payroll.ASSIGNMENT, result['name'], 'salary_structure'), STRUCTURE)
+        with self.assertRaises(frappe.ValidationError):
+            payroll.save_employee_compensation_record(self.company, self.employee,
+                {'salary_component': 'ASOUD Basic', 'amount': '0', 'payroll_date': nowdate()}, 'salary-reason-required')
+
+    def test_structure_revision_is_part_of_draft_revision(self):
+        effective = str(add_days(nowdate(), 5))
+        result = payroll.save_employee_compensation_record(self.company, self.employee,
+            {'record_type': 'fixed', 'from_date': effective, 'base': '1002'},
+            'salary-source-version', reason='تغییر پایه')['data']
+        report = payroll.get_employee_compensation_records(self.company, self.employee)['data']
+        row = next(r for r in report['fixed_drafts'] if r['name'] == result['name'])
+        frappe.db.set_value('Salary Structure', STRUCTURE, 'modified', '2099-01-01 00:00:00', update_modified=False)
+        with self.assertRaises(frappe.TimestampMismatchError):
+            payroll.save_employee_compensation_record(self.company, self.employee,
+                {'record_type': 'fixed', 'from_date': effective, 'base': '1003'},
+                'salary-stale-structure', name=result['name'], revision=row['revision'], reason='نسخه قدیمی')
+
+
+    def test_fixed_version_history_pages_without_dropping_old_events(self):
+        import json
+
+        assignment = frappe.db.get_value(payroll.ASSIGNMENT, {'company': self.company, 'employee': self.employee}, 'name')
+        for index in range(51):
+            frappe.get_doc({'doctype': 'Version', 'ref_doctype': payroll.ASSIGNMENT, 'docname': assignment,
+                'data': json.dumps({'changed': [['base', str(index), str(index + 1)]],
+                                    'asoud_change_reason': 'آزمون صفحه‌بندی'})}).insert(ignore_permissions=True)
+        first = payroll.get_employee_compensation_records(self.company, self.employee)['data']
+        self.assertTrue(first['can_read_history'])
+        self.assertEqual(len(first['fixed_history']), 50)
+        self.assertEqual(first['fixed_history_next_start'], 50)
+        second = payroll.get_employee_compensation_records(self.company, self.employee, history_start=50)['data']
+        events = [row for row in first['fixed_history'] + second['fixed_history'] if row['reason'] == 'آزمون صفحه‌بندی']
+        self.assertEqual(len(events), 51)
+        self.assertEqual({row['changes'][0][2] for row in events}, {str(i + 1) for i in range(51)})

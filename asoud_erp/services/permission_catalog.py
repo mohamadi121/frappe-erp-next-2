@@ -24,7 +24,7 @@ ACTION_TITLES = {
 }
 
 #: Read-only configuration screens expose just «read» in every level.
-READ_ONLY_DOCTYPES = frozenset({"User", "System Settings", "Salary Structure Assignment"})
+READ_ONLY_DOCTYPES = frozenset({"User", "System Settings", "Salary Component"})
 
 # Office templates cannot grant deletion of official HR records. Native
 # workflows keep their existing cancellation and amendment authorities.
@@ -32,6 +32,7 @@ PROTECTED_HR_DOCTYPES = frozenset({
     'Employee', 'ASOUD Personnel Record', 'Contract', 'Employee Checkin', 'Attendance',
     'Salary Slip', 'Payroll Entry', 'Additional Salary', 'Employee Promotion',
     'Employee Transfer', 'Exit Interview', 'Full and Final Statement',
+    'Salary Structure Assignment', 'Salary Structure',
 })
 
 MODULES: dict[str, tuple[tuple[str, str], ...]] = {
@@ -62,6 +63,7 @@ MODULES: dict[str, tuple[tuple[str, str], ...]] = {
         ("Employee Advance", "مساعده"),
         ("Expense Claim", "هزینه‌های پرسنلی"),
         ("Salary Structure", "ساختار حقوق"),
+        ("Salary Component", "اقلام مشترک حقوق (مشاهده)"),
         ("Salary Structure Assignment", "تخصیص مؤثر ساختار حقوق"),
         ("Salary Slip", "فیش حقوقی"),
         ("Payroll Entry", "محاسبه حقوق"),
@@ -86,6 +88,9 @@ def levels_for(doctype: str, is_submittable: bool = False) -> dict[str, list[str
     """The actions each level offers for one document type."""
     if doctype in READ_ONLY_DOCTYPES:
         return {"simple": ["read"], "medium": ["read"], "advanced": ["read"]}
+    if doctype == 'Salary Structure Assignment':
+        return {'simple': ['read'], 'medium': ['read', 'create', 'write'],
+                'advanced': ['read', 'create', 'write', 'submit', 'cancel', 'report']}
     medium = [action for action in MEDIUM_ACTIONS if action != 'delete' or doctype not in PROTECTED_HR_DOCTYPES]
     advanced = list(medium)
     advanced += [a for a in SUBMIT_ACTIONS if is_submittable]

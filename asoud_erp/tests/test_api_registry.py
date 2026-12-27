@@ -127,3 +127,13 @@ def test_impactful_set_is_a_subset_of_writes():
     assert registry.is_impactful("asoud_erp.api.v1.setup_reset.perform")
     # A plain read is never impactful.
     assert not registry.is_impactful("asoud_erp.api.v1.session.login_state")
+
+
+def test_salary_lifecycle_and_drafts_are_online_only():
+    for action in ('save_salary_setup', 'change_salary_record_state', 'create_salary_structure_assignment',
+                   'save_employee_compensation_record'):
+        method = 'asoud_erp.api.v1.payroll.' + action
+        assert registry.classify(method) == 'write'
+        assert not registry.is_queued_mutation(method)
+    assert registry.is_impactful('asoud_erp.api.v1.payroll.change_salary_record_state')
+    assert registry.classify('asoud_erp.api.v1.payroll.get_salary_setup') == 'read'

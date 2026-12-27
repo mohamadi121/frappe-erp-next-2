@@ -9,7 +9,6 @@ import frappe
 from frappe.utils import getdate
 
 from asoud_erp.services.digits import to_ascii_digits
-from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.office_permission_scope import hr_subject_access
 from asoud_erp.services.personnel_native import fingerprint
 from asoud_erp.services.request_access import require_company
@@ -26,12 +25,13 @@ RECORD_FIELDS = sorted((FIELDS - {"currency"}) | {"name", "type", "docstatus", "
 
 
 def _subject(company, employee):
-    require_roles(ROLES, company)
     require_company(company)
     subject = frappe.db.get_value("Employee", {"company": company, "name": employee},
                                   ["name", "company", "status"], as_dict=True)
     if not subject or not frappe.has_permission("Employee", "read", doc=employee):
         frappe.throw("پرسنل انتخاب‌شده در این شرکت در دسترس نیست.", frappe.PermissionError)
+    if not hr_subject_access(company, employee, "Employee"):
+        frappe.throw("مجوز دسترسی به پروندهٔ پرسنل را ندارید.", frappe.PermissionError)
     return subject
 
 
@@ -67,12 +67,12 @@ def _definition(subject, assignment):
     definitions = frappe.get_all("Salary Detail", filters={"parenttype": "Salary Structure", "parent": structure.name,
         "parentfield": ["in", ["earnings", "deductions"]]}, fields=["salary_component", "parentfield", "amount",
         "amount_based_on_formula", "formula", "condition", "depends_on_payment_days",
-        "variable_based_on_taxable_salary", "is_flexible_benefit"], order_by="parentfield asc, idx asc",
+        "variable_based_on_taxable_salary", "is_flexible_benefit", "statistical_component", "do_not_include_in_total"], order_by="parentfield asc, idx asc",
         limit_page_length=0)
     components = []
     for row in definitions:
         variable = any(row.get(key) for key in ("amount_based_on_formula", "formula", "condition",
-                       "depends_on_payment_days", "variable_based_on_taxable_salary", "is_flexible_benefit"))
+                       "depends_on_payment_days", "variable_based_on_taxable_salary", "is_flexible_benefit", "statistical_component", "do_not_include_in_total"))
         components.append({"salary_component": row.salary_component, "source": "Salary Detail",
                            "type": "Earning" if row.parentfield == "earnings" else "Deduction",
                            "amount": _amount_text(row.amount) if not variable else None,
@@ -138,6 +138,9 @@ def _row(subject, row, labels, can_edit):
     reference = labels.get((row.ref_doctype, row.ref_docname))
     return {**output, "company_id": subject.company, "employee_id": subject.name,
             "amount": _amount_text(row.amount), "source": RECORD, "reference": reference,
+            "state_revision": str(row.modified),
+            "permissions": {a: _may(subject, a) and frappe.has_permission(RECORD, a, doc=row.name)
+                            for a in ("submit", "cancel", "write")},
             "can_edit": bool(can_edit and row.docstatus == 0),
             "revision": fingerprint([subject.company, subject.name, row.name, str(row.modified)])}
 
@@ -176,9 +179,11 @@ def _record_versions(names):
     return history
 
 
-def read(company, employee, limit_start, limit_page_length, effective_date=None):
+def read(company, employee, limit_start, limit_page_length, effective_date=None, search="", history_start=0):
     subject = _subject(company, employee)
-    if not _may(subject, "read"):
+    can_read_records = _may(subject, "read")
+    if not can_read_records and not (hr_subject_access(company, employee, ASSIGNMENT)
+                                    and frappe.has_permission(ASSIGNMENT, "read")):
         frappe.throw("برای مشاهدهٔ این اقلام حقوقی در این دفتر مجوز ندارید.", frappe.PermissionError)
     start, length = paging(limit_start, limit_page_length, maximum=50)
     try:
@@ -189,11 +194,17 @@ def read(company, employee, limit_start, limit_page_length, effective_date=None)
     can_edit = bool(subject.status == "Active" and assignment and _may(subject, "create"))
     can_update = subject.status == "Active" and _may(subject, "write")
     definition, structure_rows = _definition(subject, assignment)
-    records = frappe.get_list(RECORD, filters={"company": company, "employee": employee},
+    if not isinstance(search, str) or len(search) > 140:
+        frappe.throw("عبارت جست‌وجو معتبر نیست.")
+    filters = {"company": company, "employee": employee}
+    if search:
+        filters["salary_component"] = ["like", "%" + search.strip() + "%"]
+    records = frappe.get_list(RECORD, filters=filters,
                               fields=RECORD_FIELDS, order_by="modified desc, name asc",
-                              limit_start=start, limit_page_length=length + 1)
-    history = _record_history(subject, [row.name for row in records[:length]])
-    versions = _record_versions([row.name for row in records[:length]])
+                              limit_start=start, limit_page_length=length + 1) if can_read_records else []
+    can_history = _may(subject, 'report')
+    history = _record_history(subject, [row.name for row in records[:length]]) if can_history else {r.name: [] for r in records[:length]}
+    versions = _record_versions([row.name for row in records[:length]]) if can_history else {r.name: [] for r in records[:length]}
     references = _references(subject)
     label_lookup = {(row["doctype"], row["name"]): row for row in references}
     components = frappe.get_list("Salary Component", filters={"disabled": 0, "statistical_component": 0,
@@ -201,13 +212,20 @@ def read(company, employee, limit_start, limit_page_length, effective_date=None)
                                  order_by="name", limit_page_length=200) if (can_edit or can_update) and frappe.has_permission(
                                      "Salary Component", "read",
                                  ) else []
+    history_page = fixed_history(subject, history_start)
     return {"company_id": company, "employee_id": employee, "can_edit": can_edit,
+            "records_state": "ready" if can_read_records else "not_permitted",
             "can_edit_fixed": bool(definition and _fixed_permission(subject, 'create')),
             "effective_date": str(effective),
             "fixed_source_revision": _source_revision(assignment) if definition else None,
             "fixed_drafts": _fixed_drafts(subject),
+            "fixed_history": history_page["rows"],
+            "fixed_history_next_start": history_page["next_start"],
+            "can_read_history": can_read_salary_history(company, employee),
+            "future_assignments": future_assignments(subject, effective),
             "currency": assignment.currency if assignment else None, "components": components,
             "assignment": definition, "structure_components": structure_rows, "references": references,
+            "fixed_total": fixed_total(structure_rows),
             "records": [{**_row(subject, row, label_lookup, can_update), "history": history[row.name],
                          "change_history": versions[row.name]}
                         for row in records[:length]],
@@ -290,6 +308,8 @@ def save(company, employee, values, request_id, name=None, revision=None, reason
         return _written(subject, doc)
     if frappe.db.exists("ASOUD Personnel Record", {"request_id": request_id}):
         frappe.throw("این شناسهٔ درخواست قبلاً برای عملیات دیگری ثبت شده است.")
+    if not reason:
+        frappe.throw("دلیل ثبت یا تغییر قلم حقوقی را وارد کنید.")
     doc = frappe.get_doc(RECORD, name, for_update=True) if name else frappe.new_doc(RECORD)
     before = {field: str(doc.get(field)) if doc.get(field) is not None else None for field in AUDITED_FIELDS} if name else {}
     if name:
@@ -313,14 +333,16 @@ def save(company, employee, values, request_id, name=None, revision=None, reason
     if expected_currency and expected_currency != assignment.currency:
         frappe.throw(f"واحد پول تخصیص در این تاریخ «{assignment.currency}» است.")
     doc.currency = assignment.currency
+    if not frappe.has_permission("Salary Component", "read", doc=doc.salary_component):
+        frappe.throw("مجوز مشاهدهٔ مؤلفه را ندارید.", frappe.PermissionError)
+    validate_effective(subject, effective)
     component = frappe.db.get_value("Salary Component", doc.salary_component or "",
         ["type", "disabled", "statistical_component", "is_income_tax_component"], as_dict=True)
     if not component or component.disabled or component.statistical_component or component.is_income_tax_component:
         frappe.throw("مؤلفهٔ فعال حقوق یا مزایا را انتخاب کنید.")
     doc.type = component.type
     pair = (doc.ref_doctype, doc.ref_docname)
-    changed_reference = "ref_doctype" in values or "ref_docname" in values
-    if changed_reference and any(pair) and not any(
+    if any(pair) and not any(
         (ref["doctype"], ref["name"]) == pair for ref in _references(subject, selected=pair)
     ):
         frappe.throw("مرجع باید قرارداد یا حکم مجاز همین پرسنل باشد.")
@@ -347,7 +369,7 @@ def _written(subject, doc):
 def _fixed_permission(subject, permission):
     return subject.status == 'Active' and all(
         hr_subject_access(subject.company, subject.name, dt, permission) and frappe.has_permission(dt, permission)
-        for dt in (ASSIGNMENT, 'Salary Structure'))
+        for dt in (ASSIGNMENT,))
 
 
 def _source_revision(assignment):
@@ -358,7 +380,8 @@ def _source_revision(assignment):
 
 
 def _fixed_revision(row):
-    return fingerprint([row.name, str(row.modified), row.salary_structure])
+    return fingerprint([row.name, str(row.modified), row.salary_structure,
+                        str(frappe.db.get_value("Salary Structure", row.salary_structure, "modified"))])
 
 
 def _fixed_drafts(subject):
@@ -378,6 +401,9 @@ def _fixed_drafts(subject):
         'variable_based_on_taxable_salary', 'is_flexible_benefit', 'parentfield'], limit_page_length=0) if rows else []
     return [dict(name=r.name, salary_structure=r.salary_structure, from_date=str(r.from_date),
         base=_amount_text(r.base), variable=_amount_text(r.variable), currency=r.currency, revision=_fixed_revision(r),
+        state_revision=str(r.modified),
+        draft_kind="change" if frappe.db.exists(ASSIGNMENT, {"company": subject.company, "employee": subject.name, "docstatus": 1}) else "initial",
+        can_submit=hr_subject_access(subject.company, subject.name, ASSIGNMENT, "submit") and frappe.has_permission(ASSIGNMENT, "submit", doc=r.name),
         can_edit=editable and frappe.has_permission(ASSIGNMENT, 'write', doc=r.name), components=[{
             'salary_component': d.salary_component, 'type': 'Deduction' if d.parentfield == 'deductions' else 'Earning',
             'amount': None if any(d.get(key) for key in ('amount_based_on_formula', 'formula', 'condition',
@@ -454,35 +480,23 @@ def _save_fixed(subject, values, request_id, name, revision, reason):
     structure.check_permission('read')
     if structure.company != subject.company:
         frappe.throw('ساختار حقوق متعلق به این دفتر نیست.', frappe.PermissionError)
-    components = {r.name: r for r in frappe.get_list('Salary Component', filters={'name': ['in', list(updates)],
-        'disabled': 0, 'statistical_component': 0, 'is_income_tax_component': 0}, fields=['name', 'type'], limit_page_length=0)}
-    if set(components) != set(updates):
-        frappe.throw('مؤلفهٔ حقوقی انتخاب‌شده مجاز نیست.')
-    # A private draft is editable; a submitted/shared structure is never rewritten.
-    shared = frappe.db.count(ASSIGNMENT, {'salary_structure': structure.name, 'name': ['!=', name or '']})
-    if structure.docstatus != 0 or shared:
-        if not _fixed_permission(subject, 'create'):
-            frappe.throw('مجوز ایجاد نسخهٔ جدید ساختار حقوق لازم است.', frappe.PermissionError)
-        structure = frappe.copy_doc(structure)
-        structure.docstatus = 0
-        for child in structure.get_all_children():
-            child.docstatus = 0
-        structure.name = f'حقوق {subject.name} {frappe.generate_hash(length=8)}'
-    else:
-        structure.check_permission('write')
-    for field in ('earnings', 'deductions'):
-        for row in structure.get(field):
-            if row.salary_component in updates:
-                if any(row.get(key) for key in ('amount_based_on_formula', 'formula', 'condition',
-                    'depends_on_payment_days', 'variable_based_on_taxable_salary', 'is_flexible_benefit')):
-                    frappe.throw('قلم فرمولی باید در تنظیمات ساختار حقوق ویرایش شود.')
-                row.amount = updates.pop(row.salary_component)
-    for component, amount in updates.items():
-        structure.append('deductions' if components[component].type == 'Deduction' else 'earnings',
-            {'salary_component': component, 'amount': amount, 'amount_based_on_formula': 0})
+    from asoud_erp.services.salary_setup_templates import component_updates, fixed_rows, private_structure
+
+    validate_effective(subject, effective)
+    if structure.docstatus == 2 or structure.currency != source.currency:
+        frappe.throw('وضعیت یا واحد پول ساختار معتبر نیست.')
+    details = [{'salary_component': key, 'amount': str(value)} for key, value in updates.items()]
+    changed, _ = component_updates(subject.company, structure, details)
+    if not changed and all(source.get(key) is not None and Decimal(str(source.get(key))) == value for key, value in amounts.items()) and (
+            not assignment or getdate(assignment.from_date) == effective):
+        frappe.throw('تغییر واقعی در مبالغ یا تاریخ ثبت نشده است.')
+    previous_components = {r['salary_component']: r['amount'] for r in fixed_rows(structure)}
+    component_changes = [[key, previous_components.get(key), str(value)] for key, value in changed.items()]
+    before = {'base': _amount_text(source.base), 'variable': _amount_text(source.variable),
+              'from_date': str(source.from_date), 'salary_structure': structure.name}
     frappe.db.savepoint('personnel_fixed_pay')
     try:
-        structure.save()
+        structure, _ = private_structure(subject.company, structure, details, name)
         if assignment is None:
             assignment = frappe.copy_doc(frappe.get_doc(ASSIGNMENT, source.name))
             assignment.name = None
@@ -492,6 +506,12 @@ def _save_fixed(subject, values, request_id, name, revision, reason):
         assignment.update({'salary_structure': structure.name, 'from_date': effective, **amounts})
         assignment.save()
         assignment.add_comment('Comment', text=reason.strip())
+        changes = [[key, value, str(assignment.get(key))] for key, value in before.items()
+                   if value != str(assignment.get(key))]
+        frappe.get_doc({'doctype': 'Version', 'ref_doctype': ASSIGNMENT, 'docname': assignment.name,
+            'data': json.dumps({'changed': changes, 'asoud_change_reason': reason.strip(),
+                'effective_date': str(effective), 'components': component_changes}, ensure_ascii=False)
+        }).insert(ignore_permissions=True)
         frappe.get_doc({'doctype': 'ASOUD Personnel Operation', 'request_id': request_id, 'employee': subject.name,
             'fingerprint': digest, 'action': f'fixed-pay:{assignment.name}'}).insert(ignore_permissions=True)
         return {'company_id': subject.company, 'employee_id': subject.name, 'name': assignment.name,
@@ -499,3 +519,65 @@ def _save_fixed(subject, values, request_id, name, revision, reason):
     except Exception:
         frappe.db.rollback(save_point='personnel_fixed_pay')
         raise
+
+
+def validate_effective(subject, effective):
+    employment = frappe.db.get_value('Employee', subject.name,
+        ['date_of_joining', 'relieving_date'], as_dict=True)
+    if (employment.date_of_joining and effective < getdate(employment.date_of_joining)) or (
+            employment.relieving_date and effective > getdate(employment.relieving_date)):
+        frappe.throw('تاریخ اثر باید در دورهٔ همکاری پرسنل باشد.')
+
+
+def future_assignments(subject, effective):
+    if not hr_subject_access(subject.company, subject.name, ASSIGNMENT) or not frappe.has_permission(ASSIGNMENT, 'read'):
+        return []
+    rows = frappe.get_list(ASSIGNMENT, filters={'company': subject.company, 'employee': subject.name,
+        'docstatus': 1, 'from_date': ['>', effective]}, fields=['name', 'from_date', 'base', 'variable', 'currency'],
+        order_by='from_date, name', limit_page_length=50)
+    return [dict(name=r.name, from_date=str(r.from_date), base=_amount_text(r.base),
+                 variable=_amount_text(r.variable), currency=r.currency) for r in rows]
+
+
+def fixed_history(subject, start=0):
+    start, length = paging(start, 50, maximum=50)
+    if not can_read_salary_history(subject.company, subject.name):
+        return {"rows": [], "next_start": None}
+    rows = frappe.get_list(ASSIGNMENT, filters={'company': subject.company, 'employee': subject.name},
+        fields=['name', 'docstatus', 'from_date'], order_by='from_date desc, name', limit_page_length=0)
+    allowed = {r.name: r for r in rows}
+    if not allowed:
+        return {'rows': [], 'next_start': None}
+    events = []
+    versions = frappe.get_all('Version', filters={'ref_doctype': ASSIGNMENT, 'docname': ['in', list(allowed)]},
+        fields=['docname', 'owner', 'creation', 'data'], order_by='creation desc, name',
+        limit_start=start, limit_page_length=length + 1)
+    for event in versions[:length]:
+        try:
+            data = json.loads(event.data or '{}')
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        events.append({'name': event.docname, 'by': event.owner, 'at': str(event.creation),
+            'reason': data.get('asoud_change_reason'), 'changes': data.get('changed', []),
+            'components': data.get('components', []),
+            'reference': data.get('reference'), 'approved_by': data.get('approved_by'),
+            'effective_date': str(allowed[event.docname].from_date), 'docstatus': allowed[event.docname].docstatus})
+    return {"rows": events, "next_start": start + length if len(versions) > length else None}
+
+
+def can_read_salary_history(company, employee):
+    if frappe.db.get_value('Employee', {'name': employee, 'company': company}, 'user_id') == frappe.session.user:
+        return True  # Preserve the existing authorized personal dossier history.
+    return all(hr_subject_access(company, employee, ASSIGNMENT, action)
+               and frappe.has_permission(ASSIGNMENT, action) for action in ('read', 'report'))
+
+
+def fixed_total(rows):
+    # Base/variable are structure inputs, not extra earnings to add a second time.
+    identities = [row['salary_component'] for row in rows]
+    if not rows or len(set(identities)) != len(identities) or any(row['amount'] is None for row in rows):
+        return None
+    return format(sum((Decimal(row['amount']) * (-1 if row['type'] == 'Deduction' else 1)
+                       for row in rows), Decimal(0)), 'f')

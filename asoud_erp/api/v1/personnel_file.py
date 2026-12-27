@@ -504,21 +504,27 @@ def _salary(employee, row, manager, today):
     dates = [a["from_date"] for a in history]
     for assignment in history:
         assignment["conflict"] = dates.count(assignment["from_date"]) > 1
-    result["history"] = history
+    from asoud_erp.services.personnel_compensation import can_read_salary_history
+
+    result["history"] = history if can_read_salary_history(employee.company, employee.name) else []
     result["current"], conflicting = current_salary(history, today)
     result["state"] = "ok" if result["current"] else "not_recorded"
     if conflicting:
         result.update(state="unavailable", conflict=True, conflict_date=conflicting[0]["from_date"],
                       conflicts=[{key: a[key] for key in ("name", "salary_structure", "from_date")}
                                  for a in conflicting])
-    if manager and not history:
+    if not history:
         from asoud_erp.api.v1.payroll import _existing_assignment, can_start_initial_assignment
+        from asoud_erp.services.office_permission_scope import hr_subject_access
 
-        if can_start_initial_assignment(employee.company, employee):
-            existing = _existing_assignment(employee.company, employee.name)
-            result["initial_assignment_state"] = "draft" if existing == 0 else (
-                "available" if existing is None else "unavailable"
-            )
+        existing = _existing_assignment(employee.company, employee.name)
+        if existing == 0 and hr_subject_access(employee.company, employee.name, 'Salary Structure Assignment', 'write'):
+            draft = frappe.db.get_value('Salary Structure Assignment', {'company': employee.company,
+                'employee': employee.name, 'docstatus': 0}, 'name')
+            if draft and frappe.has_permission('Salary Structure Assignment', 'write', doc=draft):
+                result['initial_assignment_state'] = 'draft'
+        elif existing is None and can_start_initial_assignment(employee.company, employee):
+            result['initial_assignment_state'] = 'available'
     slip = [] if scoped and not has_grant(user, employee.company, "Salary Slip", "read") else frappe.get_all(
                           "Salary Slip", filters={"employee": employee.name, "company": employee.company, "docstatus": 1},
                           fields=["name"], order_by="start_date desc", limit_page_length=1)
@@ -716,7 +722,9 @@ def _history(person, employee, salary_visible, today, *, contracts=(), versions=
             if changes:
                 events.append(_event("contract_change", row.creation, changes, order=4, reference=row.docname,
                                      by=frappe.utils.get_fullname(row.owner)))
-    if _has("Salary Structure Assignment"):
+    from asoud_erp.services.personnel_compensation import can_read_salary_history
+
+    if _has("Salary Structure Assignment") and can_read_salary_history(employee.company, employee.name):
         assignments = frappe.get_all("Salary Structure Assignment",
                                      filters={"employee": employee.name, "company": employee.company,
                                               "docstatus": 1},

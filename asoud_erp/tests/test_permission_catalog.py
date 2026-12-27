@@ -73,3 +73,11 @@ def test_admin_holds_every_capability_others_only_through_roles():
     create = next(c for c in capabilities_for(["Accounts Manager"], False) if c["key"] == "offices.create")
     manage = next(c for c in capabilities_for(["Accounts Manager"], False) if c["key"] == "offices.manage")
     assert not create["granted"] and manage["granted"]  # manage != create
+
+
+def test_salary_assignment_scope_and_global_component_read_only():
+    levels = levels_for('Salary Structure Assignment', True)
+    assert levels['medium'] == ['read', 'create', 'write']
+    assert levels['advanced'] == ['read', 'create', 'write', 'submit', 'cancel', 'report']
+    assert levels_for('Salary Component') == {key: ['read'] for key in ('simple', 'medium', 'advanced')}
+    assert 'Salary Component' in dict(MODULES['منابع انسانی'])
