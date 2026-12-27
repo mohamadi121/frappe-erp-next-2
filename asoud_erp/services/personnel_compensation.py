@@ -374,6 +374,10 @@ def _fixed_drafts(subject):
 def _save_fixed(subject, values, request_id, name, revision, reason):
     if not _fixed_permission(subject, 'write' if name else 'create'):
         frappe.throw('مجوز تنظیم اقلام ثابت حقوق در این دفتر را ندارید.', frappe.PermissionError)
+    if name and (not frappe.db.exists(ASSIGNMENT, {
+        'name': name, 'company': subject.company, 'employee': subject.name,
+    }) or not frappe.has_permission(ASSIGNMENT, 'write', doc=name)):
+        frappe.throw('پیش‌نویس در این پرونده در دسترس نیست.', frappe.PermissionError)
     if (set(values) != {'record_type', 'from_date', 'base', 'variable', 'components'}
             or not isinstance(values['components'], list) or len(values['components']) > 100):
         frappe.throw('ساختار اقلام ثابت حقوق معتبر نیست.')
@@ -433,6 +437,9 @@ def _save_fixed(subject, values, request_id, name, revision, reason):
         if not _fixed_permission(subject, 'create'):
             frappe.throw('مجوز ایجاد نسخهٔ جدید ساختار حقوق لازم است.', frappe.PermissionError)
         structure = frappe.copy_doc(structure)
+        structure.docstatus = 0
+        for child in structure.get_all_children():
+            child.docstatus = 0
         structure.name = f'حقوق {subject.name} {frappe.generate_hash(length=8)}'
     else:
         structure.check_permission('write')
@@ -451,12 +458,16 @@ def _save_fixed(subject, values, request_id, name, revision, reason):
         if assignment is None:
             assignment = frappe.copy_doc(frappe.get_doc(ASSIGNMENT, source.name))
             assignment.name = None
+            assignment.docstatus = 0
+            for child in assignment.get_all_children():
+                child.docstatus = 0
         assignment.update({'salary_structure': structure.name, 'from_date': effective, **amounts})
         assignment.save()
         assignment.add_comment('Comment', text=reason.strip())
         frappe.get_doc({'doctype': 'ASOUD Personnel Operation', 'request_id': request_id, 'employee': subject.name,
             'fingerprint': digest, 'action': f'fixed-pay:{assignment.name}'}).insert(ignore_permissions=True)
-        return {'company_id': subject.company, 'employee_id': subject.name, 'name': assignment.name, 'docstatus': 0}
+        return {'company_id': subject.company, 'employee_id': subject.name, 'name': assignment.name,
+                'docstatus': assignment.docstatus}
     except Exception:
         frappe.db.rollback(save_point='personnel_fixed_pay')
         raise

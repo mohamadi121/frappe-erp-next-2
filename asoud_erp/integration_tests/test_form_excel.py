@@ -169,11 +169,11 @@ class TestFormExcel(FrappeTestCase):
         content = form_excel.get_template(self.office, include_hr=1)['data']['content']
         preview = form_excel.preview_workbook(self.office, content)['data']
         self.assertEqual(preview['errors'], [])
-        self.assertEqual(len(preview['forms']), 2)
+        self.assertEqual(len(preview['forms']), 4)
         self.assertTrue(form_excel.preview_workbook(self.other, content)['data']['errors'])
         before = {dt: frappe.db.count(dt) for dt in ('Contract', 'ASOUD Salary Change Order', 'ASOUD Form Entry')}
         result = form_excel.commit_workbook(self.office, content, preview['confirmation'])['data']
-        self.assertEqual(len(result['forms']), 2)
+        self.assertEqual(len(result['forms']), 4)
         self.assertTrue(form_excel.commit_workbook(self.office, content, preview['confirmation'])['data']['replayed'])
         self.assertEqual(before, {dt: frappe.db.count(dt) for dt in before})
         for item in result['forms']:

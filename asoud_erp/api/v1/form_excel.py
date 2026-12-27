@@ -109,7 +109,7 @@ def get_catalog(company, start=0):
     rows = [{"name": r.name, "title": r.title, "kind": r.kind, "draft_version": r.draft_version,
              "published": bool(r.active_revision)} for r in matches[:_PAGE]
             if not template_family(company, r.name, r.module_key) or (
-                template_family(company, r.name, r.module_key) in ("contract", "salary") and _hr_allowed(company))]
+                template_family(company, r.name, r.module_key) in codec.HR_FAMILIES and _hr_allowed(company))]
     return success({"items": rows, "has_more": len(matches) > _PAGE})
 
 
@@ -120,6 +120,7 @@ def get_template(company, include_hr=0):
     payload = []
     if str(include_hr) == '1':
         require_roles(('System Manager', 'HR Manager'), company)
+        from asoud_erp.services import employment_certificates, personnel_introduction_letters
         from asoud_erp.services.employment_contract import (
             DEFAULT_CLAUSES,
             DEFAULT_SALARY_ROWS,
@@ -127,7 +128,9 @@ def get_template(company, include_hr=0):
         )
         from asoud_erp.services.salary_change_orders import default_template
         templates = [('contract', validate_contract_template(DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS), 'قالب قرارداد کار'),
-                     ('salary', default_template(), 'قالب تغییر حقوق و مزایا')]
+                     ('salary', default_template(), 'قالب تغییر حقوق و مزایا'),
+                     ('certificate', employment_certificates.validate_template(employment_certificates.DEFAULT_TEMPLATE), 'قالب گواهی اشتغال'),
+                     ('introduction', personnel_introduction_letters.validate_template(personnel_introduction_letters.DEFAULT_TEMPLATE), 'قالب معرفی‌نامه')]
         payload = [{'ref': family, 'schema': codec.encode_hr_template(family, template, title,
                     _hr_version(company, family))} for family, template, title in templates]
     return _download("ASOUD-Form-Template.xlsx", forms=payload, kind="template", ticket=ticket)
@@ -151,7 +154,7 @@ def export_workbook(company, selections, basis="draft"):
                           fields=["name", "title", "kind", "module_key", "draft_json", "draft_version", "active_revision"],
                           limit_page_length=len(selections))
     by_name = {r.name: r for r in rows if not template_family(company, r.name, r.module_key) or (
-        template_family(company, r.name, r.module_key) in ('contract', 'salary') and _hr_allowed(company))}
+        template_family(company, r.name, r.module_key) in codec.HR_FAMILIES and _hr_allowed(company))}
     if set(by_name) != set(selections):
         frappe.throw("یک یا چند فرم در این دفتر قابل دریافت نیست.", frappe.PermissionError)
     published = {}
@@ -373,8 +376,9 @@ def _hr_allowed(company):
 
 
 def _hr_name(company, family):
-    from asoud_erp.api.v1 import employment_contracts, salary_change_orders
-    return (employment_contracts._template_name(company) if family == 'contract'
+    from asoud_erp.api.v1 import salary_change_orders
+    from asoud_erp.services.hr_template_identity import template_name
+    return (template_name(family, company) if family != 'salary'
             else salary_change_orders._template_form_name(company))
 
 
@@ -393,6 +397,14 @@ def _hr_validate(company, schema, *, check_version=True):
         from asoud_erp.services.employment_contract_workflow import validate_workflow
         normalized = validate_contract_template(template['clauses'], template['salary_rows'],
                                                  template['title'], workflow=template.get('workflow'))
+    elif family == 'certificate':
+        from asoud_erp.services.employment_certificate_workflow import validate_workflow
+        from asoud_erp.services.employment_certificates import validate_template
+        normalized = validate_template(template)
+    elif family == 'introduction':
+        from asoud_erp.services.personnel_introduction_letter_workflow import validate_workflow
+        from asoud_erp.services.personnel_introduction_letters import validate_template
+        normalized = validate_template(template)
     else:
         from asoud_erp.services.salary_change_order_workflow import validate_workflow
         from asoud_erp.services.salary_change_orders import validate_template
@@ -411,5 +423,10 @@ def _hr_save(company, schema):
         result = employment_contracts.save_contract_template(company, template['clauses'], template['salary_rows'],
             template['title'], expected_version=version, workflow=template.get('workflow'))['data']
         return {'name': result['template_id']}
+    if family in ('certificate', 'introduction'):
+        from asoud_erp.api.v1 import employment_certificates, personnel_introduction_letters
+        service = employment_certificates if family == 'certificate' else personnel_introduction_letters
+        result = service.save_template_draft(company, revision=version, **template)['data']
+        return {'name': result['name']}
     salary_change_orders.save_salary_change_order_template(company, revision=version, template=template)
     return {'name': _hr_name(company, family)}

@@ -14,6 +14,7 @@ MAX_XML_BYTES = 30 * 1024 * 1024
 MAX_ROWS = 20_000
 PROFILES = {"0.2": "request_draft_only", "0.3": "general_draft_only", "0.4": "hr_and_general_draft_only"}
 GENERAL_KINDS = ("Request", "Document")
+HR_FAMILIES = ("contract", "salary", "certificate", "introduction")
 TABS = {
     "راهنما": "topic note",
     "Manifest": "schema_id revision profile source_kind source_sha256 origin_ticket",
@@ -636,9 +637,9 @@ def write_workbook(forms=(), *, kind, ticket="", source_digest="", dictionary=()
 
 def encode_hr_template(family, template, title, version=0):
     """Use the same Sections/Fields sheets; preserve specialist settings losslessly."""
-    if family not in ('contract', 'salary'):
+    if family not in HR_FAMILIES:
         raise WorkbookError('این نوع قالب تخصصی هنوز در اکسل پشتیبانی نمی‌شود.')
-    articles, money = ('clauses', 'salary_rows') if family == 'contract' else ('articles', 'comparison_rows')
+    articles, money = ('articles', 'comparison_rows') if family == 'salary' else ('clauses', 'salary_rows')
     sections = []
     for i, article in enumerate(template[articles], 1):
         sections.append({'id': f'article_{i}', 'title': article['title'],
@@ -649,7 +650,9 @@ def encode_hr_template(family, template, title, version=0):
     sections.append({'id': 'pay_items', 'title': 'اقلام حقوق و نگاشت داده', 'fields': [
         {'key': f'pay_{i}', 'type': 'Money', 'label': row[label],
          'hr_settings': {k: v for k, v in row.items() if k != label}}
-        for i, row in enumerate(template[money], 1)]})
+        for i, row in enumerate(template.get(money, []), 1)]})
+    if family == 'introduction':
+        sections.pop()
     return {'kind': 'Document', 'schema_version': 2, 'module': 'HR', 'title': title,
         'hr_template': {'family': family, 'expected_version': version,
                         'settings': {k: v for k, v in template.items() if k not in (articles, money, 'title')}},
@@ -661,12 +664,12 @@ def decode_hr_template(schema):
         raise ValueError('تنظیمات اضافی قالب تخصصی پشتیبانی نمی‌شود.')
     meta = schema['hr_template']
     if (not isinstance(meta, dict) or set(meta) != {'family', 'expected_version', 'settings'}
-            or meta['family'] not in ('contract', 'salary') or not isinstance(meta['settings'], dict)
+            or meta['family'] not in HR_FAMILIES or not isinstance(meta['settings'], dict)
             or type(meta['expected_version']) is not int or meta['expected_version'] < 0
             or schema['kind'] != 'Document' or schema['module'] != 'HR' or schema['schema_version'] != 2):
         raise ValueError('تنظیمات تخصصی یا نسخهٔ قالب معتبر نیست.')
     contract = meta['family'] == 'contract'
-    articles, money = ('clauses', 'salary_rows') if contract else ('articles', 'comparison_rows')
+    articles, money = ('articles', 'comparison_rows') if meta['family'] == 'salary' else ('clauses', 'salary_rows')
     result = dict(meta['settings'])
     result[articles], result[money] = [], []
     if contract:
@@ -688,10 +691,14 @@ def decode_hr_template(schema):
             if set(field) != {'key', 'type', 'label', 'template_body'} or field['type'] != 'Display':
                 raise ValueError('متن ماده باید در فیلد نمایشی ثبت شود.')
             result[articles].append({**section['hr_settings'], 'title': section['title'], 'body': field['template_body']})
-    if not seen_money:
+    if not seen_money and meta['family'] != 'introduction':
         raise ValueError('بخش اقلام حقوقی یافت نشد.')
     for key in (articles, money):
         ids = [row.get('id') for row in result[key]]
         if len(set(ids)) != len(ids):
             raise ValueError('شناسهٔ ماده یا قلم حقوقی تکراری است.')
+    if meta['family'] == 'introduction':
+        if seen_money:
+            raise ValueError('معرفی‌نامه بخش اقلام حقوقی ندارد.')
+        result.pop(money)
     return meta['family'], result, meta['expected_version']

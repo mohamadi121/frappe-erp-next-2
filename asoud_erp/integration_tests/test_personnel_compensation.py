@@ -86,6 +86,16 @@ class TestPersonnelCompensation(APITestCase):
         report = payroll.get_employee_compensation_records(self.company, self.employee)['data']
         draft = next(row for row in report['fixed_drafts'] if row['name'] == created['name'])
         self.assertEqual(next(row['amount'] for row in draft['components'] if row['salary_component'] == component.name), '0')
+        updated = payroll.save_employee_compensation_record(**{**request,
+            'request_id': 'fixed-edit-test', 'name': created['name'], 'revision': draft['revision'],
+            'values': {**request['values'], 'base': '1300'}})['data']
+        self.assertEqual(updated['name'], created['name'])
+        self.assertEqual(frappe.db.get_value('Salary Structure Assignment', created['name'], 'base'), 1300)
+        self.assertEqual(frappe.db.get_value('Salary Structure Assignment', created['name'], 'salary_structure'), structure.name)
+        _, other_employee, _ = payroll_employee(self.company)
+        with self.assertRaises(frappe.PermissionError):
+            payroll.save_employee_compensation_record(**{**request, 'employee': other_employee,
+                'request_id': 'fixed-wrong-owner', 'name': created['name'], 'revision': draft['revision']})
         with self.assertRaises(frappe.TimestampMismatchError):
             payroll.save_employee_compensation_record(**{**request, 'request_id': 'fixed-stale-test',
                 'name': created['name'], 'revision': 'stale'})

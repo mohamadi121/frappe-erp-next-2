@@ -46,8 +46,8 @@ are reported in Persian; permission failures use Frappe's permission error.
 
 
 Version 0.4 (`hr_and_general_draft_only`) reuses the same sheets and receipts.
-HR/System Managers in the selected office can export existing contract and salary
-change templates, and explicitly request starter definitions with include_hr=1.
+HR/System Managers in the selected office can export existing contract, salary change, employment certificate and introduction
+templates, and explicitly request starter definitions with include_hr=1.
 Sections hold articles; Display fields hold template_body; Money fields hold salary
 row labels. `hr_settings` preserves stable row IDs, periods and data mappings.
 Forms.attrs_json.hr_template holds family, expected_version and remaining native
