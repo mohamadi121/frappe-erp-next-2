@@ -1,4 +1,4 @@
-"""Read native pay configuration and record Additional Salary drafts only."""
+"""Native fixed-pay drafts and separate Additional Salary records; no payroll posting."""
 
 import json
 from datetime import date
@@ -198,6 +198,8 @@ def read(company, employee, limit_start, limit_page_length):
                                      "Salary Component", "read",
                                  ) else []
     return {"company_id": company, "employee_id": employee, "can_edit": can_edit,
+            "can_edit_fixed": _fixed_permission(subject, 'create'),
+            "fixed_drafts": _fixed_drafts(subject),
             "currency": assignment.currency if assignment else None, "components": components,
             "assignment": definition, "structure_components": structure_rows, "references": references,
             "records": [{**_row(subject, row, label_lookup, can_update), "history": history[row.name],
@@ -244,6 +246,9 @@ def _dates(doc):
 
 def save(company, employee, values, request_id, name=None, revision=None, reason=None):
     subject = _subject(company, employee)
+    raw = frappe.parse_json(values) if isinstance(values, str) else values
+    if isinstance(raw, dict) and raw.get('record_type') == 'fixed':
+        return _save_fixed(subject, raw, request_id, name, revision, reason)
     permission = "write" if name else "create"
     if not _may(subject, permission):
         frappe.throw("مجوز ثبت پیش‌نویس این قلم حقوقی را ندارید.", frappe.PermissionError)
@@ -331,3 +336,127 @@ def _written(subject, doc):
     pair = (doc.ref_doctype, doc.ref_docname)
     labels = {(ref["doctype"], ref["name"]): ref for ref in _references(subject, selected=pair)} if all(pair) else {}
     return _row(subject, doc, labels, subject.status == "Active" and _may(subject, "write"))
+
+
+def _fixed_permission(subject, permission):
+    return subject.status == 'Active' and all(
+        hr_subject_access(subject.company, subject.name, dt, permission) and frappe.has_permission(dt, permission)
+        for dt in (ASSIGNMENT, 'Salary Structure'))
+
+
+def _fixed_revision(row):
+    return fingerprint([row.name, str(row.modified), row.salary_structure])
+
+
+def _fixed_drafts(subject):
+    if not all(hr_subject_access(subject.company, subject.name, dt) and frappe.has_permission(dt, 'read')
+               for dt in (ASSIGNMENT, 'Salary Structure')):
+        return []
+    rows = frappe.get_list(ASSIGNMENT, filters={'company': subject.company, 'employee': subject.name, 'docstatus': 0},
+        fields=['name', 'salary_structure', 'from_date', 'base', 'variable', 'currency', 'modified'],
+        order_by='from_date desc, name', limit_page_length=30)
+    allowed = set(frappe.get_list('Salary Structure', filters={'company': subject.company,
+        'name': ['in', [r.salary_structure for r in rows]]}, pluck='name', limit_page_length=0)) if rows else set()
+    rows = [r for r in rows if r.salary_structure in allowed]
+    editable = _fixed_permission(subject, 'write')
+    definitions = frappe.get_all('Salary Detail', filters={'parenttype': 'Salary Structure',
+        'parent': ['in', [r.salary_structure for r in rows]]}, fields=['parent', 'salary_component', 'amount',
+        'amount_based_on_formula', 'formula', 'condition', 'parentfield'], limit_page_length=0) if rows else []
+    return [dict(name=r.name, salary_structure=r.salary_structure, from_date=str(r.from_date),
+        base=_amount_text(r.base), variable=_amount_text(r.variable), currency=r.currency, revision=_fixed_revision(r),
+        can_edit=editable and frappe.has_permission(ASSIGNMENT, 'write', doc=r.name), components=[{
+            'salary_component': d.salary_component, 'type': 'Deduction' if d.parentfield == 'deductions' else 'Earning',
+            'amount': None if d.amount_based_on_formula or d.formula or d.condition else _amount_text(d.amount),
+            'variable': bool(d.amount_based_on_formula or d.formula or d.condition)}
+            for d in definitions if d.parent == r.salary_structure]) for r in rows]
+
+
+def _save_fixed(subject, values, request_id, name, revision, reason):
+    if not _fixed_permission(subject, 'write' if name else 'create'):
+        frappe.throw('مجوز تنظیم اقلام ثابت حقوق در این دفتر را ندارید.', frappe.PermissionError)
+    if (set(values) != {'record_type', 'from_date', 'base', 'variable', 'components'}
+            or not isinstance(values['components'], list) or len(values['components']) > 100):
+        frappe.throw('ساختار اقلام ثابت حقوق معتبر نیست.')
+    if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
+        frappe.throw('دلیل و تاریخ مؤثر تغییر حقوق را وارد کنید.')
+    if not isinstance(request_id, str) or not 8 <= len(request_id) <= 100:
+        frappe.throw('شناسهٔ درخواست معتبر نیست.')
+    try:
+        effective = date.fromisoformat(values['from_date'])
+        amounts = {key: Decimal(parse_value({'amount': values[key]})['amount']) for key in ('base', 'variable')}
+        updates = {}
+        for row in values['components']:
+            if (not isinstance(row, dict) or set(row) != {'salary_component', 'amount'} or not isinstance(row['salary_component'], str)
+                    or not row['salary_component'] or row['salary_component'] in updates):
+                raise ValueError('اقلام ثابت تکراری یا نامعتبر هستند.')
+            updates[row['salary_component']] = Decimal(parse_value({'amount': row['amount']})['amount'])
+    except (ValueError, TypeError, KeyError) as error:
+        frappe.throw(str(error) if isinstance(error, ValueError) else 'مقادیر حقوق معتبر نیستند.')
+    locked = frappe.db.get_value('Employee', subject.name, ['company', 'status'], as_dict=True, for_update=True)
+    if not locked or locked.company != subject.company or locked.status != 'Active':
+        frappe.throw('وضعیت همکاری یا دفتر تغییر کرده است.')
+    digest = fingerprint([frappe.session.user, subject.company, subject.name, name, revision, values, reason])
+    old = frappe.db.get_value('ASOUD Personnel Operation', {'request_id': request_id},
+        ['employee', 'action', 'fingerprint'], as_dict=True, for_update=True)
+    if old:
+        if old.employee != subject.name or old.fingerprint != digest or not old.action.startswith('fixed-pay:'):
+            frappe.throw('شناسهٔ درخواست قبلاً با اطلاعات دیگری ثبت شده است.')
+        stored = frappe.get_doc(ASSIGNMENT, old.action.removeprefix('fixed-pay:'))
+        stored.check_permission('read')
+        if stored.company != subject.company or stored.employee != subject.name:
+            frappe.throw('پیش‌نویس در این پرونده در دسترس نیست.', frappe.PermissionError)
+        return {'company_id': subject.company, 'employee_id': subject.name, 'name': stored.name,
+                'docstatus': stored.docstatus}
+    if frappe.db.exists('ASOUD Personnel Record', {'request_id': request_id}):
+        frappe.throw('شناسهٔ درخواست قبلاً ثبت شده است.')
+    assignment = frappe.get_doc(ASSIGNMENT, name, for_update=True) if name else None
+    if assignment:
+        assignment.check_permission('write')
+        if assignment.company != subject.company or assignment.employee != subject.name or assignment.docstatus != 0:
+            frappe.throw('فقط پیش‌نویس همین پرسنل قابل ویرایش است.', frappe.PermissionError)
+        if revision != _fixed_revision(assignment):
+            frappe.throw('پیش‌نویس حقوق تغییر کرده است؛ دوباره دریافت کنید.', frappe.TimestampMismatchError)
+    source = assignment or _assignment(subject, effective)
+    if not source:
+        frappe.throw('ابتدا ساختار و تخصیص اولیه حقوق را در تنظیمات حقوق ثبت کنید.')
+    structure = frappe.get_doc('Salary Structure', source.salary_structure, for_update=True)
+    structure.check_permission('read')
+    if structure.company != subject.company:
+        frappe.throw('ساختار حقوق متعلق به این دفتر نیست.', frappe.PermissionError)
+    components = {r.name: r for r in frappe.get_list('Salary Component', filters={'name': ['in', list(updates)],
+        'disabled': 0, 'statistical_component': 0, 'is_income_tax_component': 0}, fields=['name', 'type'], limit_page_length=0)}
+    if set(components) != set(updates):
+        frappe.throw('مؤلفهٔ حقوقی انتخاب‌شده مجاز نیست.')
+    # A private draft is editable; a submitted/shared structure is never rewritten.
+    shared = frappe.db.count(ASSIGNMENT, {'salary_structure': structure.name, 'name': ['!=', name or '']})
+    if structure.docstatus != 0 or shared:
+        if not _fixed_permission(subject, 'create'):
+            frappe.throw('مجوز ایجاد نسخهٔ جدید ساختار حقوق لازم است.', frappe.PermissionError)
+        structure = frappe.copy_doc(structure)
+        structure.name = f'حقوق {subject.name} {frappe.generate_hash(length=8)}'
+    else:
+        structure.check_permission('write')
+    for field in ('earnings', 'deductions'):
+        for row in structure.get(field):
+            if row.salary_component in updates:
+                if row.amount_based_on_formula or row.formula or row.condition:
+                    frappe.throw('قلم فرمولی باید در تنظیمات ساختار حقوق ویرایش شود.')
+                row.amount = updates.pop(row.salary_component)
+    for component, amount in updates.items():
+        structure.append('deductions' if components[component].type == 'Deduction' else 'earnings',
+            {'salary_component': component, 'amount': amount, 'amount_based_on_formula': 0})
+    frappe.db.savepoint('personnel_fixed_pay')
+    try:
+        structure.save()
+        if assignment is None:
+            assignment = frappe.copy_doc(frappe.get_doc(ASSIGNMENT, source.name))
+            assignment.name = None
+        assignment.update({'salary_structure': structure.name, 'from_date': effective, **amounts})
+        assignment.save()
+        assignment.add_comment('Comment', text=reason.strip())
+        frappe.get_doc({'doctype': 'ASOUD Personnel Operation', 'request_id': request_id, 'employee': subject.name,
+            'fingerprint': digest, 'action': f'fixed-pay:{assignment.name}'}).insert(ignore_permissions=True)
+        return {'company_id': subject.company, 'employee_id': subject.name, 'name': assignment.name, 'docstatus': 0}
+    except Exception:
+        frappe.db.rollback(save_point='personnel_fixed_pay')
+        raise

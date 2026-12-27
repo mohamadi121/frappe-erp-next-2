@@ -103,13 +103,18 @@ def chart_assignment(company, employee, *, chart=None):
     matches = [row for row in chart
                if key in (row.get("occupants") or []) or row.get("employee") == key]
     if len(matches) != 1:
-        return {"managed": True} if matches else None
+        return {"managed": True, "manager_missing_reason": "چند انتساب فعال در چارت ثبت شده است."} if matches else None
     row = matches[0]
+    parent = next((p for p in chart if p.get('code') == row.get('parent')), None)
+    managers = (parent.get('occupants') or ([parent['employee']] if parent.get('employee') else [])) if parent else []
     history = [item for item in row.get("assignment_history", [])
                if item.get("employee") == key and not item.get("ended_at")]
     return {
         "managed": True, "title": row.get("title"), "department": row.get("department_id"),
         "position_id": row["code"], "designation": row.get("designation_id"),
+        "manager_missing_reason": ('جایگاه بالادستی تعریف نشده است.' if not parent else
+            'جایگاه بالادستی متصدی ندارد.' if not managers else
+            'مدیر مستقیم از انتساب معتبر چارت تعیین نشده است.'),
         "manager_mode": history[0].get("reporting_policy", {}).get("mode") if len(history) == 1 else None,
         "started_at": history[0].get("started_at") if len(history) == 1 else None,
     }

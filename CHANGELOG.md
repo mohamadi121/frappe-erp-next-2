@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Complete native fixed-pay drafts, confirmed legacy designation label review, HR template Excel drafts and attendance page calculations. Require published salary-order templates; preserve company scope, existing IDs and snapshots.
+
 - Add a permission-scoped monthly attendance directory and shared minute report over native HRMS facts, including daily surplus/deficit, matched approved overtime, partial totals and overnight grouping. Preserve manual capture/review and existing request flows. No schema migration; deploy paired backend/app. Overtime payment policy and submission on behalf of another employee remain outside existing authorization.
 - Reconcile workflow cartable search and independent card totals with frozen automatic-action metadata. Preserve directive reminders and existing retry guards. Paging adds `data.total` while keeping `meta.total` and legacy list responses; no schema change.
 

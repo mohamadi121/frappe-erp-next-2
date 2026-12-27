@@ -61,3 +61,34 @@ class TestPersonnelCompensation(APITestCase):
         frappe.set_user(self.user)
         with self.assertRaises(frappe.PermissionError):
             payroll.get_employee_compensation_records(self.company, self.employee)
+
+
+    def test_fixed_pay_is_private_native_draft_and_keeps_original_and_zero(self):
+        component = frappe.get_doc({'doctype': 'Salary Component', 'salary_component': 'ثابت آزمون ' + frappe.generate_hash(length=6),
+            'salary_component_abbr': frappe.generate_hash(length=5), 'type': 'Earning',
+            'depends_on_payment_days': 0}).insert()
+        original = frappe.get_doc('Salary Structure', STRUCTURE).as_dict()
+        before = {dt: frappe.db.count(dt) for dt in ('Additional Salary', 'Salary Slip', 'Payroll Entry', 'Journal Entry')}
+        request = dict(company=self.company, employee=self.employee, request_id='fixed-compensation-test',
+            reason='اصلاح مبلغ ثابت', values={'record_type': 'fixed', 'from_date': str(add_days(nowdate(), 1)),
+                'base': '۱۲۰۰', 'variable': '0', 'components': [{'salary_component': component.name, 'amount': '0'}]})
+        created = payroll.save_employee_compensation_record(**request)['data']
+        self.assertEqual(payroll.save_employee_compensation_record(**request)['data'], created)
+        assignment = frappe.get_doc('Salary Structure Assignment', created['name'])
+        self.assertEqual((assignment.company, assignment.employee, assignment.docstatus, assignment.base),
+                         (self.company, self.employee, 0, 1200))
+        self.assertNotEqual(assignment.salary_structure, STRUCTURE)
+        structure = frappe.get_doc('Salary Structure', assignment.salary_structure)
+        self.assertEqual(structure.docstatus, 0)
+        self.assertEqual(next(row.amount for row in structure.earnings if row.salary_component == component.name), 0)
+        self.assertEqual(frappe.get_doc('Salary Structure', STRUCTURE).as_dict(), original)
+        self.assertEqual(before, {dt: frappe.db.count(dt) for dt in before})
+        report = payroll.get_employee_compensation_records(self.company, self.employee)['data']
+        draft = next(row for row in report['fixed_drafts'] if row['name'] == created['name'])
+        self.assertEqual(next(row['amount'] for row in draft['components'] if row['salary_component'] == component.name), '0')
+        with self.assertRaises(frappe.TimestampMismatchError):
+            payroll.save_employee_compensation_record(**{**request, 'request_id': 'fixed-stale-test',
+                'name': created['name'], 'revision': 'stale'})
+        frappe.set_user(self.user)
+        with self.assertRaises(frappe.PermissionError):
+            payroll.save_employee_compensation_record(**{**request, 'request_id': 'fixed-denied-test'})

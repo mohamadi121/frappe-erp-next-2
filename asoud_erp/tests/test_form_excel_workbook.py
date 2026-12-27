@@ -134,3 +134,26 @@ def test_codec_can_carry_every_field_type_without_changing_keys_or_settings():
     data = write_workbook([{"ref": "r001", "schema": schema}], kind="export")
     _, reopened = read_workbook(data)
     assert reopened[0]["schema"] == schema
+
+
+@pytest.mark.parametrize('family', ['contract', 'salary'])
+def test_specialist_templates_roundtrip_without_losing_native_settings(family):
+    from asoud_erp.services.employment_contract import (
+        DEFAULT_CLAUSES,
+        DEFAULT_SALARY_ROWS,
+        validate_contract_template,
+    )
+    from asoud_erp.services.form_excel_workbook import decode_hr_template, encode_hr_template
+    from asoud_erp.services.salary_change_orders import default_template
+
+    template = (validate_contract_template(DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS)
+                if family == 'contract' else default_template())
+    wire = encode_hr_template(family, template, template.get('title', 'قالب حکم'), 7)
+    payload = write_workbook([{'ref': 'hr', 'schema': wire}], version='0.4', kind='template')
+    _, rows = read_workbook(payload)
+    assert decode_hr_template(rows[0]['schema']) == (family, template, 7)
+    rows[0]['schema']['sections'][0]['fields'][0]['template_body'] = 'متن اصلاح شده'
+    assert decode_hr_template(rows[0]['schema'])[1]['clauses' if family == 'contract' else 'articles'][0]['body'] == 'متن اصلاح شده'
+    rows[0]['schema']['sections'][0]['fields'][0]['required'] = True
+    with pytest.raises(ValueError):
+        decode_hr_template(rows[0]['schema'])

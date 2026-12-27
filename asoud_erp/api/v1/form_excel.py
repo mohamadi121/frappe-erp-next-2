@@ -14,7 +14,7 @@ from asoud_erp.api.v1.responses import success
 from asoud_erp.services import form_excel_origin as origin
 from asoud_erp.services import form_excel_workbook as codec
 from asoud_erp.services import form_schema
-from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services.erp_documents import has_roles, require_roles
 from asoud_erp.services.hr_template_identity import template_family
 from asoud_erp.services.office_permission_scope import managed, native_roles
 from asoud_erp.services.request_access import require_company
@@ -91,7 +91,7 @@ def _guard_literals(schema):
 def _download(filename, **args):
     try:
         dictionary = codec.catalog_rows(vars(form_schema), forms.NATIVE, forms.CHILDREN)
-        content = codec.write_workbook(version="0.3", dictionary=dictionary, **args)
+        content = codec.write_workbook(version="0.4", dictionary=dictionary, **args)
     except (codec.WorkbookError, origin.OriginError) as error:
         _error(error)
     except (KeyError, TypeError, ValueError):
@@ -103,21 +103,34 @@ def _download(filename, **args):
 def get_catalog(company, start=0):
     _scope(company)
     # Selector authorizes each candidate explicitly; never rely on selected IDs on export.
-    matches = frappe.get_all(_FORM, filters={"company": company, "kind": ["in", codec.GENERAL_KINDS],
-                                             "module_key": ["not in", list(forms.SPECIALTY_MODULES)]},
+    matches = frappe.get_all(_FORM, filters={"company": company, "kind": ["in", codec.GENERAL_KINDS]},
                              fields=["name", "title", "kind", "draft_version", "active_revision", "module_key"],
                              order_by="name asc", limit_start=_page(start), limit_page_length=_PAGE + 1)
     rows = [{"name": r.name, "title": r.title, "kind": r.kind, "draft_version": r.draft_version,
              "published": bool(r.active_revision)} for r in matches[:_PAGE]
-            if not template_family(company, r.name, r.module_key)]
+            if not template_family(company, r.name, r.module_key) or (
+                template_family(company, r.name, r.module_key) in ("contract", "salary") and _hr_allowed(company))]
     return success({"items": rows, "has_more": len(matches) > _PAGE})
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def get_template(company):
+def get_template(company, include_hr=0):
     _scope(company)
     ticket = origin.issue_origin(_key(), site=_site(), company=company, purpose="template", sources=[])
-    return _download("ASOUD-Form-Template.xlsx", kind="template", ticket=ticket)
+    payload = []
+    if str(include_hr) == '1':
+        require_roles(('System Manager', 'HR Manager'), company)
+        from asoud_erp.services.employment_contract import (
+            DEFAULT_CLAUSES,
+            DEFAULT_SALARY_ROWS,
+            validate_contract_template,
+        )
+        from asoud_erp.services.salary_change_orders import default_template
+        templates = [('contract', validate_contract_template(DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS), 'قالب قرارداد کار'),
+                     ('salary', default_template(), 'قالب تغییر حقوق و مزایا')]
+        payload = [{'ref': family, 'schema': codec.encode_hr_template(family, template, title,
+                    _hr_version(company, family))} for family, template, title in templates]
+    return _download("ASOUD-Form-Template.xlsx", forms=payload, kind="template", ticket=ticket)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -135,9 +148,10 @@ def export_workbook(company, selections, basis="draft"):
         frappe.throw("فهرست فرم‌ها یا نسخهٔ انتخاب‌شده معتبر نیست.")
     rows = frappe.get_all(_FORM, filters={"name": ["in", selections], "company": company,
                                          "kind": ["in", codec.GENERAL_KINDS]},
-                          fields=["name", "kind", "module_key", "draft_json", "draft_version", "active_revision"],
+                          fields=["name", "title", "kind", "module_key", "draft_json", "draft_version", "active_revision"],
                           limit_page_length=len(selections))
-    by_name = {r.name: r for r in rows if not template_family(company, r.name, r.module_key)}
+    by_name = {r.name: r for r in rows if not template_family(company, r.name, r.module_key) or (
+        template_family(company, r.name, r.module_key) in ('contract', 'salary') and _hr_allowed(company))}
     if set(by_name) != set(selections):
         frappe.throw("یک یا چند فرم در این دفتر قابل دریافت نیست.", frappe.PermissionError)
     published = {}
@@ -156,6 +170,9 @@ def export_workbook(company, selections, basis="draft"):
             schema = json.loads(r.draft_json if basis == "draft" else published[name].schema_json)
         except (TypeError, ValueError):
             frappe.throw("تعریف ذخیره‌شدهٔ یکی از فرم‌ها قابل خواندن نیست.")
+        family = template_family(company, name, r.module_key)
+        if family:
+            schema = codec.encode_hr_template(family, schema, r.title, r.draft_version)
         if not isinstance(schema, dict) or schema.get("kind") != r.kind or template_family(
             company, name, schema.get("module")
         ):
@@ -193,11 +210,12 @@ def _confirmation_key(content_id):
     return hmac.digest(_key(), message.encode(), "sha256")
 
 
-def _validate(company, rows):
+def _validate(company, rows, *, check_versions=True):
     errors = []
     if not rows:
         return [{"sheet": "Forms", "row": 7, "column": "form_ref", "message": "حداقل یک فرم وارد کنید."}]
     used = set()
+    families = set()
     departments = set()
     roles = set()
     for row in rows:
@@ -215,6 +233,13 @@ def _validate(company, rows):
     for row in rows:
         schema = row["schema"]
         try:
+            if 'hr_template' in schema:
+                family, _, _ = _hr_validate(company, schema, check_version=check_versions)
+                if family in families:
+                    forms.fail('در هر دسته فقط یک تعریف از هر قالب تخصصی مجاز است.')
+                families.add(family)
+                row['fingerprint'] = _hash(_canonical(schema).encode())
+                continue
             if schema.get("kind") not in codec.GENERAL_KINDS:
                 forms.fail("فقط تعریف درخواست و سند عمومی قابل ورود است.")
             if schema.get("schema_version") != 2:
@@ -292,7 +317,7 @@ def commit_workbook(company, content, confirmation):
         frappe.throw("دفتر کار معتبر نیست.")
     frappe.get_doc("User", frappe.session.user, for_update=True)
     _scope(company, lock=True)
-    errors = _validate(company, rows)
+    errors = _validate(company, rows, check_versions=False)
     if errors:
         frappe.throw(errors[0]["message"])
     method = _receipt_method(company)
@@ -319,7 +344,8 @@ def commit_workbook(company, content, confirmation):
             expected = _hash(f"{company}:{frappe.session.user}:{client_id}".encode())[:32]
             if frappe.db.exists(_FORM, expected):
                 frappe.throw("شناسه پیش‌نویس تکراری است؛ دوباره تلاش کنید.")
-            item = forms.save_form(company, schema, client_id=client_id)["data"]
+            item = (_hr_save(company, schema) if 'hr_template' in schema else
+                    forms.save_form(company, schema, client_id=client_id)["data"])
             created.append({"name": item["name"], "title": schema["title"]})
             _receipt(single, single_method, row["fingerprint"], {})
         result = {"id": batch, "forms": created}
@@ -340,3 +366,50 @@ def list_history(company, start=0):
     return success({"items": [{"id": r.name, "created_at": str(r.creation),
                               "count": len(json.loads(r.response_json)["forms"])} for r in receipts[:_PAGE]],
                     "has_more": len(receipts) > _PAGE})
+
+
+def _hr_allowed(company):
+    return has_roles(('System Manager', 'HR Manager'), company)
+
+
+def _hr_name(company, family):
+    from asoud_erp.api.v1 import employment_contracts, salary_change_orders
+    return (employment_contracts._template_name(company) if family == 'contract'
+            else salary_change_orders._template_form_name(company))
+
+
+def _hr_version(company, family):
+    name = _hr_name(company, family)
+    return int(frappe.db.get_value(_FORM, {'name': name, 'company': company}, 'draft_version') or 0) if name else 0
+
+
+def _hr_validate(company, schema, *, check_version=True):
+    require_roles(('System Manager', 'HR Manager'), company)
+    family, template, version = codec.decode_hr_template(schema)
+    if check_version and _hr_version(company, family) != version:
+        forms.fail('نسخهٔ قالب تخصصی تغییر کرده است؛ اکسل را دوباره از همین دفتر دریافت کنید.')
+    if family == 'contract':
+        from asoud_erp.services.employment_contract import validate_contract_template
+        from asoud_erp.services.employment_contract_workflow import validate_workflow
+        normalized = validate_contract_template(template['clauses'], template['salary_rows'],
+                                                 template['title'], workflow=template.get('workflow'))
+    else:
+        from asoud_erp.services.salary_change_order_workflow import validate_workflow
+        from asoud_erp.services.salary_change_orders import validate_template
+        normalized = validate_template(template)
+    if _canonical(template) != _canonical(normalized):
+        forms.fail('تعریف تخصصی بدون اتلاف قابل ورود نیست؛ تنظیمات و ترتیب مواد را بررسی کنید.')
+    if template.get('workflow'):
+        validate_workflow(template['workflow'], company)
+    return family, template, version
+
+
+def _hr_save(company, schema):
+    from asoud_erp.api.v1 import employment_contracts, salary_change_orders
+    family, template, version = _hr_validate(company, schema)
+    if family == 'contract':
+        result = employment_contracts.save_contract_template(company, template['clauses'], template['salary_rows'],
+            template['title'], expected_version=version, workflow=template.get('workflow'))['data']
+        return {'name': result['template_id']}
+    salary_change_orders.save_salary_change_order_template(company, revision=version, template=template)
+    return {'name': _hr_name(company, family)}

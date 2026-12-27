@@ -293,6 +293,11 @@ class TestPersonnelFileSections(FrappeTestCase):
         directory = personnel_file.get_attendance(company=self.company, from_date=first, to_date=last,
             query=self.employee.name, page_length=1)['data']
         self.assertEqual(directory['rows'][0]['work_summary'], total)
+        page_only = personnel_file.get_attendance(company=self.company, from_date=first, to_date=last,
+            query=self.employee.name, page_length=1, include_summary=0)['data']
+        self.assertEqual(page_only['rows'], directory['rows'])
+        self.assertEqual(page_only['total'], directory['total'])
+        self.assertNotIn('work_summary', page_only)
         frappe.set_user(self.user)
         own = hr_self_service.list_my_attendance(first, last, report=1)['data']
         self.assertEqual(own['work_summary'], total)

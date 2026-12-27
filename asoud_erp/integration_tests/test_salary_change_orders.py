@@ -40,6 +40,19 @@ def employee_a() -> str:
 
 
 class TestSalaryChangeOrders(APITestCase):
+    def setUp(self):
+        super().setUp()
+        saved = api.save_salary_change_order_template(company(), template=default_template())['data']
+        api.publish_salary_change_order_template(company(), saved['revision'])
+
+    def test_new_order_requires_publication_without_changing_old_snapshot(self):
+        comp = company()
+        form = api._template_form_name(comp)
+        frappe.db.set_value('ASOUD Form', form, 'active_revision', None)
+        with self.assertRaisesRegex(frappe.ValidationError, 'منتشر'):
+            api.save_salary_change_order(comp, str(uuid4()), employee=employee_a(), effective_date=nowdate())
+        self.assertFalse(frappe.db.get_value('ASOUD Form', form, 'active_revision'))
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()

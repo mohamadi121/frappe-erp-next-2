@@ -154,21 +154,24 @@ def save_chart(payload):
 
 @frappe.whitelist()
 def list_designations(company):
-    from asoud_erp.services.organization_designations import TEMPLATES, options
+    from asoud_erp.services.organization_designations import TEMPLATES, legacy_review, options
 
     _access(company)
     can_add = (bool({"System Manager", "HR Manager"}.intersection(frappe.get_roles()))
                and frappe.has_permission("Designation", "create")
                and frappe.get_meta("ASOUD Company Setup").has_field("designation_ids"))
     return success({"designations": options(company), "can_add": can_add,
-                    "templates": TEMPLATES if can_add else []})
+                    "templates": TEMPLATES if can_add else [],
+                    "legacy": legacy_review(company) if can_add else []})
 
 
 @frappe.whitelist(methods=["POST"])
-def save_designation(company: str, title: str):
-    from asoud_erp.services.organization_designations import add
+def save_designation(company: str, title: str | None = None, changes=None, confirmed: int = 0):
+    from asoud_erp.services.organization_designations import add, correct_legacy
 
     _access(company, write=True)
+    if changes is not None:
+        return success(correct_legacy(company, changes, frappe.utils.cint(confirmed) == 1))
     if not frappe.has_permission("Designation", "create"):
         frappe.throw("مجوز تعریف عنوان شغلی ندارید.", frappe.PermissionError)
     return success(add(company, title))

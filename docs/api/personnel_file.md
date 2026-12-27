@@ -385,3 +385,13 @@ Home quick actions map to: درخواست‌ها → `workflow_request` / [reque
 - Manual entry retains `create_manual_checkins`, UUID receipt, reason/audit and processed-day guard. Existing self-owned request forms receive the selected date only for a new editable mapped field; saved drafts win. Submitting on behalf of another Employee is not authorized by the current request flow and is not silently impersonated.
 
 No new DocType, field, upload endpoint, workflow or schema migration. Deploy the paired app/backend. Native HRMS contracts checked against version-15 `Shift Type`, `Attendance`, `Travel Request` and `Travel Itinerary` definitions at https://github.com/frappe/hrms/tree/version-15/hrms/hr/doctype .
+
+### Attendance pagination and organization explanation
+`get_attendance` adds include_summary=1 (backward-compatible default). With 0 and
+without review-only filtering, only the selected page receives work calculations;
+total remains the count of eligible people and summary/departments are omitted.
+Clients retain page-zero totals while appending rows. Review-only filtering still
+uses the full authorized population. Numeric search normalizes Persian/Arabic digits.
+Organization adds nullable manager_missing_reason, explaining missing assignment,
+parent position or manager occupant. Existing native reports_to and chart ownership
+remain authoritative.
