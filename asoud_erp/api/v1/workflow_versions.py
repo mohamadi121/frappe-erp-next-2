@@ -85,15 +85,23 @@ def publish_version(definition, version_no):
     settings = json.loads(raw or "{}")
     source = (settings.get("submission_source") or {}).get("form")
     if source:
+        if frappe.db.get_value("ASOUD Form", source, "company") != target.company:
+            frappe.throw("فرم مبدأ به دفتر گردش‌کار تعلق ندارد.", frappe.PermissionError)
+        forms.load(source, edit=True)
         forms.load(source, edit=True, lock=True)
-    _doc(target.version_root, "write", lock=True)
+    root = _doc(target.version_root, "write", lock=True)
+    if root.company != target.company:
+        frappe.throw("خانوادهٔ گردش‌کار به دفتر دیگری تعلق دارد.", frappe.PermissionError)
     target = _doc(definition, "write", lock=True)
     if target.published_version and target.status == "Active":
         return success(serialize_workflow(target.as_dict()))
     if target.status != "Inactive" or target.published_version or cint(version_no) != target.version_no:
         frappe.throw("پیش‌نویس گردش‌کار تغییر کرده است؛ آن را دوباره بارگیری کنید.", frappe.TimestampMismatchError)
-    if source != (json.loads(frappe.db.get_value("ASOUD Workflow Stage", start_name, "config_json") or "{}")
-                  .get("submission_source") or {}).get("form"):
+    start_name, current_raw = frappe.db.get_value("ASOUD Workflow Stage",
+        {"workflow_definition": definition, "stage_type": "Start"},
+        ["name", "config_json"], for_update=True) or (None, None)
+    settings = json.loads(current_raw or "{}")
+    if not start_name or source != (settings.get("submission_source") or {}).get("form"):
         frappe.throw("فرم مبدأ پیش‌نویس تغییر کرده است.", frappe.TimestampMismatchError)
     siblings = _family(target.version_root, target.company)
     frappe.db.savepoint("workflow_version_publication")

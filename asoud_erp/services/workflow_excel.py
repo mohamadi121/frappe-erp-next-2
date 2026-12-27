@@ -51,6 +51,21 @@ def _editable_source(company, name, *, lock=False):
     return doc
 
 
+def _form(company, name, *, lock=False):
+    from asoud_erp.api.v1.forms import load
+
+    if frappe.db.get_value("ASOUD Form", name, "company") != company:
+        frappe.throw("فرم مرجع باید به دفتر جاری تعلق داشته باشد.", frappe.PermissionError)
+    doc = load(name, edit=True)
+    if doc.disabled:
+        frappe.throw("فرم مرجع در این دفتر غیرفعال است.")
+    if lock:
+        doc = load(name, edit=True, lock=True)
+        if doc.company != company or doc.disabled:
+            frappe.throw("دسترسی یا وضعیت فرم مرجع تغییر کرده است.", frappe.PermissionError)
+    return doc
+
+
 def catalog(company, start):
     from asoud_erp.api.v1.form_excel import _PAGE, _page
 
@@ -147,6 +162,7 @@ def _groups(rows, key, *, unique=False):
 def _validate(company, sheets, sources, *, check_version=True):
     from asoud_erp.api.v1.workflow import MODULE_DOCTYPES
     from asoud_erp.services.modules import normalize_module_key
+    from asoud_erp.services.workflow_check import referenced_forms
     from asoud_erp.services.workflow_routes import action_code
     from asoud_erp.services.workflow_stage_policy import normalize_stage_config
     from asoud_erp.services.workflow_start_policy import normalize_settings
@@ -232,7 +248,15 @@ def _validate(company, sheets, sources, *, check_version=True):
         if issues:
             codec.failure(row, "workflow_ref", " ".join(issues))
         definitions.append({"title": title, "description": description, "module": module, "target": target,
-                            "source": source, "start": start, "stages": stages, "edges": edges})
+                            "source": source, "start": start, "stages": stages, "edges": edges,
+                            "origin_row": row})
+        for stage in stages:
+            stage_meta = (configs.get(stage["name"]) or stage_rows[stage["name"]])[0]
+            for name in sorted(referenced_forms([stage])):
+                try:
+                    _form(company, name)
+                except (frappe.PermissionError, frappe.ValidationError) as error:
+                    codec.failure(stage_meta, "settings", str(error))
     return definitions
 
 
@@ -326,7 +350,7 @@ def _replace_graph(company, item, request_key):
 
 def commit(company, content, confirmation):
     from asoud_erp.api.v1.form_excel import _canonical, _hash, _receipt, _receipt_method
-    from asoud_erp.api.v1.forms import load as load_form
+    from asoud_erp.services.workflow_check import referenced_forms
 
     _scope(company)
     try:
@@ -351,18 +375,23 @@ def commit(company, content, confirmation):
         definitions = _validate(company, sheets, sources)
     except WorkbookError as error:
         frappe.throw(str(error))
-    form_names = {item["start"]["submission_source"]["form"] for item in definitions
-                  if item["start"].get("submission_source")}
+    form_names = {name for item in definitions for name in referenced_forms(item["stages"])}
     for source in sources.values():
         old_source = frappe.db.get_value(DEFINITION, source["form"], "source_form")
         if old_source:
             form_names.add(old_source)
     for name in sorted(form_names):
-        load_form(name, edit=True, lock=True)
+        _form(company, name, lock=True)
     frappe.db.savepoint("workflow_excel_batch")
     try:
-        result = {"id": key, "forms": [_replace_graph(company, item, f"{key[:50]}-{index}")
-                                      for index, item in enumerate(definitions)]}
+        saved = []
+        for index, item in enumerate(definitions):
+            try:
+                saved.append(_replace_graph(company, item, f"{key[:50]}-{index}"))
+            except frappe.ValidationError as error:
+                origin_row = item["origin_row"]
+                frappe.throw(f"{origin_row['_sheet']} · {origin_row['_row']} · workflow_ref: {error}")
+        result = {"id": key, "forms": saved}
         _receipt(key, method, fingerprint, result)
     except Exception:
         frappe.db.rollback(save_point="workflow_excel_batch")
