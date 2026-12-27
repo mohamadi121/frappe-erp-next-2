@@ -33,7 +33,7 @@ hour after issue. The standalone sample files are unsigned reference artifacts.
 Version 0.3 uses the same sheets and columns as 0.2. The Manifest pair
 `0.3/general_draft_only` allows `Request` and `Document` in the
 `Forms.kind` dropdown. `0.2/request_draft_only` remains readable and
-request-only; the current API generates 0.4. Short row identifiers continue to
+request-only; general exports retain 0.3 and specialized exports use 0.4. Short row identifiers continue to
 link the child sheets and never become database names. Renewal, addendum, work-report and announcement import/export are not enabled.
 
 Existing `forms.list_forms` with `manage=1` and kind `Request` or `Document` returns the additive

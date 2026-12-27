@@ -91,7 +91,8 @@ def _guard_literals(schema):
 def _download(filename, **args):
     try:
         dictionary = codec.catalog_rows(vars(form_schema), forms.NATIVE, forms.CHILDREN)
-        content = codec.write_workbook(version="0.4", dictionary=dictionary, **args)
+        version = "0.4" if any('hr_template' in row['schema'] for row in args.get('forms', [])) else "0.3"
+        content = codec.write_workbook(version=version, dictionary=dictionary, **args)
     except (codec.WorkbookError, origin.OriginError) as error:
         _error(error)
     except (KeyError, TypeError, ValueError):
@@ -176,9 +177,9 @@ def export_workbook(company, selections, basis="draft"):
         family = template_family(company, name, r.module_key)
         if family:
             schema = codec.encode_hr_template(family, schema, r.title, r.draft_version)
-        if not isinstance(schema, dict) or schema.get("kind") != r.kind or template_family(
+        if not isinstance(schema, dict) or schema.get("kind") != r.kind or (not family and template_family(
             company, name, schema.get("module")
-        ):
+        )):
             frappe.throw("تعریف تخصصی یا غیرعمومی قابل خروجی نیست.")
         _guard_literals(schema)
         payload.append({"ref": ref, "schema": schema})
