@@ -257,9 +257,12 @@ def work_reports(company, employees, first, last):
     if frappe.db.exists('DocType', 'ASOUD Checkin Review'):
         from asoud_erp.services.attendance_capture import _site_time, parse_device_time
 
-        for review in frappe.get_all('ASOUD Checkin Review', filters={**scope,
-            'status': ['in', ['pending_review', 'rejected']],
-            'occurred_at': ['between', [str(first - timedelta(days=1)), str(last + timedelta(days=2))]]},
+        # Device timestamps are normalized UTC strings, not native date fields.
+        for review in frappe.get_all('ASOUD Checkin Review', filters=[
+            ['company', '=', company], ['employee', 'in', names],
+            ['status', 'in', ['pending_review', 'rejected']],
+            ['occurred_at', '>=', str(first - timedelta(days=1))],
+            ['occurred_at', '<', str(last + timedelta(days=2))]],
             fields=['employee', 'occurred_at', 'status', 'log_type'], limit_page_length=0):
             try:
                 stamp = _site_time(parse_device_time(review.occurred_at))
