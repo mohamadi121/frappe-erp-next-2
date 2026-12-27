@@ -97,3 +97,10 @@
 ## ثبت نتیجهٔ نهایی پس از تأیید
 
 وقتی گردش‌کار سند به `Completed` می‌رسد، نهایی‌سازی/صدور سند در یک savepoint اجرا می‌شود. اگر در این مرحله خطایی رخ دهد، تغییرات به savepoint بازمی‌گردند، سند در وضعیت ناموفق ثبت می‌شود (با دلیل فارسی در `failure_reason`) و خود تأیید/تکمیل گردش‌کار حفظ می‌شود؛ خطا در Error Log ثبت می‌گردد و هیچ‌گاه بی‌صدا قورت داده نمی‌شود. این محافظت با مسیر بومی درخواست‌ها (`dispatch_native_document`) مشترک است.
+
+
+Template reads accept additive `draft=0`. The default remains the active published
+revision used for issuance; `draft=1` returns the saved design and its draft_version
+for the authorized central designer, including templates imported from Excel.
+Reading/saving drafts never changes active_revision. New orders require a valid
+published revision; existing order snapshots remain usable.

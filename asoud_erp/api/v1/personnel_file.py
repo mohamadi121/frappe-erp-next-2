@@ -285,6 +285,7 @@ def _organization(employee, row, versions=(), include_reason=False):
         "manager_mode": assigned.get("manager_mode"),
         "manager_source": "chart" if assigned else "manual" if employee.reports_to else None,
         "manager_editable": not assigned,
+        "manager_missing_reason": None if manager else assigned.get('manager_missing_reason') or 'جایگاه سازمانی تخصیص نیافته است.',
         "manager_assigned_on": manager_assignment(history, employee.reports_to),
         "manager_history": history,
         "branch": employee.branch or "",
@@ -1133,7 +1134,7 @@ def _read_only_self_file(profile):
 @frappe.whitelist()
 def get_attendance(name: str | None = None, from_date: str | None = None, to_date: str | None = None, start: int = 0,
                    page_length: int = 50, query: str | None = None, company: str | None = None,
-                   department: str | None = None, review_only: int = 0) -> dict:
+                   department: str | None = None, review_only: int = 0, include_summary: int = 1) -> dict:
     """Attendance and check-ins of one person per day, newest first, in a bounded date range."""
     from asoud_erp.services.jalali import gregorian_to_jalali, jalali_to_gregorian
     from asoud_erp.services.office_permission_scope import hr_subject_access
@@ -1159,7 +1160,8 @@ def get_attendance(name: str | None = None, from_date: str | None = None, to_dat
     if person is None:
         from asoud_erp.services.personnel_attendance import attendance_directory
 
-        return success(attendance_directory(company, first, last, start, length, query, department, bool(cint(review_only))))
+        return success(attendance_directory(company, first, last, start, length, query, department,
+            bool(cint(review_only)), bool(cint(include_summary))))
     result = {"state": "ok", "from_date": str(first), "to_date": str(last), "rows": [], "total": 0,
               "today": str(today),
               "start": start, "page_length": length, "summary": None,
@@ -1199,7 +1201,9 @@ def get_attendance(name: str | None = None, from_date: str | None = None, to_dat
         for event in row['checkins']:
             event.update(by_time.get(event['time'], {}))
     statuses = [row['status'] for row in days.values()]
-    search = str(query or "").strip().casefold()[:120]
+    from asoud_erp.services.digits import normalize_numeric_text
+
+    search = (normalize_numeric_text(str(query or "")) or "").strip().casefold()[:120]
     matching = []
     for key in sorted(days, reverse=True):
         row = days[key]

@@ -12,8 +12,9 @@ from xml.etree import ElementTree
 MAX_BYTES = 5 * 1024 * 1024
 MAX_XML_BYTES = 30 * 1024 * 1024
 MAX_ROWS = 20_000
-PROFILES = {"0.2": "request_draft_only", "0.3": "general_draft_only"}
+PROFILES = {"0.2": "request_draft_only", "0.3": "general_draft_only", "0.4": "hr_and_general_draft_only"}
 GENERAL_KINDS = ("Request", "Document")
+HR_FAMILIES = ("contract", "salary", "certificate", "introduction")
 TABS = {
     "راهنما": "topic note",
     "Manifest": "schema_id revision profile source_kind source_sha256 origin_ticket",
@@ -70,14 +71,14 @@ DICTIONARY_LABELS = {
     "Document": "سند عمومی",
 }
 BINDINGS = tuple(CHOICES["property"])
-FORM_ATTRS = set("format description color icon layout usage category execution target".split())
-SECTION_ATTRS = set("description icon color background_color collapsible collapsed".split())
+FORM_ATTRS = set("format description color icon layout usage category execution target hr_template".split())
+SECTION_ATTRS = set("description icon color background_color collapsible collapsed hr_settings".split())
 FIELD_ATTRS = set(
     ("help format min max min_length max_length min_rows max_rows style span readonly hidden visible sensitive unique "
      "icon color placeholder exclude_self link_filter fetch_from formula compare template_body time_after "
      "time_after_message after_or_equal after_or_equal_message before_or_equal before_or_equal_message not_equal "
      "not_equal_message next_day_allowed from_field to_field schedule_of max_mb max_files extensions error_message "
-     "workflow_key execution_key native_key").split()
+     "workflow_key execution_key native_key hr_settings").split()
 )
 COLUMN_ATTRS = FIELD_ATTRS - {"min_rows", "max_rows", "schedule_of", "from_field", "to_field", "template_body"}
 KEY = re.compile(r"[a-z][a-z0-9_]{0,59}")
@@ -398,7 +399,7 @@ def read_workbook(raw):
         if (metadata.get("schema_id") != "ASOUD-FORM-XLSX" or version not in PROFILES
                 or metadata.get("profile") != PROFILES[version]):
             raise WorkbookError("نسخه یا نمایه استاندارد اکسل پشتیبانی نمی‌شود.")
-        return metadata, _restore(rows, GENERAL_KINDS if version == "0.3" else ("Request",))
+        return metadata, _restore(rows, GENERAL_KINDS if version in ("0.3", "0.4") else ("Request",))
     finally:
         book.close()
 
@@ -513,7 +514,7 @@ def write_workbook(forms=(), *, kind, ticket="", source_digest="", dictionary=()
 
     if version not in PROFILES:
         raise WorkbookError("نسخه استاندارد اکسل پشتیبانی نمی‌شود.", "Manifest")
-    kinds = GENERAL_KINDS if version == "0.3" else ("Request",)
+    kinds = GENERAL_KINDS if version in ("0.3", "0.4") else ("Request",)
     choices = {**CHOICES, "kind": kinds}
     rows = _encoded(forms)
     if any(row.get("kind") not in kinds for row in rows["Forms"]):
@@ -526,7 +527,7 @@ def write_workbook(forms=(), *, kind, ticket="", source_digest="", dictionary=()
     }]
     rows["راهنما"] = [{"topic": title, "note": body} for title, body in (
         ("دامنه", ("تعریف درخواست و سند عمومی؛ ورود فقط پیش‌نویس می‌سازد. قالب تخصصی، گزارش کار و اعلان قابل ورود نیستند."
-                    if version == "0.3" else "فقط تعریف درخواست عمومی؛ ورود، فرم را منتشر نمی‌کند.")),
+                    if version in ("0.3", "0.4") else "فقط تعریف درخواست عمومی؛ ورود، فرم را منتشر نمی‌کند.")),
         ("ساختار", "ستون A فاصله است. ردیف ۵ کلید فنی، ردیف ۶ عنوان فارسی، و ردیف ۷ شروع ورود است."),
         ("ساخت اولین فرم", "در Forms: r001، ترتیب 1، نوع Request، شِمای 2. در Sections: r001، بخش main. "
          "در Fields: r001، main، description، ترتیب 1، نوع LongText."),
@@ -534,7 +535,7 @@ def write_workbook(forms=(), *, kind, ticket="", source_digest="", dictionary=()
         ("منشأ", "اطلاعات Manifest ثابت‌اند. از قالبی استفاده کنید که از همان دفتر دریافت کرده‌اید."),
         ("محدوده", "اطلاعات پرسنلی، مالی، رکوردها و پیوست عملیاتی در این فایل جای ندارند."),
     )]
-    if version == "0.3":
+    if version in ("0.3", "0.4"):
         rows["راهنما"].append({
             "topic": "نوع سند عمومی",
             "note": "در Forms برای سند عمومی از نوع Document استفاده کنید. هر تعریف، شناسهٔ سطری مستقل دارد.",
@@ -632,3 +633,72 @@ def write_workbook(forms=(), *, kind, ticket="", source_digest="", dictionary=()
     ):
         raise WorkbookError("ساختار تعریف با خروجی اکسل یکسان نیست؛ خروجی تولید نشد.")
     return content
+
+
+def encode_hr_template(family, template, title, version=0):
+    """Use the same Sections/Fields sheets; preserve specialist settings losslessly."""
+    if family not in HR_FAMILIES:
+        raise WorkbookError('این نوع قالب تخصصی هنوز در اکسل پشتیبانی نمی‌شود.')
+    articles, money = ('articles', 'comparison_rows') if family == 'salary' else ('clauses', 'salary_rows')
+    sections = []
+    for i, article in enumerate(template[articles], 1):
+        sections.append({'id': f'article_{i}', 'title': article['title'],
+            'hr_settings': {k: v for k, v in article.items() if k not in ('title', 'body')},
+            'fields': [{'key': f'body_{i}', 'type': 'Display', 'label': 'متن ماده',
+                        'template_body': article['body']}]})
+    label = 'name' if family == 'contract' else 'title'
+    sections.append({'id': 'pay_items', 'title': 'اقلام حقوق و نگاشت داده', 'fields': [
+        {'key': f'pay_{i}', 'type': 'Money', 'label': row[label],
+         'hr_settings': {k: v for k, v in row.items() if k != label}}
+        for i, row in enumerate(template.get(money, []), 1)]})
+    if family == 'introduction':
+        sections.pop()
+    return {'kind': 'Document', 'schema_version': 2, 'module': 'HR', 'title': title,
+        'hr_template': {'family': family, 'expected_version': version,
+                        'settings': {k: v for k, v in template.items() if k not in (articles, money, 'title')}},
+        'sections': sections}
+
+
+def decode_hr_template(schema):
+    if set(schema) != {'kind', 'schema_version', 'module', 'title', 'hr_template', 'sections'}:
+        raise ValueError('تنظیمات اضافی قالب تخصصی پشتیبانی نمی‌شود.')
+    meta = schema['hr_template']
+    if (not isinstance(meta, dict) or set(meta) != {'family', 'expected_version', 'settings'}
+            or meta['family'] not in HR_FAMILIES or not isinstance(meta['settings'], dict)
+            or type(meta['expected_version']) is not int or meta['expected_version'] < 0
+            or schema['kind'] != 'Document' or schema['module'] != 'HR' or schema['schema_version'] != 2):
+        raise ValueError('تنظیمات تخصصی یا نسخهٔ قالب معتبر نیست.')
+    contract = meta['family'] == 'contract'
+    articles, money = ('articles', 'comparison_rows') if meta['family'] == 'salary' else ('clauses', 'salary_rows')
+    result = dict(meta['settings'])
+    result[articles], result[money] = [], []
+    if contract:
+        result['title'] = schema['title']
+    seen_money = False
+    for section in schema['sections']:
+        if section['id'] == 'pay_items':
+            if seen_money or set(section) != {'id', 'title', 'fields'}:
+                raise ValueError('بخش اقلام حقوقی تکراری یا نامعتبر است.')
+            seen_money = True
+            for field in section['fields']:
+                if set(field) != {'key', 'type', 'label', 'hr_settings'} or field['type'] != 'Money':
+                    raise ValueError('تنظیمات قلم حقوقی معتبر نیست.')
+                result[money].append({**field['hr_settings'], 'name' if contract else 'title': field['label']})
+        else:
+            if set(section) != {'id', 'title', 'hr_settings', 'fields'} or len(section['fields']) != 1:
+                raise ValueError('ساختار مادهٔ سند معتبر نیست.')
+            field = section['fields'][0]
+            if set(field) != {'key', 'type', 'label', 'template_body'} or field['type'] != 'Display':
+                raise ValueError('متن ماده باید در فیلد نمایشی ثبت شود.')
+            result[articles].append({**section['hr_settings'], 'title': section['title'], 'body': field['template_body']})
+    if not seen_money and meta['family'] != 'introduction':
+        raise ValueError('بخش اقلام حقوقی یافت نشد.')
+    for key in (articles, money):
+        ids = [row.get('id') for row in result[key]]
+        if len(set(ids)) != len(ids):
+            raise ValueError('شناسهٔ ماده یا قلم حقوقی تکراری است.')
+    if meta['family'] == 'introduction':
+        if seen_money:
+            raise ValueError('معرفی‌نامه بخش اقلام حقوقی ندارد.')
+        result.pop(money)
+    return meta['family'], result, meta['expected_version']

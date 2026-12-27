@@ -73,3 +73,19 @@ ID and revision when retrying, and use a new request ID after a revision
 conflict and reload. The endpoint creates no Payroll Entry or Salary Slip and
 does not submit the draft.
 
+
+### Native fixed-pay draft (additive)
+The compensation read response additionally returns `can_edit_fixed` and `fixed_drafts`.
+Each draft has name, salary_structure, from_date, base, variable, currency, revision,
+can_edit and components [{salary_component,type,amount,variable}]. A null amount is
+unknown/formula-based; a numeric string `0` is a recorded zero.
+The existing save method accepts values `{record_type:"fixed",from_date,base,variable,
+components:[{salary_component,amount}]}` plus request_id and a required change reason;
+name/revision edit only a draft in the same employment. Amounts are nonnegative strings.
+The service uses the effective submitted assignment as its source and clones a
+submitted/shared structure into a private draft. Existing formulas and unrelated
+components remain intact. Formula components cannot be overwritten with constants.
+Native Company, Employee and Salary Structure/Assignment permissions and HRMS
+validation remain authoritative. Nothing is submitted, paid or posted. Existing
+Additional Salary requests and old records keep their contract. Initial setup is
+still performed through the existing standard payroll configuration flow.

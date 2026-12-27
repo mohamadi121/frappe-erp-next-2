@@ -520,9 +520,13 @@ def _hourly_leaves(company, names, first, last):
     return result
 
 
-def attendance_directory(company, first, last, start, length, query=None, department=None, review_only=False):
+def attendance_directory(company, first, last, start, length, query=None, department=None, review_only=False,
+                         include_summary=True):
     from asoud_erp.api.v1 import personnel
     from asoud_erp.services.attendance_work import MINUTE_KEYS
+    from asoud_erp.services.digits import normalize_numeric_text
+    from asoud_erp.services.employment_periods import employee_periods
+    from asoud_erp.services.form_execution.exit import ended_employees
     from asoud_erp.services.personnel_directory import directory_page, page_lookups
 
     personnel._company(company)
@@ -534,7 +538,7 @@ def attendance_directory(company, first, last, start, length, query=None, depart
         frappe.throw('فیلترهای حضور و کارکرد معتبر نیستند.')
     all_people, cursor = [], None
     while True:
-        people, cursor = directory_page(company, 200, cursor, search=query or '', branch=None,
+        people, cursor = directory_page(company, 200, cursor, search=normalize_numeric_text(query or ''), branch=None,
             status=None, department=department, manager=True, native_manager=True, admin_profiles=[], own=[])
         all_people.extend(item for item in people if item[3])
         if not cursor or cursor.startswith('legacy:'):
@@ -543,6 +547,27 @@ def attendance_directory(company, first, last, start, length, query=None, depart
     employees = frappe.get_all('Employee', filters={'company': company, 'name': ['in', names]},
         fields=['name', 'company', 'default_shift', 'holiday_list', 'date_of_joining', 'relieving_date', 'status'],
         limit_page_length=0) if names else []
+    # Subsequent pages can reuse the totals already displayed by the client.
+    # Review filtering still requires all reports; never paginate before it.
+    if not include_summary and not review_only:
+        ended = ended_employees(company, names)
+        eligible = set()
+        for employee in employees:
+            periods, issue = employee_periods(employee.date_of_joining, employee.relieving_date,
+                employee.status, getdate(), exit_ended=employee.name in ended)
+            if first <= min(last, getdate()) and (issue or any(
+                p['start'] <= min(last, getdate()) and (p['end'] is None or p['end'] >= first) for p in periods
+            )):
+                eligible.add(employee.name)
+        selected = [item for item in all_people if item[3].name in eligible]
+        page = selected[start:start + length]
+        page_names = {item[3].name for item in page}
+        reports = work_reports(company, [e for e in employees if e.name in page_names], first, last)
+        context = page_lookups(company, page)
+        return {'state': 'ok' if selected else 'not_recorded', 'company': company, 'today': str(getdate()),
+            'from_date': str(first), 'to_date': str(last), 'total': len(selected), 'start': start,
+            'page_length': length, 'rows': [dict(personnel._row(person, employee=employee, page_context=context),
+                work_summary=reports[employee.name]['work_summary']) for _, _, person, employee in page]}
     reports = work_reports(company, employees, first, last)
     selected = [item for item in all_people if reports.get(item[3].name, {}).get('rows')]
     if review_only:

@@ -112,6 +112,7 @@ if __name__ == "__main__":
             elif doc_kind == "salary_change_orders":
                 from asoud_erp.api.v1 import salary_change_orders as api
 
+                api.save_salary_change_order_template(company=company, template=api.default_template())
                 api.publish_salary_change_order_template(company=company)
                 saved = api.save_salary_change_order(
                     company=company,

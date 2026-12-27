@@ -161,3 +161,32 @@ class TestFormExcel(FrappeTestCase):
         self.assertEqual(after.active_revision, baseline.active_revision)
         self.assertEqual(after.draft_json, baseline.draft_json)
         self.assertEqual(frappe.db.get_value("ASOUD Form Revision", after.active_revision, "schema_json"), revision)
+
+
+    def test_hr_templates_preview_version_replay_and_company_scope(self):
+        from asoud_erp.api.v1 import employment_contracts, salary_change_orders
+
+        content = form_excel.get_template(self.office, include_hr=1)['data']['content']
+        preview = form_excel.preview_workbook(self.office, content)['data']
+        self.assertEqual(preview['errors'], [])
+        self.assertEqual(len(preview['forms']), 4)
+        with self.assertRaises(frappe.PermissionError):
+            form_excel.preview_workbook(self.other, content)
+        frappe.defaults.set_user_default('company', self.other, user='Administrator')
+        try:
+            self.assertTrue(form_excel.preview_workbook(self.other, content)['data']['errors'])
+        finally:
+            frappe.defaults.set_user_default('company', self.office, user='Administrator')
+        # Salary orders are ASOUD Form Entry records, not a separate DocType.
+        before = {dt: frappe.db.count(dt) for dt in ('Contract', 'ASOUD Form Entry', 'ASOUD Workflow Request')}
+        result = form_excel.commit_workbook(self.office, content, preview['confirmation'])['data']
+        self.assertEqual(len(result['forms']), 4)
+        self.assertTrue(form_excel.commit_workbook(self.office, content, preview['confirmation'])['data']['replayed'])
+        self.assertEqual(before, {dt: frappe.db.count(dt) for dt in before})
+        for item in result['forms']:
+            self.assertFalse(frappe.db.get_value('ASOUD Form', item['name'], 'active_revision'))
+        exported = form_excel.export_workbook(self.office, [r['name'] for r in result['forms']])['data']['content']
+        self.assertFalse(form_excel.preview_workbook(self.office, exported)['data']['errors'])
+        salary_change_orders.save_salary_change_order_template(self.office, template=salary_change_orders.default_template())
+        self.assertTrue(form_excel.preview_workbook(self.office, exported)['data']['errors'])
+        self.assertEqual(frappe.db.get_value('ASOUD Form', employment_contracts._template_name(self.office), 'draft_version'), 1)

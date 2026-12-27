@@ -543,3 +543,27 @@ class TestOrganization(APITestCase):
         chart = organization.get_chart(self.company)["data"]
         linked = next(r for r in chart["rows"] if r["code"] == position["code"])
         self.assertEqual(linked["department"], new_title)
+
+
+    def test_confirmed_legacy_labels_keep_ids_and_reject_shared_titles(self):
+        from asoud_erp.services.organization_designations import legacy_review
+
+        setup_tenancy()
+        title = 'Legacy ' + uuid4().hex[:8]
+        designation = frappe.get_doc({'doctype': 'Designation', 'designation_name': title}).insert()
+        employee = frappe.get_doc({'doctype': 'Employee', 'first_name': 'Legacy local', 'gender': 'Male',
+            'date_of_birth': '1990-01-01', 'date_of_joining': '2020-01-01',
+            'company': self.company, 'designation': designation.name}).insert()
+        changes = [{'name': designation.name, 'previous': title, 'title': 'کارشناس قدیمی'}]
+        with self.assertRaises(frappe.ValidationError):
+            organization.save_designation(self.company, changes=changes)
+        foreign = frappe.get_doc({'doctype': 'Employee', 'first_name': 'Legacy foreign', 'gender': 'Male',
+            'date_of_birth': '1990-01-01', 'date_of_joining': '2020-01-01',
+            'company': SECOND_COMPANY, 'designation': designation.name}).insert()
+        self.assertFalse(next(r for r in legacy_review(self.company) if r['name'] == designation.name)['can_correct'])
+        with self.assertRaises(frappe.PermissionError):
+            organization.save_designation(self.company, changes=changes, confirmed=1)
+        frappe.db.set_value('Employee', foreign.name, 'designation', None)
+        organization.save_designation(self.company, changes=changes, confirmed=1)
+        self.assertEqual(frappe.db.get_value('Employee', employee.name, 'designation'), designation.name)
+        self.assertEqual(frappe.db.get_value('Designation', designation.name, 'designation_name'), 'کارشناس قدیمی')

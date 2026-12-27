@@ -5,7 +5,7 @@ from typing import Any
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, now_datetime, nowdate
+from frappe.utils import cint, getdate, now_datetime, nowdate
 
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services import erp_documents
@@ -83,16 +83,23 @@ def _letterhead(company: str) -> str | None:
 
 
 @frappe.whitelist()
-def get_salary_change_order_template(company: str) -> dict:
+def get_salary_change_order_template(company: str, draft: int = 0) -> dict:
     erp_documents.require_roles(HR_ROLES, company)
     require_company(company)
     name = _template_form_name(company)
     if not name or not frappe.db.exists("ASOUD Form", name):
         return success({"template": None})
     doc = frappe.get_doc("ASOUD Form", name)
+    if cint(draft):
+        schema = json.loads(doc.draft_json) if doc.draft_json else None
+        if schema is not None:
+            schema["revision"] = doc.draft_version
+        return success({"template": schema})
     if not doc.active_revision:
         return success({"template": None})
     rev = frappe.get_doc("ASOUD Form Revision", doc.active_revision)
+    if rev.form != doc.name:
+        frappe.throw(_("نسخهٔ منتشرشده متعلق به این قالب نیست."))
     schema = json.loads(rev.schema_json)
     schema["revision"] = rev.version
     return success({"template": schema})
@@ -153,14 +160,15 @@ def publish_salary_change_order_template(company: str, revision: int = 0) -> dic
     require_company(company)
     name = _template_form_name(company)
     if not name or not frappe.db.exists("ASOUD Form", name):
-        save_salary_change_order_template(company, 0, default_template())
-        name = _template_form_name(company)
+        frappe.throw(_("ابتدا قالب حکم را در فرم‌ساز مرکزی طراحی و ذخیره کنید."))
     doc = frappe.get_doc("ASOUD Form", name)
     if int(revision) != 0 and int(revision) != doc.draft_version:
         frappe.throw(
             _("این قالب توسط کاربر دیگری تغییر کرده است؛ اطلاعات را تازه کنید.")
         )
-    schema_json = doc.draft_json or json.dumps(default_template(), ensure_ascii=False)
+    if not doc.draft_json:
+        frappe.throw(_("پیش‌نویس قالب حکم ثبت نشده است."))
+    schema_json = doc.draft_json
     version = int(frappe.db.count("ASOUD Form Revision", {"form": doc.name})) + 1
     rev = frappe.get_doc({
         "doctype": "ASOUD Form Revision",
@@ -566,14 +574,14 @@ def save_salary_change_order(
         form_doc = frappe.get_doc("ASOUD Form", t_name)
         if form_doc.active_revision:
             rev_doc = frappe.get_doc("ASOUD Form Revision", form_doc.active_revision)
+            if rev_doc.form != form_doc.name:
+                frappe.throw(_("نسخهٔ منتشرشده متعلق به این قالب نیست."))
             template_snapshot = json.loads(rev_doc.schema_json)
             template_snapshot["revision"] = rev_doc.version
         else:
-            template_snapshot = default_template()
-            template_snapshot["revision"] = 1
+            frappe.throw(_("برای صدور حکم جدید، قالب حکم را در فرم‌ساز مرکزی منتشر کنید."))
     else:
-        template_snapshot = default_template()
-        template_snapshot["revision"] = 1
+        frappe.throw(_("برای صدور حکم جدید، قالب حکم را در فرم‌ساز مرکزی منتشر کنید."))
 
     if isinstance(values, str):
         try:

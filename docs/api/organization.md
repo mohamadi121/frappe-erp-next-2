@@ -258,3 +258,13 @@ Employee Transfer for a change of legal employer and native Employee Promotion f
 an independently approved HRMS transaction. Chart placement applies only within
 the current employer. The existing direct-manager task handling runs in the same
 transaction after Employee validation.
+
+### Review legacy designation labels
+`list_designations` adds `legacy` [{name,designation_name,can_correct,reason}] for
+managers. `save_designation(company,changes,confirmed=1)` accepts up to 50
+{name,previous,title} corrections. Titles must be Persian; stale labels fail.
+Native Designation IDs, Employee links and chart links remain unchanged. Any
+Designation used by another Company's Employees, setup or chart is blocked.
+Normal `save_designation(company,title)` and office-specific choices are unchanged.
+The bulk change requires existing HR/System management and native write permission
+and records the confirmed old/new labels in the security audit.
