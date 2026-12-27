@@ -5,7 +5,14 @@ from uuid import uuid4
 import frappe
 
 from asoud_erp.api.v1 import hr
-from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, APPROVER_USER, EMPLOYEE_USER, APITestCase
+from asoud_erp.integration_tests.fixtures import (
+    ACCOUNTANT_USER,
+    APPROVER_USER,
+    EMPLOYEE_USER,
+    APITestCase,
+    _employee,
+    _user,
+)
 from asoud_erp.integration_tests.test_secretariat_member_eligibility import _row
 from asoud_erp.services import communication_access as access
 from asoud_erp.services.office_permission_profiles import normalize
@@ -33,19 +40,23 @@ class TestCommunicationAccess(APITestCase):
         frappe.defaults.set_user_default('company', 'another-office')
         self.assertFalse(doc.has_permission('read'))
         self.assertNotIn(self.name, [x.name for x in hr.list_communications()['data']])
-        self.assertEqual(hr.get_dashboard()['data']['unread_communications'], 0)
+        with self.assertRaises(frappe.PermissionError):
+            hr.get_dashboard()
         frappe.set_user(ACCOUNTANT_USER)
         self.assertFalse(doc.has_permission('read'))
 
     def test_dashboard_counts_only_valid_current_office_and_personal_unread(self):
+        frappe.set_user('Administrator')
         label = 'Phase22-' + uuid4().hex
         actor = label + '@example.invalid'
         other = 'other-' + actor
         office_b = _row('Company', name=label, company_name=label, abbr=label[-7:]).name
         for user in (actor, other):
-            _row('User', name=user, email=user, enabled=1, user_type='System User')
-            _row('Employee', company=self.company, user_id=user, status='Active')
-        _row('User Permission', user=actor, allow='Company', for_value=office_b, apply_to_all_doctypes=1)
+            _user(user, ['Employee'])
+            _employee(user, 'Communication Reader')
+        for company in (self.company, office_b):
+            frappe.get_doc(doctype='User Permission', user=actor, allow='Company',
+                           for_value=company, apply_to_all_doctypes=1).insert()
 
         def directive(recipient, read_at=None):
             parent = _row(access.COMMUNICATION, company=self.company, sender=APPROVER_USER,

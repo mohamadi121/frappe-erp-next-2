@@ -10,6 +10,7 @@ Workflow lists, scope and online operation recovery: [workflow operations](workf
 
 Person registration and personnel code: [shared person identity](person_identity.md).
 Personnel registration and verified identity search: [HR onboarding](hr_onboarding.md).
+Office-scoped HR home and personal employment: [HR home](hr.md).
 
 Organisation settings: [secretariat directory](secretariats.md).
 For directives, completed mutation receipts return a minimal acknowledgement only

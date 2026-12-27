@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Preserve the selected correspondence office when counting unread messages on HR home. Align HR integration fixtures with native Company/Employee permissions and the nullable manager dashboard contract. No migration required.
+
+- Align HR home and personal employment with office permissions; localize unknown attendance policy/request data, validate holiday coverage, group night evidence/hourly leave, and expose whole-period day filters and per-metric partial totals. Preserve native records, snapshots and review receipts. Deploy with the paired Flutter app; no migration or new financial policy.
 - HR completion: expose existing salary action permissions; load fixed-pay source by effective date, preserve omitted/zero/formula values and reject stale source/date conflicts; preview and audit office-only shared designation replacement without renaming/deleting native titles.
 - Clarify Excel 0.4 contract/renewal/addendum shared draft coverage. No editable work-report/notification definition or approved company attendance-policy source exists; both require product decisions. No new defaults or payroll calculations.
 - Correct the personnel attendance E2E success actor to the fixture with native HR permissions and retain an explicit denied actor assertion. Other existing main E2E failures (workflow/cleanup, request error text, receipts and Desk Journal Entry) are outside this package.

@@ -5,7 +5,7 @@ the session user**. Check-in capture accepts the original company and Employee I
 only to verify the employment selected when the device recorded the event. The
 Employee must belong to a company the session can access and must match the
 session's selected office when one is set. A user without exactly one eligible
-active Employee gets `PermissionError`. Document operations also check the
+active Employee in the selected office gets `PermissionError`. Document operations also check the
 document company when present. The HR review methods below use reviewer permissions
 and an explicit company. HRMS keeps its own rules
 (leave balances, holidays, approvers, accounting of advances and claims).
@@ -133,3 +133,6 @@ With `report=1`, it returns the same dossier attendance report documented in
 [personnel_file.md](personnel_file.md#monthly-work-report-additive), authorized solely
 for the active session Employee. The app requests the Jalali month and displays the
 server minute summary. Network failures are errors with retry, not empty attendance.
+
+
+Personal attendance and check-in reads enforce native Employee/document permissions and existing office/branch subject scope. `list_my_checkin_reviews` includes approved receipts as well as pending/rejected ones; native check-ins add the receipt `status` alongside `request_id`. Consumers deduplicate by `request_id` and use native `attendance` to distinguish processed logs. `list_my_attendance(report=1)` shares the dossier report, including per-metric partial totals and explicit state. No new queue or storage is introduced.
