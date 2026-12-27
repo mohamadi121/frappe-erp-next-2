@@ -268,3 +268,5 @@ Designation used by another Company's Employees, setup or chart is blocked.
 Normal `save_designation(company,title)` and office-specific choices are unchanged.
 The bulk change requires existing HR/System management and native write permission
 and records the confirmed old/new labels in the security audit.
+
+Organization role checks use existing office-native roles for managed accounts, matching HR home. Existing Company read permission and company access remain required; no assignments or permissions are added.

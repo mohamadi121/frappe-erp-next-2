@@ -8,6 +8,7 @@ General request and document definitions: [batch Excel import/export](form_excel
 
 Person registration and personnel code: [shared person identity](person_identity.md).
 Personnel registration and verified identity search: [HR onboarding](hr_onboarding.md).
+Office-scoped HR home and personal employment: [HR home](hr.md).
 
 Organisation settings: [secretariat directory](secretariats.md).
 For directives, completed mutation receipts return a minimal acknowledgement only

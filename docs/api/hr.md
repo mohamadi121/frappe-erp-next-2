@@ -1,0 +1,9 @@
+# HR home — `asoud_erp.api.v1.hr`
+
+`get_dashboard(company?)` is a read endpoint. The explicit accessible company, then the selected office, determines scope; without either, only a unique active employment supplies a company. An authorized office manager does not need an Employee. Ambiguous personal employment is never selected arbitrarily.
+
+The existing success envelope adds `company`, `access` (personnel, organization, attendance, references, leave_requests), `office_roles` and `employment_state` (linked/unlinked/ambiguous). `employee` may be null. Existing `manager_access`, `today_report`, `pending_tasks`, `unread_notifications`, `unread_communications` remain. Counts are server facts; communications/tasks are office-scoped and notifications remain personal. Capabilities reflect existing role, office and native document guards; they do not grant rights.
+
+`get_my_profile()` keeps its signature and selects the unique active employment in the current office, checking company and native Employee read permission. Missing or ambiguous employment is an explicit error. Foreign company access is denied. Organization read/write now uses the same existing office role source as the home page.
+
+Deploy together with the Flutter client. No schema migration or new permission assignment is required.

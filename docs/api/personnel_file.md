@@ -395,3 +395,12 @@ uses the full authorized population. Numeric search normalizes Persian/Arabic di
 Organization adds nullable manager_missing_reason, explaining missing assignment,
 parent position or manager occupant. Existing native reports_to and chart ownership
 remain authoritative.
+
+
+### HR final consistency
+
+`get_attendance` adds optional `day_filter=all|excess|deficit|review` for a single person. Filtering precedes pagination; `work_summary` remains the whole period. Each summary adds `partial_metrics` keyed by the six minute metrics. `request_warnings` contains `{name,label}` for historical requests whose date cannot be resolved; these do not invalidate unrelated days. Direct reads require the existing Employee, Attendance and Employee Checkin scope/permissions. `can_request` requires a unique active self-employment in the selected company; no on-behalf authorization is introduced.
+
+Holiday zero requires a Holiday List covering the date and no attendance, check-in or pending review. Night evidence and hourly ledger intervals are assigned through effective native shift windows. Half-day plus hourly overlap without a defined half-day interval is unknown. Approved overtime requires an explicit eligible interval policy; overlapping the whole attendance interval is insufficient. No such company policy, rounding/cap source, paid-break rule or mission-hours rule is currently configured in this extension. Native shift duration remains the base duty; no invented break, cap, rounding, mission credit or payment multiplier is applied.
+
+Completed overtime requests retain the request/entry/revision/instance/snapshot bindings. Reads are scoped to company and selected employees and use keyset batches of 500; the effective work date is resolved from frozen mappings and completed responses before period filtering. Creation dates cannot replace that date because approved responses can correct it. Unknown historical dates are reported separately. Cancellation is reflected by submitted ledger and completed-request predicates on the next read.
