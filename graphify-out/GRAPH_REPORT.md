@@ -1,7 +1,7 @@
 # Graph Report - workflow-completion-backend  (2026-12-28)
 
 ## Corpus Check
-- 1089 files · ~781,319 words
+- 1089 files · ~781,325 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 6 file(s) not represented in the graph (top: (none) 4, .in 1, .lock 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0bdf6d72`
+- Built from commit: `e1489c64`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -550,22 +550,22 @@
 10. `company()` - 112 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Field catalog metadata` --references--> `connect_workflow_stages()`  [INFERRED]
-  docs/api/workflow-condition.md → asoud_erp/api/v1/workflow.py
-- `Findings and minimal repair` --references--> `save_stage_routes()`  [INFERRED]
-  docs/audits/approval-destinations-2026-11-11.md → asoud_erp/api/v1/workflow.py
-- ``workflow.simulate_workflow` (POST)` --references--> `simulate_workflow()`  [INFERRED]
-  docs/api/workflow-check.md → asoud_erp/api/v1/workflow.py
+- `برنامهٔ انتشار و تطبیق داده‌ها` --references--> `ensure_insurance_fields()`  [INFERRED]
+  docs/arch04-personnel-data.md → asoud_erp/services/insurance_metadata.py
+- `تکمیل پس از تحویل آزمایشی` --references--> `save_party()`  [INFERRED]
+  docs/person-identity-implementation.md → asoud_erp/api/v1/party.py
 - `Tests` --references--> `structural_issues()`  [INFERRED]
   docs/api/workflow-check.md → asoud_erp/services/workflow_contract.py
-- `ویرایش کاتالوگ مشترک` --references--> `save_catalog_layout()`  [INFERRED]
-  docs/api/access-profiles.md → asoud_erp/api/v1/access_profiles.py
+- `سرور` --references--> `submit_form()`  [INFERRED]
+  docs/audits/automatic-actions-2026-11-11.md → asoud_erp/api/v1/forms.py
+- `Field catalog metadata` --references--> `connect_workflow_stages()`  [INFERRED]
+  docs/api/workflow-condition.md → asoud_erp/api/v1/workflow.py
 
 ## Import Cycles
 - 2-file cycle: `asoud_erp/api/v1/workflow_request.py -> asoud_erp/api/v1/workflow_runtime.py -> asoud_erp/api/v1/workflow_request.py`
-- 2-file cycle: `asoud_erp/services/access_catalog_layout.py -> asoud_erp/services/office_permission_profiles.py -> asoud_erp/services/access_catalog_layout.py`
 - 2-file cycle: `asoud_erp/api/v1/personnel.py -> asoud_erp/services/personnel_documents.py -> asoud_erp/api/v1/personnel.py`
 - 2-file cycle: `asoud_erp/api/v1/personnel_file.py -> asoud_erp/services/personnel_documents.py -> asoud_erp/api/v1/personnel_file.py`
+- 2-file cycle: `asoud_erp/services/access_catalog_layout.py -> asoud_erp/services/office_permission_profiles.py -> asoud_erp/services/access_catalog_layout.py`
 - 3-file cycle: `asoud_erp/api/v1/personnel.py -> asoud_erp/services/personnel_documents.py -> asoud_erp/api/v1/personnel_file.py -> asoud_erp/api/v1/personnel.py`
 - 3-file cycle: `asoud_erp/api/v1/personnel_file.py -> asoud_erp/services/personnel_bank.py -> asoud_erp/services/personnel_documents.py -> asoud_erp/api/v1/personnel_file.py`
 - 5-file cycle: `asoud_erp/api/v1/forms.py -> asoud_erp/api/v1/workflow_request.py -> asoud_erp/api/v1/workflow_runtime.py -> asoud_erp/services/workflow_task_recovery.py -> asoud_erp/services/workflow_user_action.py -> asoud_erp/api/v1/forms.py`
@@ -2285,16 +2285,16 @@ Nodes (4): Acceptance evidence, Approval destinations verification — 2026-11-1
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `success()` connect `success` to `hr.py`, `get_personnel_file`, `role_management.py`, `services/personnel_bank.py`, `v1/personnel_file.py`, `base64`, `personnel.py`, `failure`, `projects.py`, `run_financial_report`, `support.py`, `save_contract_draft`, `save_form`, `forms.py`, `form_excel.py`, `services/onboarding.py`, `complete_workflow_task`, `v1/hiring_orders.py`, `whitelist`, `directive_access.py`, `.create`, `company`, `hashlib`, `workflow_user_action.py`, `person_identity.py`, `setup.py`, `require_company`, `request_attachments.py`, `act`, `hr_self_service.py`, `personnel_insurance.py`, `frappe`, `TestRecovery`, `TestSecretariats`, `user_access.py`, `APITestCase`, `v1/employment_certificates.py`, `save_chart`, `directives.py`, `list_my_workflow_tasks`, `organization.py`, `_mutation`, `calendar.py`, `v1/personnel_introduction_letters.py`, `.login`, `test_directive_paging.py`, `workflow_request.py`, `services/secretariat_coverage.py`, `personnel_representation.py`, `get_attendance`, `get_record`, `TestAccountOps`, `workflow_excel.py`, `auth.py`, `send_employee_invitation`, `v1/secretariat_members.py`, `dashboard.py`, `employment_contracts.py`, `add_request_comment`, `save_contract`, `get_workflow_design`, `services/workflow_wait.py`, `save_stage_routes`, `active_employee`, `v1/first_office_setup.py`, `access_profiles.py`, `manifest`, `v1/secretariat_workflows.py`, `create_account`, `save_stage_settings`, `get_workflow_instance`, `arch05_disposable_lab.py`, `TestHRSelfService`, `start_workflow_instance`?**
-  _High betweenness centrality (0.037) - this node is a cross-community bridge._
+  _High betweenness centrality (0.033) - this node is a cross-community bridge._
 - **What connects `PYTHONPATH`, `asoud_erp`, `API route: request` to the rest of the system?**
   _622 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `hr.py` be split into smaller, more focused modules?**
   _Cohesion score 0.12195121951219512 - nodes in this community are weakly interconnected._
 - **Why does `APITestCase` connect `APITestCase` to `automatic_action_metadata.py`, `base64`, `TestRequestList`, `personnel.py`, `projects.py`, `run_financial_report`, `support.py`, `TestDocumentTemplates`, `setup_tenancy`, `save_contract_draft`, `save_form`, `test_phase_a_acceptance.py`, `complete_workflow_task`, `v1/hiring_orders.py`, `automatic_action_runtime.py`, `whitelist`, `.create`, `tests/test_ai_assistant.py`, `company`, `setup.py`, `.submit_confidential`, `require_company`, `TestOpenTasksScope`, `act`, `TestDirectiveStartProgressAndReminders`, `CertificateCase`, `TestRequestVoid`, `CommentVisibilityCase`, `frappe`, `TestSecretariats`, `v1/employment_certificates.py`, `record`, `save_chart`, `make_event`, `ensure_system_templates`, `DocumentRunAccessTest`, `make_definition`, `TestPersonnelIdentityForms`, `_mutation`, `ensure_erpnext_base_data`, `test_confidential_fields.py`, `v1/personnel_introduction_letters.py`, `.login`, `TestFormRecordSources`, `personnel_representation.py`, `.day`, `UnlinkedWorkflowAccessTest`, `TestModuleRollback`, `TestPartyCompanyScope`, `TestAccountOps`, `TestDesignGuard`, `.approve_form`, `open_builtin`, `form_execution/__init__.py`, `.submit`, `run`, `dashboard.py`, `TestSecurityRecordAccess`, `add_request_comment`, `TestWorkflowAccess`, `get_workflow_design`, `TestSetupReset`, `_row`, `save_stage_routes`, `TestPartyWriteCompanyScope`, `execute_mutation`, `TestFirstOfficeError`, `_NonPersianFailingExecutor`, `manifest`, `v1/secretariat_workflows.py`, `TestVoidThroughSyncQueue`, `TestWorkflowStartPhase3`, `TestSyncReplayPilot`, `save_stage_settings`, `success`, `arch05_disposable_lab.py`, `TestHRSelfService`, `TestSpecialisedCompletionGuard`, `start_workflow_instance`, `TestRequestCompanyScope`?**
-  _High betweenness centrality (0.032) - this node is a cross-community bridge._
+  _High betweenness centrality (0.027) - this node is a cross-community bridge._
 - **Should `get_personnel_file` be split into smaller, more focused modules?**
   _Cohesion score 0.09565217391304348 - nodes in this community are weakly interconnected._
-- **Why does `complete_workflow_task()` connect `complete_workflow_task` to `normalize_form_response`, `to_persian_digits`, `base64`, `daily_work.py`, `TestDocumentTemplates`, `save_contract_draft`, `save_form`, `test_phase_a_acceptance.py`, `_activate_stage`, `v1/hiring_orders.py`, `.create`, `company`, `workflow_secretariat_members.py`, `hashlib`, `tests/__init__.py`, `workflow_user_action.py`, `_validate`, `TestOpenTasksScope`, `act`, `demo/seed.py`, `TestRequestVoid`, `frappe`, `APITestCase`, `v1/employment_certificates.py`, `TestReceiptConfirmation`, `request_lookup.py`, `.submit`, `list_my_workflow_tasks`, `make_definition`, `json`, `v1/personnel_introduction_letters.py`, `workflow_request.py`, `tests/test_workflow_approval_quorum.py`, `organization_reporting.py`, `.day`, `tests/test_stage_supplementary_form.py`, `workflow_excel.py`, `test_workflow_history.py`, `.approve_form`, `form_execution/__init__.py`, `.submit`, `TestASOUDWorkflowRequest`, `TestWorkflowAccess`, `base.py`, `_row`, `_NonPersianFailingExecutor`, `process_workflow_deadlines`, `._submit_and_approve`, `.approve`, `save_stage_settings`, `success`, `workflow_step_validation.py`, `TestSpecialisedCompletionGuard`, `start_workflow_instance`, `workflow_company`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `make_definition()` connect `make_definition` to `automatic_action_metadata.py`, `base64`, `setup_tenancy`, `save_contract_draft`, `save_form`, `test_phase_a_acceptance.py`, `forms.py`, `complete_workflow_task`, `v1/hiring_orders.py`, `company`, `require_company`, `TestOpenTasksScope`, `act`, `CertificateCase`, `TestRequestVoid`, `frappe`, `APITestCase`, `v1/employment_certificates.py`, `site_prep.py`, `.submit`, `json`, `test_confidential_fields.py`, `v1/personnel_introduction_letters.py`, `personnel_representation.py`, `.day`, `TestModuleRollback`, `.approve_form`, `form_execution/__init__.py`, `.submit`, `run`, `TestWorkflowAccess`, `_row`, `save_stage_routes`, `sys`, `TestSyncReplayPilot`, `.approve`, `save_stage_settings`, `TestSpecialisedCompletionGuard`, `start_workflow_instance`?**
+  _High betweenness centrality (0.027) - this node is a cross-community bridge._
 - **Should `normalize_form_response` be split into smaller, more focused modules?**
   _Cohesion score 0.08 - nodes in this community are weakly interconnected._

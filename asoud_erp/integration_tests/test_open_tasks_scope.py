@@ -96,6 +96,10 @@ class TestOpenTasksScope(APITestCase):
         self.assertEqual(paged['total'], 1)
         self.assertEqual([row['name'] for row in paged['items']], [task_a])
         self.assertIsNone(paged['next_cursor'])
+        implicit = workflow_runtime.list_my_workflow_tasks(status='Open', paged=1)['data']
+        self.assertEqual([row['name'] for row in implicit['items']], [task_a])
+        with self.assertRaises(frappe.PermissionError):
+            workflow_runtime.list_my_workflow_tasks(company=SECOND_COMPANY, all_offices=1)
         with self.assertRaises(frappe.PermissionError):
             workflow_runtime.get_workflow_instance(instance_b)
 
@@ -116,6 +120,8 @@ class TestOpenTasksScope(APITestCase):
         self.assertEqual(second['total'], 2)
         self.assertIsNone(second['next_cursor'])
         self.assertEqual(second['items'][0]['company'], self.company)
+        with self.assertRaises(frappe.PermissionError):
+            workflow.list_workflows(company=SECOND_COMPANY, paged=1)
 
     def test_done_and_cancelled_tasks_are_not_counted(self):
         definition, _ = self.make_action(self.company)
