@@ -268,3 +268,6 @@ Designation used by another Company's Employees, setup or chart is blocked.
 Normal `save_designation(company,title)` and office-specific choices are unchanged.
 The bulk change requires existing HR/System management and native write permission
 and records the confirmed old/new labels in the security audit.
+
+
+Shared legacy titles support office-only replacement through existing `save_designation`: changes with `replace: true` and a Persian title first use `preview=1`, then `confirmed=1, expected_preview=<returned token>`. Preview reports Employee/chart counts and detects concurrent changes. Existing Persian titles are reused through the existing add helper. Only current office Employee/chart/setup links move; source Designation and historical links remain. Audit is atomic with the changes. Existing unshared label corrections remain supported.

@@ -104,3 +104,6 @@ revision used for issuance; `draft=1` returns the saved design and its draft_ver
 for the authorized central designer, including templates imported from Excel.
 Reading/saving drafts never changes active_revision. New orders require a valid
 published revision; existing order snapshots remain usable.
+
+
+Read responses add `permissions`: view, issue, edit, design, approve, reject, apply_financial. These reflect the existing HR_ROLES/PAYROLL_ROLES/VIEW_ROLES gates; no roles change. Detail approval is false for workflow-owned approval. Clients must not derive issue permission from template design.

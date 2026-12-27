@@ -567,3 +567,36 @@ class TestOrganization(APITestCase):
         organization.save_designation(self.company, changes=changes, confirmed=1)
         self.assertEqual(frappe.db.get_value('Employee', employee.name, 'designation'), designation.name)
         self.assertEqual(frappe.db.get_value('Designation', designation.name, 'designation_name'), 'کارشناس قدیمی')
+
+    def test_shared_designation_replacement_preserves_foreign_office_and_source(self):
+        setup_tenancy()
+        for company in (self.company, SECOND_COMPANY):
+            if not frappe.db.exists('ASOUD Company Setup', company):
+                frappe.get_doc({'doctype': 'ASOUD Company Setup', 'company': company, 'office_type': 'Legal'}).insert()
+        source = frappe.get_doc({'doctype': 'Designation',
+            'designation_name': 'Shared Engineer ' + uuid4().hex[:8]}).insert()
+        people = []
+        for company in (self.company, SECOND_COMPANY):
+            people.append(frappe.get_doc({'doctype': 'Employee', 'first_name': 'Designation scope',
+                'company': company, 'gender': 'Male', 'date_of_birth': '1990-01-01',
+                'date_of_joining': '2020-01-01', 'designation': source.name}).insert())
+        title = 'کارشناس مشترک ' + str(uuid4().int)[:8]
+        target = organization.save_designation(self.company, title)['data']['name']
+        changes = [{'name': source.name, 'previous': source.designation_name, 'title': title, 'replace': True}]
+        frappe.set_user(HR_MANAGER_USER)
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                organization.save_designation(SECOND_COMPANY, changes=changes, preview=1)
+        finally:
+            frappe.set_user('Administrator')
+        preview = organization.save_designation(self.company, changes=changes, preview=1)['data']
+        self.assertEqual(preview['changes'][0]['employees'], 1)
+        self.assertEqual(frappe.db.get_value('Employee', people[0].name, 'designation'), source.name)
+        with self.assertRaises(frappe.ValidationError):
+            organization.save_designation(self.company, changes=changes, confirmed=1, expected_preview='stale')
+        organization.save_designation(self.company, changes=changes, confirmed=1,
+            expected_preview=preview['preview_token'])
+        self.assertEqual(frappe.db.get_value('Employee', people[0].name, 'designation'), target)
+        self.assertEqual(frappe.db.get_value('Employee', people[1].name, 'designation'), source.name)
+        self.assertEqual(frappe.db.get_value('Designation', source.name, 'designation_name'), source.designation_name)
+        self.assertEqual(frappe.db.count('Designation', {'designation_name': title}), 1)

@@ -50,8 +50,8 @@ def legacy_review(company):
     for chart in frappe.get_all('ASOUD Organization Chart', filters={'company': ['!=', company]},
         fields=['structure_json'], limit_page_length=0):
         shared.update(r.get('designation_id') for r in json.loads(chart.structure_json or '[]'))
-    return [dict(r, can_correct=r.name not in shared and frappe.has_permission('Designation', 'write', doc=r.name),
-        reason='عنوان مشترک با دفتر دیگر؛ اصلاح محلی مجاز نیست.' if r.name in shared else '') for r in rows]
+    return [dict(r, can_replace=True, shared=r.name in shared, can_correct=r.name not in shared and frappe.has_permission('Designation', 'write', doc=r.name),
+        reason='عنوان مشترک؛ فقط ارجاعات همین دفتر به عنوان فارسی منتقل می‌شوند.' if r.name in shared else '') for r in rows]
 
 
 def correct_legacy(company, changes, confirmed):
@@ -121,3 +121,93 @@ def add(company, title):
         names.add(name)
         setup.db_set("designation_ids", json.dumps(sorted(names), ensure_ascii=False))
     return {"name": name, "designation_name": title}
+
+
+def replace_preview_or_apply(company, changes, *, confirmed=False, preview=False, expected_preview=None):
+    """Review current-office links; never rename a shared native Designation."""
+    from asoud_erp.services import security_audit
+    from asoud_erp.services.personnel_native import fingerprint
+
+    if isinstance(changes, str):
+        try:
+            changes = json.loads(changes)
+        except ValueError:
+            frappe.throw('ساختار اصلاح عنوان معتبر نیست.')
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 50:
+        frappe.throw('فهرست حداکثر پنجاه عنوان لازم است.')
+    # Match the organization save lock order before computing the review token.
+    frappe.db.sql('select name from tabCompany where name=%s for update', company)
+    frappe.db.sql('select name from tabEmployee where company=%s order by name for update', company)
+    available = {r['name']: r for r in legacy_review(company)}
+    prepared, seen = [], set()
+    for change in changes:
+        if not isinstance(change, dict) or set(change) - {'name', 'previous', 'title', 'replace'}:
+            frappe.throw('ساختار اصلاح عنوان معتبر نیست.')
+        name, title = change.get('name'), change.get('title')
+        row = available.get(name) if isinstance(name, str) else None
+        if not row or name in seen or row['designation_name'] != change.get('previous'):
+            frappe.throw('عنوان تغییر کرده است؛ فهرست را دوباره دریافت کنید.')
+        replace = change.get('replace') is True
+        if not replace and not row['can_correct']:
+            frappe.throw('عنوان مشترک فقط با انتقال ارجاعات دفتر اصلاح می‌شود.')
+        if not isinstance(title, str):
+            frappe.throw('عنوان فارسی معتبر وارد کنید.')
+        title = ' '.join(title.replace('ي', 'ی').replace('ك', 'ک').split())
+        if not persian_designation(title) or len(title) > 100:
+            frappe.throw('عنوان فارسی معتبر وارد کنید.')
+        seen.add(name)
+        prepared.append({'name': name, 'previous': row['designation_name'], 'title': title, 'replace': replace})
+    moving = {r['name'] for r in prepared if r['replace']}
+    employees = frappe.get_all('Employee', filters={'company': company, 'designation': ['in', sorted(moving)]},
+        fields=['name', 'designation', 'modified'], order_by='name', limit_page_length=0) if moving else []
+    chart_name = frappe.db.get_value('ASOUD Organization Chart', {'company': company}, 'name')
+    chart = frappe.get_doc('ASOUD Organization Chart', chart_name, for_update=True) if chart_name else None
+    rows = json.loads(chart.structure_json or '[]') if chart else []
+    setup_name = frappe.db.get_value('ASOUD Company Setup', {'company': company}, 'name')
+    if not setup_name:
+        frappe.throw('ابتدا تنظیمات دفتر را تکمیل کنید.')
+    setup = frappe.get_doc('ASOUD Company Setup', setup_name, for_update=True)
+    configured = _configured(setup)
+    token = fingerprint([prepared, [dict(r, modified=str(r.modified)) for r in employees],
+        rows, chart and chart.revision, sorted(configured)])
+    summary = [{'source': r['previous'], 'target': r['title'], 'replace': r['replace'],
+        'employees': sum(e.designation == r['name'] for e in employees),
+        'positions': sum(row.get('designation_id') == r['name'] for row in rows) if r['replace'] else 0}
+        for r in prepared]
+    for employee in employees:
+        from asoud_erp.api.v1.personnel import _employee_permission
+        _employee_permission(employee.name, company, write=True)
+    if chart and any(row.get('designation_id') in moving for row in rows):
+        chart.check_permission('write')
+    if preview:
+        return {'preview_token': token, 'changes': summary}
+    if not confirmed or token != expected_preview:
+        frappe.throw('پیش‌نمایش معتبر و تأیید مدیر لازم است؛ تغییرات را دوباره بررسی کنید.')
+    frappe.db.savepoint('designation_office_replacement')
+    try:
+        targets = {r['name']: add(company, r['title'])['name'] for r in prepared if r['replace']}
+        if chart and any(row.get('designation_id') in targets for row in rows):
+            chart.check_permission('write')
+            for row in rows:
+                if row.get('designation_id') in targets:
+                    row['designation_id'] = targets[row['designation_id']]
+            chart.structure_json = json.dumps(rows, ensure_ascii=False)
+            chart.save()  # Existing validation, revision and assignment history.
+        for item in employees:
+            employee = frappe.get_doc('Employee', item.name)
+            employee.designation = targets[item.designation]
+            employee.save(ignore_version=False)
+        setup.reload()
+        configured = _configured(setup) - set(targets)
+        configured.update(targets.values())
+        setup.db_set('designation_ids', json.dumps(sorted(configured), ensure_ascii=False))
+        labels = [{k: r[k] for k in ('name', 'previous', 'title')} for r in prepared if not r['replace']]
+        if labels:
+            correct_legacy(company, labels, True)
+        security_audit.record('organization.designations.replace', company=company,
+            target_type='Company', target=company, details={'changes': prepared, 'targets': targets,
+                'employees': [r.name for r in employees]}, strict=True)
+    except Exception:
+        frappe.db.rollback(save_point='designation_office_replacement')
+        raise
+    return {'corrected': len(prepared), 'changes': summary}

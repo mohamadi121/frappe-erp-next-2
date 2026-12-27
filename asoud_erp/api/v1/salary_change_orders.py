@@ -34,6 +34,14 @@ REASONS_MAP = {
 }
 
 
+def _permissions(company, order=None):
+    hr = erp_documents.has_roles(HR_ROLES, company)
+    return {'view': erp_documents.has_roles(VIEW_ROLES, company),
+            'issue': hr, 'edit': hr, 'design': hr,
+            'approve': hr and not (order or {}).get('workflow_instance'),
+            'reject': hr, 'apply_financial': erp_documents.has_roles(PAYROLL_ROLES, company)}
+
+
 def _template_form_name(company: str) -> str | None:
     return frappe.db.get_value(
         "ASOUD Form",
@@ -88,21 +96,21 @@ def get_salary_change_order_template(company: str, draft: int = 0) -> dict:
     require_company(company)
     name = _template_form_name(company)
     if not name or not frappe.db.exists("ASOUD Form", name):
-        return success({"template": None})
+        return success({"template": None, "permissions": _permissions(company)})
     doc = frappe.get_doc("ASOUD Form", name)
     if cint(draft):
         schema = json.loads(doc.draft_json) if doc.draft_json else None
         if schema is not None:
             schema["revision"] = doc.draft_version
-        return success({"template": schema})
+        return success({"template": schema, "permissions": _permissions(company)})
     if not doc.active_revision:
-        return success({"template": None})
+        return success({"template": None, "permissions": _permissions(company)})
     rev = frappe.get_doc("ASOUD Form Revision", doc.active_revision)
     if rev.form != doc.name:
         frappe.throw(_("نسخهٔ منتشرشده متعلق به این قالب نیست."))
     schema = json.loads(rev.schema_json)
     schema["revision"] = rev.version
-    return success({"template": schema})
+    return success({"template": schema, "permissions": _permissions(company)})
 
 
 @frappe.whitelist()
@@ -447,7 +455,7 @@ def list_salary_change_orders(
 
     page = items[start : start + length]
     return success(
-        {"items": page},
+        {"items": page, "permissions": _permissions(company)},
         meta={
             "limit_start": start,
             "limit_page_length": length,
@@ -480,6 +488,7 @@ def get_salary_change_order(name: str, employee: str | None = None) -> dict:
             data["template_snapshot"]["comparison_rows"] = []
     data["name"] = entry.name
     data["company"] = entry.company
+    data["permissions"] = _permissions(entry.company, data)
     return success(data)
 
 

@@ -102,3 +102,32 @@ class TestPersonnelCompensation(APITestCase):
         frappe.set_user(self.user)
         with self.assertRaises(frappe.PermissionError):
             payroll.save_employee_compensation_record(**{**request, 'request_id': 'fixed-denied-test'})
+
+    def test_fixed_change_uses_effective_assignment_and_preserves_omitted_values(self):
+        effective = str(add_days(nowdate(), 2))
+        report = payroll.get_employee_compensation_records(self.company, self.employee,
+            effective_date=effective)['data']
+        original = frappe.get_doc('Salary Structure', STRUCTURE).as_dict()
+        created = payroll.save_employee_compensation_record(self.company, self.employee,
+            {'record_type': 'fixed', 'from_date': effective, 'variable': '0',
+             'source_revision': report['fixed_source_revision']},
+            'fixed-partial-values', reason='حفظ مقادیر تغییرنیافته')['data']
+        draft = frappe.get_doc('Salary Structure Assignment', created['name'])
+        self.assertEqual(draft.base, 1000)
+        self.assertEqual(draft.variable, 0)
+        self.assertEqual(draft.docstatus, 0)
+        copied = frappe.get_doc('Salary Structure', draft.salary_structure)
+        self.assertEqual([(r.salary_component, r.formula, r.amount) for r in copied.earnings],
+            [(r.salary_component, r.formula, r.amount) for r in original.earnings])
+        self.assertEqual(frappe.get_doc('Salary Structure', STRUCTURE).as_dict(), original)
+        with self.assertRaises(frappe.ValidationError):
+            payroll.save_employee_compensation_record(self.company, self.employee,
+                {'record_type': 'fixed', 'from_date': effective}, 'fixed-date-conflict', reason='تعارض تاریخ')
+        with self.assertRaises(frappe.TimestampMismatchError):
+            payroll.save_employee_compensation_record(self.company, self.employee,
+                {'record_type': 'fixed', 'from_date': str(add_days(nowdate(), 3)),
+                 'source_revision': 'stale'}, 'fixed-source-stale', reason='نسخه قدیمی')
+        initial = payroll.get_employee_compensation_records(self.company, self.employee,
+            effective_date=str(add_days(get_year_start(nowdate()), -1)))['data']
+        self.assertIsNone(initial['assignment'])
+        self.assertFalse(initial['can_edit_fixed'])
