@@ -15,7 +15,7 @@ class TestWorkflowVersions(APITestCase):
         start = frappe.db.get_value("ASOUD Workflow Stage",
             {"workflow_definition": original, "stage_type": "Start"}, "name")
         end = frappe.get_doc({"doctype": "ASOUD Workflow Stage", "workflow_definition": original,
-            "stage_key": uuid4().hex, "stage_type": "End", "stage_title": "پایان",
+            "stage_key": uuid4().hex, "stage_type": "End", "stage_title": "پایان", "sequence_no": 1,
             "configuration_status": "Complete", "config_json": '{"outcome":"Completed"}'}).insert()
         save_start(original, {"trigger_type": "Manual", "initiator_roles": ["System Manager"]})
         workflow.connect_workflow_stages(original, start, end.name, "ادامه")
