@@ -126,3 +126,10 @@ Both exceptions fix the employee to the session user before writing:
 - For expense claims: a default account per company on each **Expense Claim Type**.
 
 Missing configuration comes back as a `ValidationError` with HRMS's message.
+
+
+`list_my_attendance(from_date, to_date, report=0)` preserves the legacy list by default.
+With `report=1`, it returns the same dossier attendance report documented in
+[personnel_file.md](personnel_file.md#monthly-work-report-additive), authorized solely
+for the active session Employee. The app requests the Jalali month and displays the
+server minute summary. Network failures are errors with retry, not empty attendance.

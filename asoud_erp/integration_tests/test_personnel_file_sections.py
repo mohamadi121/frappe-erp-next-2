@@ -253,7 +253,8 @@ class TestPersonnelFileSections(FrappeTestCase):
         self.assertIsNone(data["rows"][0]["status"])
         self.assertEqual(data["rows"][0]["checkins"][0]["log_type_label"], "ورود")
         self.assertEqual((data["summary"]["absent"], data["summary"]["late_entries"]), (1, 1))
-        self.assertEqual(data["overtime"], {"state": "not_configured", "value": None})
+        self.assertEqual(data["overtime"], {"state": "partial", "value": None})
+        self.assertTrue(data['work_summary']['partial'])
         empty = personnel_file.get_attendance(self.person.name, from_date=other, to_date=other,
                                               start=5)["data"]
         self.assertEqual((empty["total"], empty["rows"], empty["state"]), (1, [], "ok"))
@@ -268,6 +269,64 @@ class TestPersonnelFileSections(FrappeTestCase):
         frappe.set_user(stranger)
         with self.assertRaises(frappe.PermissionError):
             personnel_file.get_attendance(self.person.name)
+
+    def test_work_totals_match_directory_dossier_and_self_and_ignore_page_length(self):
+        from asoud_erp.api.v1 import hr_self_service
+
+        first, last = add_days(nowdate(), -4), add_days(nowdate(), -3)
+        suffix = frappe.generate_hash(length=8)
+        holiday = frappe.get_doc({'doctype': 'Holiday List', 'holiday_list_name': f'Work {suffix}',
+            'from_date': first, 'to_date': nowdate()}).insert()
+        shift = frappe.get_doc({'doctype': 'Shift Type', 'name': f'Work {suffix}',
+            'start_time': '08:00:00', 'end_time': '16:00:00', 'holiday_list': holiday.name,
+            'working_hours_calculation_based_on': 'First Check-in and Last Check-out'}).insert()
+        self.change(default_shift=shift.name, holiday_list=holiday.name)
+        for day, end, hours in ((first, '18:00:00', 10), (last, '15:00:00', 7)):
+            attendance = frappe.get_doc({'doctype': 'Attendance', 'employee': self.employee.name,
+                'company': self.company, 'attendance_date': day, 'status': 'Present', 'shift': shift.name,
+                'in_time': f'{day} 08:00:00', 'out_time': f'{day} {end}', 'working_hours': hours}).insert()
+            attendance.submit()
+        report = personnel_file.get_attendance(self.person.name, first, last, page_length=1)['data']
+        total = report['work_summary']
+        self.assertEqual((total['actual_minutes'], total['excess_minutes'], total['deficit_minutes']), (1020, 120, 60))
+        self.assertEqual((len(report['rows']), report['total']), (1, 2))
+        directory = personnel_file.get_attendance(company=self.company, from_date=first, to_date=last,
+            query=self.employee.name, page_length=1)['data']
+        self.assertEqual(directory['rows'][0]['work_summary'], total)
+        frappe.set_user(self.user)
+        own = hr_self_service.list_my_attendance(first, last, report=1)['data']
+        self.assertEqual(own['work_summary'], total)
+        with self.assertRaises(frappe.PermissionError):
+            personnel_file.get_attendance(company=self.company, from_date=first, to_date=last)
+
+    def test_night_shift_checkouts_stay_on_attendance_date_at_month_boundary(self):
+        from hrms.hr.doctype.employee_checkin.employee_checkin import mark_attendance_and_link_log
+
+        from asoud_erp.services.jalali import gregorian_to_jalali, jalali_to_gregorian
+
+        year, month, _ = gregorian_to_jalali(frappe.utils.getdate())
+        next_day = str(jalali_to_gregorian(year, month, 1))
+        day = add_days(next_day, -1)
+        shift = frappe.get_doc({'doctype': 'Shift Type', 'name': f'Night {frappe.generate_hash(length=8)}',
+            'start_time': '22:00:00', 'end_time': '06:00:00'}).insert()
+        self.change(default_shift=shift.name)
+        checkins = [frappe.get_doc({'doctype': 'Employee Checkin', 'employee': self.employee.name,
+            'log_type': kind, 'time': stamp}).insert()
+            for kind, stamp in [('IN', f'{day} 22:00:00'), ('OUT', f'{next_day} 06:00:00')]]
+        attendance = mark_attendance_and_link_log(checkins, 'Present', day,
+            working_hours=8, in_time=checkins[0].time, out_time=checkins[1].time, shift=shift.name)
+        self.assertIsNotNone(attendance)
+        report = personnel_file.get_attendance(self.person.name, day, day)['data']
+        self.assertEqual(len(report['rows']), 1)
+        self.assertEqual(len(report['rows'][0]['checkins']), 2)
+        self.assertEqual(report['work_summary']['actual_minutes'], 480)
+        shift.db_set('working_hours_calculation_based_on', 'Every Valid Check-in and Check-out')
+        paired = personnel_file.get_attendance(self.person.name, day, day)['data']
+        self.assertEqual(paired['work_summary']['actual_minutes'], 480)
+        self.assertEqual(len(paired['rows'][0]['checkins']), 2)
+        attendance.cancel()
+        amended = personnel_file.get_attendance(self.person.name, day, day)['data']
+        self.assertIsNone(amended['work_summary']['actual_minutes'])
 
     def test_unscored_appraisal_has_no_score(self):
         native = frappe.new_doc("Appraisal")

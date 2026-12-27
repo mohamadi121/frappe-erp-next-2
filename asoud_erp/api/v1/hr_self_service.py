@@ -375,12 +375,16 @@ def get_my_salary_slip(name: str) -> dict:
 
 
 @frappe.whitelist()
-def list_my_attendance(from_date: str, to_date: str) -> dict:
+def list_my_attendance(from_date: str, to_date: str, report: int = 0) -> dict:
     """Submitted attendance records of the session user in a date range (at most 100 days)."""
     start, end = _validated(lambda: date_span(from_date, to_date))
     if (getdate(end) - getdate(start)).days > 100:
         frappe.throw(_("The range may cover at most 100 days"))
     employee = _me()
+    if cint(report):
+        from asoud_erp.api.v1.personnel_file import get_attendance
+
+        return get_attendance(employee.name, from_date=start, to_date=end, page_length=100)
     rows = frappe.get_all("Attendance", filters={"employee": employee.name, "company": employee.company, "docstatus": 1,
                                                  "attendance_date": ["between", [start, end]]},
                           fields=["name", "attendance_date", "status", "leave_type", "shift", "working_hours",

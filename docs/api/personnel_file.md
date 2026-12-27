@@ -288,8 +288,7 @@ The range defaults to the current Jalali month and is at most 366 days;
 (unlinked), `not_permitted`, `not_configured`. `rows[]` (one per day, newest first):
 `{date,status,status_label,late_entry,early_exit,in_time,out_time,working_hours,
 checkins:[{time,log_type,log_type_label}]}`; a day with check-ins only has
-`status: null`. `summary` covers the whole range. `overtime` is always
-`{state:"not_configured", value:null}`: HRMS v15 has no overtime record.
+`status: null`. `summary` covers the whole range. `overtime` reports `{state:"ok"|"partial", value: minutes|null}`. No payable amount is inferred.
 Errors (Persian): invalid date, end before start, range over one year.
 
 ## Writing (HR managers)
@@ -367,7 +366,22 @@ Home quick actions map to: درخواست‌ها → `workflow_request` / [reque
 
 در بخش خانواده، عملیات `settings` مقادیر `marital_status`، `marriage_date` و `family_background` را می‌پذیرد. پاسخ بیمه تکمیلی، اعضای فعال همین پرونده را در `members` و پوشش‌ها را در `rows` می‌دهد. پوشش به `provider_id`، `policy_number`، `plan`، `status`، `start_date`، `end_date`، `status_reason` و آرایهٔ `family_ids` محدود است.
 
-محاسبهٔ کارکرد ماهانه و روزانه در مرحلهٔ بعد به تقویم و شیفت مصوب، نسبت‌دادن
-تردد شب به روز کاری، قواعد استراحت، تطبیق Attendance با درخواست‌های تأییدشده
-و سیاست‌های جداگانهٔ حدمجاز و گردکردن اضافه‌کاری نیاز دارد. اکنون فقط
-`Attendance.working_hours` موجود به نمایش درمی‌آید.
+محاسبهٔ کارکرد ماهانه و روزانه از قرارداد زیر استفاده می‌کند. سیاست پرداخت،
+حدمجاز و گردکردن اضافه‌کاری همچنان نیازمند تصمیم و تنظیمات معتبر شرکت است.
+
+
+### Monthly work report (additive)
+
+`get_attendance(name?, from_date?, to_date?, start=0, page_length=50, query?, company?, department?, review_only=0)`:
+- With `name`, the existing authorized dossier remains the only detail API. An explicit `company` must match.
+- Without `name`, `company` is required. HR/System management plus Employee, Attendance and Employee Checkin read scope are required. No personal Employee is required for a manager. The existing permission-filtered personnel directory supplies the subjects and private `photo_record` references.
+- The management response contains `rows` of personnel directory records with `work_summary`, `departments` (`name`, `department_name`), total, page offset, company and date range. Search accepts name/personnel number; department and review filters precede pagination. Totals cover all matching subjects and all days, independent of page size.
+- Detail returns `person`, `can_request` (the subject is the session's own Employee), existing audit/shift fields, and `work_summary`. Daily rows add nullable integer `required_minutes`, `actual_minutes`, `excess_minutes`, `approved_minutes`, `unapproved_minutes`, `deficit_minutes`, `break_minutes`, `needs_review`, Persian `issues`, and related request references. Summary includes `review_days`, `unprocessed_days`, `partial`. A wholly unknown metric is null, never a fabricated zero. Future dates and dates outside a known employment period are excluded.
+- Both responses include `today` in the Frappe site's configured timezone, the same timezone used for native HRMS timestamps and accepted check-ins. The app aligns the current Jalali month to this server date; no device timezone is used to regroup native workdays.
+- Actual minutes come only from submitted native Attendance with valid processed evidence. Check-ins are grouped by their Attendance date, then `shift_start`, including overnight exits beyond the selected calendar day. Pending/rejected Checkin Review evidence is displayed separately and never adds actual work.
+- Effective active assignments/default shift and Shift/Employee/Company Holiday Lists determine duty; approved Leave Application full/half days and native hourly leave ledger intervals reduce it. Native working-hour policy owns breaks. Ambiguous shifts, missing calendars, incomplete employment dates, unsupported mission credit and invalid request snapshots require review.
+- Overtime uses completed requests/instances, immutable form execution mappings and completed responses. Intervals are unioned, intersected with verified worked intervals and capped by that day's surplus. Deficits never net against another day's surplus. Cancelled/voided/failed decisions are excluded on every read. No derived ledger/cache is stored.
+- No overtime payment multiplier, rounding increment or ceiling is currently configured in this project. This is a time report, not a payroll approval; adding a payment policy is a separate decision. Travel Request does not itself establish payable worked time. Legacy request snapshots that cannot safely resolve the final approved interval remain unknown/reviewable.
+- Manual entry retains `create_manual_checkins`, UUID receipt, reason/audit and processed-day guard. Existing self-owned request forms receive the selected date only for a new editable mapped field; saved drafts win. Submitting on behalf of another Employee is not authorized by the current request flow and is not silently impersonated.
+
+No new DocType, field, upload endpoint, workflow or schema migration. Deploy the paired app/backend. Native HRMS contracts checked against version-15 `Shift Type`, `Attendance`, `Travel Request` and `Travel Itinerary` definitions at https://github.com/frappe/hrms/tree/version-15/hrms/hr/doctype .
