@@ -46,10 +46,17 @@ def instance_office_clause(user, params, company=None):
     """Apply the current effective office grant to an instance query."""
     if company:
         params["company"] = company
-        return "workflow_definition IN (SELECT name FROM " + DEFINITION_TABLE + " WHERE company=%(company)s)"
-    params["permitted_companies"] = tuple(accessible_companies(user)) or ("",)
-    return ("workflow_definition IN (SELECT name FROM " + DEFINITION_TABLE
-            + " WHERE company != '' AND company IN %(permitted_companies)s)")
+        scope = "company=%(company)s"
+    else:
+        params["permitted_companies"] = tuple(accessible_companies(user)) or ("",)
+        scope = "company != '' AND company IN %(permitted_companies)s"
+    parts = ["workflow_definition IN (SELECT name FROM " + DEFINITION_TABLE + " WHERE " + scope + ")"]
+    # Legacy rows can outlive a correction to their document's office. Scope the
+    # native workflow references as well as the design before paging or counting.
+    for doctype in ("ASOUD Workflow Request", "ASOUD Form Entry", "ASOUD Internal Communication"):
+        parts.append(f"(COALESCE(reference_doctype,'') != '{doctype}' OR "
+                     f"reference_name IN (SELECT name FROM `tab{doctype}` WHERE {scope}))")
+    return "(" + " AND ".join(parts) + ")"
 
 
 def where_clause(user, company=None, status="Open"):

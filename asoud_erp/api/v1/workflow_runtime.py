@@ -1383,7 +1383,7 @@ def get_workflow_instance_summaries(names) -> dict:
             continue
         try:
             _assert_instance_access(doc)
-    except frappe.PermissionError:
+        except frappe.PermissionError:
             continue
         accessible.append(name)
     return success(_instance_summaries(accessible))
