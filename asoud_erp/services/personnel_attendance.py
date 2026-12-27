@@ -476,7 +476,8 @@ def _hourly_leaves(company, names, first, last):
         select r.name, r.values_json, r.workflow_instance, i.graph_snapshot_json, l.employee, l.from_date, l.to_date
         from `tabLeave Ledger Entry` l
         join `tabASOUD Workflow Request` r on r.name=l.transaction_name
-        join `tabASOUD Workflow Instance` i on i.name=r.workflow_instance and i.company=r.company
+        join `tabASOUD Workflow Instance` i on i.name=r.workflow_instance
+             and i.reference_doctype='ASOUD Workflow Request' and i.reference_name=r.name
         where l.company=%(company)s and l.employee in %(names)s and l.docstatus=1
           and l.transaction_type='ASOUD Workflow Request' and l.leaves<0
           and r.company=l.company and r.status='Completed' and i.status='Completed'
