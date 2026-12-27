@@ -6,6 +6,8 @@ Office cards and selection: [shared authorised scope and contact validation](off
 
 General request and document definitions: [batch Excel import/export](form_excel.md).
 
+Workflow lists, scope and online operation recovery: [workflow operations](workflow-operations.md).
+
 Person registration and personnel code: [shared person identity](person_identity.md).
 Personnel registration and verified identity search: [HR onboarding](hr_onboarding.md).
 
