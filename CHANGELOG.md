@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Correct the HR Excel integration test to count actual document/request tables, retaining the check that template imports create no operational records. No migration required.
+
 - Complete native fixed-pay drafts, confirmed legacy designation label review, HR template Excel drafts and attendance page calculations. Require published salary-order templates; preserve company scope, existing IDs and snapshots.
 
 - Add a permission-scoped monthly attendance directory and shared minute report over native HRMS facts, including daily surplus/deficit, matched approved overtime, partial totals and overnight grouping. Preserve manual capture/review and existing request flows. No schema migration; deploy paired backend/app. Overtime payment policy and submission on behalf of another employee remain outside existing authorization.

@@ -177,7 +177,8 @@ class TestFormExcel(FrappeTestCase):
             self.assertTrue(form_excel.preview_workbook(self.other, content)['data']['errors'])
         finally:
             frappe.defaults.set_user_default('company', self.office, user='Administrator')
-        before = {dt: frappe.db.count(dt) for dt in ('Contract', 'ASOUD Salary Change Order', 'ASOUD Form Entry')}
+        # Salary orders are ASOUD Form Entry records, not a separate DocType.
+        before = {dt: frappe.db.count(dt) for dt in ('Contract', 'ASOUD Form Entry', 'ASOUD Workflow Request')}
         result = form_excel.commit_workbook(self.office, content, preview['confirmation'])['data']
         self.assertEqual(len(result['forms']), 4)
         self.assertTrue(form_excel.commit_workbook(self.office, content, preview['confirmation'])['data']['replayed'])
