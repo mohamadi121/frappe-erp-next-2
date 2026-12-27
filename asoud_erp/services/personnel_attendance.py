@@ -185,7 +185,12 @@ def work_reports(company, employees, first, last):
     from collections import defaultdict
 
     from asoud_erp.services.attendance_work import (
-        calculate_day, clock_minutes, minutes, overlap, summarize, timestamp_work_date,
+        calculate_day,
+        clock_minutes,
+        minutes,
+        overlap,
+        summarize,
+        timestamp_work_date,
     )
     from asoud_erp.services.employee_schedule import covers
     from asoud_erp.services.employment_periods import employee_periods

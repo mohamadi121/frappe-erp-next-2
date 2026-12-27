@@ -1,6 +1,11 @@
 from datetime import date, datetime
 
-from asoud_erp.services.attendance_work import approved_request_values, calculate_day, summarize, timestamp_work_date
+from asoud_erp.services.attendance_work import (
+    approved_request_values,
+    calculate_day,
+    summarize,
+    timestamp_work_date,
+)
 
 
 def day(**changes):
