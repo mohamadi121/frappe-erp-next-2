@@ -5,7 +5,7 @@ from typing import Any
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, now_datetime, nowdate
+from frappe.utils import cint, getdate, now_datetime, nowdate
 
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services import erp_documents
@@ -83,16 +83,23 @@ def _letterhead(company: str) -> str | None:
 
 
 @frappe.whitelist()
-def get_salary_change_order_template(company: str) -> dict:
+def get_salary_change_order_template(company: str, draft: int = 0) -> dict:
     erp_documents.require_roles(HR_ROLES, company)
     require_company(company)
     name = _template_form_name(company)
     if not name or not frappe.db.exists("ASOUD Form", name):
         return success({"template": None})
     doc = frappe.get_doc("ASOUD Form", name)
+    if cint(draft):
+        schema = json.loads(doc.draft_json) if doc.draft_json else None
+        if schema is not None:
+            schema["revision"] = doc.draft_version
+        return success({"template": schema})
     if not doc.active_revision:
         return success({"template": None})
     rev = frappe.get_doc("ASOUD Form Revision", doc.active_revision)
+    if rev.form != doc.name:
+        frappe.throw(_("نسخهٔ منتشرشده متعلق به این قالب نیست."))
     schema = json.loads(rev.schema_json)
     schema["revision"] = rev.version
     return success({"template": schema})

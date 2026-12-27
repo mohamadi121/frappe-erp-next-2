@@ -45,6 +45,17 @@ class TestSalaryChangeOrders(APITestCase):
         saved = api.save_salary_change_order_template(company(), template=default_template())['data']
         api.publish_salary_change_order_template(company(), saved['revision'])
 
+    def test_designer_reads_saved_draft_without_replacing_published_template(self):
+        comp = company()
+        published = api.get_salary_change_order_template(comp)['data']['template']
+        draft = default_template()
+        draft['articles'][0]['body'] = 'متن پیش‌نویس واردشده از اکسل'
+        saved = api.save_salary_change_order_template(comp, template=draft)['data']
+        loaded = api.get_salary_change_order_template(comp, draft=1)['data']['template']
+        self.assertEqual(loaded['articles'][0]['body'], draft['articles'][0]['body'])
+        self.assertEqual(loaded['revision'], saved['revision'])
+        self.assertEqual(api.get_salary_change_order_template(comp)['data']['template'], published)
+
     def test_new_order_requires_publication_without_changing_old_snapshot(self):
         comp = company()
         form = api._template_form_name(comp)

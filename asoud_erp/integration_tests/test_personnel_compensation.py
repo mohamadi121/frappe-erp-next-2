@@ -85,7 +85,7 @@ class TestPersonnelCompensation(APITestCase):
         self.assertEqual(before, {dt: frappe.db.count(dt) for dt in before})
         report = payroll.get_employee_compensation_records(self.company, self.employee)['data']
         draft = next(row for row in report['fixed_drafts'] if row['name'] == created['name'])
-        self.assertEqual(next(row['amount'] for row in draft['components'] if row['salary_component'] == component.name), '0')
+        self.assertEqual(float(next(row['amount'] for row in draft['components'] if row['salary_component'] == component.name)), 0)
         updated = payroll.save_employee_compensation_record(**{**request,
             'request_id': 'fixed-edit-test', 'name': created['name'], 'revision': draft['revision'],
             'values': {**request['values'], 'base': '1300'}})['data']

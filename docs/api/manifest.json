@@ -10221,6 +10221,12 @@
           "name": "company",
           "required": true,
           "type": "str"
+        },
+        "draft": {
+          "default": 0,
+          "name": "draft",
+          "required": false,
+          "type": "int"
         }
       },
       "pilot": false
