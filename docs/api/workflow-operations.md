@@ -11,7 +11,7 @@ response retains `items`, `next_cursor`, and `total`. Permission, search, type
 and status filtering precede the page boundary. Optional cartable totals describe
 the whole scoped inbox, independently of the visible page.
 
-Use `workflow_operations.get_receipt` via GET with `company`, `request_id`,
+Use `workflow_operations.get_receipt` via GET or POST with `company`, `request_id`,
 and `operation`. Pass the definition as `target` for `start`, or the task as
 `target` for `task`, including reassignment and follow-up actions. Use
 `draft`, `template` or `version-draft` for the corresponding design operation.

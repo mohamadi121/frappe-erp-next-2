@@ -117,7 +117,7 @@ def _runtime_result(company, operation, target, request_id):
     return None
 
 
-@frappe.whitelist(methods=["GET"])
+@frappe.whitelist(methods=["GET", "POST"])
 def get_receipt(company: str, operation: str, request_id: str, target: str | None = None):
     _validate(request_id)
     require_company(company)
