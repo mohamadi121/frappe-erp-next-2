@@ -409,7 +409,8 @@ def _approved_periods(company, employees, first, last):
         select r.name, r.requester_employee, r.owner, r.workflow_instance,
                e.values_json, r.values_json as request_values, v.schema_json, i.graph_snapshot_json
         from `tabASOUD Workflow Request` r
-        join `tabASOUD Workflow Instance` i on i.name=r.workflow_instance and i.company=r.company
+        join `tabASOUD Workflow Instance` i on i.name=r.workflow_instance
+             and i.reference_doctype='ASOUD Workflow Request' and i.reference_name=r.name
         join `tabASOUD Form Entry` e on e.reference_doctype='ASOUD Workflow Request'
              and e.reference_name=r.name and e.company=r.company
         join `tabASOUD Form Revision` v on v.name=e.revision

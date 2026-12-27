@@ -300,6 +300,8 @@ class TestPersonnelFileSections(FrappeTestCase):
             personnel_file.get_attendance(company=self.company, from_date=first, to_date=last)
 
     def test_night_shift_checkouts_stay_on_attendance_date_at_month_boundary(self):
+        from hrms.hr.doctype.employee_checkin.employee_checkin import mark_attendance_and_link_log
+
         from asoud_erp.services.jalali import gregorian_to_jalali, jalali_to_gregorian
 
         year, month, _ = gregorian_to_jalali(frappe.utils.getdate())
@@ -308,13 +310,12 @@ class TestPersonnelFileSections(FrappeTestCase):
         shift = frappe.get_doc({'doctype': 'Shift Type', 'name': f'Night {frappe.generate_hash(length=8)}',
             'start_time': '22:00:00', 'end_time': '06:00:00'}).insert()
         self.change(default_shift=shift.name)
-        attendance = frappe.get_doc({'doctype': 'Attendance', 'employee': self.employee.name,
-            'company': self.company, 'attendance_date': day, 'status': 'Present', 'shift': shift.name,
-            'in_time': f'{day} 22:00:00', 'out_time': f'{next_day} 06:00:00', 'working_hours': 8}).insert()
-        attendance.submit()
-        for kind, stamp in [('IN', f'{day} 22:00:00'), ('OUT', f'{next_day} 06:00:00')]:
-            frappe.get_doc({'doctype': 'Employee Checkin', 'employee': self.employee.name,
-                'log_type': kind, 'time': stamp, 'attendance': attendance.name}).insert()
+        checkins = [frappe.get_doc({'doctype': 'Employee Checkin', 'employee': self.employee.name,
+            'log_type': kind, 'time': stamp}).insert()
+            for kind, stamp in [('IN', f'{day} 22:00:00'), ('OUT', f'{next_day} 06:00:00')]]
+        attendance = mark_attendance_and_link_log(checkins, 'Present', day,
+            working_hours=8, in_time=checkins[0].time, out_time=checkins[1].time, shift=shift.name)
+        self.assertIsNotNone(attendance)
         report = personnel_file.get_attendance(self.person.name, day, day)['data']
         self.assertEqual(len(report['rows']), 1)
         self.assertEqual(len(report['rows'][0]['checkins']), 2)
