@@ -1463,7 +1463,8 @@ def mark_workflow_notification_read(notification: str) -> dict:
         frappe.throw(_("این اعلان متعلق به کاربر دیگری است."), frappe.PermissionError)
     if doc.document_type != "ASOUD Workflow Instance":
         frappe.throw(_("اعلان گردش‌کار نامعتبر است."))
-    _assert_instance_access(frappe.get_doc("ASOUD Workflow Instance", doc.document_name))
+    if doc.document_name and frappe.db.exists("ASOUD Workflow Instance", doc.document_name):
+        _assert_instance_access(frappe.get_doc("ASOUD Workflow Instance", doc.document_name))
     doc.read = 1
     doc.save(ignore_permissions=True)
     return success({"name": doc.name, "read": True})
