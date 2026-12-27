@@ -6,7 +6,8 @@ and `page_length` (maximum 200) for `{items,next_cursor,total}`. An omitted offi
 covers current authorized companies only.
 
 `workflow_runtime.list_my_workflow_tasks` and `list_my_workflow_instances` accept
-`document_type` and `sort_order` (`newest`, `oldest`, `priority`). The paged
+`document_type` (`__no_document__` for runs without a reference) and
+`sort_order` (`newest`, `oldest`, `priority`). The paged
 response retains `items`, `next_cursor`, and `total`. Permission, search, type
 and status filtering precede the page boundary. Optional cartable totals describe
 the whole scoped inbox, independently of the visible page.

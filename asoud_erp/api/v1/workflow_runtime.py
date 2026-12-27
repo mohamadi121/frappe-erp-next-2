@@ -139,6 +139,8 @@ def _instance_summary(instance) -> dict:
         "subject": instance.subject,
         "status": instance.status,
         "workflow_definition": instance.workflow_definition,
+        "company": workflow_company(instance.name),
+        "document_type": instance.reference_doctype or "",
         "current_stage": instance.current_stage or "",
         "current_stage_title": (stage.stage_title or "") if stage else "",
         "current_assignees": list(dict.fromkeys(assignees)),
@@ -1200,7 +1202,10 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     user = frappe.session.user
     office = open_tasks.resolve_office(company, all_offices=_is_paged(all_offices))
     where, params = open_tasks.where_clause(user, company=office, status=status)
-    if document_type:
+    if document_type == "__no_document__":
+        where += (" AND (COALESCE(workflow_instance,'')='' OR workflow_instance IN "
+                  "(SELECT name FROM `tabASOUD Workflow Instance` WHERE COALESCE(reference_doctype,'')=''))")
+    elif document_type:
         params["document_type"] = document_type
         where += (" AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` "
                   "WHERE reference_doctype=%(document_type)s)")
@@ -1271,7 +1276,9 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False, 
 
     office = open_tasks.resolve_office(company, all_offices=_is_paged(all_offices))
     where += " AND " + open_tasks.instance_office_clause(frappe.session.user, params, office)
-    if document_type:
+    if document_type == "__no_document__":
+        where += " AND COALESCE(reference_doctype,'')=''"
+    elif document_type:
         params["document_type"] = document_type
         where += " AND reference_doctype=%(document_type)s"
     query = _workflow_query(query)
