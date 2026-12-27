@@ -94,6 +94,7 @@ def test_require_roles_throws_with_stable_title(monkeypatch):
     frappe = _stub_frappe(monkeypatch, holder)
     frappe.session = types.SimpleNamespace(user="someone@example.com")
     frappe.get_roles = lambda: []
+    frappe.db = types.SimpleNamespace(get_value=lambda *a, **k: None)
     sys.modules.pop("asoud_erp.services.erp_documents", None)
     erp_documents = importlib.import_module("asoud_erp.services.erp_documents")
 

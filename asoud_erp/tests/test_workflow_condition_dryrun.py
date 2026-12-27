@@ -60,6 +60,7 @@ def env(monkeypatch):
         monkeypatch.setitem(sys.modules, name, module)
     restore = fake.isolate(RELOADED)
     site.user = "Administrator"
+    site.add('User', 'Administrator', enabled=1, user_type='System User')
     site.add("Company", "Dry Run Office")
     site.add("ASOUD Workflow Definition", "DEF", workflow_code="DEF", company="Dry Run Office",
              target_doctype="ASOUD Workflow Request")

@@ -28,9 +28,9 @@ def _seed(site, *, task_status="Open", with_change=True):
     FULL; a Completed task (they acted) makes them MASKED.
     """
     site.add("Company", COMPANY, owner=APPROVER)
-    site.add("User", REQUESTER, full_name="درخواست‌کنندهٔ آزمایشی")
-    site.add("User", APPROVER, full_name="تأییدکنندهٔ آزمایشی")
-    site.add("User", OTHER, full_name="شرکت‌کنندهٔ دیگر")
+    site.add("User", REQUESTER, enabled=1, user_type="System User", full_name="درخواست‌کنندهٔ آزمایشی")
+    site.add("User", APPROVER, enabled=1, user_type="System User", full_name="تأییدکنندهٔ آزمایشی")
+    site.add("User", OTHER, enabled=1, user_type="System User", full_name="شرکت‌کنندهٔ دیگر")
     site.add("ASOUD Workflow Request", "REQ-1", company=COMPANY, owner=REQUESTER,
              workflow_instance="WFI-1", workflow_definition="DEF-1",
              values_json=json.dumps({"reason": SECRET}, ensure_ascii=False))

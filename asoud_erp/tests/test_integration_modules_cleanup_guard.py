@@ -40,6 +40,9 @@ SHARED_USER_NAMES = {
 # grantee is a freshly created per-module user, not a shared fixture user. The
 # shared names they reference are only used as workflow starters/assignees.
 ALLOWLIST = {
+    # The grant belongs to a fresh linked.<random>@example.com account;
+    # shared fixture users are only used by unrelated access checks.
+    "test_office_permission_profiles.py": "grantee is a new per-test user",
     # Grants Company access to cls.initiator (asoud.start-manager@...), a new
     # user; EMPLOYEE_USER/MANAGER_USER appear only as starters, not grantees.
     "test_workflow_start_settings.py": "grantee is a new per-module user",
