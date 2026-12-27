@@ -46,6 +46,7 @@ class TestCommunicationAccess(APITestCase):
         self.assertFalse(doc.has_permission('read'))
 
     def test_dashboard_counts_only_valid_current_office_and_personal_unread(self):
+        frappe.set_user('Administrator')
         label = 'Phase22-' + uuid4().hex
         actor = label + '@example.invalid'
         other = 'other-' + actor
