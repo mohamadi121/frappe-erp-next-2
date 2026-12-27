@@ -33,6 +33,8 @@ def _validate_saved_stage(row):
 
 
 def _validate_saved_routes(kind, routes):
+    from asoud_erp.services.workflow_routes import route_action
+
     conditions = [json.loads(edge.get('condition_json') or '{}') for edge in routes]
     if any(not isinstance(value, dict) for value in conditions):
         raise ValueError
@@ -51,8 +53,7 @@ def _validate_saved_routes(kind, routes):
             raise ValueError
     elif kind in {'User Task', 'Approval', 'System Action'}:
         main = {'User Task': 'Complete', 'Approval': 'Approve', 'System Action': 'Success'}[kind]
-        actions = [str(c.get('action') or e.get('transition_label') or '').casefold()
-                   for c, e in zip(conditions, routes)]
+        actions = [route_action(edge, kind).casefold() for edge in routes]
         if actions.count(main.casefold()) != 1 and not (len(routes) == 1 and actions == ['']):
             raise ValueError
         if len(actions) != len(set(actions)):
@@ -65,8 +66,12 @@ def _validate_saved_routes(kind, routes):
 
 def activation_requirements(stages, transitions):
     """Validate saved graph against the existing runtime, without changing it."""
+    from asoud_erp.services.workflow_history import preceding_stages
+    from asoud_erp.services.workflow_routes import route_action, validate_destination
+
     errors = []
     names = {row['name'] for row in stages}
+    by_name = {row['name']: row for row in stages}
     starts = [row['name'] for row in stages if row['stage_type'] == 'Start']
     ends = {row['name'] for row in stages if row['stage_type'] == 'End'}
     if len(starts) != 1 or not ends:
@@ -82,6 +87,11 @@ def activation_requirements(stages, transitions):
         try:
             _validate_saved_stage(row)
             _validate_saved_routes(kind, outgoing[name])
+            if kind in {'Approval', 'System Action'}:
+                for edge in outgoing[name]:
+                    action = route_action(edge, kind)
+                    predecessors = preceding_stages(name, transitions) if action == 'Return' else ()
+                    validate_destination(row, by_name[edge['to_stage']], action, completed_stages=predecessors)
             if kind == 'Wait' and json.loads(row.get('config_json') or '{}').get('wait_version') != 1:
                 # Legacy waits require explicit conversion to the executable v1 contract.
                 errors.append('اجرای مرحلهٔ انتظار هنوز پشتیبانی نمی‌شود؛ آن را جایگزین کنید.')

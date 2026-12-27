@@ -13,12 +13,27 @@ class ASOUDWorkflowDefinition(Document):
 
         self.module_key = normalize_module_key(self.module_key) or self.module_key
         before = self.get_doc_before_save()
+        identity = (self.get("version_root") or "", int(self.get("published_version") or 0))
+        old_identity = (before.get("version_root") or "", int(before.get("published_version") or 0)) if before else ("", 0)
+        if not self.flags.workflow_version_service:
+            if identity != old_identity:
+                frappe.throw(_("Workflow versions can only be changed through publication"))
+            if before and before.status != "Active" and self.status == "Active" and (
+                    identity[0] or identity[1] or frappe.db.exists("ASOUD Workflow Definition",
+                        {"version_root": self.name, "published_version": [">", 0]})):
+                frappe.throw(_("Publish this workflow draft through its version menu"))
+            if before and old_identity[1] and any(
+                self.get(field) != before.get(field) for field in
+                ("workflow_title", "module_key", "target_doctype", "process_description", "company")
+            ):
+                frappe.throw(_("Design a new version to edit a published workflow"))
         changed_source = (before and (before.get('source_form'), before.get('source_revision')) !=
             (self.get('source_form'), self.get('source_revision'))) or (
                 not before and bool(self.get('source_form') or self.get('source_revision')))
         if changed_source and not self.flags.submission_source_service:
             frappe.throw('اتصال درخواست یا سند فقط از تنظیمات مرحله قابل تغییر است.')
-        if changed_source and before and frappe.db.sql('select name from `tabASOUD Workflow Instance` '
+        same_form_rebind = bool(before and self.flags.form_revision_rebind and before.source_form == self.source_form)
+        if changed_source and before and not same_form_rebind and frappe.db.sql('select name from `tabASOUD Workflow Instance` '
                 'where workflow_definition=%s and status=%s limit 1 for update', (self.name, 'Running')):
             frappe.throw('تا پایان گردش‌های در حال اجرا، تغییر منبع این گردش‌کار مجاز نیست.')
         activating = bool(before and before.status != 'Active' and self.status == 'Active')

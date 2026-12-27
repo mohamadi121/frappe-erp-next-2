@@ -40,7 +40,7 @@ def assert_editable(definition):
     workflow = frappe.get_doc('ASOUD Workflow Definition', definition)
     require_company(workflow.company)
     workflow.check_permission('write')
-    if workflow.status == 'Active' or frappe.db.exists('ASOUD Workflow Instance',
+    if workflow.get('published_version') or workflow.status == 'Active' or frappe.db.exists('ASOUD Workflow Instance',
             {'workflow_definition': definition, 'status': 'Running'}):
         frappe.throw('برای حفظ اجراها، گردش کار را غیرفعال کنید و تا پایان اجراهای جاری منتظر بمانید؛ یا یک کپی مستقل برای طراحی بسازید.')
 
@@ -71,7 +71,9 @@ def assert_design_editable(doc):
     if frappe.db.exists('ASOUD Workflow Instance',
             {'workflow_definition': definition, 'status': 'Running'}):
         frappe.throw('برای حفظ اجراها، گردش کار را غیرفعال کنید و تا پایان اجراهای جاری منتظر بمانید؛ یا یک کپی مستقل برای طراحی بسازید.')
-    if frappe.db.get_value('ASOUD Workflow Definition', definition, 'status') == 'Active':
+    status, published = frappe.db.get_value('ASOUD Workflow Definition', definition,
+        ['status', 'published_version']) or (None, None)
+    if status == 'Active' or published:
         frappe.throw('برای حفظ اجراها، گردش کار را غیرفعال کنید و تا پایان اجراهای جاری منتظر بمانید؛ یا یک کپی مستقل برای طراحی بسازید.')
 
 

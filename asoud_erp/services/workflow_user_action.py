@@ -18,10 +18,15 @@ def company_for(definition):
     return company
 
 
-def form_schema(definition, config, *, designing=False, history=False):
+def form_schema(definition, config, *, designing=False, history=False, company=None):
     from asoud_erp.api.v1 import forms
 
-    company = company_for(definition)
+    if company is None:
+        company = company_for(definition)
+    else:
+        from asoud_erp.services.request_access import require_company
+
+        require_company(company)
     if history and isinstance(config.get('result_schema'), dict):
         schema = config['result_schema']
         if not forms.allowed(schema, company):
@@ -56,14 +61,14 @@ def employee_fields(definition):
     return {field['key'] for field in forms.fields(schema) if field['type'] == 'Link' and field.get('source') == 'Employee' and not field.get('sensitive')}
 
 
-def validate_design(definition, config):
+def validate_design(definition, config, *, company=None, source_fields=None):
     try:
         normalized = normalize_action(config)
     except ValueError as error:
         frappe.throw(str(error))
     if not normalized:
         return
-    schema, _, company = form_schema(definition, normalized, designing=True)
+    schema, _, company = form_schema(definition, normalized, designing=True, company=company)
     if not normalized['allow_add_attachments']:
         from asoud_erp.api.v1.forms import fields
 
@@ -80,8 +85,10 @@ def validate_design(definition, config):
     if rule.get('person') and not frappe.db.exists('Employee', {'name': rule['person'], 'company': company,
             'department': rule['department'], 'status': 'Active', 'user_id': ['is', 'set']}):
         frappe.throw('فرد انتخاب‌شده باید پرسنل فعال و دارای حساب در همان واحد باشد.')
-    if rule.get('subject') == 'Form Employee' and rule.get('employee_field') not in employee_fields(definition):
-        frappe.throw('فیلد پرسنلی را از فرم اصلیِ متصل به شروع انتخاب کنید.')
+    if rule.get('subject') == 'Form Employee':
+        eligible = employee_fields(definition) if source_fields is None else source_fields
+        if rule.get('employee_field') not in eligible:
+            frappe.throw('فیلد پرسنلی را از فرم اصلیِ متصل به شروع انتخاب کنید.')
 
 
 def reporting_user(company, manager):

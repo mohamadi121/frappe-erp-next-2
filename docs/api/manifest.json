@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 462,
+  "method_count": 466,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -3568,6 +3568,12 @@
           "name": "content",
           "required": true,
           "type": null
+        },
+        "mode": {
+          "default": null,
+          "name": "mode",
+          "required": false,
+          "type": null
         }
       },
       "pilot": false
@@ -3593,6 +3599,12 @@
           "required": true,
           "type": null
         },
+        "mode": {
+          "default": null,
+          "name": "mode",
+          "required": false,
+          "type": null
+        },
         "selections": {
           "default": null,
           "name": "selections",
@@ -3616,6 +3628,12 @@
           "default": null,
           "name": "company",
           "required": true,
+          "type": null
+        },
+        "mode": {
+          "default": null,
+          "name": "mode",
+          "required": false,
           "type": null
         },
         "start": {
@@ -3648,6 +3666,12 @@
           "name": "include_hr",
           "required": false,
           "type": null
+        },
+        "mode": {
+          "default": null,
+          "name": "mode",
+          "required": false,
+          "type": null
         }
       },
       "pilot": false
@@ -3666,6 +3690,12 @@
           "default": null,
           "name": "company",
           "required": true,
+          "type": null
+        },
+        "mode": {
+          "default": null,
+          "name": "mode",
+          "required": false,
           "type": null
         },
         "start": {
@@ -3696,6 +3726,12 @@
           "default": null,
           "name": "content",
           "required": true,
+          "type": null
+        },
+        "mode": {
+          "default": null,
+          "name": "mode",
+          "required": false,
           "type": null
         }
       },
@@ -14300,6 +14336,12 @@
           "required": false,
           "type": "str | None"
         },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": false,
+          "type": "str | None"
+        },
         "start_settings": {
           "default": null,
           "name": "start_settings",
@@ -14416,11 +14458,29 @@
           "required": false,
           "type": "str"
         },
+        "page_length": {
+          "default": 50,
+          "name": "page_length",
+          "required": false,
+          "type": "int"
+        },
+        "paged": {
+          "default": false,
+          "name": "paged",
+          "required": false,
+          "type": "bool"
+        },
         "search": {
           "default": null,
           "name": "search",
           "required": false,
           "type": "str | None"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
         },
         "status": {
           "default": null,
@@ -14809,6 +14869,43 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.workflow.workflow_form_options",
       "parameters": {},
+      "pilot": false
+    },
+    "asoud_erp.api.v1.workflow_operations.get_receipt": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.workflow_operations.get_receipt",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "operation": {
+          "default": null,
+          "name": "operation",
+          "required": true,
+          "type": "str"
+        },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": true,
+          "type": "str"
+        },
+        "target": {
+          "default": null,
+          "name": "target",
+          "required": false,
+          "type": "str | None"
+        }
+      },
       "pilot": false
     },
     "asoud_erp.api.v1.workflow_paths.discard_inserted_stage": {
@@ -15582,6 +15679,12 @@
           "required": false,
           "type": null
         },
+        "document_type": {
+          "default": null,
+          "name": "document_type",
+          "required": false,
+          "type": null
+        },
         "paged": {
           "default": false,
           "name": "paged",
@@ -15591,6 +15694,12 @@
         "query": {
           "default": "",
           "name": "query",
+          "required": false,
+          "type": null
+        },
+        "sort_order": {
+          "default": "newest",
+          "name": "sort_order",
           "required": false,
           "type": null
         },
@@ -15662,6 +15771,12 @@
           "required": false,
           "type": null
         },
+        "document_type": {
+          "default": null,
+          "name": "document_type",
+          "required": false,
+          "type": null
+        },
         "paged": {
           "default": false,
           "name": "paged",
@@ -15671,6 +15786,12 @@
         "query": {
           "default": "",
           "name": "query",
+          "required": false,
+          "type": null
+        },
+        "sort_order": {
+          "default": "newest",
+          "name": "sort_order",
           "required": false,
           "type": null
         },
@@ -15981,6 +16102,12 @@
           "required": false,
           "type": null
         },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": false,
+          "type": null
+        },
         "source": {
           "default": null,
           "name": "source",
@@ -16002,6 +16129,79 @@
         "workflow_title": {
           "default": null,
           "name": "workflow_title",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.workflow_versions.create_draft": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.workflow_versions.create_draft",
+      "parameters": {
+        "definition": {
+          "default": null,
+          "name": "definition",
+          "required": true,
+          "type": null
+        },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": true,
+          "type": null
+        },
+        "source_modified": {
+          "default": null,
+          "name": "source_modified",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.workflow_versions.get_versions": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.workflow_versions.get_versions",
+      "parameters": {
+        "definition": {
+          "default": null,
+          "name": "definition",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.workflow_versions.publish_version": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.workflow_versions.publish_version",
+      "parameters": {
+        "definition": {
+          "default": null,
+          "name": "definition",
+          "required": true,
+          "type": null
+        },
+        "version_no": {
+          "default": null,
+          "name": "version_no",
           "required": true,
           "type": null
         }

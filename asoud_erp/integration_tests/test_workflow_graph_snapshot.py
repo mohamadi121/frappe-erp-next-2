@@ -10,6 +10,7 @@ import json
 
 import frappe
 
+from asoud_erp.api.v1 import workflow_runtime
 from asoud_erp.integration_tests.fixtures import APITestCase
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import act, create
@@ -41,6 +42,19 @@ class TestWorkflowGraphSnapshot(APITestCase):
         # No comment: the frozen config has no comment requirement, so it completes.
         act(instance.name, "Approve")
         self.assertEqual(frappe.db.get_value("ASOUD Workflow Instance", instance.name, "status"), "Completed")
+
+    def test_summary_uses_frozen_title_and_legacy_can_use_live_title(self):
+        instance = self._start()
+        frozen_title = self.approval.stage_title
+        frappe.db.set_value("ASOUD Workflow Stage", self.approval.name, "stage_title", "عنوان تازه")
+        self.assertEqual(workflow_runtime.get_workflow_instance(instance.name)["data"]["current_stage_title"], frozen_title)
+        self.assertEqual(workflow_runtime.get_workflow_instance_summaries([instance.name])["data"][0]["current_stage_title"],
+                         frozen_title)
+        frappe.db.set_value(instance.doctype, instance.name, "graph_snapshot_json", None)
+        self.assertEqual(workflow_runtime.get_workflow_instance(instance.name)["data"]["current_stage_title"], "عنوان تازه")
+        frappe.db.set_value(instance.doctype, instance.name, "graph_snapshot_json", "{broken")
+        with self.assertRaises(frappe.ValidationError):
+            workflow_runtime.get_workflow_instance(instance.name)
 
     def test_open_task_routes_to_a_deleted_route(self):
         instance = self._start()

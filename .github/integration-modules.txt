@@ -3,6 +3,7 @@ test_workflow_stability
 test_open_tasks_scope
 test_workflow_access
 test_workflow_start_settings
+test_workflow_versions
 test_workflow_document_access
 test_module_rollback
 test_selling_payments

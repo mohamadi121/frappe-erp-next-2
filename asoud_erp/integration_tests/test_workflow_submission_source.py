@@ -546,22 +546,32 @@ class TestWorkflowSubmissionSource(APITestCase):
         workflow_runtime.complete_workflow_task(task, 'Complete', response={})
         self.assertEqual(frappe.db.get_value('ASOUD Workflow Instance', running, 'status'), 'Completed')
 
-    def test_conditional_publish_cannot_rebind_a_running_workflow(self):
+    def test_conditional_publish_preserves_the_running_workflow_snapshot(self):
         other = self.conditional_route()
         old = self.source['revision']
         frappe.set_user(EMPLOYEE_USER)
         running = forms.submit_form(self.source['name'], old, 'اجرای در حال انجام',
             {'note': 'عادی'}, uuid4().hex)['data']['workflow_instance']
         frappe.set_user('Administrator')
+        before = frappe.db.get_value('ASOUD Workflow Instance', running, 'graph_snapshot_json')
+        self.assertTrue(before)
+        frappe.db.set_value('ASOUD Workflow Instance', running, 'graph_snapshot_json', None)
         current = forms.get_form(self.source['name'], manage=1)['data']
         draft = schema()
         draft['workflow_mode'] = 'Conditional'
         saved = forms.save_form(self.company, draft, current['name'], current['draft_version'])['data']
-        with self.assertRaisesRegex(frappe.ValidationError, 'در حال اجرا'):
+        with self.assertRaisesRegex(frappe.ValidationError, 'بدون نسخه'):
             forms.transition(saved['name'], 'publish', saved['draft_version'])
         self.assertEqual(forms.get_form(current['name'])['data']['revision'], old)
         for name in (self.definition, other):
             self.assertEqual(frappe.db.get_value('ASOUD Workflow Definition', name, 'source_revision'), old)
+        frappe.db.set_value('ASOUD Workflow Instance', running, 'graph_snapshot_json', before)
+        forms.transition(saved['name'], 'publish', saved['draft_version'])
+        active = forms.get_form(current['name'])['data']['revision']
+        self.assertNotEqual(active, old)
+        for name in (self.definition, other):
+            self.assertEqual(frappe.db.get_value('ASOUD Workflow Definition', name, 'source_revision'), active)
+        self.assertEqual(frappe.db.get_value('ASOUD Workflow Instance', running, 'graph_snapshot_json'), before)
         self.assertEqual(frappe.db.get_value('ASOUD Workflow Instance', running, 'status'), 'Running')
 
     def test_fixed_manual_only_workflow_is_not_selectable_or_publishable(self):

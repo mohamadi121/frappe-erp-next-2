@@ -89,6 +89,39 @@ class TestOpenTasksScope(APITestCase):
         both = workflow_runtime.list_my_workflow_tasks(status='Open', all_offices=1)
         self.assertEqual(both['meta']['total'], 2)
         self.assertEqual({task_a, task_b}, {row['name'] for row in both['data']})
+        frappe.set_user('Administrator')
+        frappe.db.delete('User Permission', {'user': EMPLOYEE_USER, 'allow': 'Company', 'for_value': SECOND_COMPANY})
+        frappe.set_user(EMPLOYEE_USER)
+        paged = workflow_runtime.list_my_workflow_tasks(status='Open', all_offices=1, paged=1)['data']
+        self.assertEqual(paged['total'], 1)
+        self.assertEqual([row['name'] for row in paged['items']], [task_a])
+        self.assertIsNone(paged['next_cursor'])
+        implicit = workflow_runtime.list_my_workflow_tasks(status='Open', paged=1)['data']
+        self.assertEqual([row['name'] for row in implicit['items']], [task_a])
+        with self.assertRaises(frappe.PermissionError):
+            workflow_runtime.list_my_workflow_tasks(company=SECOND_COMPANY, all_offices=1)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_runtime.get_workflow_instance(instance_b)
+
+    def test_workflow_list_pages_after_company_scope(self):
+        token = uuid4().hex[:8]
+        start = frappe.get_doc("User", self.account)
+        for office in (self.company, self.company, SECOND_COMPANY):
+            definition, _ = self.make_action(office)
+            frappe.db.set_value('ASOUD Workflow Definition', definition, 'workflow_title', f'{token}-{definition}')
+        frappe.set_user(start.name)
+        page = workflow.list_workflows(search=token, paged=1, page_length=1)['data']
+        self.assertEqual(page['total'], 3)
+        self.assertEqual(page['next_cursor'], 1)
+        frappe.set_user('Administrator')
+        frappe.db.delete('User Permission', {'user': self.account, 'allow': 'Company', 'for_value': SECOND_COMPANY})
+        frappe.set_user(self.account)
+        second = workflow.list_workflows(search=token, paged=1, start=1, page_length=1)['data']
+        self.assertEqual(second['total'], 2)
+        self.assertIsNone(second['next_cursor'])
+        self.assertEqual(second['items'][0]['company'], self.company)
+        with self.assertRaises(frappe.PermissionError):
+            workflow.list_workflows(company=SECOND_COMPANY, paged=1)
 
     def test_done_and_cancelled_tasks_are_not_counted(self):
         definition, _ = self.make_action(self.company)
