@@ -6418,6 +6418,18 @@
           "required": false,
           "type": "int"
         },
+        "expected_preview": {
+          "default": null,
+          "name": "expected_preview",
+          "required": false,
+          "type": "str | None"
+        },
+        "preview": {
+          "default": 0,
+          "name": "preview",
+          "required": false,
+          "type": "int"
+        },
         "title": {
           "default": null,
           "name": "title",
@@ -7368,6 +7380,12 @@
           "name": "company",
           "required": true,
           "type": "str"
+        },
+        "effective_date": {
+          "default": null,
+          "name": "effective_date",
+          "required": false,
+          "type": "str | None"
         },
         "employee": {
           "default": null,

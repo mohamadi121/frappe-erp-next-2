@@ -191,11 +191,11 @@ def create_salary_structure_assignment(employee: str, salary_structure: str, fro
 
 @frappe.whitelist(methods=["GET", "POST"])
 def get_employee_compensation_records(company: str, employee: str, limit_start: int = 0,
-                                      limit_page_length: int = 20) -> dict:
+                                      limit_page_length: int = 20, effective_date: str | None = None) -> dict:
     """Read the employee's native compensation records without running payroll."""
     from asoud_erp.services.personnel_compensation import read
 
-    return success(read(company, employee, limit_start, limit_page_length))
+    return success(read(company, employee, limit_start, limit_page_length, effective_date))
 
 
 @frappe.whitelist(methods=["POST"])

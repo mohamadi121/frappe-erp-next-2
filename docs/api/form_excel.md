@@ -57,3 +57,13 @@ errors before confirmation. Saving calls the existing specialist draft-save serv
 checks the exact current draft version, retains active_revision and never publishes
 or creates an operational Contract/Order/Request. Existing general-form imports
 still create independent new drafts. Old 0.2/0.3 workbooks remain readable.
+
+
+### HR completion scope
+Contract renewal and addendum use the existing `contract` template identity and service.
+Excel 0.4 therefore edits their common clauses, salary rows and specialized settings as one
+versioned draft. No operational contract action is issued by import. Existing 0.1–0.4 readers
+and preview/duplicate/company checks remain unchanged.
+There is no editable work-report or notification template definition/service in this main.
+Do not introduce a parallel template schema: choosing generic Document definitions or an
+approved specialized definition is an outstanding product decision.

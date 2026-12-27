@@ -530,3 +530,19 @@ class TestSalaryChangeOrders(APITestCase):
         print_2 = api.print_salary_change_order(name=order_name)
         self.assertIn("سربرگ اصلی شرکت", print_2["data"]["html"])
         self.assertNotIn("سربرگ جدید تغییریافته", print_2["data"]["html"])
+
+    def test_action_permissions_follow_existing_roles_and_workflow_authority(self):
+        from unittest.mock import patch
+
+        for roles, issue, apply in [({'HR Manager'}, True, False),
+                                   ({'Payroll Manager'}, False, True),
+                                   ({'Accounts Manager'}, False, True),
+                                   ({'Employee'}, False, False)]:
+            with patch.object(api.erp_documents, 'has_roles', side_effect=lambda allowed, company: bool(roles.intersection(allowed))):
+                permissions = api._permissions(self.company)
+                self.assertEqual(permissions['issue'], issue)
+                self.assertEqual(permissions['edit'], issue)
+                self.assertEqual(permissions['design'], issue)
+                self.assertEqual(permissions['reject'], issue)
+                self.assertEqual(permissions['apply_financial'], apply)
+                self.assertFalse(api._permissions(self.company, {'workflow_instance': 'WF-1'})['approve'])

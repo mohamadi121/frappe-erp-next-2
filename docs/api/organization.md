@@ -270,3 +270,5 @@ The bulk change requires existing HR/System management and native write permissi
 and records the confirmed old/new labels in the security audit.
 
 Organization role checks use existing office-native roles for managed accounts, matching HR home. Existing Company read permission and company access remain required; no assignments or permissions are added.
+
+Shared legacy titles support office-only replacement through existing `save_designation`: changes with `replace: true` and a Persian title first use `preview=1`, then `confirmed=1, expected_preview=<returned token>`. Preview reports Employee/chart counts and detects concurrent changes. Existing Persian titles are reused through the existing add helper. Only current office Employee/chart/setup links move; source Designation and historical links remain. Audit is atomic with the changes. Existing unshared label corrections remain supported.

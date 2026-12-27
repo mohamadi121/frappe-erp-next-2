@@ -176,12 +176,16 @@ def _record_versions(names):
     return history
 
 
-def read(company, employee, limit_start, limit_page_length):
+def read(company, employee, limit_start, limit_page_length, effective_date=None):
     subject = _subject(company, employee)
     if not _may(subject, "read"):
         frappe.throw("برای مشاهدهٔ این اقلام حقوقی در این دفتر مجوز ندارید.", frappe.PermissionError)
     start, length = paging(limit_start, limit_page_length, maximum=50)
-    assignment = _assignment(subject, getdate())
+    try:
+        effective = date.fromisoformat(effective_date) if effective_date else getdate()
+    except (ValueError, TypeError):
+        frappe.throw('تاریخ مؤثر معتبر نیست.')
+    assignment = _assignment(subject, effective)
     can_edit = bool(subject.status == "Active" and assignment and _may(subject, "create"))
     can_update = subject.status == "Active" and _may(subject, "write")
     definition, structure_rows = _definition(subject, assignment)
@@ -198,7 +202,9 @@ def read(company, employee, limit_start, limit_page_length):
                                      "Salary Component", "read",
                                  ) else []
     return {"company_id": company, "employee_id": employee, "can_edit": can_edit,
-            "can_edit_fixed": _fixed_permission(subject, 'create'),
+            "can_edit_fixed": bool(definition and _fixed_permission(subject, 'create')),
+            "effective_date": str(effective),
+            "fixed_source_revision": _source_revision(assignment) if definition else None,
             "fixed_drafts": _fixed_drafts(subject),
             "currency": assignment.currency if assignment else None, "components": components,
             "assignment": definition, "structure_components": structure_rows, "references": references,
@@ -344,6 +350,13 @@ def _fixed_permission(subject, permission):
         for dt in (ASSIGNMENT, 'Salary Structure'))
 
 
+def _source_revision(assignment):
+    if not assignment:
+        return None
+    return fingerprint([assignment.name, str(frappe.db.get_value(ASSIGNMENT, assignment.name, 'modified')),
+        assignment.salary_structure, str(frappe.db.get_value('Salary Structure', assignment.salary_structure, 'modified'))])
+
+
 def _fixed_revision(row):
     return fingerprint([row.name, str(row.modified), row.salary_structure])
 
@@ -361,13 +374,16 @@ def _fixed_drafts(subject):
     editable = _fixed_permission(subject, 'write')
     definitions = frappe.get_all('Salary Detail', filters={'parenttype': 'Salary Structure',
         'parent': ['in', [r.salary_structure for r in rows]]}, fields=['parent', 'salary_component', 'amount',
-        'amount_based_on_formula', 'formula', 'condition', 'parentfield'], limit_page_length=0) if rows else []
+        'amount_based_on_formula', 'formula', 'condition', 'depends_on_payment_days',
+        'variable_based_on_taxable_salary', 'is_flexible_benefit', 'parentfield'], limit_page_length=0) if rows else []
     return [dict(name=r.name, salary_structure=r.salary_structure, from_date=str(r.from_date),
         base=_amount_text(r.base), variable=_amount_text(r.variable), currency=r.currency, revision=_fixed_revision(r),
         can_edit=editable and frappe.has_permission(ASSIGNMENT, 'write', doc=r.name), components=[{
             'salary_component': d.salary_component, 'type': 'Deduction' if d.parentfield == 'deductions' else 'Earning',
-            'amount': None if d.amount_based_on_formula or d.formula or d.condition else _amount_text(d.amount),
-            'variable': bool(d.amount_based_on_formula or d.formula or d.condition)}
+            'amount': None if any(d.get(key) for key in ('amount_based_on_formula', 'formula', 'condition',
+                'depends_on_payment_days', 'variable_based_on_taxable_salary', 'is_flexible_benefit')) else _amount_text(d.amount),
+            'variable': bool(any(d.get(key) for key in ('amount_based_on_formula', 'formula', 'condition',
+                'depends_on_payment_days', 'variable_based_on_taxable_salary', 'is_flexible_benefit')))}
             for d in definitions if d.parent == r.salary_structure]) for r in rows]
 
 
@@ -378,8 +394,9 @@ def _save_fixed(subject, values, request_id, name, revision, reason):
         'name': name, 'company': subject.company, 'employee': subject.name,
     }) or not frappe.has_permission(ASSIGNMENT, 'write', doc=name)):
         frappe.throw('پیش‌نویس در این پرونده در دسترس نیست.', frappe.PermissionError)
-    if (set(values) != {'record_type', 'from_date', 'base', 'variable', 'components'}
-            or not isinstance(values['components'], list) or len(values['components']) > 100):
+    if (set(values) - {'record_type', 'from_date', 'base', 'variable', 'components', 'source_revision'}
+            or not {'record_type', 'from_date'}.issubset(values)
+            or not isinstance(values.get('components', []), list) or len(values.get('components', [])) > 100):
         frappe.throw('ساختار اقلام ثابت حقوق معتبر نیست.')
     if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
         frappe.throw('دلیل و تاریخ مؤثر تغییر حقوق را وارد کنید.')
@@ -387,9 +404,9 @@ def _save_fixed(subject, values, request_id, name, revision, reason):
         frappe.throw('شناسهٔ درخواست معتبر نیست.')
     try:
         effective = date.fromisoformat(values['from_date'])
-        amounts = {key: Decimal(parse_value({'amount': values[key]})['amount']) for key in ('base', 'variable')}
+        amounts = {key: Decimal(parse_value({'amount': values[key]})['amount']) for key in ('base', 'variable') if key in values}
         updates = {}
-        for row in values['components']:
+        for row in values.get('components', []):
             if (not isinstance(row, dict) or set(row) != {'salary_component', 'amount'} or not isinstance(row['salary_component'], str)
                     or not row['salary_component'] or row['salary_component'] in updates):
                 raise ValueError('اقلام ثابت تکراری یا نامعتبر هستند.')
@@ -423,7 +440,17 @@ def _save_fixed(subject, values, request_id, name, revision, reason):
     source = assignment or _assignment(subject, effective)
     if not source:
         frappe.throw('ابتدا ساختار و تخصیص اولیه حقوق را در تنظیمات حقوق ثبت کنید.')
+    if frappe.db.exists(ASSIGNMENT, {'employee': subject.name, 'company': subject.company,
+            'from_date': effective, 'docstatus': ['<', 2], 'name': ['!=', name or '']}):
+        frappe.throw('برای این تاریخ اثر تخصیص دیگری ثبت شده است؛ همان پیش‌نویس را ویرایش کنید.')
+    if not assignment:
+        source = frappe.get_doc(ASSIGNMENT, source.name, for_update=True)
+        source.check_permission('read')
+        if source.docstatus != 1 or source.employee != subject.name or source.company != subject.company:
+            frappe.throw('تخصیص مؤثر تغییر کرده است؛ دوباره دریافت کنید.', frappe.TimestampMismatchError)
     structure = frappe.get_doc('Salary Structure', source.salary_structure, for_update=True)
+    if not assignment and values.get('source_revision') and values['source_revision'] != _source_revision(source):
+        frappe.throw('تخصیص یا ساختار مؤثر تغییر کرده است؛ مبالغ را دوباره دریافت کنید.', frappe.TimestampMismatchError)
     structure.check_permission('read')
     if structure.company != subject.company:
         frappe.throw('ساختار حقوق متعلق به این دفتر نیست.', frappe.PermissionError)
@@ -446,7 +473,8 @@ def _save_fixed(subject, values, request_id, name, revision, reason):
     for field in ('earnings', 'deductions'):
         for row in structure.get(field):
             if row.salary_component in updates:
-                if row.amount_based_on_formula or row.formula or row.condition:
+                if any(row.get(key) for key in ('amount_based_on_formula', 'formula', 'condition',
+                    'depends_on_payment_days', 'variable_based_on_taxable_salary', 'is_flexible_benefit')):
                     frappe.throw('قلم فرمولی باید در تنظیمات ساختار حقوق ویرایش شود.')
                 row.amount = updates.pop(row.salary_component)
     for component, amount in updates.items():

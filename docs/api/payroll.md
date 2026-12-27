@@ -89,3 +89,6 @@ Native Company, Employee and Salary Structure/Assignment permissions and HRMS
 validation remain authoritative. Nothing is submitted, paid or posted. Existing
 Additional Salary requests and old records keep their contract. Initial setup is
 still performed through the existing standard payroll configuration flow.
+
+
+Compensation reads accept optional `effective_date` (ISO date) and return that date, the native effective `assignment`, `structure_components`, and `fixed_source_revision`. New fixed drafts require an initial effective assignment. Fixed writes may omit unchanged base/variable/components; `source_revision`, when provided, detects a stale effective assignment/structure. Existing draft revision, native documents, formulas and zero amounts remain intact. Duplicate effective dates are rejected. No payroll calculation or submission is added.
