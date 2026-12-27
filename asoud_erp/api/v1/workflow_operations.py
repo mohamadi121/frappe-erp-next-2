@@ -41,12 +41,16 @@ def _decode(raw):
     return value if isinstance(value, dict) else {}
 
 
-def _design_result(receipt, operation):
+def _design_result(receipt, operation, company):
     if receipt.owner != frappe.session.user or receipt.method != "workflow:" + operation:
         frappe.throw("مجوز خواندن رسید عملیات وجود ندارد.", frappe.PermissionError)
     result = _decode(receipt.response_json)
     if receipt.status != "Completed" or not result.get("ok") or not isinstance(result.get("data"), dict):
         frappe.throw("نتیجهٔ ثبت‌شدهٔ عملیات قابل بازیابی نیست.")
+    name = result["data"].get("name")
+    if (not name or frappe.db.get_value("ASOUD Workflow Definition", name, "company") != company
+            or not frappe.has_permission("ASOUD Workflow Definition", "read", doc=name)):
+        frappe.throw("مجوز خواندن نتیجهٔ عملیات وجود ندارد.", frappe.PermissionError)
     return result
 
 
@@ -64,7 +68,7 @@ def run_design(company, operation, request_id, payload, mutate):
     if receipt:
         if receipt.payload_hash != fingerprint:
             frappe.throw("این شناسه قبلاً برای محتوای دیگری ثبت شده است.")
-        return _design_result(receipt, operation)
+        return _design_result(receipt, operation, company)
     result = mutate()
     frappe.get_doc({"doctype": REQUEST, "request_key": _key(company, operation, request_id),
                     "method": "workflow:" + operation, "payload_hash": fingerprint, "status": "Completed",
@@ -124,7 +128,7 @@ def get_receipt(company: str, operation: str, request_id: str, target: str | Non
     if operation in DESIGN_OPERATIONS:
         require_roles(DESIGN_ROLES, company=company)
         receipt = _design_receipt(company, operation, request_id)
-        result = _design_result(receipt, operation)["data"] if receipt else None
+        result = _design_result(receipt, operation, company)["data"] if receipt else None
     elif operation in ("start", "task"):
         result = _runtime_result(company, operation, target, request_id)
     else:
