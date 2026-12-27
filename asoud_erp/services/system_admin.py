@@ -1,9 +1,9 @@
 """«مدیر کل سیستم»: who the system administrator is, and the last-admin rule.
 
-The system administrator is the existing, enabled System User that holds the native
-``System Manager`` role. It is recognised by that role, never by "first login" and never
-by a hard-coded user name. Scope is one Frappe site (one deployment): the role cannot
-reach another site, and inside the site it is global over every office.
+A named system administrator must be explicitly designated by the trusted site
+bootstrap or an existing site administrator, and retain native System Manager.
+Native System Manager alone never promotes a legacy office manager. Administrator
+remains the built-in technical recovery identity; no first-login election exists.
 
 The pure rules (``admin_change_violation``) take plain values so they run without a
 site; the ``frappe`` imports live inside the adapters.
@@ -57,7 +57,7 @@ def roles_of(user: str) -> list[str]:
 
 
 def is_system_admin(user: str | None = None) -> bool:
-    """True for an enabled System User holding the admin role (``Administrator`` included)."""
+    """Explicitly designated, enabled native manager, or technical Administrator."""
     import frappe
 
     user = user or frappe.session.user
@@ -68,16 +68,17 @@ def is_system_admin(user: str | None = None) -> bool:
     row = frappe.db.get_value("User", user, ["enabled", "user_type"], as_dict=True)
     if not row:
         return False
-    return is_active_admin(enabled=row.enabled, roles=roles_of(user), user_type=row.user_type)
+    return is_designated(user) and is_active_admin(enabled=row.enabled, roles=roles_of(user), user_type=row.user_type)
 
 
 def active_named_admins(exclude: str | None = None) -> list[str]:
-    """Enabled System Managers (without the built-in accounts), optionally minus ``exclude``."""
+    """Explicit active designated managers, excluding technical recovery identities."""
     import frappe
 
     holders = frappe.get_all("Has Role", filters={"role": SYSTEM_ADMIN_ROLE, "parenttype": "User"},
                              pluck="parent", limit_page_length=0)
-    holders = [name for name in set(holders) if name not in PROTECTED_USERS and name != exclude]
+    designated = set(frappe.get_all('ASOUD Account State', filters={'site_admin_designated': 1}, pluck='user')) if designation_ready() else set()
+    holders = [name for name in set(holders) if name in designated and name not in PROTECTED_USERS and name != exclude]
     if not holders:
         return []
     return sorted(frappe.get_all("User", filters={"name": ["in", holders], "enabled": 1,
@@ -101,10 +102,13 @@ def guard_user_change(doc, method=None) -> None:
     before = doc.get_doc_before_save()
     if not before:
         return
-    was_admin = is_active_admin(enabled=before.enabled, roles=[r.role for r in before.roles],
+    was_admin = is_designated(doc.name) and is_active_admin(enabled=before.enabled, roles=[r.role for r in before.roles],
                                 user_type=before.user_type)
     will_be_admin = is_active_admin(enabled=doc.enabled, roles=[r.role for r in doc.roles],
                                     user_type=doc.user_type)
+    if is_designated(doc.name) and was_admin != will_be_admin:
+        if not is_system_admin() or getattr(frappe.local, 'asoud_personnel_representation', None):
+            frappe.throw('تغییر وضعیت مدیر کل نیازمند اختیار مدیر کل سایت است.', frappe.PermissionError)
     if was_admin and not will_be_admin:
         _lock_admins()
     message = admin_change_violation(target=doc.name, was_admin=was_admin, will_be_admin=will_be_admin,
@@ -125,10 +129,86 @@ def guard_user_trash(doc, method=None) -> None:
         return
     stored_roles = frappe.get_all("Has Role", filters={"parent": doc.name, "parenttype": "User"},
                                   pluck="role", limit_page_length=0)
-    was_admin = is_active_admin(enabled=stored.enabled, roles=stored_roles, user_type=stored.user_type)
+    was_admin = is_designated(doc.name) and is_active_admin(enabled=stored.enabled, roles=stored_roles, user_type=stored.user_type)
     if was_admin:
+        if not is_system_admin() or getattr(frappe.local, 'asoud_personnel_representation', None):
+            frappe.throw('حذف مدیر کل نیازمند اختیار مدیر کل سایت است.', frappe.PermissionError)
         _lock_admins()
     message = admin_change_violation(target=doc.name, was_admin=was_admin, will_be_admin=False,
                                      other_active_admins=active_named_admins(exclude=doc.name))
     if message:
         frappe.throw(message, frappe.PermissionError)
+
+
+def designation_ready():
+    import frappe
+
+    return frappe.db.has_column('ASOUD Account State', 'site_admin_designated')
+
+
+def is_designated(user):
+    import frappe
+
+    return bool(designation_ready() and frappe.db.get_value(
+        'ASOUD Account State', user, 'site_admin_designated'))
+
+
+def set_designation(user, enabled, reason):
+    """Explicit site authority; never called by login or automatic legacy migration."""
+    import frappe
+
+    from asoud_erp.services import account_state, security_audit
+    from asoud_erp.services.action_permissions import atomic
+
+    if not is_system_admin() or getattr(frappe.local, 'asoud_personnel_representation', None):
+        frappe.throw('تعیین مدیر کل فقط با اختیار مدیر کل سایت مجاز است.', frappe.PermissionError)
+    if not designation_ready():
+        frappe.throw('ابتدا مهاجرت ساختار سامانه را اجرا کنید.')
+    if (user in PROTECTED_USERS or not isinstance(user, str) or enabled not in (0, 1, False, True)
+            or not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500):
+        frappe.throw('حساب، وضعیت و دلیل تعیین مدیر کل را به‌درستی مشخص کنید.')
+    with atomic('asoud_site_admin_designation'):
+        _lock_admins()
+        if not is_system_admin():
+            frappe.throw('اختیار مدیر کل تغییر کرده است؛ دوباره وارد شوید.', frappe.PermissionError)
+        target = frappe.get_doc('User', user, for_update=True)
+        state = account_state.ensure(user, lock=True)
+        before = bool(state.get('site_admin_designated'))
+        if enabled and not is_active_admin(enabled=target.enabled, roles=[r.role for r in target.roles], user_type=target.user_type):
+            frappe.throw('حساب منتخب باید فعال، داخلی و دارای نقش بومی مدیر سیستم باشد.')
+        violation = admin_change_violation(target=user, was_admin=before, will_be_admin=bool(enabled),
+            other_active_admins=active_named_admins(exclude=user))
+        if violation:
+            frappe.throw(violation, frappe.PermissionError)
+        previous = frappe.flags.get('asoud_site_admin_designation')
+        frappe.flags.asoud_site_admin_designation = user
+        try:
+            state.site_admin_designated = int(enabled)
+            state.save(ignore_permissions=True)
+        finally:
+            frappe.flags.asoud_site_admin_designation = previous
+        security_audit.record('system_admin.designation', target_type='User', target=user, strict=True,
+            details={'before': before, 'after': bool(enabled), 'reason': reason.strip(), 'scope': 'site'})
+        frappe.clear_cache(user=user)
+        return {'user': user, 'designated': bool(enabled)}
+
+
+def bootstrap(user, reason):
+    """Trusted bench bootstrap as Administrator; does not guess or create an identity."""
+    import frappe
+
+    if frappe.session.user != 'Administrator':
+        frappe.throw('راه‌اندازی مدیر کل فقط از نشست فنی معتبر سایت مجاز است.', frappe.PermissionError)
+    return set_designation(user, True, reason)
+
+
+def guard_designation_state(doc, method=None):
+    import frappe
+
+    before = doc.get_doc_before_save()
+    old = bool(doc.get('site_admin_designated')) if method == 'on_trash' else bool(before and before.get('site_admin_designated'))
+    if bool(doc.get('site_admin_designated')) != old:
+        if frappe.flags.get('asoud_site_admin_designation') != doc.user:
+            frappe.throw('تغییر مستقیم نشان مدیر کل مجاز نیست.', frappe.PermissionError)
+    if method == 'on_trash' and old:
+        frappe.throw('ابتدا نشان مدیر کل را از مسیر تعیین مدیر کل لغو کنید.', frappe.PermissionError)

@@ -1,7 +1,7 @@
 import pytest
 
 from asoud_erp.services import action_permissions as actions
-from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS, profile_groups
+from asoud_erp.services.secretariat_permission_contract import profile_groups
 
 
 def test_catalog_describes_all_titles_and_independent_actions():
@@ -13,7 +13,7 @@ def test_catalog_describes_all_titles_and_independent_actions():
         assert group['items'] == [row['title'] for row in group['permissions']]
         for row in group['permissions']:
             assert row['editable'] is False and row['operational'] is False
-            assert row['grantable'] == set(row['action_keys']).issubset(GRANTABLE_ACTIONS)
+            assert row['grantable'] is False
             assert row['status']
             actions.extend(row['action_keys'])
     assert len(actions) == len(set(actions)) == 20
@@ -39,7 +39,7 @@ def test_template_and_assignment_formats_are_independent():
     assert actions.assigned(actions.assignment_json([key])) == [key]
     assert actions.assigned(None) == []
     assert actions.assigned('') == []
-    assert any(row['editable'] for group in profile_groups(True) for row in group['permissions'])
+    assert not any(row['editable'] for group in profile_groups(True) for row in group['permissions'])
 
 
 @pytest.mark.parametrize('value', [None, {}, [True], ['secretariat.settings.read'],
@@ -54,3 +54,13 @@ def test_rejects_invalid_grant_payloads(value):
 def test_rejects_invalid_stored_assignments(raw):
     with pytest.raises(ValueError):
         actions.assigned(raw)
+
+
+def test_dynamic_keys_survive_revisions_without_accepting_arbitrary_actions():
+    form = 'a' * 32
+    keys = [f'form.{form}.read', f'form.{form}.submit']
+    assert actions.assigned(actions.assignment_json(keys)) == keys
+    assert actions.template(actions.template_json({}, keys)) == ({}, keys)
+    for key in [f'form.{form}.approve', 'form.foreign.read', f'form.{form}.read.extra']:
+        with pytest.raises(ValueError):
+            actions.keys([key])

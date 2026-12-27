@@ -1,5 +1,33 @@
 # Office-bound access templates and user accounts
 
+## Copy provenance and reviewed operations
+
+The existing Access Assignment stores `permission_sources_json` (schema 1), guarded
+against direct writes. Deploy with `bench migrate`. Missing metadata means all
+existing rights are independent; no historical source is guessed. `get_account`
+accepts optional `profile_operation` (`apply`, `refresh`, `revoke`, `base`) and
+`profile` to preview `proposed_grants`, `proposed_actions`, `profile_revision`.
+`save_account_access` accepts the same operation and revision and checks that the
+confirmed grants/actions equal the current server preview. Refresh/revoke retain
+independent rights, including overlaps. `base` explicitly clears both matrices in
+this company only. `permission_sources` and `access_history` expose provenance and
+bounded before/after history. Template edits never update assigned copies.
+
+## Directory and profile revisions
+
+`save_profile` additionally accepts optional `enabled` (0/1). Omitting it preserves
+the existing state. Disabling a template prevents new copies; it does not revoke
+previously copied user permissions. Profile lists expose `user_count`, counting
+distinct linked accounts in the requested company, and exclude technical role
+definitions that are not access templates. `list_accounts` accepts optional
+`start` (default 0), `page_length` (1–100, default 50), `search`, `status`
+(`active`, `pending`, `disabled`, `no_account`, `inactive_personnel`) and `profile`.
+It still returns an array; filters run before pagination, ordered by employee name
+and id. An empty status includes inactive personnel. Profile/account writes and
+their strict audit records share a transaction; disabled or companyless templates
+cannot be newly applied. Native permission changes require review in the client
+in addition to the existing specialized permission confirmation.
+
 ## Office-managed account lifecycle
 
 `get_account` exposes the linked HR contact information, personnel code,
@@ -29,8 +57,12 @@ assignment. Actual rights remain native `Custom DocPerm` on a deterministic
 account/office `Role`. No parallel permission engine or core patch is introduced.
 
 Deployment requires **`bench migrate`**, not manual SQL. No deployment is performed
-by this change. No existing office, profile, assignment or user is converted,
-rewritten or deleted. Existing companyless profiles are returned read-only.
+by this change. The provenance patch adds a guarded metadata field and directory indexes. It adopts only
+legacy templates with verified company/Employee/account-role dependencies, in place,
+without changing grants. Technical/global/ambiguous records remain unchanged and get
+an audit plus durable review receipt. A retry skips an unchanged reviewed revision.
+Correct ownership through an administrator-reviewed migration before retrying unresolved rows. Existing companyless profiles remain available read-only through
+the legacy review endpoint, outside the assignable profile directory.
 `user_access.editor` remains available for inspection; the old companyless
 `user_access.apply` mutation now rejects new global grants explicitly.
 
@@ -56,18 +88,21 @@ return the normal Persian validation/conflict error. No offline queued grant wri
 | --- | --- | --- |
 | `list_profiles` | company | profiles, catalog, examples |
 | `get_profile` | company, name | profile |
-| `save_profile` | company, title, grants; optional description, name, modified | saved profile |
+| `save_profile` | company, title, grants; optional description, name, modified, enabled | saved profile |
 | `delete_profile` | company, name, modified | deleted template name |
-| `list_accounts` | company | active Employee rows, including department, account_status and available contact_methods (not contact values) |
+| `list_accounts` | company; optional start, page_length, search, status, profile | paginated Employee rows, including personnel_status, department, account_status and contact_methods (not contact values) |
 | `get_account` | company, employee | employee, title, designation, company, user, legacy, profile, token, grants, catalog |
 | `create_account` | company, employee; optional contact; method=mobile/email, invite=0, delivery=manual_code | account; optional activation |
 | `save_account_access` | company, employee, grants, token; optional profile | account |
 | `invite_account` | company, employee; optional registered=1 or delivery=manual_code | activation-service response |
 | `get_legacy_report` | company | assignments, profiles, notice |
 
-Profile shape: `name,title,description,company,modified,readonly,grants`.
+Profile shape: `name,title,description,company,modified,readonly,enabled,grants`;
+list entries additionally include `user_count`.
 `grants` is a map of actual DocType to arrays of `read/create/write/delete`.
-Missing actions revoke that account's previously copied matrix rights only.
+A manual save replaces this account/office matrix. Missing actions remove the
+corresponding stored rights; use `profile_operation=revoke` to remove copied sources
+while retaining independent rights. No rights in another company are removed.
 Read is required for nonempty action selections. Unsupported keys/actions reject,
 never silently disappear. Submit/cancel/amend and other advanced actions are not
 granted by create/write. A non-root delegate cannot grant rights beyond his own
@@ -184,3 +219,97 @@ not be advertised as fully finished or deployed yet.
 - `list_profiles` و `get_account` ساختار نمایشی را در `catalog_layout` برمی‌گردانند. `save_catalog_layout` از طریق POST، درخت `modules` و نسخهٔ `version` را می‌گیرد تا ذخیرهٔ هم‌زمان روی تغییرات دیگری ننویسد.
 - تغییر نام یا حذف از کاتالوگ، اسناد واقعی و مجوزهای قبلی را تغییر نمی‌دهد. «بازیابی سند موجود» ردیف ارائه‌شده توسط سرور را دوباره نمایش می‌دهد. ردیف دستی تا زمان پیاده‌سازی کنترل واقعی سرور هیچ مجوزی نمی‌دهد.
 - در زمان انتشار بک‌اند، به‌روزرسانی معمول DocTypeها باید فیلد نمایشی `access_catalog_layout` را در تنظیمات آسود همگام کند. این تغییر به بازنویسی داده‌های قبلی نیاز ندارد.
+
+## Imported templates, existing accounts and executable scope
+
+`POST save_profile` has an alternative import contract: `company`, `import_rows`
+(array, 1–200 entries with `title`, `description`, `enabled`, `grants`), optional
+`import_confirmation`. Without confirmation it returns `rows`, `duplicates`,
+`confirmation`, `created: []`; with the matching current preview it atomically
+returns `created` profiles. Duplicate names are rejected and no account receives
+any grant. The Excel screen uses this same endpoint and the installed catalog.
+Examples reuse existing presets, excluding owner-only/field-level grants and
+technical/system delegation. They are previews, never workflow responsibilities.
+
+`POST create_account(company, employee, existing_user)` links an existing enabled
+System User only for Administrator, when the account already belongs to that
+company and has no active Employee link. Self, service, Administrator, Guest and
+protected manager accounts are rejected. Roles and User Permissions remain
+unchanged. This is an identity link, not an automatic conversion of global grants;
+a linked legacy account remains inspectable with `legacy=true`.
+
+`list_accounts` adds `kind=personnel|system` (default personnel). System mode lists
+only explicitly company-related accounts without an Employee in that company,
+with `system_account=1`, `user_id`, name, status; no artificial Employee is created.
+It supports search and active/disabled filtering before pagination. Personnel-only
+filters return no matches in system mode. This directory is read-only for system
+accounts; protected account controls remain in the native security services.
+
+`get_account` adds `can_link_account`, `permission_sources`, `effective_grants`,
+`effective_actions`, `scope_notice`, `user_restrictions` (document type and count,
+never foreign-company record values), and `access_history`. Optional `history_start`
+paginates 30 rows in descending time/id order. History includes actor, timestamp,
+operation and native/specialized before/after details. `token=null` disables editing
+when the account, employment or scoped native role is invalid. Stored grants remain
+visible for inspection. Effective grants describe the managed office matrix at
+DocType level, subject to native permissions; individual record/owner/User Permission
+and workflow rules are still evaluated on every operation. They are not a promise
+of access to every record. Legacy global grants are explicitly identified as requiring
+native administrator review rather than silently attributed to an office.
+
+`get_legacy_report` is Administrator-only because legacy ownership is unknown.
+`auth.current_user` returns `permissions` with `access.scope_checked` and, when
+authorized for the selected company, `access.manage`. Menus refresh on company
+change, return from management and application resume; the server remains authoritative.
+
+## Retired management and local work
+
+Public mutations `role_management.create_category/save_role/apply_templates`,
+`role_access.assign_role/unassign_role` and `user_access.update_user` now reject
+with a Persian PermissionError; `user_access.apply` remains retired. Historical
+read contracts remain available to their authorized callers. Shared native-role
+hooks and locks moved to `services.role_assignment`; onboarding, workflow actions
+and the internal technical assignment service retain their identifiers and behavior.
+No Frappe/ERPNext/HRMS core file or shared DocType was removed.
+
+All access mutation prefixes are excluded from offline replay on client and server.
+Queue rows stay available for explicit review/discard; reset never deletes unscoped
+role drafts. The existing Excel import screen can export the current actor/site's
+saved drafts for review, without replay or deletion. Reset selects only owned,
+company-bound templates and exact account/company adapter roles; foreign or ambiguous
+links block the preview instead of deleting access in another company.
+
+## Explicit site administration and form actions
+
+Site administration now requires `ASOUD Account State.site_admin_designated=1`,
+an enabled System User and the native System Manager role. Existing managers are
+not promoted by migration or login. Technical Administrator remains available.
+The non-whitelisted service `asoud_erp.services.system_admin.bootstrap(user, reason)`
+must be called from a trusted Administrator bench session for an explicitly chosen
+existing account. `set_designation(user, enabled, reason)` is restricted to that
+site authority, serializes changes, records a strict audit and protects the last
+named administrator. Direct designation writes/deletion are rejected. No Employee
+is created by either operation. The designation has not been applied to any live
+account as part of this source change.
+
+`auth.current_user` adds `is_system_admin`, `site.admin` and `office.create` to its
+existing effective context. `list_accounts` adds `site_admin`; designated accounts
+without Employee appear in the system-account list in every authorized office.
+These flags describe site authority, not a bypass of native document/field rules.
+The obsolete `auth.sync_employee_access` mutation now returns PermissionError;
+the maintained internal provisioning helper is unchanged.
+
+New generic forms (manual, Excel import or copy) store `explicit_access=1`.
+Their existing profile action store accepts `form.<32-character-form-id>.read`
+and `.submit`. No Role or separate grant store is created. The catalogue's existing
+`secretariat_permissions` collection additionally contains form groups with
+`module`, `group`, `scope`, readiness and edit/revoke flags. Read and submit are
+separate. New grants require an active published form in the same company;
+versions preserve keys. Disabling a form immediately makes stored grants
+ineffective, without deleting their history. Native document, schema access,
+workflow actor and confidentiality checks still run.
+
+Dormant secretariat actions remain parseable historical data but cannot be newly
+allocated or reported as effective. Previously selected inactive rights may be
+revoked. Old custom forms retain their original schema ACL (`explicit_access=0`);
+this change does not guess an equivalent migration of their historical access.

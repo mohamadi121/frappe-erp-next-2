@@ -19,12 +19,12 @@ from asoud_erp.api.v1 import (
     party,
     personnel,
     personnel_file,
-    role_access,
     role_management,
     session,
     setup,
     user_access,
 )
+from asoud_erp.integration_tests import legacy_access_fixture
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, APITestCase, _employee, _user
 from asoud_erp.integration_tests.tenancy import setup_tenancy
 from asoud_erp.services import account_recovery, account_state, office_access, system_admin
@@ -123,6 +123,8 @@ class LoginOnboardingBase(APITestCase):
                 frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 0}).insert()
         fresh_user(ADMIN, ["System Manager"])
         fresh_user(ADMIN2, ["System Manager"])
+        system_admin.bootstrap(ADMIN, "Explicit integration fixture")
+        system_admin.bootstrap(ADMIN2, "Explicit integration fixture")
         from frappe.permissions import add_user_permission
 
         # A named System Manager is not a global office owner. These legacy
@@ -626,6 +628,30 @@ class TestRecovery(LoginOnboardingBase):
 
 
 class TestSystemAdminRules(LoginOnboardingBase):
+    def test_native_manager_is_not_designated_by_login_or_role_grant(self):
+        doc = frappe.get_doc('User', PLAIN)
+        doc.append('roles', {'role': 'System Manager'})
+        doc.save(ignore_permissions=True)
+        self.assertFalse(system_admin.is_system_admin(PLAIN))
+        self.login(PLAIN)
+        self.assertFalse(session.login_state()['data']['is_system_admin'])
+        with self.assertRaises(frappe.PermissionError):
+            system_admin.set_designation(PLAIN, True, 'Self elevation')
+
+    def test_explicit_designation_is_audited_and_does_not_create_employee(self):
+        from asoud_erp.services.request_access import company_access
+
+        self.assertTrue(system_admin.is_system_admin(ADMIN))
+        self.assertFalse(frappe.db.exists('Employee', {'user_id': ADMIN}))
+        self.assertTrue(company_access(self.company, ADMIN))
+        self.assertTrue(audit('system_admin.designation', target=ADMIN))
+        state = frappe.get_doc('ASOUD Account State', ADMIN)
+        state.site_admin_designated = 0
+        with self.assertRaises(frappe.PermissionError):
+            state.save(ignore_permissions=True)
+        with self.assertRaises(frappe.PermissionError):
+            frappe.delete_doc('ASOUD Account State', ADMIN, ignore_permissions=True)
+
     def test_last_named_admin_cannot_be_disabled_demoted_or_deleted(self):
         others = [n for n in system_admin.active_named_admins() if n != ADMIN]
         for name in others:
@@ -663,7 +689,11 @@ class TestSystemAdminRules(LoginOnboardingBase):
         doc = frappe.get_doc("User", PLAIN)
         doc.append("roles", {"role": "System Manager"})
         doc.save(ignore_permissions=True)
-        self.assertTrue(audit("admin.authority_transfer", target=PLAIN))
+        self.assertTrue(audit("admin.native_role_change", target=PLAIN))
+        self.assertFalse(system_admin.is_system_admin(PLAIN))
+        system_admin.set_designation(PLAIN, True, 'Explicit authority transfer')
+        self.assertTrue(system_admin.is_system_admin(PLAIN))
+        self.assertTrue(audit("system_admin.designation", target=PLAIN))
 
 
 class TestCreateOfficePermission(LoginOnboardingBase):
@@ -761,10 +791,10 @@ class TestAdminCanDirectAndReport(LoginOnboardingBase):
 class TestRoleCatalogAndHrModes(LoginOnboardingBase):
     def make_role(self, code, base, scope="global"):
         try:
-            role_management.create_category(json.dumps({"code": "LOCAT", "title": "آزمون"}))
+            legacy_access_fixture.create_category(json.dumps({"code": "LOCAT", "title": "آزمون"}))
         except Exception:
             pass
-        return role_management.save_role(json.dumps({
+        return legacy_access_fixture.save_role(json.dumps({
             "code": code, "title": "نقش آزمون " + code, "category": "LOCAT", "base_roles": base, "scope": scope}))["data"]
 
     def test_admin_role_is_listed_with_global_scope_and_full_real_permissions(self):
@@ -783,20 +813,19 @@ class TestRoleCatalogAndHrModes(LoginOnboardingBase):
         with self.assertRaises(frappe.PermissionError):
             role_management.system_admin_permissions()
 
-    def test_only_admin_can_create_roles_and_new_role_is_stored(self):
-        self.login(HR_USER)
-        with self.assertRaises(frappe.PermissionError):
-            self.make_role("LOHR1", ["HR User"])
-        self.login(ADMIN)
-        row = self.make_role("LOHR2", ["HR User"])
-        self.assertEqual(row["scope"], "global")
-        self.assertTrue(frappe.db.exists("ASOUD Role Definition", "LOHR2"))
-        self.assertTrue(audit("role.create", target="LOHR2"))
+    def test_public_role_creation_is_retired_for_all_actors(self):
+        for actor in (HR_USER, ADMIN):
+            self.login(actor)
+            with self.assertRaises(frappe.PermissionError):
+                role_management.save_role({'code': 'LOHR1', 'title': 'Legacy', 'base_roles': ['HR User']})
+            self.assertFalse(frappe.db.exists('ASOUD Role Definition', 'LOHR1'))
 
-    def test_role_with_admin_base_must_be_global(self):
+    def test_retired_route_cannot_create_office_system_administrator(self):
         self.login(ADMIN)
-        with self.assertRaises(frappe.ValidationError):
-            self.make_role("LOADM", ["System Manager"], scope="office")
+        with self.assertRaises(frappe.PermissionError):
+            role_management.save_role({'code': 'LOADM', 'title': 'Legacy',
+                'base_roles': ['System Manager'], 'scope': 'office'})
+        self.assertFalse(frappe.db.exists('ASOUD Role Definition', 'LOADM'))
 
     def test_legacy_advanced_catalog_is_readable_but_companyless_write_is_blocked(self):
         self.login(ADMIN)
@@ -911,18 +940,18 @@ class TestRoleAssignment(LoginOnboardingBase):
     def role(self, code, base, scope):
         frappe.set_user(ADMIN)
         try:
-            role_management.create_category(json.dumps({"code": "LOCAT", "title": "آزمون"}))
+            legacy_access_fixture.create_category(json.dumps({"code": "LOCAT", "title": "آزمون"}))
         except Exception:
             pass
-        role_management.save_role(json.dumps({"code": code, "title": "نقش " + code, "category": "LOCAT",
+        legacy_access_fixture.save_role(json.dumps({"code": code, "title": "نقش " + code, "category": "LOCAT",
                                               "base_roles": base, "scope": scope}))
 
     def test_one_account_holds_different_roles_in_different_offices(self):
         self.role("LOFIN", ["Accounts User"], "office")
         self.login(ADMIN)
-        result = role_access.assign_role(NEWBIE, "LOFIN", self.first)["data"]
+        result = legacy_access_fixture.assign_role(NEWBIE, "LOFIN", self.first)["data"]
         self.assertTrue(result["assigned"])
-        again = role_access.assign_role(NEWBIE, "LOFIN", self.first)["data"]
+        again = legacy_access_fixture.assign_role(NEWBIE, "LOFIN", self.first)["data"]
         self.assertTrue(again["already_assigned"])
         self.assertEqual(frappe.db.count("ASOUD Office Role Assignment", {"user": NEWBIE}), 1)
         # not leaked into the global roles
@@ -947,16 +976,16 @@ class TestRoleAssignment(LoginOnboardingBase):
         with self.assertRaises(frappe.PermissionError):
             session.select_office(self.second)
         self.login(ADMIN)
-        removed = role_access.unassign_role(NEWBIE, "LOFIN", self.first)["data"]
+        removed = legacy_access_fixture.unassign_role(NEWBIE, "LOFIN", self.first)["data"]
         self.assertTrue(removed["removed"])
         self.assertFalse(company_access(self.first, NEWBIE))
 
     def test_global_role_assignment_adds_and_removes_base_roles(self):
         self.role("LOGLOB", ["Stock User"], "global")
         self.login(ADMIN)
-        role_access.assign_role(PLAIN, "LOGLOB")
+        legacy_access_fixture.assign_role(PLAIN, "LOGLOB")
         self.assertIn("Stock User", frappe.get_roles(PLAIN))
-        role_access.unassign_role(PLAIN, "LOGLOB")
+        legacy_access_fixture.unassign_role(PLAIN, "LOGLOB")
         self.assertNotIn("Stock User", frappe.get_roles(PLAIN))
         self.assertIn("Sales User", frappe.get_roles(PLAIN))
         self.assertTrue(audit("role.assign", target=PLAIN))
@@ -967,27 +996,27 @@ class TestRoleAssignment(LoginOnboardingBase):
         self.role("LOGL2", ["Stock User"], "global")
         self.login(ADMIN)
         with self.assertRaises(frappe.ValidationError):
-            role_access.assign_role(NEWBIE, "LOOFF")
+            legacy_access_fixture.assign_role(NEWBIE, "LOOFF")
         with self.assertRaises(frappe.ValidationError):
-            role_access.assign_role(NEWBIE, "LOGL2", self.first)
+            legacy_access_fixture.assign_role(NEWBIE, "LOGL2", self.first)
         with self.assertRaises(frappe.PermissionError):
-            role_access.assign_role(ADMIN, "LOGL2")
+            legacy_access_fixture.assign_role(ADMIN, "LOGL2")
 
     def test_delegate_cannot_escalate(self):
         self.role("LOUSER", ["Accounts User"], "global")
         self.role("LOMGR", ["Accounts Manager"], "global")
         self.role("LOADMIN", ["System Manager"], "global")
         self.login(DELEGATE)
-        role_access.assign_role(NEWBIE, "LOUSER")
+        legacy_access_fixture.assign_role(NEWBIE, "LOUSER")
         with self.assertRaises(frappe.PermissionError):
-            role_access.assign_role(NEWBIE, "LOMGR")
+            legacy_access_fixture.assign_role(NEWBIE, "LOMGR")
         with self.assertRaises(frappe.PermissionError):
-            role_access.assign_role(NEWBIE, "LOADMIN")
+            legacy_access_fixture.assign_role(NEWBIE, "LOADMIN")
         self.assertNotIn("System Manager", frappe.get_roles(NEWBIE))
         self.assertTrue(audit("role.assign", actor=DELEGATE, result="denied"))
         self.login(PLAIN)
         with self.assertRaises(frappe.PermissionError):
-            role_access.assign_role(NEWBIE, "LOUSER")
+            legacy_access_fixture.assign_role(NEWBIE, "LOUSER")
 
 
 class TestHrOnboarding(LoginOnboardingBase):
@@ -1260,9 +1289,9 @@ class TestHrOnboarding(LoginOnboardingBase):
 
     def test_hr_cannot_grant_roles_beyond_authority(self):
         self.login(ADMIN)
-        role_management.create_category(json.dumps({"code": "LOCAT", "title": "آزمون"})) if not frappe.db.exists(
+        legacy_access_fixture.create_category(json.dumps({"code": "LOCAT", "title": "آزمون"})) if not frappe.db.exists(
             "ASOUD Role Category", "LOCAT") else None
-        role_management.save_role(json.dumps({"code": "LOHRX", "title": "x", "category": "LOCAT",
+        legacy_access_fixture.save_role(json.dumps({"code": "LOHRX", "title": "x", "category": "LOCAT",
                                               "base_roles": ["System Manager"]}))
         self.login(HR_USER)
         with self.assertRaises(frappe.PermissionError):

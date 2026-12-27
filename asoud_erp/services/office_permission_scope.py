@@ -35,6 +35,7 @@ def native_roles(user, company):
     rows = frappe.db.sql(
         "select a.native_role, a.employee from `tabASOUD Access Assignment` a "
         "left join `tabEmployee` e on e.name=a.employee "
+        "inner join tabRole r on r.name=a.native_role and r.disabled=0 "
         "where a.user=%s and a.company=%s and (coalesce(a.employee, '')='' "
         "or (e.company=a.company and e.user_id=a.user and e.status='Active'))",
         (user, company))
@@ -55,7 +56,7 @@ def has_grant(user, company, doctype, action, level=0):
     if scoped and action == 'delete' and doctype in PROTECTED_HR_DOCTYPES:
         return False
     roles = set(native_roles(user, company) if scoped else frappe.get_roles(user))
-    return any(p.role in roles and int(p.permlevel or 0) == level and p.get(action)
+    return any(p.role in roles and not p.get('if_owner') and int(p.permlevel or 0) == level and p.get(action)
                for p in frappe.get_meta(doctype).permissions)
 
 
@@ -113,6 +114,7 @@ def action_assignment(user, company, *, lock=False):
         return None
     row = rows[0]
     if (row.native_role != account_role(user, company) or not row.role_exists or row.role_disabled
+            or not frappe.db.exists('Has Role', {'parenttype': 'User', 'parent': user, 'role': row.native_role})
             or not row.enabled or row.user_type != 'System User' or not row.office_saved
             or row.employee_company != company or row.user_id != user or row.status != 'Active'
             or ended_employees(company, [row.employee])):
@@ -122,10 +124,14 @@ def action_assignment(user, company, *, lock=False):
 
 def has_action_permission(user, company, action, *, lock=False):
     """This decision is not record ACL, eligibility, or permission to execute."""
-    from asoud_erp.services.action_permissions import GRANTABLE_ACTIONS, assigned
+    from asoud_erp.services.action_permissions import assigned, operational
+    from asoud_erp.services.request_access import company_access
+    from asoud_erp.services.system_admin import is_system_admin
 
-    if action not in GRANTABLE_ACTIONS:
+    if not company_access(company, user) or not operational(company, action):
         return False
+    if is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        return True
     row = action_assignment(user, company, lock=lock)
     if not row:
         return False

@@ -6,10 +6,7 @@ from frappe import _
 from frappe import sessions as frappe_sessions
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services.access_policy import (
-    frappe_roles_for,
-    normalize_asoud_roles,
-)
+from asoud_erp.services.access_policy import frappe_roles_for
 
 
 def _employee_context(user: str) -> dict | None:
@@ -30,12 +27,31 @@ def current_user() -> dict:
         frappe.throw(_("Authentication is required"), frappe.AuthenticationError)
 
     user = frappe.get_cached_doc("User", user_id)
+    if not user.enabled:
+        frappe.throw('حساب غیرفعال است.', frappe.AuthenticationError)
     roles = sorted(role for role in frappe.get_roles(user_id) if role not in {"All", "Guest"})
+    from asoud_erp.services.system_admin import is_system_admin
+
+    site_admin = is_system_admin(user_id)
+    permissions = ['access.scope_checked', *(['site.admin'] if site_admin else [])]
+    from asoud_erp.services.delegation import OFFICE_CREATOR_ROLE
+
+    if site_admin or OFFICE_CREATOR_ROLE in roles:
+        permissions.append('office.create')
+    company = frappe.defaults.get_user_default('company', user=user_id)
+    from asoud_erp.services.office_access import effective_roles
+    from asoud_erp.services.request_access import company_access
+
+    if company and company_access(company, user_id):
+        if site_admin or 'ASOUD Role Assigner' in effective_roles(user_id, company):
+            permissions.append('access.manage')
     return success(
         {
             "user_id": user_id,
             "full_name": user.full_name,
             "roles": roles,
+            "permissions": permissions,
+            "is_system_admin": site_admin,
             "employee": _employee_context(user_id),
         }
     )
@@ -48,36 +64,8 @@ def sync_employee_access(
     personnel_roles: str | list[str],
     access_matrix: str | dict | None = None,
 ) -> dict:
-    """Create/link an Employee user and apply only allow-listed ERPNext roles."""
-    if not {"System Manager", "HR Manager"}.intersection(frappe.get_roles()):
-        frappe.throw(_("Only HR managers can manage employee access"), frappe.PermissionError)
-    profile = _access_profile(party_profile)
-    if not profile.employee:
-        frappe.throw(_("The party profile is not linked to an employee"))
-
-    values = json.loads(personnel_roles) if isinstance(personnel_roles, str) else personnel_roles
-    canonical_roles = normalize_asoud_roles(values)
-    frappe_roles = sorted(set(frappe_roles_for(canonical_roles)) | {"Employee"})
-    if not canonical_roles:
-        frappe.throw(_("Select at least one supported personnel access role"))
-
-    email = (email or "").strip().lower()
-    if not email:
-        frappe.throw(_("A valid login email is required"))
-
-    employee = frappe.get_doc("Employee", profile.employee)
-    matrix = json.loads(access_matrix) if isinstance(access_matrix, str) else access_matrix
-    if matrix is not None and not isinstance(matrix, dict):
-        frappe.throw(_("Invalid access matrix"))
-    if matrix:
-        frappe.throw("Fine-grained access matrices are not supported; select a standard role")
-    if employee.company != profile.company:
-        frappe.throw("Employee company mismatch", frappe.PermissionError)
-    # This legacy endpoint explicitly authorizes company-scoped System Managers,
-    # whose native Employee permissions may be absent.
-    legacy_admin = "System Manager" in frappe.get_roles()
-    return success(_link_employee_user(employee, email, canonical_roles, frappe_roles, profile=profile,
-                                       legacy_admin=legacy_admin))
+    """Retired access mutation; use the office access-management service."""
+    frappe.throw('تغییر دسترسی از این مسیر بازنشسته شده است؛ از مدیریت کاربران دفتر استفاده کنید.', frappe.PermissionError)
 
 
 def _link_employee_user(employee, email, canonical_roles, frappe_roles, *, profile=None, existing_only=False,

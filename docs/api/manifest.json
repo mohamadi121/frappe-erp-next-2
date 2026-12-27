@@ -78,6 +78,12 @@
           "required": true,
           "type": null
         },
+        "existing_user": {
+          "default": null,
+          "name": "existing_user",
+          "required": false,
+          "type": null
+        },
         "grants": {
           "default": null,
           "name": "grants",
@@ -167,6 +173,24 @@
           "default": null,
           "name": "employee",
           "required": true,
+          "type": null
+        },
+        "history_start": {
+          "default": 0,
+          "name": "history_start",
+          "required": false,
+          "type": null
+        },
+        "profile": {
+          "default": null,
+          "name": "profile",
+          "required": false,
+          "type": null
+        },
+        "profile_operation": {
+          "default": null,
+          "name": "profile_operation",
+          "required": false,
           "type": null
         }
       },
@@ -273,6 +297,42 @@
           "name": "company",
           "required": true,
           "type": null
+        },
+        "kind": {
+          "default": "personnel",
+          "name": "kind",
+          "required": false,
+          "type": null
+        },
+        "page_length": {
+          "default": 50,
+          "name": "page_length",
+          "required": false,
+          "type": null
+        },
+        "profile": {
+          "default": null,
+          "name": "profile",
+          "required": false,
+          "type": null
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        },
+        "status": {
+          "default": "",
+          "name": "status",
+          "required": false,
+          "type": null
         }
       },
       "pilot": false
@@ -344,6 +404,18 @@
         "profile": {
           "default": null,
           "name": "profile",
+          "required": false,
+          "type": null
+        },
+        "profile_operation": {
+          "default": null,
+          "name": "profile_operation",
+          "required": false,
+          "type": null
+        },
+        "profile_revision": {
+          "default": null,
+          "name": "profile_revision",
           "required": false,
           "type": null
         },
@@ -419,10 +491,28 @@
           "required": false,
           "type": null
         },
+        "enabled": {
+          "default": null,
+          "name": "enabled",
+          "required": false,
+          "type": null
+        },
         "grants": {
           "default": null,
           "name": "grants",
-          "required": true,
+          "required": false,
+          "type": null
+        },
+        "import_confirmation": {
+          "default": null,
+          "name": "import_confirmation",
+          "required": false,
+          "type": null
+        },
+        "import_rows": {
+          "default": null,
+          "name": "import_rows",
+          "required": false,
           "type": null
         },
         "modified": {
@@ -440,7 +530,7 @@
         "title": {
           "default": null,
           "name": "title",
-          "required": true,
+          "required": false,
           "type": null
         }
       },
@@ -771,7 +861,13 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.auth.current_user",
       "parameters": {},
-      "pilot": true
+      "pilot": true,
+      "response_fields": {
+        "data": {
+          "is_system_admin": "boolean; explicit site designation or technical Administrator",
+          "permissions": "string[]; includes access.scope_checked and authorized site.admin/access.manage/office.create"
+        }
+      }
     },
     "asoud_erp.api.v1.auth.delete_employee_access": {
       "description": null,
@@ -952,7 +1048,7 @@
       "pilot": false
     },
     "asoud_erp.api.v1.auth.sync_employee_access": {
-      "description": "Create/link an Employee user and apply only allow-listed ERPNext roles.",
+      "description": "Retired access mutation; use the office access-management service.",
       "effectful": false,
       "http": [
         "POST"
@@ -3744,7 +3840,13 @@
           "type": null
         }
       },
-      "pilot": true
+      "pilot": true,
+      "response_fields": {
+        "data": {
+          "can_submit": "boolean in published schema response; additional runtime checks still apply",
+          "explicit_access": "boolean in published schema response"
+        }
+      }
     },
     "asoud_erp.api.v1.forms.get_history": {
       "description": null,
@@ -9943,7 +10045,7 @@
       "pilot": false
     },
     "asoud_erp.api.v1.role_access.assign_role": {
-      "description": "Give ``user`` the role definition ``role`` (site-wide, or in ``company`` for office-scoped roles).",
+      "description": null,
       "effectful": true,
       "http": [
         "POST"

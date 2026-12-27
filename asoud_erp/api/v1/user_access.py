@@ -6,19 +6,18 @@ import frappe
 from frappe.utils import cint
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.api.v1.role_management import _access, _object
+from asoud_erp.api.v1.role_management import _access
 from asoud_erp.services.permission_catalog import (
     ADVANCED_ONLY,
     MEDIUM_ACTIONS,
     catalog_rows,
 )
+from asoud_erp.services.role_assignment import _native
+from asoud_erp.services.role_assignment import attach_roles as attach_roles
 
 ACTIONS = MEDIUM_ACTIONS  # the legacy matrix; advanced extras travel in the *_advanced keys
 
 
-def _native(code, user=""):
-    digest = hashlib.sha256(json.dumps([code, user]).encode()).hexdigest()[:32]
-    return f"ASOUD-ACCESS-{'USER' if user else 'ROLE'}-{digest}"
 
 
 def _definition(code):
@@ -115,44 +114,9 @@ def apply(payload):
     frappe.throw('این مسیر مجوز سراسری می‌سازد؛ دفتر و پرونده را از تب دسترسی‌های حساب مشخص کنید.')
 
 
-def attach_roles(doc, method=None):
-    """Run after native User.validate repopulates its Role Profile roles."""
-    if not frappe.db.exists("DocType", "ASOUD Access Assignment"):
-        return
-    doc.set("roles", [r for r in doc.roles if not r.role.startswith(("ASOUD-ACCESS-", "ASOUD-OFFICE-"))])
-    codes = set(frappe.get_all("ASOUD Role Definition", filters={"role_profile": doc.role_profile_name}, pluck="name")) if doc.role_profile_name else set()
-    assignments = frappe.get_all("ASOUD Access Assignment", filters={"user": doc.name}, fields=["managed_role", "native_role", "company"])
-    scoped = [row for row in assignments if row.company]
-    assignments = [row for row in assignments if not row.company]
-    for row in scoped:
-        doc.append_roles(row.native_role)
-    codes.update(row.managed_role for row in assignments)
-    for code in codes:
-        definition = frappe.get_doc("ASOUD Role Definition", code)
-        if not definition.enabled:
-            continue
-        profile = frappe.get_doc("Role Profile", definition.role_profile)
-        doc.append_roles(*[r.role for r in profile.roles
-                           if frappe.db.exists("Role", {"name": r.role, "disabled": 0})])
-        for native in [_native(code), *[r.native_role for r in assignments if r.managed_role == code]]:
-            if frappe.db.exists("Role", {"name": native, "disabled": 0}):
-                doc.append_roles(native)
 
 
 @frappe.whitelist(methods=["POST"])
 def update_user(payload):
     _access()
-    data = _object(payload)
-    doc = _user(str(data.get("user") or ""))
-    if str(doc.modified) != data.get("modified"):
-        frappe.throw("کاربر تغییر کرده؛ اطلاعات را بازخوانی کنید.", frappe.TimestampMismatchError)
-    first = str(data.get("first_name") or "").strip()
-    last = str(data.get("last_name") or "").strip()
-    mobile = str(data.get("mobile_no") or "").strip()
-    if not first or max(len(first), len(last), len(mobile)) > 140:
-        frappe.throw("نام و اطلاعات کاربر معتبر نیست.")
-    if data.get("enabled") not in (0, 1):
-        frappe.throw("وضعیت کاربر معتبر نیست.")
-    doc.update({"first_name": first, "last_name": last, "mobile_no": mobile, "enabled": data["enabled"]})
-    doc.save()
-    return success({"saved": True})
+    frappe.throw('این مسیر مدیریتی بازنشسته شده است؛ از کارتابل دسترسی و مدیریت کاربران همین دفتر استفاده کنید.', frappe.PermissionError)

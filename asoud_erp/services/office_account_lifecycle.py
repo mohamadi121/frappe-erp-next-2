@@ -9,16 +9,26 @@ from asoud_erp.services import account_state, security_audit
 def can_manage(user):
     # The login record and its sessions are global. A grant to manage office
     # roles does not authorise changing another person's global login.
-    return bool(frappe.session.user == 'Administrator' and user
+    from asoud_erp.services.system_admin import is_system_admin
+
+    return bool(is_system_admin() and user
                 and user not in {'Administrator', 'Guest', frappe.conf.get('asoud_workflow_service_user')})
 
 
 def change(company, employee, action, reason):
+    from asoud_erp.services.action_permissions import atomic
+
+    with atomic('asoud_account_lifecycle'):
+        return _change(company, employee, action, reason)
+
+
+def _change(company, employee, action, reason):
     from frappe.sessions import clear_sessions
 
-    from asoud_erp.services.office_permission_profiles import assignment
+    from asoud_erp.services.office_permission_profiles import person
 
-    _, row = assignment(company, employee)
+    subject = person(company, employee)
+    row = frappe._dict(user=subject.user_id)
     if not can_manage(row.user):
         frappe.throw('تغییر وضعیت حساب فقط برای مدیر کل و حساب‌های پرسنلی مجاز است.', frappe.PermissionError)
     if not isinstance(action, str) or action not in {'disable', 'enable', 'cancel_invitation'}:
@@ -27,6 +37,8 @@ def change(company, employee, action, reason):
         frappe.throw('دلیل اقدام را بین ۱ تا ۲۵۰ نویسه وارد کنید.')
     state = account_state.ensure(row.user, lock=True)
     user = frappe.get_doc('User', row.user, for_update=True)
+    if {'System Manager', 'HR Manager'} & {item.role for item in user.roles}:
+        frappe.throw('تغییر وضعیت حساب مدیریتی محافظت‌شده از این مسیر مجاز نیست.', frappe.PermissionError)
     if frappe.db.get_value('Employee', {'name': employee, 'company': company, 'user_id': user.name},
                            'status', for_update=True) != 'Active':
         frappe.throw('اتصال حساب به پرونده فعال این دفتر تغییر کرده است.', frappe.PermissionError)

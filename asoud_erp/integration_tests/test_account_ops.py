@@ -259,7 +259,11 @@ class TestAccountOps(APITestCase):
         self.assertEqual(access["modules"], status["modules"])
         self.assertEqual(access["data_scope"], [])
 
-        auth.sync_employee_access(self.person, TARGET_USER, ["employee"])["data"]
+        with self.assertRaises(frappe.PermissionError):
+            auth.sync_employee_access(self.person, TARGET_USER, ["employee"])
+        # Exercise the maintained technical linker, not the retired public grant route.
+        auth._link_employee_user(frappe.get_doc('Employee', self.employee), TARGET_USER,
+            ['employee'], ['Employee'], profile=frappe.get_doc('ASOUD Party Profile', self.person))
 
         scope = auth.get_account_status(self.person)["data"]["data_scope"]
         self.assertEqual({(row["allow"], row["value"], row["apply_to_all_doctypes"]) for row in scope},

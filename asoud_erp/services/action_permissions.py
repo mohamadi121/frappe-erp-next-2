@@ -10,14 +10,72 @@ from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS
 OMITTED = object()
 FIELD = 'action_permissions_json'
 ASSIGNMENT = 'ASOUD Access Assignment'
+FORM_ACTION = re.compile(r'form\.([0-9a-f]{32})\.(read|submit)\Z')
 
 
 def keys(value):
-    if (not isinstance(value, list) or len(value) > len(GRANTABLE_ACTIONS)
-            or any(not isinstance(item, str) or item not in GRANTABLE_ACTIONS for item in value)
+    if (not isinstance(value, list) or len(value) > 4096
+            or any(not isinstance(item, str) or (item not in GRANTABLE_ACTIONS and not FORM_ACTION.fullmatch(item)) for item in value)
             or len(set(value)) != len(value)):
         raise ValueError('فهرست مجوزهای تخصصی نامعتبر، ناشناخته یا تکراری است.')
     return sorted(value)
+
+
+def operational(company, action):
+    """Resolve live form identity; syntax alone never authorizes an action."""
+    import frappe
+
+    match = FORM_ACTION.fullmatch(action)
+    if not match or not frappe.db.has_column('ASOUD Form', 'explicit_access'):
+        return False
+    doc = frappe.db.get_value('ASOUD Form', match[1],
+        ['company', 'explicit_access', 'active_revision', 'disabled', 'kind'], as_dict=True)
+    return bool(doc and doc.company == company and doc.explicit_access and doc.active_revision
+        and not doc.disabled and doc.kind in {'Request', 'Document'})
+
+
+def validate_additions(company, before, after):
+    import frappe
+
+    if any(not operational(company, key) for key in set(after) - set(before)):
+        frappe.throw('مجوز جدید باید متعلق به قابلیت عملیاتی و فرم فعال همین دفتر باشد.', frappe.PermissionError)
+
+
+def form_allowed(doc, action='read'):
+    """New custom forms require an explicit account grant in the existing store.
+
+    Existing forms retain their original schema ACL; publication never migrates
+    old permissions implicitly. Business eligibility is checked by the caller.
+    """
+    import frappe
+
+    from asoud_erp.services.office_permission_scope import has_action_permission
+
+    if not doc.get('explicit_access'):
+        return True
+    return has_action_permission(frappe.session.user, doc.company, f'form.{doc.name}.{action}')
+
+
+def form_groups(company, can_edit=False):
+    import frappe
+
+    if not frappe.db.has_column('ASOUD Form', 'explicit_access'):
+        return []
+    rows = frappe.get_all('ASOUD Form', filters={'company': company, 'explicit_access': 1,
+        'kind': ['in', ['Request', 'Document']]},
+        fields=['name', 'title', 'module_key', 'active_revision', 'disabled'], order_by='title', limit_page_length=0)
+    groups = []
+    for row in rows:
+        active = bool(row.active_revision and not row.disabled)
+        for group, operation, label in [('access', 'read', 'مشاهده فرم'), ('operations', 'submit', 'ارسال فرم')]:
+            item = dict(title=label, action_keys=[f'form.{row.name}.{operation}'], grantable=active,
+                revocable=can_edit,
+                editable=active and can_edit, operational=active, state='operational' if active else 'inactive',
+                status='تابع شرایط فرم، سند و گردش کار' if active else 'فرم منتشر نشده یا غیرفعال است.')
+            groups.append(dict(key=f'form.{row.name}.{group}', title=f'{row.title} — {label}',
+                module=row.module_key, group=group, scope='company', status=item['status'],
+                items=[label], permissions=[item]))
+    return groups
 
 
 def assigned(raw):
@@ -66,7 +124,9 @@ def office_authority(company, *, lock=False):
 
     # Existing unrestricted administrator identity, not a role which can be
     # granted via a profile. Even this identity is bound to the active office.
-    if (frappe.session.user != 'Administrator'
+    from asoud_erp.services.system_admin import is_system_admin
+
+    if (not is_system_admin()
             or getattr(frappe.local, 'asoud_personnel_representation', None)
             or not field_ready()):
         return False

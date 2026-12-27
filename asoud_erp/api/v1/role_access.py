@@ -3,7 +3,6 @@
 import frappe
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services import role_assignment_service as service
 from asoud_erp.services.delegation import DELEGATE_ROLE
 from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.request_access import require_company
@@ -16,15 +15,14 @@ def _gate():
 
 @frappe.whitelist(methods=["POST"])
 def assign_role(user: str, role: str, company: str | None = None) -> dict:
-    """Give ``user`` the role definition ``role`` (site-wide, or in ``company`` for office-scoped roles)."""
     _gate()
-    return success(service.assign(str(user or ""), str(role or ""), company or None))
+    frappe.throw('این مسیر مدیریتی بازنشسته شده است؛ از کارتابل دسترسی و مدیریت کاربران همین دفتر استفاده کنید.', frappe.PermissionError)
 
 
 @frappe.whitelist(methods=["POST"])
 def unassign_role(user: str, role: str, company: str | None = None) -> dict:
     _gate()
-    return success(service.unassign(str(user or ""), str(role or ""), company or None))
+    frappe.throw('این مسیر مدیریتی بازنشسته شده است؛ از کارتابل دسترسی و مدیریت کاربران همین دفتر استفاده کنید.', frappe.PermissionError)
 
 
 @frappe.whitelist()

@@ -63,6 +63,14 @@ PERSONNEL_REFERENCE = {
 }
 
 _RESPONSE_FIELDS = {
+    'asoud_erp.api.v1.auth.current_user': {
+        'data': {'is_system_admin': 'boolean; explicit site designation or technical Administrator',
+                 'permissions': 'string[]; includes access.scope_checked and authorized site.admin/access.manage/office.create'},
+    },
+    'asoud_erp.api.v1.forms.get_form': {
+        'data': {'explicit_access': 'boolean in published schema response',
+                 'can_submit': 'boolean in published schema response; additional runtime checks still apply'},
+    },
     "asoud_erp.api.v1.employment_contracts.get_contract_template": {
         "data": {"template_id": "string", "version": "integer", "can_edit_template": "boolean",
                  "is_published": "boolean in issuance mode", "published_revision": "string, when available"},
@@ -214,8 +222,8 @@ def _parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, dict]
     params: dict[str, dict] = {}
     for arg in args.args:
         params[arg.arg] = _parameter(arg.arg, arg.annotation, default_by_name.get(arg.arg))
-    for arg in args.kwonlyargs:
-        params[arg.arg] = _parameter(arg.arg, arg.annotation, args.kw_defaults.get(arg.arg))
+    for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+        params[arg.arg] = _parameter(arg.arg, arg.annotation, default)
     return params
 
 

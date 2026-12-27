@@ -58,8 +58,8 @@ class TestSetupReset(APITestCase):
     def reset_fixture(self):
         from frappe.utils.password import update_password
 
-        from asoud_erp.api.v1.role_management import create_category, save_role
         from asoud_erp.api.v1.setup import save_office
+        from asoud_erp.services.office_permission_profiles import save_profile
 
         suffix = uuid4().hex[:10]
         actor = f'reset-{suffix}@example.com'
@@ -76,9 +76,10 @@ class TestSetupReset(APITestCase):
             'date_of_joining': '2020-01-01', 'status': 'Active', 'create_user_permission': 0}).insert(ignore_permissions=True)
         department = frappe.get_doc({'doctype': 'Department', 'department_name': f'واحد {suffix}',
             'company': office, 'is_group': 0}).insert(ignore_permissions=True)
-        category = create_category({'code': f'RESET-{suffix}'.upper(), 'title': 'آزمون', 'style': 'system'})['data']['code']
-        role = save_role({'code': f'RESET-ROLE-{suffix}'.upper(), 'title': 'نقش آزمون',
-            'category': category, 'scope': 'office', 'base_roles': ['Employee'], 'enabled': 1})['data']
+        frappe.get_doc('User', actor).add_roles('ASOUD Role Assigner')
+        role = save_profile(office, 'پروفایل آزمون', grants={})
+        role = {'code': role['name'], 'profile': frappe.db.get_value(
+            'ASOUD Role Definition', role['name'], 'role_profile')}
         return actor, office, chart.name, employee.name, department.name, role['code'], role['profile']
 
     def test_confirmed_reset_removes_seeded_workflows_and_owned_setup_atomically(self):
@@ -430,7 +431,7 @@ class TestSetupReset(APITestCase):
         outside_user = f'outside-{uuid4().hex[:8]}@example.com'
         frappe.get_doc({'doctype': 'User', 'email': outside_user, 'username': f'out{uuid4().hex[:6]}',
             'first_name': 'کاربر خارج', 'send_welcome_email': 0, 'user_type': 'System User'}).insert(ignore_permissions=True)
-        from asoud_erp.api.v1.user_access import _native
+        from asoud_erp.services.role_assignment import _native
 
         native_role = _native(role, outside_user)
         frappe.get_doc({'doctype': 'Role', 'role_name': native_role, 'desk_access': 1}).insert(ignore_permissions=True)

@@ -43,7 +43,8 @@ class TestActionPermissionRace(FrappeTestCase):
         employee = 'EMP-' + tag
         role = access.account_role(user, office)
         assignment = 'ASSIGN-' + tag
-        actions = ('secretariat.task.reassign', 'secretariat.registration.void')
+        form = uuid4().hex
+        actions = (f'form.{form}.read', f'form.{form}.submit')
         made = []
 
         def row(doctype, name, **values):
@@ -55,6 +56,10 @@ class TestActionPermissionRace(FrappeTestCase):
             return doc
 
         try:
+            row('ASOUD Form', form, company=office, kind='Request', title=tag,
+                explicit_access=1, active_revision=form + '-revision', disabled=0)
+            row('ASOUD Form Revision', form + '-revision', form=form, version=1,
+                schema_json='{}', published_by='Administrator')
             if office_state is None:
                 row('ASOUD Company Setup', office, company=office, office_saved=1)
             else:
@@ -65,6 +70,7 @@ class TestActionPermissionRace(FrappeTestCase):
             row('Employee', employee, employee_name='Synthetic', first_name='Synthetic',
                 user_id=user, company=office, status='Active')
             row('Role', role, role_name=role, disabled=0)
+            row('Has Role', tag + '-membership', parent=user, parenttype='User', parentfield='roles', role=role)
             grant = row('ASOUD Access Assignment', assignment, user=user, employee=employee,
                         company=office, native_role=role)
             token = str(grant.modified)

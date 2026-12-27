@@ -14,7 +14,9 @@ def has_roles(roles, company=None) -> bool:
     assignments) count as well; without it only the global roles do.
     """
     roles = (roles,) if isinstance(roles, str) else tuple(roles)
-    if frappe.session.user == "Administrator":
+    from asoud_erp.services.system_admin import is_system_admin
+
+    if is_system_admin():
         return True
     if set(roles) & set(frappe.get_roles()):
         return True

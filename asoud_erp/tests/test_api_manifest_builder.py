@@ -4,12 +4,22 @@ No ``frappe`` import and no bench: the manifest is derived from the source AST a
 the classification registry, so these run in the lightweight CI.
 """
 
+import ast
 from pathlib import Path
 
 from asoud_erp.services import api_manifest
 
 _API_DIR = Path(__file__).resolve().parent.parent / "api" / "v1"
 _MANIFEST = Path(__file__).resolve().parent.parent.parent / "docs" / "api" / "manifest.json"
+
+
+def test_keyword_only_parameters_keep_required_and_default_values():
+    node = ast.parse('def endpoint(*, company: str, enabled: bool = False): pass').body[0]
+    parameters = api_manifest._parameters(node)
+    assert parameters['company']['required'] is True
+    assert parameters['company']['type'] == 'str'
+    assert parameters['enabled']['required'] is False
+    assert parameters['enabled']['default'] is False
 
 
 def test_build_covers_every_whitelisted_method():

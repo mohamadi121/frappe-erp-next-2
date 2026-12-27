@@ -155,7 +155,7 @@ def register(company, first_name=None, last_name=None, mobile=None, email=None, 
              employment_type=None, personnel_number=None, manual_person_code=None) -> dict:
     """Create one Employee with optional backward-compatible account provisioning."""
     from asoud_erp.api.v1 import auth, party
-    from asoud_erp.api.v1.role_management import _lock_definitions
+    from asoud_erp.services.role_assignment import _lock_definitions
     from asoud_erp.services.role_assignment_service import assign, precheck
 
     _register_gate(company)
@@ -451,7 +451,7 @@ def _linked_profile(employee, company):
 
 def manage_personnel_account(company, employee_id, account_mode, email=None, user_id=None, activation="invite"):
     from asoud_erp.api.v1 import auth
-    from asoud_erp.api.v1.role_management import _lock_definitions
+    from asoud_erp.services.role_assignment import _lock_definitions
 
     _register_gate(company)
     actor = frappe.session.user

@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Add explicit site-admin designation (no legacy/first-login promotion), guarded
+  last-admin changes, system-account display and strict designation audit. Add
+  stable read/submit grants for newly created generic forms in existing profiles;
+  preserve legacy form ACLs. Block new dormant grants and retire the unused public
+  auth.sync_employee_access mutation. Deploy requires bench migrate for Account
+  State.site_admin_designated and Form.explicit_access, followed by explicit trusted
+  bootstrap of the selected administrator. This working tree is not release-ready;
+  see docs/access-management-follow-up.md for outstanding expanded requirements.
+
+- Consolidate access management: profile status/counts, reviewed preset/Excel import,
+  company-filtered account pagination, protected existing-account links and system
+  account inspection. Add copy provenance, refresh/revoke/base previews, strict
+  atomic permission/lifecycle audit, stale revision checks and bounded history.
+  Retire parallel legacy public writes while preserving onboarding/workflow services.
+  Reject offline access replay, preserve unscoped drafts and block ambiguous reset
+  dependencies. Setup completion no longer requires legacy roles. Disabled roles
+  and owner-only rights cannot authorize office-wide delegation.
+  Deployment: paired Flutter release and **bench migrate** are required for
+  `permission_sources_json`, account/profile and Employee directory indexes, and
+  conservative retryable legacy-template review. No existing grants are guessed.
+  Tests were updated for CI and were not executed at the user's request.
+
 - Preserve the selected correspondence office when counting unread messages on HR home. Align HR integration fixtures with native Company/Employee permissions and the nullable manager dashboard contract. No migration required.
 
 - Align HR home and personal employment with office permissions; localize unknown attendance policy/request data, validate holiday coverage, group night evidence/hourly leave, and expose whole-period day filters and per-metric partial totals. Preserve native records, snapshots and review receipts. Deploy with the paired Flutter app; no migration or new financial policy.

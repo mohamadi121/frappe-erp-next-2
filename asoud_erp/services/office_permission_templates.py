@@ -5,6 +5,69 @@ ACCOUNTANT_DAILY = frozenset({'Journal Entry', 'Payment Entry', 'Purchase Order'
 ACCOUNTANT_MASTERS = frozenset({'Account', 'Fiscal Year'})
 
 
+def merge_grants(*maps):
+    result = {}
+    for grants in maps:
+        for key, values in grants.items():
+            result[key] = sorted(set(result.get(key, ())) | set(values))
+    return {key: values for key, values in result.items() if values}
+
+
+def independent_grants(current, copied, independent):
+    # Existing personal overlaps survive a later revocation of the copied source.
+    return {key: sorted((set(values) - set(copied.get(key, ()))) |
+                        (set(values) & set(independent.get(key, ()))))
+            for key, values in current.items() if values}
+
+
+def permission_sources(raw, grants, actions):
+    import json
+
+    if not raw:
+        return {'schema_version': 1, 'personal': grants, 'personal_actions': actions,
+                'copied': {}, 'copied_actions': [], 'profile': None, 'revision': None}
+    value = json.loads(raw)
+    if (not isinstance(value, dict) or value.get('schema_version') != 1
+            or not isinstance(value.get('personal'), dict) or not isinstance(value.get('copied'), dict)
+            or not isinstance(value.get('personal_actions'), list) or not isinstance(value.get('copied_actions'), list)):
+        raise ValueError('منشأ مجوزها معتبر نیست؛ بازبینی مدیر لازم است.')
+    for field in ('personal', 'copied'):
+        if any(not isinstance(key, str) or not isinstance(values, list)
+               or any(not isinstance(item, str) for item in values)
+               for key, values in value[field].items()):
+            raise ValueError('منشأ مجوزها معتبر نیست؛ بازبینی مدیر لازم است.')
+    if (any(not isinstance(item, str) for field in ('personal_actions', 'copied_actions') for item in value[field])
+            or any(field not in value or (value[field] is not None and not isinstance(value[field], str))
+                   for field in ('profile', 'revision'))):
+        raise ValueError('منشأ مجوزها معتبر نیست؛ بازبینی مدیر لازم است.')
+    return value
+
+
+def reconcile_sources(source, grants, actions):
+    result = dict(source)
+    result['personal'] = independent_grants(grants, source['copied'], source['personal'])
+    result['copied'] = {key: sorted(set(values) & set(grants.get(key, ())))
+                        for key, values in source['copied'].items()}
+    result['personal_actions'] = sorted((set(actions) - set(source['copied_actions'])) |
+                                       (set(actions) & set(source['personal_actions'])))
+    result['copied_actions'] = sorted(set(actions) & set(source['copied_actions']))
+    return result
+
+
+def apply_source_operation(source, operation, profile=None):
+    result = dict(source)
+    if operation == 'base':
+        return permission_sources(None, {}, [])
+    if operation == 'revoke':
+        result.update(copied={}, copied_actions=[], profile=None, revision=None)
+    elif operation in ('apply', 'refresh') and profile:
+        result.update(copied=profile['grants'], copied_actions=profile['action_permissions'],
+                      profile=profile['name'], revision=profile['modified'])
+    else:
+        raise ValueError('عملیات پروفایل معتبر نیست.')
+    return result
+
+
 def accountant_example(catalog):
     grants = {}
     for row in catalog:
@@ -16,3 +79,29 @@ def accountant_example(catalog):
             grants[doctype] = actions
     return {'title': 'حسابدار', 'description': 'ثبت و ویرایش عملیات مالی؛ بدون حذف یا تأیید نهایی اسناد.',
         'grants': grants}
+
+
+def examples(catalog, permissions):
+    """Project existing presets onto supported office documents, never onto roles.
+
+    Owner-only and field-level permissions cannot become company-wide grants.
+    Technical management delegation and Employee self-service remain their own paths.
+    """
+    from asoud_erp.services.role_templates import TEMPLATES
+
+    result = []
+    for code, title, _, roles in TEMPLATES:
+        if code in {'SYSTEM_ADMIN', 'OFFICE_CREATOR', 'ROLE_ASSIGNER', 'EMPLOYEE'}:
+            continue
+        grants = {}
+        for item in catalog:
+            selected = set()
+            for rule in permissions(item['doctype']):
+                if rule.get('role') in roles and not rule.get('if_owner') and not rule.get('permlevel'):
+                    selected.update(action for action in item['actions'] if rule.get(action))
+            if 'read' in selected:
+                grants[item['doctype']] = sorted(selected)
+        if grants:
+            result.append({'title': title, 'grants': grants, 'description':
+                'الگوی اسناد قابل پشتیبانی همین دفتر؛ بدون واگذاری نقش فنی یا مسئولیت گردش کار.'})
+    return result

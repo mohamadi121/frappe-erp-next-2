@@ -42,7 +42,7 @@ doc_events = {
     "User": {
         "validate": [
             "asoud_erp.services.role_assignment.validate_role_profile_assignment",
-            "asoud_erp.api.v1.user_access.attach_roles",
+            "asoud_erp.services.role_assignment.attach_roles",
             # last: it judges the final role list after the role profile has been applied
             "asoud_erp.services.system_admin.guard_user_change",
         ],

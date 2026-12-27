@@ -93,6 +93,9 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
     # argument, site setting, or request header selects this execution path.
     key = (request_key or "").strip()
     method = (target_method or "").strip()
+    if method.startswith(tuple(_ALLOWED_PREFIX + module + '.' for module in
+                               ('access_profiles', 'role_management', 'role_access', 'user_access'))):
+        return failure('METHOD_NOT_ALLOWED', 'تغییر دسترسی نیازمند بازبینی برخط در مدیریت کاربران یا کارتابل دسترسی است.')
     policy = None
     if pilot is not None:
         policy = pilot.get(method)

@@ -58,13 +58,20 @@ def _base_roles_lookup(codes):
     rows = frappe.get_all("Has Role", filters={"parenttype": "Role Profile",
                                                "parent": ["in", list(profiles.values()) or [""]]},
                           fields=["parent", "role"], limit_page_length=0)
+    enabled = set(frappe.get_all('Role', filters={'name': ['in', list({r.role for r in rows}) or ['']],
+        'disabled': 0}, pluck='name'))
     by_profile: dict[str, list[str]] = {}
     for row in rows:
-        by_profile.setdefault(row.parent, []).append(row.role)
+        if row.role in enabled:
+            by_profile.setdefault(row.parent, []).append(row.role)
     return lambda code: by_profile.get(profiles.get(code), [])
 
 
 def office_roles(user: str, company: str) -> set[str]:
+    import frappe
+
+    if not frappe.db.get_value('User', user, 'enabled'):
+        return set()
     rows = _assignments(user, company)
     lookup = _base_roles_lookup(r["role_definition"] for r in rows)
     return {role for r in rows for role in lookup(r["role_definition"])}
@@ -73,7 +80,10 @@ def office_roles(user: str, company: str) -> set[str]:
 def effective_roles(user: str, company: str | None = None) -> set[str]:
     import frappe
 
-    base = {r for r in frappe.get_roles(user) if r not in {"All", "Guest"}}
+    if not frappe.db.get_value('User', user, 'enabled'):
+        return set()
+    native = [r for r in frappe.get_roles(user) if r not in {'All', 'Guest'}]
+    base = set(frappe.get_all('Role', filters={'name': ['in', native or ['']], 'disabled': 0}, pluck='name'))
     return merge_roles(base, office_roles(user, company) if company else None)
 
 

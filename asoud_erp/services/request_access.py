@@ -8,7 +8,11 @@ def company_access(company, user=None):
     user = user or frappe.session.user
     if user == "Guest" or not company:
         return False
-    if user == 'Administrator':
+    if not frappe.db.get_value('User', user, 'enabled'):
+        return False
+    from asoud_erp.services.system_admin import is_system_admin
+
+    if is_system_admin(user):
         return True
     # Native creation records an explicit owner. This authorises the creator's
     # own office, not every office merely because he holds System Manager.
@@ -38,7 +42,8 @@ def company_access(company, user=None):
         "user": user, "allow": "Company", "for_value": company, "apply_to_all_doctypes": 1
     }):
         return True
-    if frappe.db.exists("ASOUD Office Role Assignment", {"user": user, "company": company}):
+    from asoud_erp.services.office_access import office_roles
+    if office_roles(user, company):
         return True
     if frappe.db.exists('User Permission', {'user': user, 'allow': 'Company', 'for_value': company,
             'apply_to_all_doctypes': 1}):

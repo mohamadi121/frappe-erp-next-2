@@ -4,7 +4,8 @@ from uuid import uuid4
 
 import frappe
 
-from asoud_erp.api.v1 import hr_onboarding, role_access, role_management, user_access
+from asoud_erp.api.v1 import hr_onboarding, role_access, user_access
+from asoud_erp.integration_tests import legacy_access_fixture
 from asoud_erp.integration_tests.fixtures import APITestCase, _employee, _user, company
 from asoud_erp.integration_tests.tenancy import setup_tenancy
 from asoud_erp.services.delegation import DELEGATE_ROLE
@@ -23,13 +24,13 @@ class TestHRRoleGrants(APITestCase):
         actor = _user(f"hr-granter-{token.lower()}@example.com", ["HR Manager", "HR User", DELEGATE_ROLE])
         _employee(actor, "واگذارکننده")
         category = "HG" + token
-        role_management.create_category({"code": category, "title": "آزمون دسترسی منابع انسانی"})
+        legacy_access_fixture.create_category({"code": category, "title": "آزمون دسترسی منابع انسانی"})
         for scope in ("global", "office"):
             for native in ("HR User", "HR Manager"):
                 with self.subTest(scope=scope, native=native):
                     frappe.set_user("Administrator")
                     code = "HG" + uuid4().hex[:10].upper()
-                    role_management.save_role({"code": code, "title": "منابع انسانی", "category": category,
+                    legacy_access_fixture.save_role({"code": code, "title": "منابع انسانی", "category": category,
                                                "base_roles": [native], "scope": scope})
                     target = _user(f"hr-target-{uuid4().hex[:10]}@example.com", ["Sales User"])
                     scope_args = {"company": company()} if scope == "office" else {}
@@ -56,7 +57,7 @@ class TestHRRoleGrants(APITestCase):
                         self.assertEqual(frappe.db.count(dt), before)
                     self.assertFalse(frappe.db.exists("User", mail))
                     frappe.set_user("Administrator")
-                    result = role_access.assign_role(target, code, **scope_args)["data"]
+                    result = legacy_access_fixture.assign_role(target, code, **scope_args)["data"]
                     self.assertTrue(result["assigned"])
                     if scope == "global":
                         self.assertIn(native, frappe.get_roles(target))

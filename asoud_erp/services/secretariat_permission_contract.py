@@ -49,11 +49,12 @@ def profile_groups(can_edit=False):
         permissions = []
         for label, actions, *override in entries:
             state = override[0] if override else default_state
-            grantable = all(action in GRANTABLE_ACTIONS for action in actions)
+            grantable = state == 'operational' and all(action in GRANTABLE_ACTIONS for action in actions)
             permissions.append(dict(title=label, action_keys=list(actions),
+                revocable=can_edit,
                 grantable=grantable, editable=grantable and can_edit, operational=False,
                 state=state, status=('مجوز قابل تخصیص است؛ عملیات هنوز فعال نیست.'
                     if grantable else _STATUS[state])))
-        groups.append(dict(key=key, title=title, status='اختیار واگذاری مستقل از آمادگی عملیات است.',
+        groups.append(dict(key=key, title=title, status='فقط قابلیت عملیاتی قابل واگذاری است.',
             items=[entry['title'] for entry in permissions], permissions=permissions))
     return groups

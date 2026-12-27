@@ -13,7 +13,7 @@ CONFIG = 'asoud_allow_setup_reset'
 LIMIT = 2000
 BUSY_KEY = 'asoud_setup_reset_busy'
 RECEIPT_TTL = 86400
-RESET_POLICY_VERSION = 3
+RESET_POLICY_VERSION = 4
 COMPANY_DATA = ('ASOUD Office Role Assignment', 'ASOUD Personnel Record',
     'ASOUD Organization Chart', 'ASOUD Document Template', 'ASOUD Party Profile',
     'ASOUD Company Setup', 'Employee', 'Department', 'ASOUD Form', 'ASOUD Workflow Definition')
@@ -117,13 +117,29 @@ def _collect(actor, include_access_blockers=False):
     if protected:
         blockers.append('یکی از حساب‌های وابسته مدیر سیستم است؛ حذف خودکار آن مجاز نیست.')
     owned_users = sorted(set(owned_users) - protected)
+    # A user identity is global. Never remove an owned account that still has
+    # employment or explicit permission in a company outside this reset.
+    for doctype, field in (('Employee', 'user_id'), ('ASOUD Access Assignment', 'user'),
+                          ('ASOUD Office Role Assignment', 'user')):
+        if frappe.db.exists(doctype, {field: ['in', owned_users or ['']],
+                                     'company': ['not in', names or ['']]}):
+            blockers.append('حساب وابسته در دفتر دیگری عضویت یا دسترسی دارد؛ حذف خودکار مجاز نیست.')
+    if frappe.db.exists('User Permission', {'user': ['in', owned_users or ['']],
+            'allow': 'Company', 'for_value': ['not in', names or ['']]}):
+        blockers.append('حساب وابسته مجوز دفتر دیگری دارد؛ حذف خودکار مجاز نیست.')
     groups['User'] = rows('User', {'name': ['in', owned_users or ['']]})
     for doctype in ('ASOUD Account State', 'ASOUD Account Token'):
         subjects = [actor, *owned_users] if doctype == 'ASOUD Account Token' else owned_users
         groups[doctype] = rows(doctype, {'user': ['in', subjects or ['']]})
-    roles = rows('ASOUD Role Definition', {'owner': actor, 'is_system': 0})
+    # Ownership alone is not company scope: one administrator may own many offices.
+    # Companyless technical definitions require explicit migration/review and stay intact.
+    roles = rows('ASOUD Role Definition', {'owner': actor, 'is_system': 0,
+        'company': ['in', names or ['']], 'template_key': ['is', 'set']})
     groups['ASOUD Role Definition'] = roles
     codes = [r['name'] for r in roles]
+    if frappe.db.exists('ASOUD Role Definition', {'company': ['in', names or ['']],
+            'name': ['not in', codes or ['']]}):
+        blockers.append('پروفایل یا نقش این دفتر مالکیت تأییدشده برای بازنشانی ندارد؛ ابتدا وابستگی را بازبینی کنید.')
     role_rows = frappe.get_all('ASOUD Role Definition', filters={'name': ['in', codes or ['']]},
         fields=['name', 'role_profile', 'parent_role'], limit_page_length=LIMIT)
     access_blockers = []
@@ -138,13 +154,13 @@ def _collect(actor, include_access_blockers=False):
             matched = next((r.name for r in role_rows if r.role_profile == u.role_profile_name), '')
             access_blockers.append({'user': u.name, 'role': matched, 'native_role': ''})
     groups['Role Profile'] = rows('Role Profile', {'name': ['in', profiles or ['']]})
-    groups['ASOUD Access Assignment'] = rows('ASOUD Access Assignment', {'managed_role': ['in', codes or ['']]})
-    from asoud_erp.api.v1.user_access import _native
-    adapter_roles = {_native(code) for code in codes}
-    role_by_adapter = {_native(code): code for code in codes}
+    groups['ASOUD Access Assignment'] = rows('ASOUD Access Assignment', scope)
+    from asoud_erp.services.office_permission_profiles import account_role
+    adapter_roles = set()
+    role_by_adapter = {}
     for assignment in frappe.get_all('ASOUD Access Assignment',
-            filters={'managed_role': ['in', codes or ['']]}, fields=['managed_role', 'user', 'native_role']):
-        expected = {_native(assignment.managed_role), _native(assignment.managed_role, assignment.user or '')}
+            filters=scope, fields=['managed_role', 'user', 'native_role', 'company']):
+        expected = {account_role(assignment.user, assignment.company)}
         if assignment.native_role not in expected:
             blockers.append('یک مجوز اختصاصی با نقش سیستمی سازگار نیست؛ حذف خودکار متوقف شد.')
         else:
@@ -162,6 +178,10 @@ def _collect(actor, include_access_blockers=False):
         filters={'name': ['in', [r['name'] for r in groups['ASOUD Access Assignment']] or ['']],
                  'user': ['not in', [actor, *owned_users]]},
         fields=['user', 'managed_role', 'native_role'])
+    outside_assignments += frappe.get_all('ASOUD Access Assignment',
+        filters={'managed_role': ['in', codes or ['']],
+                 'name': ['not in', [r['name'] for r in groups['ASOUD Access Assignment']] or ['']]},
+        fields=['user', 'managed_role', 'native_role'])
     if outside_assignments:
         blockers.append('نقش اختصاصی به حساب دیگری دسترسی داده است؛ حذف این دسترسی بدون بررسی مجاز نیست.')
         for oa in outside_assignments:
@@ -176,7 +196,8 @@ def _collect(actor, include_access_blockers=False):
     groups['User Permission'] = rows('User Permission', {'allow': 'Company', 'for_value': ['in', names or ['']]})
     # Do not erase operational records: a real linked record blocks the whole reset.
     # The identity has no company field of its own; its organization link is in scope.
-    allowed = set(COMPANY_DATA) | set(NATIVE_COMPANY_DATA) | {'Company', 'ASOUD Person Identity'}
+    allowed = set(COMPANY_DATA) | set(NATIVE_COMPANY_DATA) | {
+        'Company', 'ASOUD Person Identity', 'ASOUD Access Assignment', 'ASOUD Role Definition'}
     links = frappe.get_all('DocField', filters={'fieldtype': 'Link', 'options': 'Company'}, fields=['parent', 'fieldname'])
     links += frappe.get_all('Custom Field', filters={'fieldtype': 'Link', 'options': 'Company'}, fields=['dt as parent', 'fieldname'])
     seen = set()
@@ -321,9 +342,15 @@ def _execute(actor, expected_digest):
             for row in groups.get(doctype, []):
                 if frappe.db.exists(doctype, row['name']):
                     # Explicit authenticated reset authority; business/link guards are never bypassed.
-                    frappe.delete_doc(doctype, row['name'], ignore_permissions=True)
+                    previous_delete = frappe.flags.get('asoud_office_template_delete')
+                    try:
+                        if doctype == 'ASOUD Role Definition':
+                            frappe.flags.asoud_office_template_delete = row['name']
+                        frappe.delete_doc(doctype, row['name'], ignore_permissions=True)
+                    finally:
+                        frappe.flags.asoud_office_template_delete = previous_delete
         security_audit.record('onboarding.reset', target_type='User', target=actor,
-            details={'counts': {key: len(value) for key, value in groups.items()}, 'credentials_preserved': True})
+            strict=True, details={'counts': {key: len(value) for key, value in groups.items()}, 'credentials_preserved': True})
         # A mandatory durable receipt shares the deletion transaction. Unlike
         # best-effort audit logging, failure here must roll the reset back.
         receipt = security_audit.build_row(actor=actor, action='onboarding.reset.completed',

@@ -199,8 +199,8 @@ def _request_attachments(values, definition, instance, execution):
 
 
 def _notification_recipients(op, instance, stage):
-    from asoud_erp.api.v1.user_access import _native
     from asoud_erp.api.v1.workflow_runtime import _system_route, _users_for_stage
+    from asoud_erp.services.role_assignment import _native
     from asoud_erp.services.workflow_user_action import users_for
 
     result = set()

@@ -162,3 +162,16 @@ Read this before every change that touches workflows, resets, locks, schedulers 
 ## Project skills
 
 Shared agent skills live in `.claude/skills/` (`asoud-erp-expert`, `soroush-style`, `software-development`, `graphify`). Load `asoud-erp-expert` before changing code here: read its `references/engineering-principles.md` and `references/gotchas.md` first. The rules in this file win if a skill disagrees.
+
+## Central permission contract (required for every feature change)
+
+«ایجاد یا تغییر هر ماژول، صفحه، فرم، سند، گزارش، API یا قابلیت تجاری باید هم‌زمان با تعریف یا به‌روزرسانی مجوز مرتبط در کاتالوگ مرکزی، کنترل واقعی بک‌اند و کنترل نمایش و عملیات فرانت‌اند انجام شود. قابلیت جدید پس از عملیاتی‌شدن برای مدیر کل تعیین‌شده در محدوده سایت قابل دسترسی باشد؛ کاربران عادی فقط پس از تخصیص صریح مجوز به آن دسترسی داشته باشند. امکانات فاقد قرارداد مجوز معتبر نباید به‌صورت عملیاتی منتشر شوند. ایجاد سیستم دسترسی موازی ممنوع است.»
+
+Use the existing permission_catalog, action_permissions, request_access and API
+registry/manifest contracts. Explicitly classify technical/public exceptions; a
+role name or visible menu is not an authorization contract. Never enable dormant
+capabilities through a permission checkbox. Preserve record, company, field,
+confidentiality, actor eligibility and no-self-approval controls. Stable form IDs
+must survive revision changes. CI must check missing mappings, duplicate keys,
+consumer drift and authorized/denied/foreign-company/dynamic-form cases before merge.
+No automatic elevation of legacy System Manager accounts or first-login election.

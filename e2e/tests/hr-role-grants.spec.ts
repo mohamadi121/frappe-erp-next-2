@@ -23,6 +23,41 @@ test('only the system administrator grants HR authority through all public paths
     const employee = await api.login('employee');
     const admin = await api.login('admin');
     const prefix = 'asoud_erp.api.v1.';
+    for (const session of [admin, delegate, employee]) {
+      const retired = await session.post(prefix + 'auth.sync_employee_access', {
+        party_profile: reserved.employee, email: reserved.target,
+        personnel_roles: JSON.stringify(['employee']),
+      });
+      expect(retired.status).toBe(403);
+      expect(retired.body.exc_type).toBe('PermissionError');
+      expect(errorText(retired)).toMatch(/[آ-ی]/);
+    }
+    // The delegate has explicit Company membership and no Employee record.
+    const profilesPath = prefix + 'access_profiles.list_profiles';
+    const allowedProfiles = await delegate.post(profilesPath, { company: state.company });
+    expect(allowedProfiles.status).toBe(200);
+    expect(allowedProfiles.envelope.ok).toBe(true);
+    for (const [session, company] of [[employee, state.company], [delegate, state.second_company]] as const) {
+      const denied = await session.post(profilesPath, { company });
+      expect(denied.status).toBe(403);
+    }
+    const rows = JSON.stringify([{ title: token, grants: {} }]);
+    const preview = await delegate.post<{ confirmation: string; created: unknown[] }>(prefix + 'access_profiles.save_profile', {
+      company: state.company, import_rows: rows,
+    });
+    expect(preview.status).toBe(200);
+    expect(preview.envelope.data.created).toEqual([]);
+    const imported = await delegate.post<{ created: { name: string; modified: string }[] }>(prefix + 'access_profiles.save_profile', {
+      company: state.company, import_rows: rows, import_confirmation: preview.envelope.data.confirmation,
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.envelope.data.created).toHaveLength(1);
+    const created = imported.envelope.data.created[0];
+    const removed = await delegate.post(prefix + 'access_profiles.delete_profile', {
+      company: state.company, name: created.name, modified: created.modified,
+    });
+    expect(removed.status).toBe(200);
+
     for (const session of [delegate, employee]) {
       for (const [method, payload] of [
         ['role_access.assign_role', { user: reserved.target, role: reserved.global }],
@@ -64,9 +99,9 @@ test('only the system administrator grants HR authority through all public paths
     const allowed = await admin.post<{ assigned: boolean }>(prefix + 'role_access.assign_role', {
       user: reserved.target, role: reserved.global,
     });
-    expect(allowed.status).toBe(200);
-    expect(allowed.envelope.ok).toBe(true);
-    expect(allowed.envelope.data.assigned).toBe(true);
+    expect(allowed.status).toBe(403);
+    expect(allowed.body.exc_type).toBe('PermissionError');
+    expect(errorText(allowed)).toMatch(/[آ-ی]/);
   } finally {
     await context.dispose();
     fixture('cleanup');

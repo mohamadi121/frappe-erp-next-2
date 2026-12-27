@@ -682,3 +682,23 @@ or original-task access checks. Mission distinguishes a draft Attendance
 Request from a submitted one belonging to the request employee. Overtime
 uses the existing HR review outcome; no payment is implied. A visible
 overnight time in a task snapshot keeps its next-day flag.
+
+## Explicit access for newly created generic forms
+
+Manual creation, Excel import and copies use the same permission lifecycle.
+The stable form identity owns `.read` and `.submit` action keys in the existing
+access-profile catalogue; publication/revision changes never create native roles.
+Published `get_form` schema responses add `explicit_access` and `can_submit`.
+The client disables submission when an explicit-access form lacks `can_submit`.
+The server independently checks reads, ordinary link options, schedule access,
+attachment upload, preflight, submission and idempotent submission retries.
+Task-context link options retain their independently checked workflow task ACL.
+Own historical entries retain the existing record and confidentiality controls.
+
+`explicit_access=0` on existing forms preserves the original schema ACL. New
+forms with `explicit_access=1` require an explicit account action grant; a designer
+may inspect/edit a design but that role alone does not grant ordinary submission.
+An explicit site administrator may use a ready form without a fake Employee, while
+business flows that require a real applicant still enforce that requirement.
+Disabled/unpublished forms cannot receive new operational grants. Stored rights
+are preserved for audit and become ineffective while the form is unavailable.

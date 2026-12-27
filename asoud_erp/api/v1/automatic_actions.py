@@ -83,7 +83,7 @@ def options(definition: str, stage: str):
         if row.user_id not in {"Guest", "Administrator"}
         and frappe.db.get_value("User", row.user_id, "enabled")
     ]
-    from asoud_erp.api.v1.user_access import _native
+    from asoud_erp.services.role_assignment import _native
 
     managed_roles = frappe.get_all('ASOUD Role Definition', filters={'enabled': 1},
         fields=['name', 'title'], limit_page_length=201)

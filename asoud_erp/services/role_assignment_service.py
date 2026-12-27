@@ -1,7 +1,7 @@
 """Assign / unassign ASOUD role definitions to accounts (site-wide or per office).
 
 * ``scope = global`` definitions reuse the existing ``ASOUD Access Assignment`` mechanism
-  (``user_access.attach_roles`` puts the definition's base roles on the User).
+  (``role_assignment.attach_roles`` puts the definition's base roles on the User).
 * ``scope = office`` definitions are stored as ``ASOUD Office Role Assignment`` rows and
   resolved by ``office_access`` - they are never written to ``User.roles``.
 
@@ -74,8 +74,8 @@ def _gate(actor: str, info: dict, user: str | None, company: str | None) -> None
 
 
 def assign(user: str, code: str, company: str | None = None) -> dict:
-    from asoud_erp.api.v1 import user_access
-    from asoud_erp.api.v1.role_management import _lock_definitions
+    from asoud_erp.services import role_assignment
+    from asoud_erp.services.role_assignment import _lock_definitions
 
     actor = frappe.session.user
     info = definition_info(code)
@@ -100,7 +100,7 @@ def assign(user: str, code: str, company: str | None = None) -> dict:
                             "role_definition": code, "granted_by": actor}).insert(ignore_permissions=True)
             created = True
     else:
-        native = user_access._native(code, user)
+        native = role_assignment._native(code, user)
         if not frappe.db.exists("Role", native):
             frappe.get_doc({"doctype": "Role", "role_name": native, "desk_access": 1}).insert(ignore_permissions=True)
         created = not frappe.db.exists("ASOUD Access Assignment", {"native_role": native})
@@ -114,7 +114,7 @@ def assign(user: str, code: str, company: str | None = None) -> dict:
         security_audit.record("role.assign", target_type="User", target=user, company=company or "",
                               details={"role": code, "scope": info["scope"], "base_roles": info["base_roles"]})
         if SYSTEM_ADMIN_ROLE in info["base_roles"]:
-            security_audit.record("admin.authority_transfer", target_type="User", target=user,
+            security_audit.record("admin.native_role_change", target_type="User", target=user,
                                   details={"role": code})
         if OFFICE_CREATOR_ROLE in info["base_roles"]:
             security_audit.record("office.create_permission_grant", target_type="User", target=user,
@@ -127,8 +127,8 @@ def assign(user: str, code: str, company: str | None = None) -> dict:
 
 
 def unassign(user: str, code: str, company: str | None = None) -> dict:
-    from asoud_erp.api.v1 import user_access
-    from asoud_erp.api.v1.role_management import _lock_definitions
+    from asoud_erp.services import role_assignment
+    from asoud_erp.services.role_assignment import _lock_definitions
 
     actor = frappe.session.user
     info = frappe.db.get_value("ASOUD Role Definition", code, ["scope", "role_profile"], as_dict=True)
@@ -147,7 +147,7 @@ def unassign(user: str, code: str, company: str | None = None) -> dict:
             frappe.delete_doc("ASOUD Office Role Assignment", name, ignore_permissions=True)
             removed = True
     else:
-        native = user_access._native(code, user)
+        native = role_assignment._native(code, user)
         name = frappe.db.get_value("ASOUD Access Assignment", {"native_role": native, "user": user}, "name")
         if name:
             frappe.delete_doc("ASOUD Access Assignment", name, ignore_permissions=True)
@@ -157,7 +157,7 @@ def unassign(user: str, code: str, company: str | None = None) -> dict:
         security_audit.record("role.unassign", target_type="User", target=user, company=company or "",
                               details={"role": code, "scope": info.scope})
         if SYSTEM_ADMIN_ROLE in detail["base_roles"]:
-            security_audit.record("admin.authority_transfer", target_type="User", target=user,
+            security_audit.record("admin.native_role_change", target_type="User", target=user,
                                   details={"role": code, "direction": "revoked"})
     return {"user": user, "role": code, "company": company, "removed": removed}
 

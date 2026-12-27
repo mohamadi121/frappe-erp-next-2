@@ -13,7 +13,8 @@
     "draft_version",
     "active_revision",
     "disabled",
-    "pending_review"
+    "pending_review",
+    "explicit_access"
   ],
   "fields": [
     {
@@ -63,6 +64,15 @@
       "fieldname": "pending_review",
       "label": "pending_review",
       "fieldtype": "Check"
+    },
+    {
+      "fieldname": "explicit_access",
+      "fieldtype": "Check",
+      "label": "Explicit access",
+      "default": "0",
+      "hidden": 1,
+      "read_only": 1,
+      "no_copy": 1
     }
   ],
   "permissions": [

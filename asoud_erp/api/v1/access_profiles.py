@@ -32,26 +32,29 @@ def get_profile(company, name):
 
 
 @frappe.whitelist(methods=['POST'])
-def save_profile(company, title, grants, description='', name=None, modified=None, action_permissions=OMITTED,
-                 action_request_key=None):
+def save_profile(company, title=None, grants=None, description='', name=None, modified=None, action_permissions=OMITTED,
+                 action_request_key=None, enabled=None, import_rows=None, import_confirmation=None):
+    if import_rows is not None:
+        _strict_request({'company', 'import_rows', 'import_confirmation'})
+        return success(service.import_profiles(company, frappe.parse_json(import_rows), import_confirmation))
     grants = frappe.parse_json(grants)
     if action_permissions is OMITTED and action_request_key is None:
-        return success(service.save_profile(company, title, description, grants, name, modified))
+        return success(service.save_profile(company, title, description, grants, name, modified, enabled=enabled))
     if action_permissions is OMITTED:
         frappe.throw('مجموعه مجوز تخصصی در درخواست مشخص نشده است.')
     _strict_request({'company', 'title', 'grants', 'description', 'name', 'modified',
-                     'action_permissions', 'action_request_key'})
+                     'action_permissions', 'action_request_key', 'enabled'})
     action_permissions = frappe.parse_json(action_permissions)
 
     def read(saved):
         doc = frappe.get_doc('ASOUD Role Definition', saved['name'], for_update=True)
-        if doc.company != company or not doc.enabled or not doc.template_key:
+        if doc.company != company or not doc.template_key:
             frappe.throw('الگوی این دفتر دیگر معتبر نیست.', frappe.PermissionError)
         return service.profile_row(doc)
 
     result = online_request(company, 'asoud_erp.api.v1.access_profiles.save_profile', action_request_key,
-        [title, grants, description, name, modified, action_permissions],
-        lambda: service.save_profile(company, title, description, grants, name, modified, action_permissions),
+        [title, grants, description, name, modified, action_permissions, enabled],
+        lambda: service.save_profile(company, title, description, grants, name, modified, action_permissions, enabled),
         read)
     return success(result)
 
@@ -62,13 +65,13 @@ def delete_profile(company, name, modified):
 
 
 @frappe.whitelist()
-def list_accounts(company):
-    return success(service.list_accounts(company))
+def list_accounts(company, start=0, page_length=50, search='', status='', profile=None, kind='personnel'):
+    return success(service.list_accounts(company, start, page_length, search, status, profile, kind))
 
 
 @frappe.whitelist()
-def get_account(company, employee):
-    return success(service.get_account(company, employee))
+def get_account(company, employee, profile_operation=None, profile=None, history_start=0):
+    return success(service.get_account(company, employee, profile_operation, profile, history_start))
 
 
 @frappe.whitelist(methods=['POST'])
@@ -80,7 +83,10 @@ def change_account_state(company, employee, action, reason):
 
 @frappe.whitelist(methods=['POST'])
 def create_account(company, employee, contact=None, method='email', invite=0, delivery=None,
-                   username=None, channels=None, profile=None, grants=None, profile_revision=None):
+                   username=None, channels=None, profile=None, grants=None, profile_revision=None, existing_user=None):
+    if existing_user is not None:
+        _strict_request({'company', 'employee', 'existing_user'})
+        return success(service.link_account(company, employee, existing_user))
     if all(value is None for value in (username, channels, profile, grants, profile_revision)):
         return success(service.create_account(company, employee, contact, method, bool(frappe.utils.cint(invite)), delivery))
     _strict_request({'company', 'employee', 'username', 'channels', 'profile', 'grants', 'profile_revision'})
@@ -91,14 +97,15 @@ def create_account(company, employee, contact=None, method='email', invite=0, de
 
 @frappe.whitelist(methods=['POST'])
 def save_account_access(company, employee, grants, token, profile=None, action_permissions=OMITTED,
-                        action_profile_revision=None, action_request_key=None):
+                        action_profile_revision=None, action_request_key=None, profile_operation=None, profile_revision=None):
     grants = frappe.parse_json(grants)
     if action_permissions is OMITTED and action_profile_revision is None and action_request_key is None:
-        return success(service.save_account_access(company, employee, grants, token, profile))
+        return success(service.save_account_access(company, employee, grants, token, profile,
+            profile_operation=profile_operation, profile_revision=profile_revision))
     if action_permissions is OMITTED:
         frappe.throw('مجموعه مجوز تخصصی در درخواست مشخص نشده است.')
     _strict_request({'company', 'employee', 'grants', 'token', 'profile',
-                     'action_permissions', 'action_profile_revision', 'action_request_key'})
+                     'action_permissions', 'action_profile_revision', 'action_request_key', 'profile_operation', 'profile_revision'})
     action_permissions = frappe.parse_json(action_permissions)
     _, row = service.assignment(company, employee)
 
@@ -118,9 +125,9 @@ def save_account_access(company, employee, grants, token, profile=None, action_p
         return result
 
     result = online_request(company, 'asoud_erp.api.v1.access_profiles.save_account_access', action_request_key,
-        [employee, grants, token, profile, action_permissions, action_profile_revision],
+        [employee, grants, token, profile, action_permissions, action_profile_revision, profile_operation, profile_revision],
         lambda: service.save_account_access(company, employee, grants, token, profile, action_permissions,
-                                           action_profile_revision),
+                                           action_profile_revision, profile_operation, profile_revision),
         read, target=row.user)
     return success(result)
 

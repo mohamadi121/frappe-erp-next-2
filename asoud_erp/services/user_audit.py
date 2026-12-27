@@ -24,7 +24,7 @@ def on_user_update(doc, method=None) -> None:
     if removed:
         security_audit.record("role.revoke", target_type="User", target=doc.name, details={"roles": removed})
     if SYSTEM_ADMIN_ROLE in added or SYSTEM_ADMIN_ROLE in removed:
-        security_audit.record("admin.authority_transfer", target_type="User", target=doc.name,
+        security_audit.record("admin.native_role_change", target_type="User", target=doc.name,
                               details={"direction": "granted" if SYSTEM_ADMIN_ROLE in added else "revoked"})
     if OFFICE_CREATOR_ROLE in added:
         security_audit.record("office.create_permission_grant", target_type="User", target=doc.name)

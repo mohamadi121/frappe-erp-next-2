@@ -51,6 +51,15 @@ def test_classify_returns_only_read_or_write():
         assert registry.classify(method) in ("read", "write"), method
 
 
+def test_access_mutations_are_online_only():
+    for suffix in ('access_profiles.save_profile', 'access_profiles.save_account_access',
+                   'user_access.update_user', 'role_management.save_role', 'role_access.assign_role',
+                   'auth.sync_employee_access'):
+        method = 'asoud_erp.api.v1.' + suffix
+        assert registry.classify(method) == 'write'
+        assert not registry.is_queued_mutation(method)
+
+
 def test_sync_allow_list_matches_the_registry(monkeypatch):
     # The offline outbox must accept exactly the methods the registry marks as
     # queued mutations; a drift between the two would silently change routing.

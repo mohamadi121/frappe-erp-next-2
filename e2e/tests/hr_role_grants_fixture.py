@@ -11,7 +11,7 @@ if __name__ == "__main__":
     import frappe
     from frappe.utils.password import update_password
 
-    from asoud_erp.api.v1 import role_management
+    from asoud_erp.integration_tests import legacy_access_fixture
     from asoud_erp.services.delegation import DELEGATE_ROLE
 
     os.chdir(os.path.join(bench, "sites"))
@@ -27,9 +27,9 @@ if __name__ == "__main__":
     codes = [token + "G", token + "O"]
     try:
         if action == "setup":
-            role_management.create_category({"code": token, "title": "آزمون واگذاری منابع انسانی"})
+            legacy_access_fixture.create_category({"code": token, "title": "آزمون واگذاری منابع انسانی"})
             for code, scope in zip(codes, ("global", "office")):
-                role_management.save_role({"code": code, "title": "منابع انسانی",
+                legacy_access_fixture.save_role({"code": code, "title": "منابع انسانی",
                     "category": token, "scope": scope, "base_roles": ["HR Manager"]})
             for email, roles in ((actor, ["HR Manager", DELEGATE_ROLE]), (target, ["Sales User"])):
                 frappe.get_doc({"doctype": "User", "email": email, "first_name": "آزمون",
@@ -49,6 +49,11 @@ if __name__ == "__main__":
             print("@@HR_GRANT@@" + json.dumps({"actor": actor, "target": target,
                                                "global": codes[0], "office": codes[1], "employee": employee.name}))
         elif action == "cleanup":
+            from asoud_erp.services.office_permission_profiles import delete_profile
+
+            for profile in frappe.get_all('ASOUD Role Definition', filters={'company': company, 'title': token},
+                    fields=['name', 'modified']):
+                delete_profile(company, profile.name, str(profile.modified))
             assignments = frappe.get_all("ASOUD Access Assignment", filters={"managed_role": ["in", codes]},
                                           pluck="native_role")
             frappe.db.delete("ASOUD Access Assignment", {"managed_role": ["in", codes]})

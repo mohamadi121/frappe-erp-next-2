@@ -82,7 +82,7 @@ def _serialize_setup(doc) -> dict:
         "office_saved": bool(doc.office_saved),
         "accounting_saved": bool(doc.accounting_saved),
         "roles_saved": bool(doc.roles_saved),
-        "complete": bool(doc.office_saved and doc.accounting_saved and doc.roles_saved),
+        "complete": bool(doc.office_saved and doc.accounting_saved),
     }
 
 
@@ -382,7 +382,9 @@ def save_office(
         # User Permissions cannot contain an office that does not exist yet.
         apply_workplace_codes(company_doc, workplace)
         company_doc.insert(ignore_permissions=True)
-        if frappe.session.user != 'Administrator':
+        from asoud_erp.services.system_admin import is_system_admin
+
+        if not is_system_admin():
             from frappe.permissions import add_user_permission
 
             add_user_permission('Company', company_doc.name, frappe.session.user, ignore_permissions=True)

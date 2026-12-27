@@ -136,7 +136,11 @@ def _special_documents(company):
     ]
 
 
-def _register_allowed(doc, schema, *, explain_unavailable=False):
+def _register_allowed(doc, schema, *, explain_unavailable=False, action='read'):
+    from asoud_erp.services.action_permissions import form_allowed
+
+    if not form_allowed(doc, action):
+        return False
     if schema.get('kind') != doc.kind or not allowed(schema, doc.company):
         return False
     if doc.kind == 'Document':
@@ -319,7 +323,7 @@ def copy_form(company, name, title=None):
     new_name = frappe.generate_hash(length=32)
     doc = frappe.get_doc({'doctype': 'ASOUD Form', 'name': new_name, 'company': company,
                           'title': (title or f'{source.title} - نسخه اختصاصی')[:140], 'kind': source.kind,
-                          'module_key': source.module_key, 'draft_json': encoded, 'draft_version': 1})
+                          'module_key': source.module_key, 'draft_json': encoded, 'draft_version': 1, 'explicit_access': 1})
     doc.flags.name_set = True
     store(doc)
     new_rev = store(frappe.get_doc({'doctype': 'ASOUD Form Revision', 'form': doc.name, 'version': 1,
@@ -357,6 +361,8 @@ def get_form(name, manage=0, revision_name=None):
                        for item in [field, *field.get('columns', [])]) else {})
     return success({'name': doc.name, 'company': doc.company, 'schema': schema, 'revision': rev.name, 'version': rev.version,
         'active_revision': doc.active_revision, 'disabled': bool(doc.disabled),
+        'explicit_access': bool(doc.get('explicit_access')),
+        'can_submit': not doc.disabled and rev.name == doc.active_revision and _register_allowed(doc, schema, action='submit'),
         **currency,
         'submission_source_version': int(frappe.get_meta('ASOUD Workflow Definition').has_field('source_form'))})
 
@@ -406,7 +412,11 @@ def save_form(company, schema, name=None, expected_version=0, client_id=None):
                 fail('برای تغییر نوع فیلد منتشرشده، فیلد جدید با شناسه جدید ایجاد کنید.')
         doc.draft_version += 1
     else:
-        doc = frappe.get_doc({'doctype': 'ASOUD Form', 'name': name, 'company': company, 'draft_version': 1})
+        from asoud_erp.services.action_permissions import FORM_ACTION
+
+        if not FORM_ACTION.fullmatch(f'form.{name}.read'):
+            fail('شناسه فرم جدید معتبر نیست؛ فرم را با شناسه ذخیره جدید ایجاد کنید.')
+        doc = frappe.get_doc({'doctype': 'ASOUD Form', 'name': name, 'company': company, 'draft_version': 1, 'explicit_access': 1})
         doc.flags.name_set = True
     doc.update({'title': schema['title'], 'kind': schema['kind'], 'module_key': schema.get('module', 'General'), 'draft_json': encoded, 'pending_review': 0})
     store(doc)
@@ -609,7 +619,7 @@ def _validate_published_request(company, form, revision_name, subject, values, r
         frappe.throw('فرم درخواست در این دفتر قابل استفاده نیست.', frappe.PermissionError)
     rev = revision(doc, revision_name)
     schema = migrate_schema(json.loads(rev.schema_json))
-    if not _register_allowed(doc, schema, explain_unavailable=True):
+    if not _register_allowed(doc, schema, explain_unavailable=True, action='submit'):
         frappe.throw('ثبت این فرم مجاز نیست.', frappe.PermissionError)
     traffic = doc.name == form_name(company, "traffic_correction")
     employee = current_employee(company)
@@ -730,6 +740,8 @@ def get_link_options(company, source, query='', form=None, filter_field=None, fi
             schema = link_schema(task, form, company)
         else:
             schema = json.loads(revision(doc).schema_json)
+            if not _register_allowed(doc, schema):
+                frappe.throw('دسترسی به فرم مجاز نیست.', frappe.PermissionError)
         sources = {f.get('source') for f in fields(schema)} | {c.get('source') for f in fields(schema) for c in f.get('columns', [])}
         if doc.company != company or doc.disabled or not allowed(schema, company) or source not in sources:
             frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
@@ -808,7 +820,7 @@ def _may_read_schedule(company, form, field):
     if doc.company != company or doc.disabled or not doc.active_revision:
         return False
     schema = json.loads(revision(doc).schema_json)
-    if not allowed(schema, company):
+    if not _register_allowed(doc, schema):
         return False
     return any(
         item.get('source') == 'Employee' and item.get('exclude_self') is True and (not field or item.get('key') == field)
@@ -908,7 +920,7 @@ def _validate_shift_request(schema, values, company):
 def upload_file(form, filename, content):
     from frappe.utils.file_manager import save_file
     doc = load(form)
-    if doc.disabled or not _register_allowed(doc, migrate_schema(json.loads(revision(doc).schema_json))):
+    if doc.disabled or not _register_allowed(doc, migrate_schema(json.loads(revision(doc).schema_json)), action='submit'):
         frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
     if not isinstance(content, str) or not isinstance(filename, str) or len(content) > 14 * 1024 * 1024:
         fail('فایل بیش از حد بزرگ است یا معتبر نیست.')
@@ -989,7 +1001,7 @@ def _submit_form(name, revision_name, subject, values, request_key):
     raw = parse(values)
     key, fingerprint, existing = _submission_receipt(doc, revision_name, subject, raw, request_key)
     if existing:
-        if not _register_allowed(doc, migrate_schema(json.loads(revision(doc, revision_name).schema_json))):
+        if not _register_allowed(doc, migrate_schema(json.loads(revision(doc, revision_name).schema_json)), action='submit'):
             frappe.throw('ثبت این فرم مجاز نیست.', frappe.PermissionError)
         return success({'name': existing.name})
     rev = revision(doc, revision_name)
@@ -997,7 +1009,7 @@ def _submit_form(name, revision_name, subject, values, request_key):
     if doc.disabled or rev.name != doc.active_revision:
         fail('نسخه فرم تغییر کرده یا غیرفعال شده است؛ فرم جدید را دریافت کنید.')
     schema = migrate_schema(json.loads(rev.schema_json))
-    if not _register_allowed(doc, schema, explain_unavailable=True):
+    if not _register_allowed(doc, schema, explain_unavailable=True, action='submit'):
         frappe.throw('ثبت این فرم مجاز نیست.', frappe.PermissionError)
     checked = _check_submission_values(doc, schema, raw)
     from asoud_erp.services.workflow_submission_source import route, start

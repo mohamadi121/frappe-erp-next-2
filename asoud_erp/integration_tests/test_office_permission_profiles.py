@@ -5,7 +5,7 @@ import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from asoud_erp.api.v1 import access_profiles, account_security
-from asoud_erp.integration_tests import fixtures
+from asoud_erp.integration_tests import fixtures, legacy_access_fixture
 from asoud_erp.integration_tests.tenancy import setup_tenancy
 from asoud_erp.services import access_catalog_layout, account_recovery, office_account_invitation
 from asoud_erp.services import office_permission_profiles as access
@@ -30,6 +30,131 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
     def profile(self, company=None, grants=None):
         return access.save_profile(company or self.company, 'Profile ' + frappe.generate_hash(length=12),
             grants=grants or {'Journal Entry': ['read', 'create', 'write']})
+
+    def test_disabled_profile_preserves_copies_and_rejects_new_assignment(self):
+        employee, account = self.account()
+        profile = self.profile()
+        saved = access.save_account_access(self.company, employee.name, profile['grants'],
+                                           account['token'], profile['name'])
+        disabled = access.save_profile(self.company, profile['title'], grants=profile['grants'],
+            name=profile['name'], modified=profile['modified'], enabled=0)
+        self.assertFalse(disabled['enabled'])
+        self.assertEqual(access.get_account(self.company, employee.name)['grants'], saved['grants'])
+        listed = next(p for p in access.list_profiles(self.company)['profiles'] if p['name'] == profile['name'])
+        self.assertEqual(listed['user_count'], 1)
+        another, other_account = self.account()
+        with self.assertRaises(frappe.ValidationError):
+            access.save_account_access(self.company, another.name, profile['grants'],
+                                       other_account['token'], profile['name'])
+
+    def test_directory_filters_before_pagination_and_includes_inactive(self):
+        first = self.employee(self.company)
+        second = self.employee(self.company)
+        marker = 'Directory ' + frappe.generate_hash(length=12)
+        frappe.db.set_value('Employee', first.name, {'employee_name': marker + ' A', 'status': 'Inactive'})
+        frappe.db.set_value('Employee', second.name, 'employee_name', marker + ' B')
+        rows = access.list_accounts(self.company, search=marker, page_length=1)
+        self.assertEqual([r.name for r in rows], [first.name])
+        rows = access.list_accounts(self.company, start=1, search=marker, page_length=1)
+        self.assertEqual([r.name for r in rows], [second.name])
+        rows = access.list_accounts(self.company, search=marker, status='inactive_personnel')
+        self.assertEqual([r.name for r in rows], [first.name])
+        self.assertIsNone(access.get_account(self.company, first.name)['token'])
+        with self.assertRaises(frappe.ValidationError):
+            access.list_accounts(self.company, page_length=101)
+
+    def test_native_permission_save_rolls_back_if_audit_fails(self):
+        employee, account = self.account()
+        with mock.patch('asoud_erp.services.security_audit.record', side_effect=RuntimeError('audit unavailable')):
+            with self.assertRaises(RuntimeError):
+                access.save_account_access(self.company, employee.name, {'Journal Entry': ['read']}, account['token'])
+        self.assertEqual(access.get_account(self.company, employee.name)['grants'], account['grants'])
+
+    def test_profile_import_previews_duplicates_and_never_grants_accounts(self):
+        employee, account = self.account()
+        rows = [{'title': 'Imported ' + frappe.generate_hash(length=12), 'grants': {'Journal Entry': ['read']}}]
+        preview = access.import_profiles(self.company, rows)
+        self.assertEqual(preview['created'], [])
+        self.assertEqual(preview['duplicates'], [])
+        self.assertEqual(access.get_account(self.company, employee.name)['grants'], account['grants'])
+        saved = access.import_profiles(self.company, rows, preview['confirmation'])
+        self.assertEqual(len(saved['created']), 1)
+        duplicate = access.import_profiles(self.company, rows)
+        self.assertEqual(duplicate['duplicates'], [rows[0]['title']])
+        with self.assertRaises(frappe.ValidationError):
+            access.import_profiles(self.company, rows, duplicate['confirmation'])
+
+    def test_profile_copy_revoke_and_stale_preview(self):
+        employee, account = self.account()
+        personal = access.save_account_access(self.company, employee.name, {'Journal Entry': ['read']}, account['token'])
+        profile = self.profile()
+        preview = access.get_account(self.company, employee.name, 'apply', profile['name'])
+        copied = access.save_account_access(self.company, employee.name, preview['proposed_grants'], personal['token'],
+            profile['name'], profile_operation='apply', profile_revision=preview['profile_revision'])
+        self.assertEqual(copied['permission_sources']['personal'], {'Journal Entry': ['read']})
+        revoke = access.get_account(self.company, employee.name, 'revoke')
+        saved = access.save_account_access(self.company, employee.name, revoke['proposed_grants'], copied['token'],
+            profile_operation='revoke')
+        self.assertEqual(saved['grants']['Journal Entry'], ['read'])
+        with self.assertRaises(frappe.TimestampMismatchError):
+            access.save_account_access(self.company, employee.name, preview['proposed_grants'], personal['token'],
+                profile['name'], profile_operation='apply', profile_revision=preview['profile_revision'])
+
+    def test_existing_link_preserves_native_permissions_and_rejects_duplicate(self):
+        employee = self.employee(self.company)
+        user = frappe.get_doc({'doctype': 'User', 'email': 'linked.' + frappe.generate_hash(length=12) + '@example.com',
+            'first_name': 'Linked', 'send_welcome_email': 0, 'user_type': 'System User',
+            'roles': [{'role': 'Employee'}]}).insert(ignore_permissions=True)
+        from frappe.permissions import add_user_permission
+
+        add_user_permission('Company', self.company, user.name, ignore_permissions=True)
+        before_roles = set(frappe.get_roles(user.name))
+        before_permissions = frappe.get_all('User Permission', filters={'user': user.name}, pluck='name')
+        linked = access.link_account(self.company, employee.name, user.name)
+        self.assertEqual(linked['user'], user.name)
+        self.assertTrue(linked['legacy'])  # Linking identity is not silent grant migration.
+        self.assertEqual(set(frappe.get_roles(user.name)), before_roles)
+        self.assertEqual(frappe.get_all('User Permission', filters={'user': user.name}, pluck='name'), before_permissions)
+        with self.assertRaises(frappe.ValidationError):
+            access.link_account(self.company, self.employee(self.company).name, user.name)
+        with self.assertRaises(frappe.PermissionError):
+            access.link_account(self.second, self.employee(self.second).name, user.name)
+
+    def test_disabled_account_keeps_stored_grants_without_executable_permissions(self):
+        employee, account = self.account()
+        saved = access.save_account_access(self.company, employee.name,
+            {'Journal Entry': ['read']}, account['token'])
+        frappe.db.set_value('User', account['user'], 'enabled', 0)
+        details = access.get_account(self.company, employee.name)
+        self.assertEqual(details['grants'], saved['grants'])
+        self.assertEqual(details['effective_grants'], {})
+        self.assertIsNone(details['token'])
+        with self.assertRaises(frappe.PermissionError):
+            access.save_account_access(self.company, employee.name, {}, saved['token'])
+
+    def test_retired_public_writes_never_modify_even_for_administrator(self):
+        from asoud_erp.api.v1 import role_access, role_management, user_access
+
+        count = frappe.db.count('ASOUD Access Assignment')
+        for call in (lambda: role_management.save_role({}), lambda: role_management.create_category({}),
+                     lambda: role_management.apply_templates([]), lambda: user_access.update_user({}),
+                     lambda: role_access.assign_role('Administrator', 'Employee'),
+                     lambda: role_access.unassign_role('Administrator', 'Employee')):
+            with self.assertRaises(frappe.PermissionError):
+                call()
+        self.assertEqual(frappe.db.count('ASOUD Access Assignment'), count)
+
+    def test_migration_preserves_ambiguous_roles_and_is_retryable(self):
+        code = 'MIG_' + frappe.generate_hash(length=10).upper()
+        self.profile()  # Ensures the shared category exists.
+        legacy_access_fixture.save_role({'code': code, 'title': 'Unscoped',
+            'category': 'ACCESS_PROFILES', 'base_roles': ['Employee']})
+        report = access.migrate_legacy_profiles()
+        entry = next(row for row in report if row['definition'] == code)
+        self.assertFalse(entry['adopted'])
+        self.assertFalse(frappe.db.get_value('ASOUD Role Definition', code, 'template_key'))
+        self.assertFalse(any(row['definition'] == code for row in access.migrate_legacy_profiles()))
+        self.assertTrue(frappe.db.exists('Has Role', {'parent': 'ASOUD:' + code, 'role': 'Employee'}))
 
     def test_new_office_account_username_and_manual_activation_without_contact(self):
         employee = self.employee(self.company)
@@ -188,13 +313,74 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         office.save(ignore_permissions=True)
         frappe.defaults.set_user_default('company', self.company)
 
+    def form_actions(self):
+        from asoud_erp.api.v1 import forms
+        from asoud_erp.integration_tests.test_forms import schema
+
+        form = forms.save_form(self.company, schema(), client_id=frappe.generate_hash(length=32))['data']
+        forms.transition(form['name'], 'publish', form['draft_version'])
+        return [f"form.{form['name']}.read", f"form.{form['name']}.submit"]
+
+    def test_dormant_action_cannot_be_added_but_legacy_storage_is_preserved(self):
+        from asoud_erp.services.action_permissions import assignment_json
+
+        self.select_action_office()
+        employee, account = self.account()
+        key = 'secretariat.task.reassign'
+        with self.assertRaises(frappe.PermissionError):
+            access.save_profile(self.company, 'Dormant', grants={}, action_permissions=[key])
+        with self.assertRaises(frappe.PermissionError):
+            access.save_account_access(self.company, employee.name, {}, account['token'], action_permissions=[key])
+        _, row = access.assignment(self.company, employee.name)
+        # Historical persisted data, not a new grant through the public service.
+        frappe.db.set_value('ASOUD Access Assignment', row.name, 'action_permissions_json', assignment_json([key]))
+        current = access.get_account(self.company, employee.name)
+        saved = access.save_account_access(self.company, employee.name, {}, current['token'])
+        self.assertEqual(saved['action_permissions'], [key])
+        self.assertFalse(scope.has_action_permission(account['user'], self.company, key))
+
+    def test_new_form_requires_explicit_grants_and_disable_revokes_live_use(self):
+        from asoud_erp.api.v1 import forms
+
+        self.select_action_office()
+        employee, account = self.account()
+        read, submit = self.form_actions()
+        name = read.split('.')[1]
+        frappe.set_user(account['user'])
+        with self.assertRaises(frappe.PermissionError):
+            forms.get_form(name)
+        frappe.set_user('Administrator')
+        granted = access.save_account_access(self.company, employee.name, {}, account['token'], action_permissions=[read])
+        frappe.set_user(account['user'])
+        self.assertEqual(forms.get_form(name)['data']['name'], name)
+        self.assertFalse(scope.has_action_permission(account['user'], self.company, submit))
+        self.assertFalse(scope.has_action_permission(account['user'], self.second, read))
+        frappe.set_user('Administrator')
+        before = forms.get_form(name, manage=1)['data']
+        forms.transition(name, 'disable', before['draft_version'])
+        self.assertFalse(scope.has_action_permission(account['user'], self.company, read))
+        self.assertEqual(access.get_account(self.company, employee.name)['action_permissions'], granted['action_permissions'])
+        with self.assertRaises(frappe.PermissionError):
+            access.save_account_access(self.company, employee.name, {}, granted['token'], action_permissions=[read, submit])
+
+    def test_removed_native_membership_invalidates_form_grant(self):
+        self.select_action_office()
+        employee, account = self.account()
+        read, _ = self.form_actions()
+        access.save_account_access(self.company, employee.name, {}, account['token'], action_permissions=[read])
+        self.assertTrue(scope.has_action_permission(account['user'], self.company, read))
+        user = frappe.get_doc('User', account['user'])
+        native = access.account_role(user.name, self.company)
+        user.set('roles', [row for row in user.roles if row.role != native])
+        user.save(ignore_permissions=True)
+        self.assertFalse(scope.has_action_permission(account['user'], self.company, read))
+
     def test_action_template_and_assignment_copy_revoke_and_preserve(self):
         from asoud_erp.services import workflow_secretariat_members as resolver
 
         self.select_action_office()
         employee, account = self.account()
-        grant = 'secretariat.registration.incoming'
-        reassign = 'secretariat.task.reassign'
+        grant, reassign = self.form_actions()
         profile = access.save_profile(self.company, 'Action template ' + frappe.generate_hash(length=8),
             grants={'Journal Entry': ['read']}, action_permissions=[grant, reassign])
         self.assertFalse(scope.has_action_permission(account['user'], self.company, grant))
@@ -208,7 +394,7 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
             self.assertFalse(scope.has_action_permission(account['user'], self.second, key))
         self.assertFalse(scope.has_action_permission(account['user'], self.company, 'secretariat.registration.outgoing'))
         context = resolver.Scope(self.company, '', 'Incoming', None, None, {})
-        self.assertTrue(resolver.assigned_operation_permission(context, account['user'], 'Claim'))
+        self.assertFalse(resolver.assigned_operation_permission(context, account['user'], 'Claim'))
         self.assertFalse(resolver._operation_allowed(context, account['user'], 'Claim'))
         native_only = access.save_profile(self.company, profile['title'], name=profile['name'],
             modified=profile['modified'], grants={'Journal Entry': ['read', 'write']})
@@ -238,10 +424,11 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
     def test_action_audit_failure_rolls_back_native_and_specialized(self):
         self.select_action_office()
         employee, account = self.account()
+        grant, _ = self.form_actions()
         with mock.patch.object(access.security_audit, 'record', side_effect=RuntimeError('synthetic audit failure')):
             with self.assertRaises(RuntimeError):
                 access.save_account_access(self.company, employee.name, {'Journal Entry': ['read']},
-                    account['token'], action_permissions=['secretariat.task.reassign'])
+                    account['token'], action_permissions=[grant])
         current = access.get_account(self.company, employee.name)
         self.assertEqual(current['grants'], account['grants'])
         self.assertEqual(current['action_permissions'], [])
@@ -274,8 +461,9 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
 
         self.select_action_office()
         employee, account = self.account()
+        grant, _ = self.form_actions()
         request = dict(company=self.company, employee=employee.name, grants={}, token=account['token'],
-                       action_permissions=['secretariat.task.reassign'], action_request_key=frappe.generate_hash(length=20))
+                       action_permissions=[grant], action_request_key=frappe.generate_hash(length=20))
         first = access_profiles.save_account_access(**request)['data']
         retry = access_profiles.save_account_access(**request)['data']
         self.assertEqual(first['token'], retry['token'])
@@ -330,13 +518,12 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         self.assertTrue(account['registered_delivery'])
 
     def test_native_default_company_is_not_legacy_profile_ownership(self):
-        from asoud_erp.api.v1 import role_management
 
         frappe.defaults.set_user_default('company', self.company)
         code = 'LEGACY_' + frappe.generate_hash(length=12).upper()
         category = 'ACCESS_PROFILES'
         self.profile()  # ensure the shared classification exists
-        role_management.save_role({'code': code, 'title': 'Legacy default',
+        legacy_access_fixture.save_role({'code': code, 'title': 'Legacy default',
             'category': category, 'base_roles': ['Employee']})
         self.assertFalse(frappe.db.get_value('ASOUD Role Definition', code, 'company'))
         self.assertTrue(access.get_profile(self.company, code)['readonly'])

@@ -7,6 +7,10 @@ class ASOUDAccessAssignment(Document):
         from asoud_erp.services.action_permissions import validate_assignment_write
 
         validate_assignment_write(self)
+        before = self.get_doc_before_save()
+        if (self.get('permission_sources_json') or '') != ((before.get('permission_sources_json') if before else None) or ''):
+            if frappe.flags.get('asoud_permission_sources_write') != self.name:
+                frappe.throw('تغییر مستقیم منشأ مجوزها مجاز نیست.', frappe.PermissionError)
         if self.is_new() and self.native_role and self.native_role.startswith('ASOUD-ACCESS-'):
             # Keep legacy technical role assignment behavior; a default Company
             # is not proof that this global row belongs to that office.
