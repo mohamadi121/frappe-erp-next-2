@@ -47,6 +47,10 @@ def get_versions(definition):
 
 @frappe.whitelist(methods=["POST"])
 def create_draft(definition, source_modified, request_id):
+    return _create_draft(definition, source_modified, request_id)
+
+
+def _create_draft(definition, source_modified, request_id, *, copy_maps=None):
     from asoud_erp.api.v1.workflow_operations import run_design
     from asoud_erp.services.workflow_templates import create_from_template
 
@@ -61,7 +65,8 @@ def create_draft(definition, source_modified, request_id):
                for row in _family(root, doc.company)):
             frappe.throw("برای این گردش‌کار از قبل پیش‌نویس نسخه وجود دارد.")
         return success(create_from_template(doc.company, doc.name, source_modified, doc.workflow_title,
-            doc.process_description or "", doc.icon_key or "hub", doc.color_hex or "#315CF5", version_root=root))
+            doc.process_description or "", doc.icon_key or "hub", doc.color_hex or "#315CF5",
+            version_root=root, copy_maps=copy_maps))
 
     result = run_design(doc.company, "version-draft", request_id, [definition, source_modified], mutate)
     _doc(result["data"]["name"])

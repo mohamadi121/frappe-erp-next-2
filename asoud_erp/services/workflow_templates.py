@@ -41,7 +41,8 @@ def catalog(company, search="", module_key="", start=0, page_length=20, *, inclu
 
 
 def create_from_template(company, source, source_modified, workflow_title,
-                         process_description="", icon_key="hub", color_hex="#315CF5", *, version_root=None):
+                         process_description="", icon_key="hub", color_hex="#315CF5", *, version_root=None,
+                         copy_maps=None):
     access(company)
     if not isinstance(source, str) or not source or not isinstance(source_modified, str):
         frappe.throw("الگوی انتخاب‌شده یا نسخهٔ آن معتبر نیست.")
@@ -61,7 +62,7 @@ def create_from_template(company, source, source_modified, workflow_title,
                 "configuration_status",
                 "position_x", "position_y"], order_by="sequence_no asc", limit_page_length=201)
     transitions = frappe.get_all(TRANSITION, filters={"workflow_definition": source},
-        fields=["from_stage", "to_stage", "transition_label", "condition_json", "sequence_no"],
+        fields=["name", "from_stage", "to_stage", "transition_label", "condition_json", "sequence_no"],
         order_by="sequence_no asc", limit_page_length=1001)
     identities = {row.name: frappe.generate_hash(length=20) for row in stages}
     try:
@@ -95,6 +96,10 @@ def create_from_template(company, source, source_modified, workflow_title,
         frappe.get_doc({"doctype": STAGE, **row, "workflow_definition": doc.name,
             "stage_key": f"copy-{frappe.generate_hash(length=24)}"
         }).insert(set_name=name)
-    for row in copied_edges:
-        frappe.get_doc({"doctype": TRANSITION, **row, "workflow_definition": doc.name}).insert()
+    copied_ids = {}
+    for source_edge, row in zip(transitions, copied_edges, strict=True):
+        created = frappe.get_doc({"doctype": TRANSITION, **row, "workflow_definition": doc.name}).insert()
+        copied_ids[source_edge.name] = created.name
+    if copy_maps is not None:
+        copy_maps.update(stages=identities, routes=copied_ids)
     return serialize_workflow(doc.as_dict())

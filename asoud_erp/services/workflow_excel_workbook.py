@@ -11,7 +11,7 @@ TABLES = {
     "Workflows": ("workflow_ref", "title", "module", "target", "description"),
     "Start": ("workflow_ref", "settings"),
     "Stages": ("workflow_ref", "stage_ref", "type", "title", "order", "x", "y"),
-    "Routes": ("workflow_ref", "from_stage", "to_stage", "label", "condition"),
+    "Routes": ("workflow_ref", "route_ref", "from_stage", "to_stage", "label", "condition"),
     "StageSettings": ("workflow_ref", "stage_ref", "settings"),
 }
 LIMITS = {"Workflows": 30, "Start": 30, "Stages": 1200, "Routes": 1800, "StageSettings": 1200}

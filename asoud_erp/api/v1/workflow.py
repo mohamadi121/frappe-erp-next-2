@@ -835,7 +835,7 @@ def _assert_form_is_editable(definition: str, stage) -> None:
         frappe.throw(_("فرم این نوع درخواست توسط سیستم مدیریت می‌شود"))
 
 
-def _validate_supplementary_binding(definition: str, raw: dict) -> dict | None:
+def _validate_supplementary_binding(definition: str, raw: dict, *, company=None) -> dict | None:
     """Validate an Approval stage's ``supplementary_form`` binding and return it with a title."""
     from asoud_erp.services import stage_supplementary_form as ssf
 
@@ -853,7 +853,7 @@ def _validate_supplementary_binding(definition: str, raw: dict) -> dict | None:
         frappe.throw(_("فرم تکمیلی مرحله پیدا نشد."))
     if form.kind != "Stage":
         frappe.throw(_("فرم تکمیلی مرحله باید از نوع فرم مرحله باشد."))
-    company = frappe.db.get_value("ASOUD Workflow Definition", definition, "company")
+    company = company or frappe.db.get_value("ASOUD Workflow Definition", definition, "company")
     if company and form.company != company:
         frappe.throw(_("فرم تکمیلی مرحله باید متعلق به همین دفتر باشد."))
     if form.disabled:

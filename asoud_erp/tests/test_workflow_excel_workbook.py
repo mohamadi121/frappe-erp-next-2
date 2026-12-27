@@ -13,13 +13,15 @@ def test_workflow_workbook_round_trips_stable_references_and_treats_titles_as_te
         "Workflows": [{"workflow_ref": "case", "title": "=literal", "module": "HR",
                        "target": "ASOUD Workflow Request"}],
         "Start": [{"workflow_ref": "case", "settings": {"trigger_type": "Manual", "initiator_roles": ["HR Manager"]}}],
-        "Routes": [{"workflow_ref": "case", "from_stage": "review-id", "to_stage": "done-id",
+        "Routes": [{"workflow_ref": "case", "route_ref": "review-to-done",
+                    "from_stage": "review-id", "to_stage": "done-id",
                     "condition": {"action": "تایید"}}],
     }.items())
     ticket, sheets = codec.read(raw)
     assert ticket == "signed-origin"
     assert sheets["Workflows"][0]["title"] == "=literal"
     assert sheets["Routes"][0]["from_stage"] == "review-id"
+    assert sheets["Routes"][0]["route_ref"] == "review-to-done"
     assert codec.object_value(sheets["Start"][0], "settings")["trigger_type"] == "Manual"
     route = sheets["Routes"][0]
     route = {**route, "condition": codec.object_value(route, "condition")}
