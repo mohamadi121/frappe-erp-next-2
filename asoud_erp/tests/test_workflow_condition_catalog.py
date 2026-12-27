@@ -29,7 +29,7 @@ def binding(monkeypatch):
     monkeypatch.setitem(sys.modules, "frappe", frappe)
     module = importlib.import_module("asoud_erp.services.workflow_condition_binding")
     module = importlib.reload(module)
-    monkeypatch.setattr(module, 'original_request_fields', lambda definition: [])
+    monkeypatch.setattr(module, 'original_request_fields', lambda definition, **kwargs: [])
     return types.SimpleNamespace(module=module, frappe=frappe)
 
 

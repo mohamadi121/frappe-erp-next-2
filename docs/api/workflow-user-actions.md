@@ -156,3 +156,28 @@ remain untouched. Pending v1 action copies validate the config's structure;
 published-form/subject bindings must be explicitly reviewed before activation.
 
 Candidate resolution queries (Role and Unit bases) filter candidates by enabled system users and company/department scope directly in the database query. The assignee cap (default 1000, site config `asoud_workflow_max_assignees`) applies to the final company/form/reference-authorised list, so a common role with more than 200 holders no longer blocks activation; above the cap activation fails with «تعداد مسئولان مجاز این اقدام بیش از حد مجاز است؛ نقش یا واحد را محدودتر کنید.» Overdue escalation (`escalate`) notifies all configured escalation roles (avoiding duplicate notifications) and sorts escalation candidates deterministically. Background deadline processing (`process_workflow_deadlines`) isolates each task in a database savepoint with error logging (`frappe.log_error`), preventing a failure in one task from interrupting execution of others. It walks due tasks in bounded keyset pages (500 per page, ordered by name) rather than one unbounded read, so a single run never loads the whole task table into memory while processing the same set of tasks.
+# Retry safety
+
+`complete_workflow_task` accepts optional `request_id` for completion and for
+Claim, Follow Up, Blocked and Reassign. Its fingerprint includes action, comment,
+response, assignee and supplementary values. All instances use the same check,
+under instance/task locks. Reusing an id with different content is rejected;
+legacy receipts without a fingerprint cannot safely replay and are rejected.
+The existing activity stores the request and original response atomically.
+
+
+
+### Unified cartable paging and search
+
+The existing `list_my_workflow_tasks` and `list_my_workflow_instances` RPCs accept
+optional `query` (text, maximum 200 characters). Instance lists also accept
+`company` and `all_offices`, using the existing authorized office scope.
+`paged=1` returns `{items, next_cursor, total}` in `data` and preserves `meta.total`;
+the legacy unpaged response remains a list. These response keys are additive.
+Task `cartable_counts=1` on the first Open page adds `cartable_counts` with distinct
+non-directive card totals (`open`, `action`, `overdue`), independent of search and
+loaded pages. Directive cards retain their own API and deadline behavior.
+Clients use one existing paging interface, retain successful pages after errors,
+retry only failed cursors, and invalidate pending responses when scope or search
+changes. Workflow decisions require an online response and are never queued for
+automatic offline replay. No schema migration is required.

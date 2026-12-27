@@ -3,6 +3,7 @@ import json
 
 import frappe
 
+from asoud_erp.services.workflow_graph_snapshot import require_stage
 from asoud_erp.services.workflow_task_assignment import check_assignee_cap
 from asoud_erp.services.workflow_user_action_policy import normalize_action, simple_schema
 
@@ -304,7 +305,7 @@ def assert_writable(task, config, *, operation='Complete'):
         if instance.status != 'Running' or instance.current_stage != scope.stage.name:
             frappe.throw('این اقدام دیگر در مرحلهٔ جاری نیست.', frappe.PermissionError)
         return
-    stage = frappe.get_doc('ASOUD Workflow Stage', task.workflow_stage)
+    stage = require_stage(instance, task.workflow_stage)
     if instance.status != 'Running' or instance.current_stage != stage.name or (
             not holds_by_transfer(task, stage, instance, config, frappe.session.user)
             and frappe.session.user not in users_for(stage, instance)):
@@ -351,7 +352,7 @@ def escalate(task_name, current):
         return
     if task.status != 'Open' or task.escalated_on or instance.status != 'Running' or instance.current_stage != task.workflow_stage:
         return
-    config = json.loads(frappe.db.get_value('ASOUD Workflow Stage', task.workflow_stage, 'config_json') or '{}')
+    config = json.loads(require_stage(instance, task.workflow_stage).config_json or '{}')
     company = frappe.db.get_value('ASOUD Workflow Definition', instance.workflow_definition, 'company')
     esc_users = escalation_users(config, company)
     notified = set()
@@ -391,7 +392,7 @@ def link_schema(task_name, form_name, company):
     instance = frappe.get_doc('ASOUD Workflow Instance', task.workflow_instance)
     scope = scope_for(instance, task.workflow_stage)
     config = scope.config if scope is not None else json.loads(
-        frappe.db.get_value('ASOUD Workflow Stage', task.workflow_stage, 'config_json') or '{}')
+        require_stage(instance, task.workflow_stage).config_json or '{}')
     if config.get('action_contract_version') != 1 or (config.get('result_form') or {}).get('form') != form_name:
         frappe.throw('فرم انتخاب‌شده متعلق به این اقدام نیست.', frappe.PermissionError)
     assert_writable(task, config)
@@ -401,7 +402,7 @@ def link_schema(task_name, form_name, company):
     return schema
 
 
-def handle(task_name, action, response, comment, assignee=None):
+def handle(task_name, action, response, comment, assignee=None, *, request_id=None, fingerprint=None):
     """Caller already checks task ownership; use instance-first locks for candidates."""
     from asoud_erp.api.v1.workflow_runtime import _record_activity
     from asoud_erp.services.workflow_secretariat_members import check_actor, deny, scope_for
@@ -416,10 +417,15 @@ def handle(task_name, action, response, comment, assignee=None):
         # Existing reassignment/escalation may pick a non-member. No transfer
         # or alternate mutation is enabled for a secretariat in this phase.
         deny()
-    stage = scope.stage if scope is not None else frappe.get_doc('ASOUD Workflow Stage', task.workflow_stage)
+    stage = scope.stage if scope is not None else require_stage(instance, task.workflow_stage)
     config = json.loads(stage.config_json or '{}')
     if task.status != 'Open' or instance.status != 'Running' or instance.current_stage != stage.name:
         frappe.throw('این اقدام دیگر قابل انجام نیست؛ صفحه را تازه کنید.')
+    from asoud_erp.services.workflow_task_completion import completion_change_json
+
+    def receipt(result):
+        return completion_change_json(request_id, fingerprint=fingerprint, result=result)
+
     if action == 'Claim':
         if (task.action != 'Awaiting Claim'
                 or (scope is None and frappe.session.user not in users_for(stage, instance))):
@@ -436,11 +442,12 @@ def handle(task_name, action, response, comment, assignee=None):
             frappe.db.set_value('ASOUD Workflow Task', {'name': ['in', other]}, {'status': 'Cancelled', 'action': 'Claimed Elsewhere'})
         task.action = 'Claimed'
         task.save(ignore_permissions=True)
-        _record_activity(task, 'Claim', 'اقدام از صف مشترک دریافت شد.')
+        result = {'task': task.name, 'claimed': True, 'instance_status': instance.status}
+        _record_activity(task, 'Claim', 'اقدام از صف مشترک دریافت شد.', change_json=receipt(result))
         return {'task': task.name, 'claimed': True, 'instance_status': instance.status}
     assert_writable(task, config)
     if action == 'Reassign':
-        return reassign(task, stage, instance, config, assignee)
+        return reassign(task, stage, instance, config, assignee, request_id=request_id, fingerprint=fingerprint)
     if config['result_mode'] != 'Simple' or config.get('simple_result_style') == 'Report' or action not in ('Follow Up', 'Blocked'):
         frappe.throw('عملیات ثبت وضعیت اقدام معتبر نیست.')
     checked = prepare(task, config, values=response)
@@ -451,7 +458,8 @@ def handle(task_name, action, response, comment, assignee=None):
     task.comment = checked['action_note'].strip()
     task.draft_json = task.response_json = json.dumps(checked, ensure_ascii=False)
     task.save(ignore_permissions=True)
-    _record_activity(task, action, task.comment)
+    result = {'task': task.name, 'saved': True, 'instance_status': instance.status}
+    _record_activity(task, action, task.comment, change_json=receipt(result))
     return {'task': task.name, 'saved': True, 'instance_status': instance.status}
 
 
@@ -493,8 +501,8 @@ def reassignment_candidates(task, config, query, start):
         frappe.throw('شمارهٔ صفحه معتبر نیست.')
     if start < 0 or start > 200:
         frappe.throw('شمارهٔ صفحه معتبر نیست.')
-    stage = frappe.get_doc('ASOUD Workflow Stage', task.workflow_stage)
     instance = frappe.get_doc('ASOUD Workflow Instance', task.workflow_instance)
+    stage = require_stage(instance, task.workflow_stage)
     candidates = [user for user in delegation_users(stage, instance) if user != task.assigned_to]
     rows = frappe.get_all('User', filters={'name': ['in', candidates or ['']]},
         fields=['name', 'full_name'], order_by='full_name asc, name asc', limit_page_length=201)
@@ -503,8 +511,9 @@ def reassignment_candidates(task, config, query, start):
         for row in matches[start:start + 25]], 'has_more': len(matches) > start + 25}
 
 
-def reassign(task, stage, instance, config, assignee):
+def reassign(task, stage, instance, config, assignee, *, request_id=None, fingerprint=None):
     from asoud_erp.api.v1.workflow_runtime import _notify_user, _record_activity
+    from asoud_erp.services.workflow_task_completion import completion_change_json
 
     if not config.get('allow_reassign'):
         frappe.throw('واگذاری مجدد برای این اقدام فعال نیست.', frappe.PermissionError)
@@ -515,7 +524,8 @@ def reassign(task, stage, instance, config, assignee):
     next_name = frappe.db.get_value('User', assignee, 'full_name') or 'مسئول جدید'
     change_assignee(task, assignee)
     _record_activity(task, 'Reassigned', f'واگذاری از {previous_name} به {next_name}',
-        reference_doctype='User', reference_name=assignee)
+        reference_doctype='User', reference_name=assignee, change_json=completion_change_json(
+            request_id, fingerprint=fingerprint, result={'task': task.name, 'reassigned': True, 'instance_status': instance.status}))
     _notify_user(assignee, 'اقدام به شما واگذار شد.', instance, message=task.task_title)
     return {'task': task.name, 'reassigned': True, 'instance_status': instance.status}
 

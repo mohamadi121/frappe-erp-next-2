@@ -214,8 +214,10 @@ class TestWorkflowStartSettings(APITestCase):
         frappe.set_user(self.initiator)
         req_id = 'test-request-id-01'
         res1 = workflow_runtime.start_workflow_instance(definition, 'شروع ۱', reason='علت اول', request_id=req_id)['data']
-        res2 = workflow_runtime.start_workflow_instance(definition, 'شروع ۲', reason='علت دوم', request_id=req_id)['data']
-        self.assertEqual(res1['name'], res2['name'])
+        res2 = workflow_runtime.start_workflow_instance(definition, 'شروع ۱', reason='علت اول', request_id=req_id)['data']
+        self.assertEqual(res1, res2)
+        with self.assertRaises(frappe.ValidationError):
+            workflow_runtime.start_workflow_instance(definition, 'شروع ۲', reason='علت دوم', request_id=req_id)
 
         res3 = workflow_runtime.start_workflow_instance(definition, 'شروع ۳', reason='علت سوم', request_id='test-request-id-02')['data']
         self.assertNotEqual(res1['name'], res3['name'])

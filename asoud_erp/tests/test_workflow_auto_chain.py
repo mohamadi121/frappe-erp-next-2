@@ -93,7 +93,7 @@ def runtime_env(monkeypatch):
     runtime = importlib.import_module("asoud_erp.api.v1.workflow_runtime")
     binding = importlib.import_module("asoud_erp.services.workflow_condition_binding")
     group = importlib.import_module("asoud_erp.services.workflow_condition")
-    monkeypatch.setattr(binding, "catalog", lambda definition, name: [])
+    monkeypatch.setattr(binding, "catalog", lambda definition, name, **kwargs: [])
     monkeypatch.setattr(binding, "validate_bindings", lambda config, available: None)
     monkeypatch.setattr(binding, "resolver", lambda *args: None)
     monkeypatch.setattr(group, "evaluate_group", lambda config, resolve: True)

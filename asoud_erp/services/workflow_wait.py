@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import frappe
 
+from asoud_erp.services.workflow_graph_snapshot import require_stage, transitions_for
 from asoud_erp.services.workflow_wait_policy import due_time, normalize, zone
 
 INSTANCE = 'ASOUD Workflow Instance'
@@ -37,10 +38,10 @@ def office_zone(definition):
     return result, 'Company' if value else 'System'
 
 
-def fields(definition, stage):
+def fields(definition, stage, *, instance=None):
     from asoud_erp.services.workflow_condition_binding import catalog
 
-    return [row for row in catalog(definition, stage, stage_types=('Wait',))
+    return [row for row in catalog(definition, stage, stage_types=('Wait',), instance=instance)
         if row['source_kind'] in {'Original', 'Stage'} and row['field_type'] in {'Date', 'DateTime'}]
 
 
@@ -53,30 +54,31 @@ def binding(config, available):
         raise ValueError('فیلد تاریخ مبدأ حذف، مخفی یا تغییرنوع داده است؛ دوباره فیلد معتبر انتخاب کنید.')
 
 
-def destination(definition, stage):
-    rows = frappe.get_all('ASOUD Workflow Transition', filters={'workflow_definition': definition,
+def destination(definition, stage, *, instance=None):
+    rows = transitions_for(instance, stage) if instance is not None else frappe.get_all(
+        'ASOUD Workflow Transition', filters={'workflow_definition': definition,
         'from_stage': stage}, fields=['to_stage', 'condition_json'], limit_page_length=3)
     if len(rows) != 1 or json.loads(rows[0].condition_json or '{}'):
         raise ValueError('مرحلهٔ انتظار باید دقیقاً یک اتصال خروجی عادی در نمودار داشته باشد.')
-    if not frappe.db.exists('ASOUD Workflow Stage', rows[0].to_stage):
+    if instance is None and not frappe.db.exists('ASOUD Workflow Stage', rows[0].to_stage):
         raise ValueError('مقصد خروجی انتظار حذف شده است؛ اتصال نمودار را اصلاح کنید.')
-    target = frappe.get_doc('ASOUD Workflow Stage', rows[0].to_stage)
+    target = require_stage(instance, rows[0].to_stage) if instance is not None else frappe.get_doc('ASOUD Workflow Stage', rows[0].to_stage)
     if target.workflow_definition != definition or target.stage_type == 'Start' or target.name == stage:
         raise ValueError('مقصد خروجی انتظار معتبر نیست؛ اتصال نمودار را اصلاح کنید.')
     return target
 
 
-def validate_design(definition, stage, config):
+def validate_design(definition, stage, config, *, instance=None):
     config = normalize(config)
     blocked = blocked_message()
     if blocked:
         raise ValueError(blocked)
     tz, _ = office_zone(definition)
     if config['wait_type'] == 'FormDate':
-        binding(config, fields(definition, stage))
+        binding(config, fields(definition, stage, instance=instance))
     elif config['wait_type'] == 'Date':
         due_time(config, utc_now(), tz)
-    destination(definition, stage)
+    destination(definition, stage, instance=instance)
     return config
 
 
@@ -94,7 +96,7 @@ def source_value(instance, config):
     from asoud_erp.services.request_access import require_company
     from asoud_erp.services.workflow_condition_binding import resolver
 
-    available = fields(instance.workflow_definition, instance.current_stage)
+    available = fields(instance.workflow_definition, instance.current_stage, instance=instance)
     binding(config, available)
     previous = frappe.session.user
     try:
@@ -198,13 +200,13 @@ def schedule(instance, stage, config):
     snapshot = {'state': 'Waiting', 'stage': stage.name, 'entered_utc': utc_now().isoformat(),
         'definition_version': frappe.db.get_value('ASOUD Workflow Definition', instance.workflow_definition, 'version_no')}
     try:
-        config = validate_design(instance.workflow_definition, stage.name, {'title': stage.stage_title, **config})
+        config = validate_design(instance.workflow_definition, stage.name, {'title': stage.stage_title, **config}, instance=instance)
         tz, _ = office_zone(instance.workflow_definition)
         value = source_value(instance, config) if config['wait_type'] == 'FormDate' else None
         due = due_time(config, datetime.fromisoformat(snapshot['entered_utc']), tz, value)
         snapshot.update(config=config, time_zone=tz, source_value=str(value) if value is not None else None,
             due_utc=due.isoformat(), scheduled_utc=due.isoformat(),
-            target=destination(instance.workflow_definition, stage.name).name)
+            target=destination(instance.workflow_definition, stage.name, instance=instance).name)
         if due < utc_now() and config['past_policy'] == 'Error':
             _handle_past(instance, snapshot)
             return
@@ -254,9 +256,7 @@ def run(name):
             return
         if datetime.fromisoformat(snapshot['due_utc']) > utc_now():
             return
-        if not frappe.db.exists('ASOUD Workflow Stage', snapshot['target']):
-            raise ValueError('مقصد ثبت‌شدهٔ انتظار حذف شده است؛ فرایند ادامه نیافت.')
-        target = frappe.get_doc('ASOUD Workflow Stage', snapshot['target'])
+        target = require_stage(instance, snapshot['target'])
         if target.workflow_definition != instance.workflow_definition or target.stage_type == 'Start' or target.name == snapshot['stage']:
             raise ValueError('مقصد ثبت‌شدهٔ انتظار دیگر معتبر نیست؛ فرایند ادامه نیافت.')
         snapshot.update(state='Completed', actual_utc=utc_now().isoformat())
