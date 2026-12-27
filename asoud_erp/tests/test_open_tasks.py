@@ -53,13 +53,15 @@ def _install(monkeypatch):
 
 def test_where_clause_without_company_keeps_all_offices(monkeypatch):
     _, open_tasks, _ = _install(monkeypatch)
+    monkeypatch.setattr(open_tasks, "accessible_companies", lambda user: ["Tabaan", "Other"])
     where, params = open_tasks.where_clause("u@example.com", status="Open")
     assert "assigned_to=%(user)s" in where
     assert "status=%(status)s" in where
-    assert params == {"user": "u@example.com", "status": "Open"}
+    assert params == {"user": "u@example.com", "status": "Open", "permitted_companies": ("Tabaan", "Other")}
     # The cartable's directive-access clause is present (the stubbed instance_clause).
     assert "1=1" in where
-    # No office scope: no company subquery and no company param.
+    # All-office mode scopes to current grants without a single-office parameter.
+    assert "company IN %(permitted_companies)s" in where
     assert "company=%(company)s" not in where
     assert "company" not in params
 

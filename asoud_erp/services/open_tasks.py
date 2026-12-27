@@ -20,6 +20,13 @@ INSTANCE_TABLE = "`tabASOUD Workflow Instance`"
 DEFINITION_TABLE = "`tabASOUD Workflow Definition`"
 
 
+def accessible_companies(user):
+    from asoud_erp.services.request_access import company_access
+
+    return [company for company in frappe.get_all("Company", pluck="name", limit_page_length=0)
+            if company_access(company, user)]
+
+
 def resolve_office(company=None, all_offices=False):
     """The office scope for the shared rule.
 
@@ -30,12 +37,26 @@ def resolve_office(company=None, all_offices=False):
     """
     from asoud_erp.services.request_access import require_company
 
-    if all_offices:
-        return None
     if company:
         require_company(company)
-        return company
-    return None
+    return None if all_offices else company
+
+
+def instance_office_clause(user, params, company=None):
+    """Apply the current effective office grant to an instance query."""
+    if company:
+        params["company"] = company
+        scope = "company=%(company)s"
+    else:
+        params["permitted_companies"] = tuple(accessible_companies(user)) or ("",)
+        scope = "company != '' AND company IN %(permitted_companies)s"
+    parts = ["workflow_definition IN (SELECT name FROM " + DEFINITION_TABLE + " WHERE " + scope + ")"]
+    # Legacy rows can outlive a correction to their document's office. Scope the
+    # native workflow references as well as the design before paging or counting.
+    for doctype in ("ASOUD Workflow Request", "ASOUD Form Entry", "ASOUD Internal Communication"):
+        parts.append(f"(COALESCE(reference_doctype,'') != '{doctype}' OR "
+                     f"reference_name IN (SELECT name FROM `tab{doctype}` WHERE {scope}))")
+    return "(" + " AND ".join(parts) + ")"
 
 
 def where_clause(user, company=None, status="Open"):
@@ -58,13 +79,14 @@ def where_clause(user, company=None, status="Open"):
         "(SELECT name FROM " + INSTANCE_TABLE + " WHERE " + instance_clause(user)
         + " AND (" + guarded_instance_clause() + ")))"
     )
+    scope = instance_office_clause(user, params, company)
     if company:
         parts.append(
-            "workflow_instance IN (SELECT name FROM " + INSTANCE_TABLE +
-            " WHERE workflow_definition IN "
-            "(SELECT name FROM " + DEFINITION_TABLE + " WHERE company=%(company)s))"
+            "workflow_instance IN (SELECT name FROM " + INSTANCE_TABLE + " WHERE " + scope + ")"
         )
-        params["company"] = company
+    else:
+        parts.append("(COALESCE(workflow_instance,'')='' OR workflow_instance IN (SELECT name FROM "
+                     + INSTANCE_TABLE + " WHERE " + scope + "))")
     return " AND ".join(parts), params
 
 
@@ -179,8 +201,7 @@ def cartable_counts(user, company=None):
         "status IN ('Completed','Rejected','Cancelled')")
     params['action_instances'] = tuple({row.workflow_instance for row in actionable if row.workflow_instance}) or ('',)
     own = "started_by=%(user)s AND " + instance_clause(user) + " AND (" + guarded_instance_clause() + ")"
-    if company:
-        own += " AND workflow_definition IN (SELECT name FROM " + DEFINITION_TABLE + " WHERE company=%(company)s)"
+    own += " AND " + instance_office_clause(user, params, company)
     running = set(frappe.db.sql_list("SELECT name FROM " + INSTANCE_TABLE
         + " WHERE status='Running' AND COALESCE(reference_doctype,'') != 'ASOUD Internal Communication'"
         + " AND (name IN (SELECT workflow_instance FROM " + TASK_TABLE + " WHERE "

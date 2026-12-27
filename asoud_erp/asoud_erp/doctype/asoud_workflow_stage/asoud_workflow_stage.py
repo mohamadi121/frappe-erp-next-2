@@ -13,7 +13,9 @@ class ASOUDWorkflowStage(Document):
         # instance is Running (or the definition is Active) must be refused (PA-015).
         from asoud_erp.services.workflow_condition_binding import assert_design_editable
 
-        assert_design_editable(self)
+        previous = self.get_doc_before_save()
+        if not (self.flags.start_metadata_service and previous and self.stage_type == previous.stage_type == "Start"):
+            assert_design_editable(self)
         if self.stage_type == "Start" and frappe.db.exists(
             "ASOUD Workflow Stage",
             {"workflow_definition": self.workflow_definition, "stage_type": "Start", "name": ["!=", self.name]},
@@ -25,7 +27,15 @@ class ASOUDWorkflowStage(Document):
             frappe.throw(_("Stage configuration must be valid JSON"))
         if not isinstance(config, dict):
             frappe.throw(_("Stage configuration must be a JSON object"))
-        previous = self.get_doc_before_save()
+        if self.flags.start_metadata_service and previous:
+            old_config = json.loads(previous.config_json or "{}")
+            mutable = {"initiator_roles", "allow_manager_restart"}
+            graph_fields = ("workflow_definition", "stage_key", "stage_type", "stage_subtype",
+                            "stage_title", "sequence_no", "position_x", "position_y", "configuration_status")
+            if ({key: value for key, value in old_config.items() if key not in mutable}
+                    != {key: value for key, value in config.items() if key not in mutable}
+                    or any(self.get(key) != previous.get(key) for key in graph_fields)):
+                frappe.throw(_("Only Start metadata may change through this service"))
         from asoud_erp.services.secretariat_workflow_guard import guard_stage
 
         guard_stage(self, config, previous)
@@ -34,7 +44,7 @@ class ASOUDWorkflowStage(Document):
             is_v1 = (config.get('action_contract_version') == 1 or old.get('action_contract_version') == 1)
             if is_v1 and frappe.db.exists('ASOUD Workflow Task', {'workflow_stage': self.name}):
                 config_or_type_changed = (old != config or previous.stage_type != self.stage_type)
-                if config_or_type_changed:
+                if config_or_type_changed and not self.flags.form_revision_rebind:
                     task_count = frappe.db.count('ASOUD Workflow Task', {'workflow_stage': self.name})
                     frappe.throw(f'این مرحله توسط {task_count} کار در گردش‌کار استفاده می‌شود؛ تغییر تنظیمات یا ساختار نیازمند بازطراحی روی یک کپی مستقل است.')
         if self.stage_type == 'User Task' and config.get('action_contract_version') is not None and (

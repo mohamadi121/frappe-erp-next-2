@@ -44,8 +44,9 @@ def _config(row):
 
 
 def _route_action(edge):
-    condition = _as_dict(edge.get('condition', edge.get('condition_json')))
-    return str(condition.get('action') or edge.get('transition_label') or '')
+    from asoud_erp.services.workflow_routes import route_action
+
+    return route_action(edge)
 
 
 def _outgoing(stages, transitions):

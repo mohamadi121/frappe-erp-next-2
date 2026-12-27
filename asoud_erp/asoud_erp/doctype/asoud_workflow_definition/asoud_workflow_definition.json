@@ -8,7 +8,7 @@
   "field_order": [
     "workflow_code", "workflow_title", "process_description", "company", "module_key", "creation_mode", "target_doctype",
     "frappe_workflow", "status", "readiness_status", "pending_reason",
-    "missing_requirements_json", "version_no", "steps_count", "icon_key",
+    "missing_requirements_json", "version_no", "version_root", "published_version", "steps_count", "icon_key",
     "color_hex", "short_title", "request_category", "show_in_request_list",
     "allow_user_submission", "archived_on", "template_key", "template_version", "is_system_template", "source_form", "source_revision"
   ],
@@ -26,6 +26,8 @@
     {"fieldname": "pending_reason", "label": "Pending Reason", "fieldtype": "Small Text"},
     {"fieldname": "missing_requirements_json", "label": "Missing Requirements JSON", "fieldtype": "Long Text", "default": "[]"},
     {"fieldname": "version_no", "label": "Version", "fieldtype": "Int", "default": "1", "read_only": 1},
+    {"fieldname": "version_root", "label": "Workflow family", "fieldtype": "Link", "options": "ASOUD Workflow Definition", "read_only": 1, "search_index": 1, "no_copy": 1},
+    {"fieldname": "published_version", "label": "Published version", "fieldtype": "Int", "read_only": 1, "no_copy": 1},
     {"fieldname": "steps_count", "label": "Steps Count", "fieldtype": "Int", "default": "0", "read_only": 1},
     {"fieldname": "icon_key", "label": "Icon Key", "fieldtype": "Data"},
     {"fieldname": "color_hex", "label": "Color Hex", "fieldtype": "Data"},

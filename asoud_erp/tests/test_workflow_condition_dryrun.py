@@ -60,7 +60,8 @@ def env(monkeypatch):
         monkeypatch.setitem(sys.modules, name, module)
     restore = fake.isolate(RELOADED)
     site.user = "Administrator"
-    site.add("ASOUD Workflow Definition", "DEF", workflow_code="DEF", company=None,
+    site.add("Company", "Dry Run Office")
+    site.add("ASOUD Workflow Definition", "DEF", workflow_code="DEF", company="Dry Run Office",
              target_doctype="ASOUD Workflow Request")
     site.add("ASOUD Workflow Stage", "GATE", workflow_definition="DEF", stage_type="Condition", config_json="{}")
     binding = importlib.import_module("asoud_erp.services.workflow_condition_binding")

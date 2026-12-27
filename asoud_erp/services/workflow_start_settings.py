@@ -86,12 +86,15 @@ def save(definition, settings):
         previous = normalize_settings({key: old_config[key] for key in ('trigger_type', 'initiator_roles',
             'submission_source', 'allow_manager_restart', 'require_manual_reason', 'source_route') if key in old_config})
         old_mode = previous.get('source_route', 'Default' if previous['submission_source'] else 'Available')
-        if {**previous, 'source_route': old_mode} == {**values, 'source_route': new_mode}:
+        source = values['submission_source'] or {}
+        same_binding = (workflow.get('source_form') or None, workflow.get('source_revision') or None) == (
+            source.get('form'), source.get('revision'))
+        if same_binding and {**previous, 'source_route': old_mode} == {**values, 'source_route': new_mode}:
             return start  # A metadata-only save must not rewrite a live Start.
         # Structural = trigger type, bound form or routing mode; these change how
         # the workflow starts and must not race an in-flight instance. Initiator
         # roles and the manager-restart flag are metadata and do not.
-        structural_changed = (previous.get('trigger_type') != values.get('trigger_type')
+        structural_changed = (not same_binding or previous.get('trigger_type') != values.get('trigger_type')
             or previous.get('submission_source') != values.get('submission_source')
             or old_mode != new_mode)
     # PA-020: a Conditional start route needs a Condition gate immediately after
@@ -104,9 +107,7 @@ def save(definition, settings):
 
         if not conditional_gate(definition):
             frappe.throw('برای انتخاب مشروط، یک ایستگاه «شرط و مسیر» مستقیماً بعد از شروع قرار دهید.')
-    if frappe.db.exists('ASOUD Workflow Instance', {'workflow_definition': definition, 'status': 'Running'}):
-        if structural_changed:
-            frappe.throw('تا پایان اجراهای در حال انجام، تغییر تنظیمات شروع مجاز نیست.')
+    if not structural_changed:
         # Metadata-only change while an instance is Running: update only the
         # metadata keys (initiator roles, manager-restart flag) without rebinding
         # the source. The bound form/route are unchanged, so the stored
@@ -115,8 +116,12 @@ def save(definition, settings):
         config['initiator_roles'] = values['initiator_roles']
         config['allow_manager_restart'] = values['allow_manager_restart']
         start.config_json = json.dumps(config, ensure_ascii=False)
+        start.flags.start_metadata_service = True
         start.save()
         return start
+    if workflow.get('published_version') or frappe.db.exists(
+            'ASOUD Workflow Instance', {'workflow_definition': definition, 'status': 'Running'}):
+        frappe.throw('برای تغییر ساختار شروع، پیش‌نویس نسخهٔ جدید گردش‌کار را ویرایش کنید.')
     frappe.db.savepoint('workflow_start_settings')
     try:
         # Explicitly move only routing metadata, never the old task's form/content.

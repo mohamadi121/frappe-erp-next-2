@@ -75,6 +75,8 @@ DOSSIER_ONLINE_ONLY = frozenset({
     "asoud_erp.api.v1.personnel_file.save_personnel_catalog",
     "asoud_erp.api.v1.personnel_file.create_manual_checkins",
     "asoud_erp.api.v1.organization.save_designation",
+    "asoud_erp.api.v1.workflow_versions.create_draft",
+    "asoud_erp.api.v1.workflow_versions.publish_version",
 })
 
 
@@ -152,6 +154,10 @@ def _matches_read_rule(method: str) -> bool:
 # nor a read rule. Each entry is the *semantic* kind, with a one-line reason.
 # --------------------------------------------------------------------------- #
 EXACT: dict[str, str] = {
+    "asoud_erp.api.v1.workflow_operations.get_receipt": "read",
+    "asoud_erp.api.v1.workflow_versions.get_versions": "read",
+    "asoud_erp.api.v1.workflow_versions.create_draft": "write",
+    "asoud_erp.api.v1.workflow_versions.publish_version": "write",
     "asoud_erp.api.v1.hr_self_service.review_checkin": "write",
     "asoud_erp.api.v1.party.review_person_identity": "write",
     "asoud_erp.api.v1.personnel.remove_personnel_portrait": "write",

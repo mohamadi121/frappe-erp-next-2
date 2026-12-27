@@ -23,6 +23,18 @@ def fixed_definition(schema, company):
     workflow = frappe.get_doc(DEFINITION, name, for_update=True)
     if workflow.company != company or workflow.target_doctype != 'ASOUD Workflow Request':
         frappe.throw('گردش‌کار انتخاب‌شده باید از نوع درخواست و متعلق به همین دفتر باشد.')
+    if workflow.status == 'Archived' and workflow.get('published_version'):
+        root = workflow.version_root or workflow.name
+        candidates = frappe.db.sql("""
+            select name from `tabASOUD Workflow Definition`
+            where company=%s and version_root=%s and status='Active' and published_version>0
+            order by published_version desc limit 2 for update
+        """, (company, root), pluck=True)
+        if len(candidates) == 1:
+            successor = frappe.get_doc(DEFINITION, candidates[0], for_update=True)
+            if (successor.target_doctype == workflow.target_doctype
+                    and successor.source_form == workflow.source_form):
+                workflow = successor
     if workflow.status != 'Active' or workflow.readiness_status != 'Ready':
         frappe.throw('گردش‌کار انتخاب‌شده فعال و آماده نیست؛ ارسال فرم انجام نشد.')
     return workflow
@@ -115,9 +127,13 @@ def bind(definition, stage, config, *, revision_configs=None):
             forms.native_mapping(schema)
         # Current reads after the shared Form lock: repeatable-read snapshots must
         # not let two concurrently-created definitions both become the default.
-        others = [row.name for row in frappe.db.sql('select name from `tabASOUD Workflow Definition` '
+        others = [row.name for row in frappe.db.sql('select name, version_root, published_version, status '
+            'from `tabASOUD Workflow Definition` '
             'where source_form=%s and name!=%s and status!=%s limit 201 for update',
-            (form.name, definition, 'Archived'), as_dict=True)]
+            (form.name, definition, 'Archived'), as_dict=True)
+            if not (row.version_root and not row.published_version)
+            and not (definition_doc.version_root and not definition_doc.published_version and
+                     definition_doc.version_root == (row.version_root or row.name))]
         if len(others) > 200:
             frappe.throw('تعداد گردش‌کارهای مرتبط بیش از حد مجاز است.')
         previous = json.loads(frappe.db.get_value('ASOUD Workflow Stage', stage, 'config_json') or '{}')
@@ -135,6 +151,7 @@ def bind(definition, stage, config, *, revision_configs=None):
     else:
         definition_doc.source_form = definition_doc.source_revision = None
     definition_doc.flags.submission_source_service = True
+    definition_doc.flags.form_revision_rebind = bool(revision_configs)
     definition_doc.save()
 
 
@@ -156,7 +173,8 @@ def publish_revision(form, revision, previous_revision):
     else:
         records = frappe.db.sql('select name, company, source_form, source_revision, status, readiness_status '
             'from `tabASOUD Workflow Definition` '
-            'where source_form=%s and status!=%s order by name limit 201 for update',
+            'where source_form=%s and status!=%s '
+            'and (coalesce(version_root, \'\')=\'\' or published_version>0) order by name limit 201 for update',
             (form.name, 'Archived'), as_dict=True)
         metadata = {row.name: row for row in records}
         definitions = list(metadata)
@@ -189,8 +207,13 @@ def publish_revision(form, revision, previous_revision):
         doc = metadata[name]
         if doc.company != form.company or doc.source_form != form.name or doc.source_revision != previous_revision:
             frappe.throw('اتصال نسخهٔ قبلی گردش‌کار سازگار نیست؛ نسخهٔ عملیاتی فرم حفظ شد.')
-        if frappe.db.exists('ASOUD Workflow Instance', {'workflow_definition': name, 'status': 'Running'}):
-            frappe.throw('تا پایان گردش‌های در حال اجرا، انتشار نسخهٔ متصل جدید مجاز نیست.')
+        from asoud_erp.services.workflow_graph_snapshot import load as load_snapshot
+
+        running = frappe.db.sql(
+            'select name, graph_snapshot_json from `tabASOUD Workflow Instance` '
+            'where workflow_definition=%s and status=%s for update', (name, 'Running'), as_dict=True)
+        if any(load_snapshot(instance) is None for instance in running):
+            frappe.throw('اجرای قدیمی بدون نسخهٔ ذخیره‌شده هنوز در جریان است؛ نسخهٔ فرم حفظ شد.')
         rows = configs[name]['stages']
         if len(rows) > 200:
             frappe.throw('تعداد مراحل بیش از حد مجاز است.')
@@ -213,6 +236,7 @@ def publish_revision(form, revision, previous_revision):
             target = frappe.get_doc('ASOUD Workflow Stage', stage)
             target.check_permission('write')
             target.config_json = json.dumps(config, ensure_ascii=False)
+            target.flags.form_revision_rebind = True
             # The existing controller explicitly permits guarded internal writes
             # with ignore_permissions. Scope, write permission and absence of
             # Running instances were checked above; only server-owned binding
@@ -311,6 +335,7 @@ def route(form, revision, submitted=None):
     # Design changes are serialized by bind(); instance creation by start_workflow_instance.
     rows = frappe.db.sql('select name, company, status, readiness_status, source_revision '
         'from `tabASOUD Workflow Definition` where source_form=%s and status!=%s '
+        "and (coalesce(version_root, '')='' or published_version>0) "
         'order by name limit 201', (form.name, 'Archived'), as_dict=True)
     if not rows:
         if frappe.db.exists(DEFINITION, {'source_form': form.name, 'status': 'Archived'}):

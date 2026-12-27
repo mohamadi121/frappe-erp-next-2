@@ -4,12 +4,13 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from asoud_erp.api.v1 import workflow, workflow_runtime
+from asoud_erp.api.v1 import workflow, workflow_operations, workflow_runtime
 from asoud_erp.integration_tests.fixtures import _user
 from asoud_erp.integration_tests.request_fixtures import make_definition
 
@@ -48,18 +49,18 @@ class TestWorkflowStability(FrappeTestCase):
             reason='بررسی اجرا', request_id=uuid4().hex)['data']
         return frappe.get_doc('ASOUD Workflow Instance', result['name'])
 
-    def parallel(self, method, kwargs):
+    def parallel(self, method, kwargs, *, second=None):
         site, sites_path, user = frappe.local.site, frappe.local.sites_path, self.user
         barrier = Barrier(2)
 
-        def call():
+        def call(values):
             frappe.init(site=site, sites_path=sites_path)
             frappe.connect()
             try:
                 frappe.flags.in_test = True
                 frappe.set_user(user)
                 barrier.wait(timeout=20)
-                result = method(**kwargs)
+                result = method(**values)
                 frappe.db.commit()
                 return result
             finally:
@@ -67,7 +68,7 @@ class TestWorkflowStability(FrappeTestCase):
                 frappe.destroy()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(call) for _ in range(2)]
+            futures = [pool.submit(call, values) for values in (kwargs, second or kwargs)]
             return [future.result(timeout=60) for future in futures]
 
     def test_concurrent_start_and_completion_replay_exact_results(self):
@@ -79,14 +80,49 @@ class TestWorkflowStability(FrappeTestCase):
         name = results[0]['data']['name']
         self.assertEqual(frappe.db.count('ASOUD Workflow Instance', {'workflow_definition': self.definition}), 1)
         task = frappe.db.get_value('ASOUD Workflow Task', {'workflow_instance': name}, 'name')
+        task_request = uuid4().hex
         done = self.parallel(workflow_runtime.complete_workflow_task,
-            dict(task=task, action='Complete', response={}, request_id=uuid4().hex))
+            dict(task=task, action='Complete', response={}, request_id=task_request))
         self.assertEqual(done[0], done[1])
         self.assertEqual(done[0]['data']['instance_status'], 'Completed')
         frappe.db.rollback()
         self.assertEqual(frappe.db.count('ASOUD Workflow Activity', {'workflow_task': task, 'action': 'Complete'}), 1)
         with self.assertRaises(frappe.ValidationError):
             workflow_runtime.start_workflow_instance(**{**args, 'subject': 'محتوای تغییرکرده'})
+        receipt = workflow_operations.get_receipt(self.company, 'start', request_id, self.definition)['data']
+        self.assertEqual(receipt, {'state': 'completed', 'result': results[0]['data']})
+        receipt = workflow_operations.get_receipt(self.company, 'task', task_request, task)['data']
+        self.assertEqual(receipt, {'state': 'completed', 'result': done[0]['data']})
+        frappe.set_user('Administrator')
+        frappe.db.delete('User Permission', {'user': self.user, 'allow': 'Company', 'for_value': self.company})
+        frappe.set_user(self.user)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_operations.get_receipt(self.company, 'start', request_id, self.definition)
+
+    def test_parallel_user_tasks_advance_once_and_create_one_output(self):
+        instance = self.start()
+        original = frappe.get_doc('ASOUD Workflow Task', {'workflow_instance': instance.name, 'status': 'Open'})
+        frappe.set_user('Administrator')
+        sibling = frappe.copy_doc(original).insert(ignore_permissions=True)
+        graph = json.loads(instance.graph_snapshot_json)
+        stage = next(row for row in graph['stages'] if row['name'] == original.workflow_stage)
+        config = json.loads(stage['config_json'])
+        config['task_purpose'] = 'Create Document'
+        stage['config_json'] = json.dumps(config)
+        frappe.db.set_value(instance.doctype, instance.name, 'graph_snapshot_json', json.dumps(graph))
+        frappe.db.commit()
+        frappe.set_user(self.user)
+        with patch('asoud_erp.services.user_task_output.create_output',
+                   return_value={'doctype': 'Company', 'name': self.company}) as create_output:
+            results = self.parallel(workflow_runtime.complete_workflow_task,
+                dict(task=original.name, action='Complete', response={}),
+                second=dict(task=sibling.name, action='Complete', response={}))
+        self.assertEqual(sorted(row['data']['instance_status'] for row in results), ['Completed', 'Running'])
+        self.assertEqual(create_output.call_count, 1)
+        frappe.db.rollback()
+        self.assertEqual(frappe.db.get_value(instance.doctype, instance.name, 'status'), 'Completed')
+        self.assertEqual(frappe.db.count('ASOUD Workflow Activity', {
+            'workflow_instance': instance.name, 'action': 'Created Output'}), 1)
 
     def test_automatic_destination_uses_snapshot(self):
         from asoud_erp.services.automatic_action_runtime import _finish
