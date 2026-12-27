@@ -1203,7 +1203,7 @@ def get_attendance(name: str | None = None, from_date: str | None = None, to_dat
     statuses = [row['status'] for row in days.values()]
     from asoud_erp.services.digits import normalize_numeric_text
 
-    search = normalize_numeric_text(str(query or "")).strip().casefold()[:120]
+    search = (normalize_numeric_text(str(query or "")) or "").strip().casefold()[:120]
     matching = []
     for key in sorted(days, reverse=True):
         row = days[key]

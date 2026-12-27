@@ -248,6 +248,9 @@ class TestPersonnelFileSections(FrappeTestCase):
         frappe.get_doc({"doctype": "Employee Checkin", "employee": self.employee.name, "log_type": "IN",
                         "time": f"{other} 08:05:00"}).insert()
         data = personnel_file.get_attendance(self.person.name, from_date=day, to_date=other)["data"]
+        for query in ("", "   "):
+            self.assertEqual(personnel_file.get_attendance(self.person.name, from_date=day,
+                to_date=other, query=query)["data"], data)
         self.assertEqual([row["date"] for row in data["rows"]], [other, day])
         self.assertEqual((data["rows"][1]["status_label"], data["rows"][1]["late_entry"]), ("غایب", True))
         self.assertIsNone(data["rows"][0]["status"])

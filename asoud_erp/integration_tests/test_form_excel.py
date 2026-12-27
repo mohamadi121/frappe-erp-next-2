@@ -170,7 +170,13 @@ class TestFormExcel(FrappeTestCase):
         preview = form_excel.preview_workbook(self.office, content)['data']
         self.assertEqual(preview['errors'], [])
         self.assertEqual(len(preview['forms']), 4)
-        self.assertTrue(form_excel.preview_workbook(self.other, content)['data']['errors'])
+        with self.assertRaises(frappe.PermissionError):
+            form_excel.preview_workbook(self.other, content)
+        frappe.defaults.set_user_default('company', self.other, user='Administrator')
+        try:
+            self.assertTrue(form_excel.preview_workbook(self.other, content)['data']['errors'])
+        finally:
+            frappe.defaults.set_user_default('company', self.office, user='Administrator')
         before = {dt: frappe.db.count(dt) for dt in ('Contract', 'ASOUD Salary Change Order', 'ASOUD Form Entry')}
         result = form_excel.commit_workbook(self.office, content, preview['confirmation'])['data']
         self.assertEqual(len(result['forms']), 4)

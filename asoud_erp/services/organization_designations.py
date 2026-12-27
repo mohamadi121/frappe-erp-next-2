@@ -85,8 +85,10 @@ def correct_legacy(company, changes, confirmed):
             doc.check_permission('write')
             if doc.designation_name != change['previous']:
                 frappe.throw('عنوان تغییر کرده است؛ فهرست را دوباره دریافت کنید.')
-            doc.designation_name = change['title'].strip()
-            doc.save()
+            # Designation uses field:designation_name naming. save() copies the
+            # stable ID back into that field; this reviewed label-only correction
+            # must retain every existing Link and is audited below.
+            doc.db_set('designation_name', change['title'].strip())
         security_audit.record('organization.designations.correct', company=company,
             target_type='Company', target=company, details={'changes': changes}, strict=True)
     except Exception:
