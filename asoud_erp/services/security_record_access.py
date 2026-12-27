@@ -17,6 +17,7 @@ RECEIPT_METHODS = (
     'secretariat_workflows.save_link', 'workflow.recover_secretariat_task',
 )
 RECEIPT_PREFIXES = ('action-permissions-', 'secretariat-')
+RECEIPT_METHOD_PREFIXES = ('workflow:', 'forms-xlsx-workflow:')
 DENIED = 'دسترسی به این سابقهٔ فنی مجاز نیست.'
 
 
@@ -29,7 +30,10 @@ def _rule(doctype, table):
     prefixes = ' OR '.join(
         f"LEFT(LOWER(COALESCE({table}.name,'')),{len(prefix)})={frappe.db.escape(prefix)}"
         for prefix in RECEIPT_PREFIXES)
-    return f"(COALESCE({table}.method,'') IN ({keys}) OR {prefixes})"
+    method_prefixes = ' OR '.join(
+        f"LEFT(LOWER(COALESCE({table}.method,'')),{len(prefix)})={frappe.db.escape(prefix)}"
+        for prefix in RECEIPT_METHOD_PREFIXES)
+    return f"(COALESCE({table}.method,'') IN ({keys}) OR {prefixes} OR {method_prefixes})"
 
 
 def receipt_visibility(user, table='`tabASOUD API Request`'):
@@ -42,7 +46,8 @@ def _protected(doc):
         return action in AUDIT_ACTIONS or action.startswith('secretariat.')
     method = (doc.get('method') or '').lower()
     key = (doc.get('name') or doc.get('request_key') or '').lower()
-    return method in RECEIPT_METHODS or key.startswith(RECEIPT_PREFIXES)
+    return (method in RECEIPT_METHODS or method.startswith(RECEIPT_METHOD_PREFIXES)
+            or key.startswith(RECEIPT_PREFIXES))
 
 
 def permission(doc, user=None, **kwargs):
