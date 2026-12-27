@@ -2066,16 +2066,16 @@ def complete_workflow_task(
         normalized_response = merge_supplementary(normalized_response, binding, checked)
     # Serialize the final assignee's output with other completions in this instance.
     # Native inserts and task completion share this POST transaction.
-    completion_open_count = None
+    has_open_peer = False
     if action == "Complete" and stage.stage_type == "User Task":
         # The parent and acting task are already locked. Read the other tasks
         # at the current committed revision after a concurrent completion.
-        open_tasks = frappe.db.sql_list(
+        has_open_peer = bool(frappe.db.sql_list(
             "SELECT name FROM `tabASOUD Workflow Task` "
-            "WHERE workflow_instance=%s AND workflow_stage=%s AND status='Open' FOR UPDATE",
-            (instance.name, stage.name))
-        completion_open_count = len(open_tasks) - 1
-    if completion_open_count == 0 and config.get("task_purpose", "Existing") != "Existing":
+            "WHERE workflow_instance=%s AND workflow_stage=%s AND status='Open' AND name!=%s FOR UPDATE",
+            (instance.name, stage.name, doc.name)))
+    if (action == "Complete" and stage.stage_type == "User Task" and not has_open_peer
+            and config.get("task_purpose", "Existing") != "Existing"):
         from asoud_erp.services.user_task_output import create_output
 
         output = create_output(doc, instance, config, normalized_response)
@@ -2210,7 +2210,7 @@ def complete_workflow_task(
             "Cancelled",
             update_modified=False,
         )
-    elif completion_open_count:
+    elif has_open_peer:
         # A User Task stage with several assignees advances only when every
         # assignee has completed their task.
         return completed_result()
