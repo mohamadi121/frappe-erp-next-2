@@ -156,11 +156,11 @@ def annotate_checkins(employee, rows):
         return rows
     receipts = frappe.get_all(RECEIPT,
         filters={"employee": employee, "checkin": ["in", [row.name for row in rows]]},
-        fields=["checkin", "request_id", "received_at"], limit_page_length=0)
+        fields=["checkin", "request_id", "received_at", "status"], limit_page_length=0)
     by_name = {row.checkin: row for row in receipts}
     for row in rows:
         if receipt := by_name.get(row.name):
-            row.update(request_id=receipt.request_id, received_at=receipt.received_at)
+            row.update(request_id=receipt.request_id, received_at=receipt.received_at, status=receipt.status)
     return rows
 
 

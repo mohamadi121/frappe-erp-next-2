@@ -293,6 +293,13 @@ class TestPersonnelFileSections(FrappeTestCase):
         total = report['work_summary']
         self.assertEqual((total['actual_minutes'], total['excess_minutes'], total['deficit_minutes']), (1020, 120, 60))
         self.assertEqual((len(report['rows']), report['total']), (1, 2))
+        filtered = personnel_file.get_attendance(self.person.name, first, last,
+            page_length=1, day_filter='excess')['data']
+        self.assertEqual(filtered['total'], 1)
+        self.assertEqual(filtered['rows'][0]['date'], first)
+        self.assertEqual(filtered['work_summary'], total)
+        self.assertEqual(personnel_file.get_attendance(self.person.name, first, last,
+            day_filter='deficit')['data']['rows'][0]['date'], last)
         directory = personnel_file.get_attendance(company=self.company, from_date=first, to_date=last,
             query=self.employee.name, page_length=1)['data']
         self.assertEqual(directory['rows'][0]['work_summary'], total)
@@ -306,6 +313,22 @@ class TestPersonnelFileSections(FrappeTestCase):
         self.assertEqual(own['work_summary'], total)
         with self.assertRaises(frappe.PermissionError):
             personnel_file.get_attendance(company=self.company, from_date=first, to_date=last)
+
+    def test_holiday_zero_requires_calendar_coverage_and_no_pending_work(self):
+        day = add_days(nowdate(), -2)
+        holiday = frappe.get_doc({'doctype': 'Holiday List',
+            'holiday_list_name': f'Coverage {frappe.generate_hash(length=8)}',
+            'from_date': day, 'to_date': nowdate(),
+            'holidays': [{'holiday_date': day, 'description': 'تعطیل'}]}).insert()
+        self.change(holiday_list=holiday.name)
+        report = personnel_file.get_attendance(self.person.name, day, day)['data']
+        self.assertEqual(report['rows'][0]['actual_minutes'], 0)
+        self.assertEqual(report['rows'][0]['required_minutes'], 0)
+        outside = add_days(day, -1)
+        unknown = personnel_file.get_attendance(self.person.name, outside, outside)['data']['rows'][0]
+        self.assertIsNone(unknown['required_minutes'])
+        self.assertIsNone(unknown['actual_minutes'])
+        self.assertTrue(unknown['needs_review'])
 
     def test_night_shift_checkouts_stay_on_attendance_date_at_month_boundary(self):
         from hrms.hr.doctype.employee_checkin.employee_checkin import mark_attendance_and_link_log

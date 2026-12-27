@@ -193,14 +193,25 @@ def create_checkin(log_type: str, latitude=None, longitude=None, device_id: str 
                            offline_replay, company, employee_id))
 
 
+def _attendance_reader(doctype):
+    from asoud_erp.services.office_permission_scope import hr_subject_access
+
+    employee = _me()
+    employee.check_permission('read')
+    if not (frappe.has_permission(doctype, 'read')
+            and hr_subject_access(employee.company, employee.name, doctype)):
+        frappe.throw(_('Not permitted'), frappe.PermissionError)
+    return employee
+
+
 @frappe.whitelist()
 def list_my_checkin_reviews(limit_start: int = 0, limit_page_length: int = 20) -> dict:
     from asoud_erp.services.attendance_capture import list_reviews
 
-    employee = _me()
+    employee = _attendance_reader('Employee Checkin')
     start, length = paging(limit_start, limit_page_length, maximum=MY_LIST_LIMIT)
     rows = list_reviews({"company": employee.company, "employee": employee.name,
-                         "status": ["in", ["pending_review", "rejected"]]}, start, length)
+                         "status": ["in", ["pending_review", "rejected", "approved"]]}, start, length)
     return success(rows, meta=erp_documents.list_meta(start, length, rows))
 
 
@@ -231,7 +242,7 @@ def list_my_checkins(from_date: str | None = None, to_date: str | None = None,
     from asoud_erp.services.attendance_capture import annotate_checkins
 
     start, length = paging(limit_start, limit_page_length, maximum=MY_LIST_LIMIT)
-    employee = _me().name
+    employee = _attendance_reader('Employee Checkin').name
     filters: dict = {"employee": employee}
     if from_date or to_date:
         low = f"{from_date} 00:00:00" if from_date else "1900-01-01 00:00:00"
@@ -380,7 +391,7 @@ def list_my_attendance(from_date: str, to_date: str, report: int = 0) -> dict:
     start, end = _validated(lambda: date_span(from_date, to_date))
     if (getdate(end) - getdate(start)).days > 100:
         frappe.throw(_("The range may cover at most 100 days"))
-    employee = _me()
+    employee = _attendance_reader('Attendance')
     if cint(report):
         from asoud_erp.api.v1.personnel_file import get_attendance
 
