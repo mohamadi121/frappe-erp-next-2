@@ -41,8 +41,8 @@ def update_default_shift(company, employee, shift_type):
 
 
 @frappe.whitelist()
-def get_leave_details(company, employee, as_of=None, status=None, start=0, length=20):
-    return success(ops.leave_details(company, employee, as_of, status, start, length))
+def get_leave_details(company, employee, as_of=None, status=None, start=0, length=20, history_kind="daily"):
+    return success(ops.leave_details(company, employee, as_of, status, start, length, history_kind))
 
 
 @frappe.whitelist()
@@ -63,3 +63,13 @@ def get_exit_state(company, employee):
 @frappe.whitelist(methods=["POST"])
 def save_exit(company, employee, last_day, reason, finish=0):
     return success(ops.save_exit(company, employee, last_day, reason, finish))
+
+
+@frappe.whitelist(methods=["POST"])
+def update_exit_draft(company, employee, interview, expected_day, last_day, reason):
+    return success(ops.update_exit_draft(company, employee, interview, expected_day, last_day, reason))
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel_exit_draft(company, employee, interview, expected_day, reason, restore_day=None, clear_date=0):
+    return success(ops.cancel_exit_draft(company, employee, interview, expected_day, reason, restore_day, clear_date))
