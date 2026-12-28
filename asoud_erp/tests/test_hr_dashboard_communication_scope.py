@@ -22,13 +22,16 @@ def test_explicit_hr_company_keeps_selected_correspondence_scope(monkeypatch, se
         'asoud_erp.services.communication_access': SimpleNamespace(
             office=lambda user, **kwargs: selected, query=lambda user: 'ordinary_scope'),
         'asoud_erp.services.directive_access': SimpleNamespace(communication_query=lambda user: 'recipient_scope'),
-        'asoud_erp.services.workflow_secretariat_members': SimpleNamespace(guarded_instance_clause=lambda: '1=1'),
+        'asoud_erp.services.open_tasks': SimpleNamespace(count=lambda user, company: 3),
     }
     for name, module in modules.items():
         monkeypatch.setitem(sys.modules, name, module)
     restore = fake.isolate(['asoud_erp.api.v1.hr'])
     try:
         hr = importlib.import_module('asoud_erp.api.v1.hr')
+        from asoud_erp import services
+
+        monkeypatch.setattr(services, 'open_tasks', modules['asoud_erp.services.open_tasks'], raising=False)
         monkeypatch.setattr(hr, '_notifications', lambda user, count: 2)
         monkeypatch.setattr(frappe.db, 'sql', lambda query, args: [
             [9 if 'tabASOUD Internal Communication' in query else 3]], raising=False)

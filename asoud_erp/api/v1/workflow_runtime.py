@@ -1638,7 +1638,7 @@ def list_my_workflow_notifications(unread_only: int | str = 0, company: str | No
     from asoud_erp.services.daily_work import notification_target, notifications
     from asoud_erp.services.request_access import require_company
 
-    if company:
+    if company is not None:
         require_company(company)
     before = None
     if cursor:

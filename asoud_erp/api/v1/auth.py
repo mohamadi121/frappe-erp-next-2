@@ -33,7 +33,7 @@ def current_user() -> dict:
     from asoud_erp.services.system_admin import is_system_admin
 
     site_admin = is_system_admin(user_id)
-    permissions = ['access.scope_checked', *(['site.admin'] if site_admin else [])]
+    permissions = ['access.scope_checked', 'reports.scope_checked', *(['site.admin'] if site_admin else [])]
     from asoud_erp.services.delegation import OFFICE_CREATOR_ROLE
 
     if site_admin or OFFICE_CREATOR_ROLE in roles:
@@ -48,6 +48,10 @@ def current_user() -> dict:
         from asoud_erp.api.v1.salary_change_orders import office_salary_permission_keys
 
         permissions.extend(office_salary_permission_keys(company))
+        from asoud_erp.api.v1.report import may_read_reports
+
+        if may_read_reports(company):
+            permissions.append('reports.read')
 
     return success(
         {

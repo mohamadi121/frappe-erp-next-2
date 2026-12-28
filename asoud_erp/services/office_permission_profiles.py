@@ -31,7 +31,8 @@ OFFICE_HR_NATIVE_ACTIONS = {
     'Attendance': ('submit', 'cancel'),
     'Full and Final Statement': ('submit', 'cancel'),
 }
-ACCOUNT_ACTIONS = (*MEDIUM_ACTIONS, 'submit', 'cancel')
+OFFICE_REPORT_ACTIONS = {'GL Entry': ('report',)}
+ACCOUNT_ACTIONS = (*MEDIUM_ACTIONS, 'submit', 'cancel', 'report')
 
 
 def gate(company):
@@ -65,6 +66,7 @@ def catalog():
                 and employee_link and employee_link.options == 'Employee'):
             continue
         candidates = [*row['actions'], *(OFFICE_HR_NATIVE_ACTIONS.get(row['doctype'], ()) if meta.is_submittable else ())]
+        candidates.extend(OFFICE_REPORT_ACTIONS.get(row['doctype'], ()))
         supported = [a for a in candidates if any(not p.get('permlevel') and p.get(a) for p in meta.permissions)]
         if not supported:
             continue
@@ -79,7 +81,7 @@ def catalog():
 
 
 def financial_group(doctype):
-    if doctype in {'Journal Entry', 'Expense Claim'}:
+    if doctype in {'Journal Entry', 'Expense Claim', 'GL Entry'}:
         return 'ثبت حسابداری'
     if doctype in {'Payment Entry', 'Bank Account'}:
         return 'خزانه‌داری و بانک'
@@ -328,7 +330,8 @@ def get_account(company, employee, profile_operation=None, profile=None, history
         for p in frappe.get_all('Custom DocPerm', filters={'role': row.native_role},
                 fields=['parent', 'permlevel', *ACCOUNT_ACTIONS], limit_page_length=0):
             key = p.parent + (f'::{p.permlevel}' if p.permlevel else '')
-            allowed = (*MEDIUM_ACTIONS, *OFFICE_HR_NATIVE_ACTIONS.get(p.parent, ()))
+            allowed = (*MEDIUM_ACTIONS, *OFFICE_HR_NATIVE_ACTIONS.get(p.parent, ()),
+                       *OFFICE_REPORT_ACTIONS.get(p.parent, ()))
             grants[key] = [a for a in allowed if p.get(a) and not (a == 'delete' and p.parent in PROTECTED_HR_DOCTYPES)]
     raw_login = doc.user_id or ''
     suffix = '@users.asoud.invalid'

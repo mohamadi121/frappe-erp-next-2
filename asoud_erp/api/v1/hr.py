@@ -44,22 +44,15 @@ def _employee_row(doc) -> dict:
 
 
 def _unread_dashboard(user, company=None):
+    from asoud_erp.services import open_tasks
     from asoud_erp.services.communication_access import office, query
     from asoud_erp.services.directive_access import communication_query
     from asoud_erp.services.request_access import company_access
-    from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
 
-    pending = frappe.db.sql(
-        "SELECT COUNT(*) FROM `tabASOUD Workflow Task` WHERE assigned_to=%s AND status='Open' "
-        "AND (workflow_instance IS NULL OR workflow_instance NOT IN "
-        "(SELECT name FROM `tabASOUD Workflow Instance` WHERE NOT ("
-        + guarded_instance_clause() + "))) "
-        "AND (%s IS NULL OR workflow_instance IN (SELECT i.name FROM `tabASOUD Workflow Instance` i "
-        "JOIN `tabASOUD Workflow Definition` d ON d.name=i.workflow_definition WHERE d.company=%s))",
-        (user, company, company))[0][0]
     selected = office(user, confidential=True)
     correspondence_company = selected or office(user)
     company = company or correspondence_company
+    pending = open_tasks.count(user, company=company) if company and company_access(company, user) else 0
     received = 0
     if (company and company == correspondence_company and frappe.db.exists("Company", company)
             and company_access(company, user)):

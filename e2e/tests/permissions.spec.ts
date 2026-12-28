@@ -249,3 +249,17 @@ test.describe('cross-user and cross-company permissions', () => {
     expect(errorText(accountsOptions)).toContain('Company access denied');
   });
 });
+
+
+test('accounting report APIs reject non-accountants and foreign companies', async ({api}) => {
+  const employee = await api.login('employee');
+  const guest = await api.anonymous();
+  const accounts = await api.login('accounts');
+  const method = 'asoud_erp.api.v1.report.trial_balance';
+  const filters = {company: state.company, from_date: '2025-01-01', to_date: '2027-12-31'};
+  expect((await accounts.get(method, filters)).status).toBe(200);
+  expect((await accounts.get(method, {...filters, company: state.second_company})).status).toBe(403);
+  expect((await employee.get(method, filters)).status).toBe(403);
+  expect((await employee.get(method, {...filters, company: state.second_company})).status).toBe(403);
+  expect((await guest.get(method, filters)).status).toBe(403);
+});
