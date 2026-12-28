@@ -182,6 +182,14 @@ def actionable_rows(rows, user):
                 instances[row.workflow_instance] = frappe.get_doc("ASOUD Workflow Instance", row.workflow_instance)
             instance = instances[row.workflow_instance]
             if instance.status != "Running":
+                # Native receipt follow-ups are deliberately created after the
+                # approval instance completes. They keep their dedicated guard.
+                from asoud_erp.services.request_followup import followup_of
+
+                task = frappe.get_doc("ASOUD Workflow Task", row.name) if instance.status == "Completed" else None
+                if (task and task.status == "Open" and task.assigned_to == user
+                        and followup_of(task.draft_json)):
+                    result.append(row)
                 continue
             if instance.current_stage != row.workflow_stage:
                 # Directives own parallel Report/Review/Close tasks, without a
@@ -252,6 +260,6 @@ def cartable_counts(user, company=None):
         [frappe._dict(name=name, workflow_instance=name) for name in running], user)}
     current = now_datetime()
     overdue = {key(row) for row in actionable if row.due_on and get_datetime(row.due_on) < current
-               and (not row.workflow_instance or row.workflow_instance in running)}
-    return {'open': len(running | {key(row) for row in actionable if not row.workflow_instance}),
+}
+    return {'open': len(running | actions),
             'action': len(actions), 'overdue': len(overdue)}

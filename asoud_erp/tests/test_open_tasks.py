@@ -210,3 +210,14 @@ def test_directive_parallel_task_uses_its_native_adapter(monkeypatch):
     assert open_tasks.actionable_rows([row], "u") == [row]
     monkeypatch.setattr(access, "directive_for", lambda instance: None)
     assert open_tasks.actionable_rows([row], "u") == []
+
+
+def test_native_receipt_remains_actionable_after_approval_completed(monkeypatch):
+    site, open_tasks, _ = _install(monkeypatch)
+    site.add("ASOUD Workflow Instance", "I", workflow_definition="D", status="Completed", current_stage=None)
+    task = site.add("ASOUD Workflow Task", "T", status="Open", assigned_to="u", draft_json=json.dumps({
+        "followup": {"kind": "confirm_receipt", "doctype": "Asset Movement", "name": "A"}}))
+    row = fake.Dict(name="T", workflow_instance="I", workflow_stage="END")
+    assert open_tasks.actionable_rows([row], "u") == [row]
+    task.draft_json = "{}"
+    assert open_tasks.actionable_rows([row], "u") == []

@@ -1345,10 +1345,11 @@ def _instance_view_clause(view, params):
     view = _cartable_view(view)
     own_open = ("SELECT workflow_instance FROM `tabASOUD Workflow Task` "
                 "WHERE assigned_to=%(user)s AND status='Open'")
+    active = "(status='Running' OR (status='Completed' AND name IN (" + own_open + " AND draft_json LIKE '{\"followup\":%%'))))"
     if view == "archive":
         return "status IN ('Completed','Rejected','Cancelled','Failed')"
     if view == "active":
-        return "status='Running'"
+        return active
     if view == "others":
         return "status='Running' AND name NOT IN (" + own_open + ")"
     if view in {"mine", "overdue", "drafts"}:
@@ -1358,7 +1359,7 @@ def _instance_view_clause(view, params):
             extra = " AND due_on < %(now)s"
         if view == "drafts":
             extra = " AND name IN (SELECT workflow_task FROM `tabASOUD Workflow Activity` WHERE action='Draft Saved' AND actor=%(user)s)"
-        return "status='Running' AND name IN (" + own_open + extra + ")"
+        return active + " AND name IN (" + own_open + extra + ")"
     if view == "referrals":
         return "name IN (SELECT workflow_instance FROM `tabASOUD Workflow Activity` WHERE actor=%(user)s AND action='Reassigned')"
     if view == "done":
