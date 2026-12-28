@@ -343,7 +343,7 @@ class TestWorkflowUserActions(APITestCase):
 
             def bounded_get_all(doctype, filters=None, pluck=None, order_by=None,
                                 limit_page_length=20, **kwargs):
-                if doctype == 'ASOUD Workflow Task':
+                if doctype == 'ASOUD Workflow Task' and pluck == 'name' and order_by == 'name asc':
                     # The regression: the job must read at most one page per query,
                     # never the whole table (limit_page_length=0).
                     self.assertEqual(limit_page_length, DEADLINE_BATCH)

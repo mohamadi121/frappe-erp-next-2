@@ -217,13 +217,16 @@ class TestAutomaticActions(APITestCase):
 
     def test_notification_text_and_activity_comment_hide_a_confidential_value(self):
         definition = self.definition({'title': 'اعلان', 'action_type': 'Send Notification',
-                                      'target_roles': ['Accounts User'], 'notify_initiator': False,
+                                      'target_roles': ['Accounts User'], 'notify_initiator': True,
                                       'message': 'علت: {{reason}} مبلغ: {{amount}}'})
         request = self.submit(definition)
         logs = frappe.get_all('Notification Log', filters={
-            'for_user': ACCOUNTANT_USER, 'document_name': request['workflow_instance']},
+            'for_user': EMPLOYEE_USER, 'document_name': request['workflow_instance']},
             fields=['subject', 'email_content'])
         self.assertTrue(logs)
+        # A role-only audience must not receive text from a request it cannot read.
+        self.assertFalse(frappe.db.exists('Notification Log', {
+            'for_user': ACCOUNTANT_USER, 'document_name': request['workflow_instance']}))
         for log in logs:
             self.assertNotIn(SECRET, f'{log.subject} {log.email_content}')
         self.assertIn(f'علت: {MASK} مبلغ: 5.0', ' '.join(log.email_content or '' for log in logs))

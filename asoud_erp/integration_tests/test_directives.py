@@ -639,7 +639,8 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
 
         frappe.set_user(EMPLOYEE_USER)
         paged = workflow_runtime.list_my_workflow_tasks(status="Open", paged=1)["data"]
-        self.assertEqual(set(paged), {"items", "next_cursor", "total"})
+        self.assertEqual(set(paged), {"items", "next_cursor", "total", "document_catalog"})
+        self.assertIsInstance(paged["document_catalog"], list)
         self.assertIsNone(paged["next_cursor"])
         row = next(item for item in paged["items"] if item["name"] == task)
         self.assertEqual(row["workflow_instance"], self._instance(directive_id))
@@ -657,7 +658,8 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
         # Instances are listed for their starter, which is the issuer here.
         frappe.set_user(APPROVER_USER)
         paged = workflow_runtime.list_my_workflow_instances(status="Running", paged=1)["data"]
-        self.assertEqual(set(paged), {"items", "next_cursor", "total"})
+        self.assertEqual(set(paged), {"items", "next_cursor", "total", "document_catalog"})
+        self.assertIsInstance(paged["document_catalog"], list)
         self.assertIsNone(paged["next_cursor"])
         self.assertIn(instance, [item["name"] for item in paged["items"]])
 
@@ -708,7 +710,8 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
         self.assertGreaterEqual(result["meta"]["total"], 1)
         self.assertIn(task, [i["name"] for i in result["data"]["items"]])
         instances = workflow_runtime.list_my_workflow_instances(paged=1)
-        self.assertEqual(set(instances["data"]), {"items", "next_cursor", "total"})
+        self.assertEqual(set(instances["data"]), {"items", "next_cursor", "total", "document_catalog"})
+        self.assertIsInstance(instances["data"]["document_catalog"], list)
 
     def test_generic_minute_scheduler_preserves_directive_reminders(self):
         directive_id = self._issue([EMPLOYEE_USER], EMPLOYEE_USER, reminder_at=_reminder(2))

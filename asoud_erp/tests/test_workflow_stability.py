@@ -106,3 +106,47 @@ def test_reminder_must_fit_the_short_deadline():
         'reminder_before_minutes': 1})['reminder_before_minutes'] == 1
     with pytest.raises(ValueError):
         _deadline_policy({'deadline_value': 5, 'deadline_unit': 'Minute', 'reminder_before_minutes': 6})
+
+
+def test_directive_notification_level_tracks_current_recipient_access(world):
+    from asoud_erp.services.daily_work import _notification_instance_level
+    from asoud_erp.services.request_access_policy import FULL, NONE
+
+    site, frappe = world.site, world.frappe
+    office_members(site, 'issuer', 'recipient', 'outsider')
+    site.add('ASOUD Internal Communication', 'DIRECTIVE', communication_type='Directive',
+        company='C-1', sender='issuer', status='Sent', recipients=[frappe._dict(user='recipient')])
+    site.add('ASOUD Workflow Instance', 'DIRECTIVE-I', reference_doctype='ASOUD Internal Communication',
+        reference_name='DIRECTIVE')
+    instance = frappe.get_doc('ASOUD Workflow Instance', 'DIRECTIVE-I')
+    assert _notification_instance_level(instance, 'recipient') == FULL
+    assert _notification_instance_level(instance, 'issuer') == FULL
+    assert _notification_instance_level(instance, 'outsider') == NONE
+    frappe.db.set_value('User', 'recipient', 'enabled', 0)
+    assert _notification_instance_level(instance, 'recipient') == NONE
+
+
+def test_escalation_persists_assignment_before_recipient_access_check(world, monkeypatch):
+    from asoud_erp.services import workflow_user_action as action
+
+    site, frappe = world.site, world.frappe
+    office_members(site, 'old', 'new')
+    site.add('ASOUD Workflow Instance', 'I', workflow_definition='DEF-1', current_stage='S', status='Running')
+    site.add('ASOUD Workflow Task', 'T', workflow_instance='I', workflow_stage='S', status='Open',
+        task_title='Escalation', assigned_to='old')
+    stage = frappe._dict(config_json=json.dumps({'reassign_on_overdue': True}))
+    monkeypatch.setattr(action, 'require_stage', lambda *args: stage)
+    monkeypatch.setattr(action, 'escalation_users', lambda *args: ['new'])
+    monkeypatch.setattr(action, 'filter_reference_users', lambda *args: ['new'])
+    monkeypatch.setattr(world.runtime, '_record_activity', lambda *args, **kwargs: None)
+    notices = []
+
+    def notify(user, subject, instance, **kwargs):
+        assert frappe.db.get_value('ASOUD Workflow Task', 'T', 'assigned_to') == 'new'
+        notices.append((user, subject))
+
+    monkeypatch.setattr(world.runtime, '_notify_user', notify)
+    action.escalate('T', datetime(2026, 12, 1, 12))
+    assert len(notices) == 2
+    action.escalate('T', datetime(2026, 12, 1, 12))
+    assert len(notices) == 2

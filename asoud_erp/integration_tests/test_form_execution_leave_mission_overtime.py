@@ -27,6 +27,12 @@ class Base(APITestCase):
         self.hr = frappe.get_doc({'doctype': 'User', 'email': f'lmo-hr-{self.token}@example.test',
             'first_name': 'منابع انسانی', 'send_welcome_email': 0,
             'roles': [{'role': 'HR Manager'}]}).insert().name
+        # Account-only HR leads need an explicit office grant and selection.
+        self.addCleanup(frappe.clear_cache, user=self.hr)
+        self.addCleanup(frappe.db.delete, 'DefaultValue', {'parent': self.hr, 'defkey': 'company'})
+        self.addCleanup(frappe.db.delete, 'User Permission', {'user': self.hr, 'allow': 'Company'})
+        frappe.permissions.add_user_permission('Company', self.company, self.hr, ignore_permissions=True)
+        frappe.defaults.set_user_default('company', self.company, user=self.hr)
         self.holiday_list = self.make_holidays([])
         self.employee = frappe.get_doc({'doctype': 'Employee', 'first_name': 'درخواست‌کننده',
             'company': self.company, 'user_id': self.user, 'gender': 'Male', 'date_of_birth': '1990-01-01',

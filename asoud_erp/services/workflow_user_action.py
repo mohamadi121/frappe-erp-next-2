@@ -362,11 +362,7 @@ def escalate(task_name, current):
     config = json.loads(require_stage(instance, task.workflow_stage).config_json or '{}')
     company = frappe.db.get_value('ASOUD Workflow Definition', instance.workflow_definition, 'company')
     esc_users = escalation_users(config, company)
-    notified = set()
-    for user in esc_users:
-        if user and user not in notified and user not in ('Guest', 'Administrator'):
-            notified.add(user)
-            _notify_user(user, 'اقدام نیازمند ارجاع است', instance, message=f"{task.task_title}: {task.assigned_to}")
+    previous_assignee = task.assigned_to
     candidates = sorted(filter_reference_users(instance, config, esc_users))
     if config.get('reassign_on_overdue') and candidates:
         previous = task.assigned_to
@@ -387,6 +383,11 @@ def escalate(task_name, current):
         _record_activity(task, 'Note', 'مسئول مجاز برای ارجاع مجدد پیدا نشد؛ مسئول فعلی حفظ شد.')
     task.escalated_on = current
     task.save(ignore_permissions=True)
+    # Persist the new assignment before delivery checks the recipient's current
+    # document access. Role membership alone must not grant access to this run.
+    for user in sorted(set(esc_users) - {None, '', 'Guest', 'Administrator'}):
+        _notify_user(user, 'اقدام نیازمند ارجاع است', instance,
+            message=f"{task.task_title}: {previous_assignee}")
     _notify_user(task.assigned_to, 'مهلت انجام اقدام پایان یافته است.', instance, message=task.task_title)
 
 
