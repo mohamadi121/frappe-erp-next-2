@@ -1,10 +1,8 @@
-# Cartable completion (unreleased)
-
-- Cartable record authorization before paging/counting, shared legacy mutation locks, scoped lightweight directive pages, bounded authorized history cursors and paged notifications. No migration or core changes. Local execution intentionally omitted; GitHub CI required.
-
 # Changelog
 
 ## Unreleased
+
+- Cartable record authorization before paging/counting, shared legacy mutation locks, scoped lightweight directive pages, bounded authorized history cursors and paged notifications. No migration or core changes. Local execution intentionally omitted; GitHub CI required.
 
 - Use current office and workflow access for notification lists, unread totals and replay.
 - Isolate calendar reminder failures so other due reminders can still be dispatched.

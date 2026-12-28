@@ -181,8 +181,17 @@ def actionable_rows(rows, user):
             if row.workflow_instance not in instances:
                 instances[row.workflow_instance] = frappe.get_doc("ASOUD Workflow Instance", row.workflow_instance)
             instance = instances[row.workflow_instance]
-            if instance.status != "Running" or instance.current_stage != row.workflow_stage:
+            if instance.status != "Running":
                 continue
+            if instance.current_stage != row.workflow_stage:
+                # Directives own parallel Report/Review/Close tasks, without a
+                # single current_stage. Their native record guard still applies.
+                if instance.reference_doctype != "ASOUD Internal Communication":
+                    continue
+                from asoud_erp.services.directive_access import directive_for
+
+                if not directive_for(instance):
+                    continue
         # A task with no stage (e.g. an instance-less task) has no stage to resolve,
         # so the current rules apply and it is kept.
         if not row.workflow_stage:

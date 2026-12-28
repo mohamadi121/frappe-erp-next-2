@@ -188,7 +188,7 @@ def _view(doc, *, summary=False):
             for r in doc.recipients if issuer or r.user == frappe.session.user],
         attachments=[] if summary else _files(COMMUNICATION, doc.name, "directive"), file_policy=None if summary else _policy(),
         workflow_instance=doc.workflow_instance or "", incoming=doc.status!='Draft' and any(r.user==frappe.session.user for r in doc.recipients),
-        sent=issuer or any(r.user==frappe.session.user and r.directive_state=='Transferred' for r in doc.recipients), archived=doc.status == "Archived", open=doc.status == "Sent",
+        sent=issuer or any(r.user==frappe.session.user and r.directive_state=='Transferred' for r in doc.recipients), archived=doc.status in ("Closed", "Archived"), open=doc.status == "Sent",
         overdue=bool(doc.status=='Sent' and doc.due_date and getdate(doc.due_date)<getdate(nowdate()) and any(r.directive_state!='Approved' for r in _active(doc))),
         needs_action=bool(doc.workflow_instance and frappe.db.exists('ASOUD Workflow Task',
             {'workflow_instance':doc.workflow_instance,'assigned_to':frappe.session.user,'status':'Open'})),
@@ -369,8 +369,89 @@ def get_directive(company, directive):
     return success(_view(_get(directive, company)))
 
 
+def _cartable_directives(companies, *, query="", view=None, filters=None, sort_order="newest", box=None):
+    """Lightweight native records only; no body, files or transfer choices."""
+    from asoud_erp.api.v1.workflow_runtime import _cartable_filters, _cartable_view, _workflow_query
+
+    params = {}
+    _cartable_filters(filters, params)  # Share validation, not Workflow SQL columns.
+    filters = json.loads(filters) if isinstance(filters, str) else filters or {}
+    view = _cartable_view(view)
+    if box not in (None, "incoming", "sent", "inprogress", "archive"):
+        frappe.throw("بخش کارتابل معتبر نیست.")
+    rows = frappe.get_list(COMMUNICATION,
+        filters={"company": ["in", companies or [""]], "communication_type": "Directive"},
+        fields=["name", "company", "sender", "subject", "status", "priority", "creation", "due_date", "workflow_instance"],
+        order_by="creation desc, name desc", limit_page_length=0)
+    recipients = {}
+    for recipient in frappe.get_all("ASOUD Communication Recipient",
+            filters={"parenttype": COMMUNICATION, "parent": ["in", [r.name for r in rows] or [""]]},
+            fields=["parent", "user", "recipient_type", "directive_state"], limit_page_length=0):
+        recipients.setdefault(recipient.parent, []).append(recipient)
+    actor = frappe.session.user
+    # Enforce the dedicated directive policy even if native list permission is broader.
+    rows = [r for r in rows if r.sender == actor or (r.status != "Draft" and any(
+        item.user == actor for item in recipients.get(r.name, [])))]
+    instances = [r.workflow_instance for r in rows if r.workflow_instance]
+    tasks = frappe.get_all("ASOUD Workflow Task",
+        filters={"workflow_instance": ["in", instances or [""]], "assigned_to": actor},
+        fields=["workflow_instance", "status"], limit_page_length=0)
+    open_ids = {t.workflow_instance for t in tasks if t.status == "Open"}
+    done_ids = {t.workflow_instance for t in tasks if t.status == "Completed"}
+    users = {r.sender for r in rows} | {item.user for r in rows for item in recipients.get(r.name, [])}
+    people = {r.name: r.full_name for r in frappe.get_all("User", filters={"name": ["in", list(users) or [""]]},
+        fields=["name", "full_name"], limit_page_length=0)}
+    today = getdate(nowdate())
+    counts = dict(open=0, action=0, overdue=0)
+    selected = []
+    query = _workflow_query(query)
+    priorities = {"Low": 1, "Medium": 2, "Normal": 2, "High": 3, "Urgent": 4}
+    for row in rows:
+        members = recipients.get(row.name, [])
+        active = [r for r in members if r.recipient_type == "To" and r.directive_state != "Transferred"]
+        is_open = row.status == "Sent"
+        action = is_open and row.workflow_instance in open_ids
+        overdue = bool(is_open and row.due_date and getdate(row.due_date) < today and
+                       any(r.directive_state != "Approved" for r in active))
+        counts["open"] += int(is_open)
+        counts["action"] += int(action)
+        counts["overdue"] += int(overdue)
+        referred = any(r.user == actor and r.directive_state == "Transferred" for r in members)
+        if ((view == "active" and not is_open) or (view == "archive" and row.status not in ("Closed", "Archived"))
+                or (view == "mine" and not action) or (view == "others" and (not is_open or action))
+                or (view == "overdue" and not overdue) or (view == "referrals" and not referred)
+                or (view == "done" and row.workflow_instance not in done_ids) or view == "drafts"):
+            continue  # Request drafts are not action drafts.
+        if box and view not in ("others", "referrals"):
+            if ((box == "incoming" and not (row.status not in ("Draft", "Closed", "Archived") and any(r.user == actor for r in members)))
+                    or (box == "sent" and not ((row.sender == actor or referred) and row.status not in ("Closed", "Archived")))
+                    or (box == "inprogress" and not is_open)
+                    or (box == "archive" and row.status not in ("Closed", "Archived"))):
+                continue
+        visible_people = [people.get(r.user) or "" for r in members if row.sender == actor or r.user == actor]
+        if query and query not in _workflow_query(" ".join([row.name, row.subject or "", people.get(row.sender) or "", *visible_people])):
+            continue
+        if filters.get("priority") and priorities.get(row.priority, 2) != priorities[filters["priority"]]:
+            continue
+        lifecycle = "Running" if is_open else "Completed" if row.status in ("Closed", "Archived") else "Draft"
+        if filters.get("status") and lifecycle != filters["status"]:
+            continue
+        if any(key in params and (not value or (getdate(value) < params[key] if key.endswith("from") else getdate(value) > params[key]))
+               for key, value in (("date_from", row.creation), ("date_to", row.creation), ("due_from", row.due_date), ("due_to", row.due_date))):
+            continue
+        selected.append(row)
+    selected.sort(key=lambda r: (str(r.creation), r.name), reverse=sort_order != "oldest")
+    if sort_order in ("due", "priority"):
+        selected.sort(key=lambda r: (not bool(r.due_date), str(r.due_date or "")))
+    if sort_order == "priority":
+        selected.sort(key=lambda r: priorities.get(r.priority, 2), reverse=True)
+    return selected, counts
+
+
 @frappe.whitelist()
-def list_directives(company=None, start=0, page_length=100, all_offices=False, summary=False):
+def list_directives(company=None, start=0, page_length=100, all_offices=False, summary=False,
+                    query="", view=None, filters=None, sort_order="newest", box=None, cursor=None):
+    from asoud_erp.api.v1.workflow_runtime import _cartable_start
     from asoud_erp.services.open_tasks import accessible_companies
 
     all_offices = str(all_offices).lower() in {"true", "1"}
@@ -388,12 +469,13 @@ def list_directives(company=None, start=0, page_length=100, all_offices=False, s
         companies = [company]
     start = max(0, int(start))
     size = min(100, max(1, int(page_length)))
-    # Native row permissions and effective offices precede the page boundary.
-    names = frappe.get_list(COMMUNICATION,
-        filters={"company": ["in", companies or [""]], "communication_type": "Directive"},
-        pluck="name", order_by="creation desc, name desc", limit_start=start, limit_page_length=size + 1)
-    items = [_view(_get(n, None if all_offices else company), summary=summary) for n in names[:size]]
-    return success(dict(items=items, next_cursor=str(start + size) if len(names) > size else None))
+    rows, counts = _cartable_directives(companies, query=query, view=view, filters=filters, sort_order=sort_order, box=box)
+    start = _cartable_start(rows, start, cursor)
+    page = rows[start:start + size]
+    items = [_view(_get(row.name, row.company), summary=summary) for row in page]
+    has_more = start + size < len(rows)
+    next_cursor = ("after:" + page[-1].name if summary else str(start + size)) if has_more else None
+    return success(dict(items=items, next_cursor=next_cursor, total=len(rows), cartable_counts=counts))
 
 
 @frappe.whitelist(methods=["POST"])

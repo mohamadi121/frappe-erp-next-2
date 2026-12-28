@@ -77,3 +77,12 @@ the next call. The anchor must remain in the currently authorized and filtered
 ordered set. New insertions before the anchor do not shift page boundaries; a
 removed/revoked anchor causes an explicit refresh error. Legacy numeric `start`
 paging is unchanged. History and notifications use their timestamp/name cursors.
+
+
+Directive lists also accept `query,view,filters,sort_order,box,cursor`. Their
+`cartable_counts` (`open,action,overdue`) cover every authorized directive in the
+office scope, independently of the current list filter or page. Authorization is
+applied before totals. Only lightweight native metadata is scanned; bodies/files
+are loaded for detail. `summary=1` returns `after:<name>` cursors; the legacy full
+list retains numeric paging. Closed and Archived directives belong to archive.
+Action drafts exclude directive/request drafts. Names in search use User.full_name.

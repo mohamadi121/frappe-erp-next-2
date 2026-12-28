@@ -197,3 +197,16 @@ def test_previous_stage_is_not_actionable(monkeypatch):
     site, open_tasks, _ = _install(monkeypatch)
     site.add("ASOUD Workflow Instance", "I", workflow_definition="D", status="Running", current_stage="NEXT")
     assert open_tasks.actionable_rows([fake.Dict(name="T", workflow_instance="I", workflow_stage="OLD")], "u") == []
+
+
+def test_directive_parallel_task_uses_its_native_adapter(monkeypatch):
+    site, open_tasks, _ = _install(monkeypatch)
+    site.add("ASOUD Workflow Instance", "I", workflow_definition="D", status="Running",
+             current_stage=None, reference_doctype="ASOUD Internal Communication")
+    site.add("ASOUD Workflow Stage", "REPORT", config_json="{}")
+    access = sys.modules["asoud_erp.services.directive_access"]
+    monkeypatch.setattr(access, "directive_for", lambda instance: True, raising=False)
+    row = fake.Dict(name="T", workflow_instance="I", workflow_stage="REPORT")
+    assert open_tasks.actionable_rows([row], "u") == [row]
+    monkeypatch.setattr(access, "directive_for", lambda instance: None)
+    assert open_tasks.actionable_rows([row], "u") == []

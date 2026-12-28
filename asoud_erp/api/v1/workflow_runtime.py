@@ -159,7 +159,13 @@ def _instance_summary(instance) -> dict:
         limit_page_length=0,
     )
     end_outcome = _end_outcomes([instance.name]).get(instance.name)
+    users = list({*assignees, instance.started_by} - {None, ""})
+    people = {row.name: row.full_name for row in frappe.get_all("User", filters={"name": ["in", users]},
+        fields=["name", "full_name"], limit_page_length=0)} if users else {}
     return {
+        **_instance_form_types([instance]).get(instance.name, {}),
+        "started_by_name": people.get(instance.started_by) or "درخواست‌کننده",
+        "current_assignee_names": [people.get(user) or "مسئول اقدام" for user in dict.fromkeys(assignees)],
         "name": instance.name,
         "subject": instance.subject,
         "status": instance.status,
@@ -1410,8 +1416,8 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
         params['query'] = '%' + query + '%'
         where += (f" AND ({_normalized_search_sql('task_title')} LIKE %(query)s OR {_normalized_search_sql('name')} LIKE %(query)s OR workflow_instance IN "
                   f"(SELECT name FROM `tabASOUD Workflow Instance` WHERE {_normalized_search_sql('subject')} LIKE %(query)s "
-                  f"OR {_normalized_search_sql('name')} LIKE %(query)s OR {_normalized_search_sql('reference_doctype')} LIKE %(query)s OR name IN "
-                  f"(SELECT workflow_instance FROM `tabASOUD Workflow Task` WHERE {_normalized_search_sql('assigned_to')} LIKE %(query)s)))")
+                  f"OR {_normalized_search_sql('name')} LIKE %(query)s OR {_normalized_search_sql('reference_name')} LIKE %(query)s OR {_normalized_search_sql('reference_doctype')} LIKE %(query)s OR started_by IN (SELECT name FROM `tabUser` WHERE {_normalized_search_sql('full_name')} LIKE %(query)s) OR name IN "
+                  f"(SELECT workflow_instance FROM `tabASOUD Workflow Task` WHERE {_normalized_search_sql('assigned_to')} LIKE %(query)s OR assigned_to IN (SELECT name FROM `tabUser` WHERE {_normalized_search_sql('full_name')} LIKE %(query)s))))")
     where += _cartable_filters(filters, params, task=True)
     start = max(0, int(start))
     select = (
@@ -1486,9 +1492,9 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False, 
     query = _workflow_query(query)
     if query:
         params['query'] = '%' + query + '%'
-        where += (f" AND ({_normalized_search_sql('subject')} LIKE %(query)s OR {_normalized_search_sql('name')} LIKE %(query)s OR {_normalized_search_sql('reference_doctype')} LIKE %(query)s "
+        where += (f" AND ({_normalized_search_sql('subject')} LIKE %(query)s OR {_normalized_search_sql('name')} LIKE %(query)s OR {_normalized_search_sql('reference_name')} LIKE %(query)s OR {_normalized_search_sql('reference_doctype')} LIKE %(query)s OR started_by IN (SELECT name FROM `tabUser` WHERE {_normalized_search_sql('full_name')} LIKE %(query)s) "
                   "OR name IN (SELECT workflow_instance FROM `tabASOUD Workflow Task` "
-                  f"WHERE {_normalized_search_sql('assigned_to')} LIKE %(query)s OR {_normalized_search_sql('task_title')} LIKE %(query)s))")
+                  f"WHERE {_normalized_search_sql('assigned_to')} LIKE %(query)s OR {_normalized_search_sql('task_title')} LIKE %(query)s OR assigned_to IN (SELECT name FROM `tabUser` WHERE {_normalized_search_sql('full_name')} LIKE %(query)s)))")
     where += _cartable_filters(filters, params)
     start = max(0, int(start))
     deadline = ("(SELECT MIN(t.due_on) FROM `tabASOUD Workflow Task` t "

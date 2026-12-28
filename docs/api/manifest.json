@@ -1973,15 +1973,45 @@
           "required": false,
           "type": null
         },
+        "box": {
+          "default": null,
+          "name": "box",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
           "required": false,
           "type": null
         },
+        "cursor": {
+          "default": null,
+          "name": "cursor",
+          "required": false,
+          "type": null
+        },
+        "filters": {
+          "default": null,
+          "name": "filters",
+          "required": false,
+          "type": null
+        },
         "page_length": {
           "default": 100,
           "name": "page_length",
+          "required": false,
+          "type": null
+        },
+        "query": {
+          "default": "",
+          "name": "query",
+          "required": false,
+          "type": null
+        },
+        "sort_order": {
+          "default": "newest",
+          "name": "sort_order",
           "required": false,
           "type": null
         },
@@ -1994,6 +2024,12 @@
         "summary": {
           "default": false,
           "name": "summary",
+          "required": false,
+          "type": null
+        },
+        "view": {
+          "default": null,
+          "name": "view",
           "required": false,
           "type": null
         }
