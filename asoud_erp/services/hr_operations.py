@@ -31,7 +31,8 @@ def access(company):
     from asoud_erp.services.erp_documents import has_roles
     checkin = (employee and can(company, "Employee Checkin") and can(company, "Employee Checkin", "write")
                and has_roles(("System Manager", "HR Manager"), company=company))
-    report = can(company, "ASOUD Work Report") and can(company, "ASOUD Work Report", "write")
+    report = (can(company, "ASOUD Work Report") and can(company, "ASOUD Work Report", "write")
+              and (reviewer_pool(company) or bool(direct_reports(company))))
     return {"hr.shifts": shift, "hr.leave_balances": leave, "hr.checkin_reviews": checkin,
             "hr.report_reviews": report,
             "hr.shift_type_create": shift and is_system_admin() and can(company, "Shift Type", "create"),
@@ -194,6 +195,18 @@ def reviewer_pool(company):
     return is_system_admin(user) or "HR Manager" in roles
 
 
+def direct_reports(company):
+    from asoud_erp.services.form_execution.exit import live_employee_links
+
+    user = frappe.session.user
+    managers = [row.name for row in live_employee_links(user, company)]
+    if not managers:
+        return []
+    eligible = frappe.get_list("Employee", filters={"company": company, "status": "Active",
+        "reports_to": ["in", managers]}, fields=["name", "user_id"], limit_page_length=0)
+    return [row.name for row in eligible if row.user_id != user and row.name not in managers]
+
+
 def can_review_report(doc):
     from asoud_erp.api.v1.hr import _report_owner_is_me, _report_superior
 
@@ -217,19 +230,10 @@ def report_reviews(company, status=None, start=0, length=20):
         frappe.throw("وضعیت گزارش معتبر نیست.")
     # Scope is in the query before paging; the direct-manager route is identical to hr._report_superior.
     user = frappe.session.user
-    filters = {"company": company, "status": status or ["in", ["Submitted", "Under Review"]]}
-    if not reviewer_pool(company):
-        from asoud_erp.services.form_execution.exit import live_employee_links
-
-        managers = [row.name for row in live_employee_links(user, company)]
-        if not managers:
-            return []
-        eligible = frappe.get_list("Employee", filters={"company": company, "status": "Active",
-            "reports_to": ["in", managers]}, fields=["name", "user_id"], limit_page_length=0)
-        names = [row.name for row in eligible if row.user_id != user and row.name not in managers]
-        if not names:
-            return []
-        filters["employee"] = ["in", names]
+    pool = reviewer_pool(company)
+    names = [] if pool else direct_reports(company)
+    if not pool and not names:
+        return []
     # Exclude own reports in SQL, including legacy rows without reporter.
     rows = frappe.db.sql(
         """select r.name, r.report_date, r.status, r.total_minutes, r.manager_comment,
@@ -242,7 +246,7 @@ def report_reviews(company, status=None, start=0, length=20):
              and (%(pool)s=1 or r.employee in %(employees)s)
            order by r.report_date desc, r.name desc limit %(length)s offset %(start)s""",
         {"company": company, "states": (status,) if status else ("Submitted", "Under Review"),
-         "user": user, "pool": int(reviewer_pool(company)), "employees": tuple(filters.get("employee", [None, []])[1]) or ("",),
+         "user": user, "pool": int(pool), "employees": tuple(names) or ("",),
          "length": length, "start": start}, as_dict=True)
     return rows
 
@@ -298,6 +302,12 @@ def save_exit(company, employee, last_day, reason, finish=False):
         frappe.throw("خاتمه همکاری برای این پرونده مجاز نیست.", frappe.PermissionError)
     if person.date_of_joining and day < getdate(person.date_of_joining):
         frappe.throw("آخرین روز همکاری نمی‌تواند پیش از تاریخ استخدام باشد.")
+    from asoud_erp.services.form_execution.exit import assert_no_open_settlement
+
+    try:
+        assert_no_open_settlement(employee)
+    except ValueError as error:
+        frappe.throw(str(error))
     if cint(finish) and day >= getdate(nowdate()):
         frappe.throw("خاتمه قطعی پس از آخرین روز همکاری مجاز است.")
     rows = frappe.get_all("Exit Interview", filters={"company": company, "employee": employee,
@@ -307,18 +317,18 @@ def save_exit(company, employee, last_day, reason, finish=False):
     if rows:
         interview = frappe.get_doc("Exit Interview", rows[0])
         interview.check_permission("read")
-        if not cint(finish) or getdate(person.relieving_date) != day:
+        if not cint(finish) or not person.relieving_date or getdate(person.relieving_date) != day:
             frappe.throw("پرونده خروج موجود را بررسی کنید؛ پیش‌نویس تکراری مجاز نیست.")
     else:
         if cint(finish):
             frappe.throw("ابتدا پیش‌نویس خروج را ثبت کنید.")
         interview = frappe.get_doc({"doctype": "Exit Interview", "company": company,
                                     "employee": employee, "status": "Pending"})
-        interview.insert()
-        interview.add_comment("Comment", escape(reason))
     person.relieving_date = day
     if cint(finish):
         person.status = "Left"
-        interview.add_comment("Comment", escape(reason))
     person.save()
+    if interview.is_new():
+        interview.insert()
+    interview.add_comment("Comment", escape(reason))
     return {"name": interview.name, "status": person.status, "relieving_date": str(person.relieving_date)}

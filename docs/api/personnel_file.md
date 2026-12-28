@@ -404,3 +404,25 @@ remain authoritative.
 Holiday zero requires a Holiday List covering the date and no attendance, check-in or pending review. Night evidence and hourly ledger intervals are assigned through effective native shift windows. Half-day plus hourly overlap without a defined half-day interval is unknown. Approved overtime requires an explicit eligible interval policy; overlapping the whole attendance interval is insufficient. No such company policy, rounding/cap source, paid-break rule or mission-hours rule is currently configured in this extension. Native shift duration remains the base duty; no invented break, cap, rounding, mission credit or payment multiplier is applied.
 
 Completed overtime requests retain the request/entry/revision/instance/snapshot bindings. Reads are scoped to company and selected employees and use keyset batches of 500; the effective work date is resolved from frozen mappings and completed responses before period filtering. Creation dates cannot replace that date because approved responses can correct it. Unknown historical dates are reported separately. Cancellation is reflected by submitted ledger and completed-request predicates on the next read.
+
+
+### Scoped native Note announcements
+
+`create_announcement` retains title/content/expire_on and adds company, scope
+(`Company` or `Global`), department, roles/users (JSON arrays), starts_on,
+status (`Draft`, `Published`, `Cancelled`) and important. An omitted company uses
+the selected office. Global publishing requires the designated site administrator.
+Company creation/editing requires the existing Note create/write grant; publishing
+also requires Note share. Recipients need Note read in the selected company and
+must match any selected department, office role or user; an empty audience means
+all authorized readers of that office.
+
+`update_announcement(name, payload, revision)` edits the same native Note with an
+optimistic modified-time check. `list_announcements(company=null,start=0)` returns
+at most 50 currently published and effective rows, preserving the existing list
+shape and adding scope/company/important/read. Native public legacy Notes remain
+explicitly global; no company is inferred or backfilled. Private legacy Notes
+remain private. Scoped Notes cannot enable the native global login popup.
+
+Deployment requires `bench migrate` to add optional Note custom fields. This is
+presentation and audience metadata on native Note, not a second announcement store.

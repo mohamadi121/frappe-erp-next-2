@@ -269,7 +269,7 @@ def install(site):
     frappe._dict = Dict
     frappe.whitelist = lambda **kwargs: (lambda function: function)
     frappe.flags = Dict()
-    frappe.local = types.SimpleNamespace()
+    frappe.local = types.SimpleNamespace(message_log=[])
     frappe.db = FakeDB(site)
     frappe.session = type("Session", (), {"user": property(lambda self: site.user)})()
     frappe.get_roles = lambda *args: list(site.roles)

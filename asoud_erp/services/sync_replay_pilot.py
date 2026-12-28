@@ -130,9 +130,9 @@ def _ack_notification(values, historical):
     name = values.get("notification")
     if not isinstance(name, str) or not name or historical.get("name") != name or historical.get("read") is not True:
         return None
-    from asoud_erp.services.daily_work import workflow_notification_instance
+    from asoud_erp.services.daily_work import notification_target
 
     log = frappe.get_doc("Notification Log", name)
-    if not workflow_notification_instance(log, frappe.session.user):
+    if not notification_target(log, frappe.session.user, values.get("company")):
         return None
     return success({"read": True}, meta={"replay": "acknowledgement"})

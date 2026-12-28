@@ -10,6 +10,7 @@ import pytest
 
 from asoud_erp.services.request_templates import base as templates
 from asoud_erp.tests import _fake_site as fake
+from asoud_erp.tests import _notification_fixture as notice
 
 CONTRACT_FIELDS = json.loads((Path(__file__).parent / "fixtures" / "contract_form_fields.json").read_text())
 RELOADED = [
@@ -49,7 +50,8 @@ def env(monkeypatch):
     for name, module in {"frappe": frappe, "frappe.utils": utils, "frappe.model": model,
                          "frappe.model.naming": naming, "asoud_erp.api.v1.workflow_runtime": runtime}.items():
         monkeypatch.setitem(sys.modules, name, module)
-    restore = fake.isolate(RELOADED)
+    restore = fake.isolate(RELOADED + notice.MODULES)
+    notice.install(monkeypatch, frappe, site)
 
     def next_stage(instance, current, action=None):
         rows = [row for row in site.table("ASOUD Workflow Transition").values() if row["from_stage"] == current]
@@ -301,6 +303,8 @@ def test_an_unexpected_native_failure_is_recorded_and_never_raised(env):
     site.table("User")["mgr@example.com"]["enabled"] = 1
     site.add("User", "gone@example.com", enabled=0)
     instance = _running(env)
+    notice.actor(site, site.user, "Wind Power LLC", roles=["Employee"])
+    notice.actor(site, "mgr@example.com", "Wind Power LLC", roles=["HR Manager"])
     instance.status = "Completed"
     instance.has_value_changed = lambda field: True
     lifecycle.on_instance_update(instance)

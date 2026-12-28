@@ -15,6 +15,7 @@ import sys
 import pytest
 
 from asoud_erp.tests import _fake_site as fake
+from asoud_erp.tests import _notification_fixture as notice
 
 _EXTRA_UTILS = [
     "add_to_date", "cint", "cstr", "get_first_day", "get_last_day", "date_diff", "add_days",
@@ -35,13 +36,15 @@ def waits(monkeypatch):
     monkeypatch.setitem(sys.modules, "frappe.utils", utils)
     restore = fake.isolate(
         ["asoud_erp.services.workflow_wait", "asoud_erp.api.v1.workflow_runtime",
-         "asoud_erp.services.request_link_values"])
+         "asoud_erp.services.request_link_values"] + notice.MODULES)
+    notice.install(monkeypatch, frappe, site)
     module = importlib.import_module("asoud_erp.services.workflow_wait")
     yield module, site
     restore()
 
 
 def _instance(site, started_by="owner@example.com"):
+    notice.actor(site, started_by, "WP", roles=["Employee"], definition="WF-PAST")
     return fake.FakeDoc(site, site.add("ASOUD Workflow Instance", "WFI-PAST",
                                        workflow_definition="WF-PAST", status="Running",
                                        current_stage="WAIT-1", started_by=started_by))

@@ -235,7 +235,9 @@ def _notification_recipients(op, instance, stage):
     return sorted(result)
 
 
-def _notify(op, context, instance, stage):
+def _notify(op, context, instance, stage, receipt=None):
+    from asoud_erp.services.communication_access import office
+    from asoud_erp.services.daily_work import insert_notification
     from asoud_erp.services.request_access import company_access
 
     def replacement(match):
@@ -255,10 +257,12 @@ def _notify(op, context, instance, stage):
                     user=user, company=_company(instance)
                 ):
                     raise frappe.PermissionError("Recipient cannot access the workflow company")
+                if office(user) != _company(instance):
+                    raise frappe.PermissionError("Recipient office is not active")
                 if not frappe.has_permission(context["record"].doctype, "read", context["record"], user=user):
                     raise frappe.PermissionError("Recipient cannot access the source record")
                 if channel == "in_app":
-                    doc = frappe.get_doc(
+                    doc = insert_notification(
                         {
                             "doctype": "Notification Log",
                             "type": "Alert",
@@ -268,11 +272,10 @@ def _notify(op, context, instance, stage):
                             "document_type": instance.reference_doctype,
                             "document_name": instance.reference_name,
                             "email_content": escape(message),
-                        }
+                        }, explicit_channels=True,
                     )
-                    doc.insert(
-                        ignore_permissions=True
-                    )  # Native delivery, not business-document permission bypass.
+                    if doc is None:
+                        raise frappe.PermissionError("Recipient cannot access the notification target")
                     results.append(
                         {"recipient": user, "channel": channel, "status": "created", "reference": doc.name}
                     )
@@ -284,8 +287,8 @@ def _notify(op, context, instance, stage):
                         recipients=[email],
                         subject=title,
                         message=escape(message),
-                        reference_doctype=instance.reference_doctype,
-                        reference_name=instance.reference_name,
+                        reference_doctype="ASOUD Action Execution" if receipt else instance.reference_doctype,
+                        reference_name=receipt.name if receipt else instance.reference_name,
                         delayed=True,
                         now=False,
                     )
@@ -307,7 +310,7 @@ def _notify(op, context, instance, stage):
                         "channel": channel,
                         "status": "failed",
                         "error": type(error).__name__,
-                        "message": str(error)[:300],
+                        "message": "ارسال این کانال انجام نشد؛ دسترسی و تنظیمات ارسال را بررسی کنید.",
                     }
                 )
     return {"notifications": results}
@@ -317,7 +320,7 @@ def perform(receipt, instance, config, company):
     context = _context(instance, company)
     op, kind = config["operation"], config["action_type"]
     if kind == "Send Notification":
-        return _notify(op, context, instance, receipt.workflow_stage)
+        return _notify(op, context, instance, receipt.workflow_stage, receipt)
     if kind == "Create Request":
         from asoud_erp.api.v1.workflow_request import create_request
 

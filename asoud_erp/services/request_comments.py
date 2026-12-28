@@ -131,6 +131,8 @@ def _notify(request, subject: str, message: str) -> None:
     """In-app Notification Log for the owner and the open task assignees, never the author."""
     import frappe
 
+    from asoud_erp.services.daily_work import insert_notification
+
     recipients = [request.owner]
     document_type, document_name = REQUEST_DOCTYPE, request.name
     if request.workflow_instance:
@@ -143,8 +145,8 @@ def _notify(request, subject: str, message: str) -> None:
         if not user or user in {"Guest", frappe.session.user}:
             continue
         # Same in-app notification the workflow runtime creates; recipients are request participants.
-        frappe.get_doc({
+        insert_notification({
             "doctype": "Notification Log", "subject": subject, "for_user": user,
             "from_user": frappe.session.user, "type": "Alert", "document_type": document_type,
             "document_name": document_name, "email_content": message[:500], "read": 0,
-        }).insert(ignore_permissions=True)
+        })

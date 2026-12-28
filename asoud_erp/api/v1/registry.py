@@ -69,6 +69,9 @@ QUEUED_EXACT: frozenset[str] = frozenset(
 
 
 DOSSIER_ONLINE_ONLY = frozenset({
+    "asoud_erp.api.v1.personnel_file.update_announcement",
+    "asoud_erp.api.v1.personnel_file.mark_announcement_read",
+    "asoud_erp.api.v1.workflow_runtime.mark_all_workflow_notifications_read",
     "asoud_erp.api.v1.employment_contracts.save_contract_draft",
     "asoud_erp.api.v1.personnel_file.save_contract",
     "asoud_erp.api.v1.payroll.create_salary_setup_draft",
@@ -170,6 +173,7 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.workflow_versions.create_draft": "write",
     "asoud_erp.api.v1.workflow_versions.publish_version": "write",
     "asoud_erp.api.v1.hr_self_service.review_checkin": "write",
+    "asoud_erp.api.v1.hr.review_report": "write",
     "asoud_erp.api.v1.party.review_person_identity": "write",
     "asoud_erp.api.v1.personnel.remove_personnel_portrait": "write",
     # Secretariat administrative actions are online-only, not queued mutations.
@@ -292,6 +296,12 @@ _EFFECTFUL_PREFIXES: tuple[str, ...] = ("submit_", "cancel_", "void_", "approve_
 _EFFECTFUL_EXACT: frozenset[str] = frozenset(
     {
         "asoud_erp.api.v1.payroll.change_salary_record_state",
+        "asoud_erp.api.v1.hr_operations.save_exit",
+        "asoud_erp.api.v1.hr_operations.create_shift_assignment",
+        "asoud_erp.api.v1.hr_operations.update_default_shift",
+        "asoud_erp.api.v1.hr_operations.save_shift_type",
+        "asoud_erp.api.v1.hr.review_report",
+        "asoud_erp.api.v1.hr_self_service.review_checkin",
         "asoud_erp.api.v1.salary_change_orders.apply_salary_change_order_to_payroll",
         "asoud_erp.api.v1.personnel.remove_personnel_portrait",
         "asoud_erp.api.v1.organization.reset_chart",

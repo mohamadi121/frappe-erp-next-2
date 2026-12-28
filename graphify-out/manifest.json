@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/api/v1/hr.py": {
-    "mtime": 1798412800.0681043,
-    "seen": 1798412861.6188877,
-    "ast_hash": "8ba808f04f72606d2a0507f878221bbc",
+    "mtime": 1798482766.6357613,
+    "seen": 1798484250.7469928,
+    "ast_hash": "93c0fdd532602d6c7c022cd76c70bfb3",
     "semantic_hash": ""
   },
   "asoud_erp/api/v1/organization.py": {
@@ -114,9 +114,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/api/v1/workflow_runtime.py": {
-    "mtime": 1798412800.1684074,
-    "seen": 1798412861.6198802,
-    "ast_hash": "5ce728b09063e126d543e2a200c342c7",
+    "mtime": 1798484199.6234183,
+    "seen": 1798484250.7469928,
+    "ast_hash": "6c642954eea9ded1464d359236e3d976",
     "semantic_hash": ""
   },
   "asoud_erp/asoud_erp/__init__.py": {
@@ -594,15 +594,15 @@
     "semantic_hash": ""
   },
   "asoud_erp/hooks.py": {
-    "mtime": 1798412800.5801332,
-    "seen": 1798412861.6198802,
-    "ast_hash": "b1c37912348a187c718f924bbea32b62",
+    "mtime": 1798483812.782518,
+    "seen": 1798484250.7469928,
+    "ast_hash": "e2c0968d1c1b9fc01b1cfb640981b635",
     "semantic_hash": ""
   },
   "asoud_erp/install.py": {
-    "mtime": 1798412800.5841322,
-    "seen": 1798412861.6198802,
-    "ast_hash": "ad57824abb7b7cf8cedc4b9919909869",
+    "mtime": 1798482958.6695576,
+    "seen": 1798484250.7469928,
+    "ast_hash": "0e7b6465a95c08030fa2613d880a05a1",
     "semantic_hash": ""
   },
   "asoud_erp/patches/__init__.py": {
@@ -1026,9 +1026,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/api/v1/personnel_file.py": {
-    "mtime": 1798412800.0873895,
-    "seen": 1798412861.6188877,
-    "ast_hash": "eacf970565ea6b6d8e335443ce710df1",
+    "mtime": 1798483585.9701936,
+    "seen": 1798484250.7469928,
+    "ast_hash": "cc1e450f91e9a6fd1bd805c41e190410",
     "semantic_hash": ""
   },
   "asoud_erp/api/v1/pos.py": {
@@ -1476,15 +1476,15 @@
     "semantic_hash": ""
   },
   "asoud_erp/api/v1/calendar.py": {
-    "mtime": 1798412800.0384023,
-    "seen": 1798412861.6188877,
-    "ast_hash": "1b76eafc826ac31c1f19af3243e2650e",
+    "mtime": 1798484046.3508132,
+    "seen": 1798484250.7469928,
+    "ast_hash": "ce0f320cb21ee245274dd5cf3964f10e",
     "semantic_hash": ""
   },
   "asoud_erp/api/v1/directives.py": {
-    "mtime": 1798412800.0444024,
-    "seen": 1798412861.6188877,
-    "ast_hash": "7a56efee2b7c2efdd42eff8068d38c6e",
+    "mtime": 1798482571.7924943,
+    "seen": 1798484250.7469928,
+    "ast_hash": "22d4540aa2417ded6793f72172190f74",
     "semantic_hash": ""
   },
   "asoud_erp/api/v1/employment_certificates.py": {
@@ -1548,9 +1548,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/api/v1/registry.py": {
-    "mtime": 1798412800.1003473,
-    "seen": 1798412861.6188877,
-    "ast_hash": "7e40a9a98c8c164465f7b6e60bd0cec7",
+    "mtime": 1798483898.3369613,
+    "seen": 1798484250.7469928,
+    "ast_hash": "077a45458fb5bc35420fa894d40c46cf",
     "semantic_hash": ""
   },
   "asoud_erp/api/v1/request_followup.py": {
@@ -2550,9 +2550,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/integration_tests/test_workflow_access.py": {
-    "mtime": 1798412800.9765646,
-    "seen": 1798412861.6198802,
-    "ast_hash": "daf4b63ea92d31ab9a4a6ecaacc44a6c",
+    "mtime": 1798482804.075395,
+    "seen": 1798484250.7469928,
+    "ast_hash": "022a2eeedbfcd113b66cfe30f0b3e130",
     "semantic_hash": ""
   },
   "asoud_erp/integration_tests/test_workflow_approval_quorum.py": {
@@ -2892,9 +2892,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/automatic_action_runtime.py": {
-    "mtime": 1798412801.184975,
-    "seen": 1798412861.6198802,
-    "ast_hash": "b80a97b24f229848eb6a7b86588687d2",
+    "mtime": 1798484135.4785607,
+    "seen": 1798484250.7469928,
+    "ast_hash": "4953679240286fb3adf189de152cedb8",
     "semantic_hash": ""
   },
   "asoud_erp/services/bank_reference.py": {
@@ -2922,9 +2922,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/communication_access.py": {
-    "mtime": 1798412801.1999767,
-    "seen": 1798412861.6198802,
-    "ast_hash": "8e826593b8b7d97b44dbf6739fd68127",
+    "mtime": 1798484427.434951,
+    "seen": 1798484472.0208058,
+    "ast_hash": "16d879b8174fba1a4b67b8bb9249f4ff",
     "semantic_hash": ""
   },
   "asoud_erp/services/completion_guard.py": {
@@ -2940,9 +2940,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/daily_work.py": {
-    "mtime": 1798412801.2409751,
-    "seen": 1798412861.6198802,
-    "ast_hash": "a98843739a7174f0707e7ea5b74b7a1b",
+    "mtime": 1798484388.0325155,
+    "seen": 1798484405.3948169,
+    "ast_hash": "9579256cdd98f4f042df3bd186e1a42b",
     "semantic_hash": ""
   },
   "asoud_erp/services/delegation.py": {
@@ -3342,9 +3342,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/permission_catalog.py": {
-    "mtime": 1798412801.5900395,
-    "seen": 1798412861.6198802,
-    "ast_hash": "98c838bce4bcf438667294135775631e",
+    "mtime": 1798482958.6695576,
+    "seen": 1798484250.7469928,
+    "ast_hash": "5027f0c0fdb3c04f1244a3bd2395e7c6",
     "semantic_hash": ""
   },
   "asoud_erp/services/person_identity.py": {
@@ -3414,9 +3414,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/request_comments.py": {
-    "mtime": 1798412801.66204,
-    "seen": 1798412861.6198802,
-    "ast_hash": "bb6ca8c00f32d55046f8f5c7e4ddaf20",
+    "mtime": 1798483027.1183434,
+    "seen": 1798484250.7469928,
+    "ast_hash": "fbca9fac2e07e6242adeb1af687684fd",
     "semantic_hash": ""
   },
   "asoud_erp/services/request_execution.py": {
@@ -3432,9 +3432,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/request_followup_runtime.py": {
-    "mtime": 1798412801.6680398,
-    "seen": 1798412861.6198802,
-    "ast_hash": "14bff4d4475dc2f77d46e4213bf29cfc",
+    "mtime": 1798482571.7875443,
+    "seen": 1798484250.7469928,
+    "ast_hash": "f465c3914fbb9941829538d4159a58fc",
     "semantic_hash": ""
   },
   "asoud_erp/services/request_lookup.py": {
@@ -3504,9 +3504,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/request_templates/lifecycle.py": {
-    "mtime": 1798412801.7080402,
-    "seen": 1798412861.6198802,
-    "ast_hash": "4ba56cd82fe26757db3f5478cf072d96",
+    "mtime": 1798483346.0798073,
+    "seen": 1798484250.7469928,
+    "ast_hash": "77d073929d3eb7b8324c7442bc908117",
     "semantic_hash": ""
   },
   "asoud_erp/services/request_templates/purchase.py": {
@@ -3756,9 +3756,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/services/sync_replay_pilot.py": {
-    "mtime": 1798412801.824618,
-    "seen": 1798412861.6198802,
-    "ast_hash": "c194df3e92d32358fc34a8c616a0082a",
+    "mtime": 1798481938.0373614,
+    "seen": 1798484250.7469928,
+    "ast_hash": "2f34f9f6e0e1c179faf9b6e0512a33f2",
     "semantic_hash": ""
   },
   "asoud_erp/services/system_admin.py": {
@@ -3960,9 +3960,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/tests/_fake_site.py": {
-    "mtime": 1798412801.9419985,
-    "seen": 1798412861.6198802,
-    "ast_hash": "f674eaf324cc6fee92f78f6e9c1fd0e8",
+    "mtime": 1798482664.858906,
+    "seen": 1798484250.7469928,
+    "ast_hash": "bb3bd6e55b0a6201a0e09824495666fe",
     "semantic_hash": ""
   },
   "asoud_erp/tests/_workflow_access_world.py": {
@@ -4050,9 +4050,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/tests/test_automatic_action_failure_notice.py": {
-    "mtime": 1798412801.9907007,
-    "seen": 1798412861.6198802,
-    "ast_hash": "0807e10ae6d46ecee9bd40af3f8ab8d1",
+    "mtime": 1798483384.0288515,
+    "seen": 1798484250.7469928,
+    "ast_hash": "0c6423201c3d85b6be18cde52f1d8657",
     "semantic_hash": ""
   },
   "asoud_erp/tests/test_automatic_action_loop.py": {
@@ -4476,9 +4476,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/tests/test_request_templates_engine.py": {
-    "mtime": 1798412802.215279,
-    "seen": 1798412861.6198802,
-    "ast_hash": "0e318b2186345c8551686ee588b06d2f",
+    "mtime": 1798483384.0288515,
+    "seen": 1798484250.7469928,
+    "ast_hash": "9527087ca337b67c3f1a90101ef6baaa",
     "semantic_hash": ""
   },
   "asoud_erp/tests/test_request_timeline.py": {
@@ -4752,9 +4752,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/tests/test_workflow_request_flows.py": {
-    "mtime": 1798412753.3879733,
-    "seen": 1798412861.6198802,
-    "ast_hash": "0c9ebf8238f851a5ef7a93afb5923f13",
+    "mtime": 1798483384.0288515,
+    "seen": 1798484250.7469928,
+    "ast_hash": "ff266d9e24508acdb341edc27504498f",
     "semantic_hash": ""
   },
   "asoud_erp/tests/test_workflow_response_extended.py": {
@@ -4866,9 +4866,9 @@
     "semantic_hash": ""
   },
   "asoud_erp/tests/test_workflow_wait_past.py": {
-    "mtime": 1798412802.406912,
-    "seen": 1798412861.6198802,
-    "ast_hash": "d79d2623b4c49b5a87b30ec3fb93d3b8",
+    "mtime": 1798483384.0288515,
+    "seen": 1798484250.7469928,
+    "ast_hash": "ff8356ab7d20b9874835ad794bdd9ad6",
     "semantic_hash": ""
   },
   "docs/api/manifest.json": {
@@ -4962,15 +4962,15 @@
     "semantic_hash": ""
   },
   "e2e/tests/confidential.spec.ts": {
-    "mtime": 1798412802.7275548,
-    "seen": 1798412861.6198802,
-    "ast_hash": "4a79533983fd01e673bc7fa00e59693a",
+    "mtime": 1798484008.4863718,
+    "seen": 1798484250.7469928,
+    "ast_hash": "f3c2a0e1d25b5bc736662aa5bbe9c666",
     "semantic_hash": ""
   },
   "e2e/tests/confidential_fixture.py": {
-    "mtime": 1798412802.7305827,
-    "seen": 1798412861.6198802,
-    "ast_hash": "25336c83d60e04389b00c8148e5afe38",
+    "mtime": 1798484008.4863718,
+    "seen": 1798484250.7469928,
+    "ast_hash": "010857705d0a4bcf9a197a0a55ea6066",
     "semantic_hash": ""
   },
   "e2e/tests/contracts.spec.ts": {
@@ -6597,6 +6597,42 @@
     "mtime": 1798412802.6789153,
     "seen": 1798412861.6198802,
     "ast_hash": "74add86290e6fe282140de3aa5ca7b37",
+    "semantic_hash": ""
+  },
+  "asoud_erp/integration_tests/test_announcements.py": {
+    "mtime": 1798484427.434951,
+    "seen": 1798484472.0208058,
+    "ast_hash": "bf57bf8ee52d1783765ff3a154b69915",
+    "semantic_hash": ""
+  },
+  "asoud_erp/patches/v0_22/note_announcements.py": {
+    "mtime": 1798482958.6695576,
+    "seen": 1798484250.7469928,
+    "ast_hash": "029b8a98d1ba65856323e9492fc4702a",
+    "semantic_hash": ""
+  },
+  "asoud_erp/services/announcement_access.py": {
+    "mtime": 1798484427.434951,
+    "seen": 1798484472.0208058,
+    "ast_hash": "19e24bbec29f4e1d5a27caff9a580f20",
+    "semantic_hash": ""
+  },
+  "asoud_erp/services/notification_delivery.py": {
+    "mtime": 1798484135.4795606,
+    "seen": 1798484250.7469928,
+    "ast_hash": "28ed4a13e7030e159e34ee3248bc2bc3",
+    "semantic_hash": ""
+  },
+  "asoud_erp/tests/_notification_fixture.py": {
+    "mtime": 1798483346.0798073,
+    "seen": 1798484250.7469928,
+    "ast_hash": "a9c62a604c2120d54d7ddc049145f11b",
+    "semantic_hash": ""
+  },
+  "asoud_erp/tests/test_notification_delivery.py": {
+    "mtime": 1798484135.4815483,
+    "seen": 1798484250.7469928,
+    "ast_hash": "a2f276c4ba254f01cc0b0e186c894a41",
     "semantic_hash": ""
   }
 }

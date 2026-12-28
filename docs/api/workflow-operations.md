@@ -91,3 +91,58 @@ Action drafts exclude directive/request drafts. Names in search use User.full_na
 `filters.module` uses the published form revision module key and is checked before
 paging/counting; directives use the existing HR catalog classification. Task detail
 adds optional `draft_saved_on` from the caller's native Draft Saved activity.
+
+Notification cursor regression: permission-error message cleanup must not overwrite the
+(timestamp, name) page boundary. Unread totals remain independent of that boundary.
+
+### Shared native notification projection
+
+The existing notification list adds `document_type` and a permission-checked
+`target: {doctype,name,company,full}`. Existing keys remain. HR and daily work use
+this projection. Ordinary correspondence keeps generic titles; the legacy HR
+fields remain null for its document identifiers and email content.
+
+`mark_workflow_notification_read(notification, company=null)` rechecks current
+recipient, office and target access, including offline replay.
+
+`mark_all_workflow_notifications_read(company=null, cutoff=null, cursor=null)` is an
+online POST. Omitted company resolves the active office; an unresolved office is denied. It marks at most 200 authorized unread rows per call. The first call
+captures server time in `cutoff`; subsequent calls must pass the returned cutoff
+and `next_cursor`. Newer notifications are excluded. Results are
+`{marked,cutoff,next_cursor}`. Concurrent batches serialize on the caller's User
+row; already-read rows are harmless. No business schema migration is required.
+
+
+### Native Note announcement rollout
+
+Run the normal site migration before deploying the client: patch
+`asoud_erp.patches.v0_22.note_announcements` adds only custom fields and an index to
+native Note. It is idempotent; existing public notes remain global, with no company
+backfill. Scoped notes disable native global login popups and use the shared app list.
+
+`personnel_file.list_announcements(company?, start=0)` retains its list response
+(up to 50 authorized rows). `create_announcement` accepts optional scope, company,
+department, roles/users JSON arrays, starts_on, status and important. An omitted
+scope uses the active company, or the legacy administrator-only global publication.
+`get_announcement(name)` rechecks visibility and returns full plain text and revision.
+`mark_announcement_read(name)` is idempotent using native Note Seen By.
+`update_announcement(name,payload,revision)` rejects stale revisions and requires
+current office write rights; publishing additionally requires the native Note share
+grant. Only the designated system administrator can manage global announcements.
+Draft, cancelled, future and expired notes are excluded before pagination. Explicit
+user, role and department audiences are alternatives within the selected scope.
+
+
+Notification email continues through native Notification Settings and Email Queue.
+The Notification Log subclass delegates its native after-insert behavior and binds the
+resulting mail to the log. The Email Queue subclass rechecks the recipient and current
+FULL access before native transport. Revoked or masked targets retain an Error queue
+row with a generic explanation; a manual retry repeats authorization. Other native
+mail is unchanged. Automatic-action email references its existing Action Execution
+receipt, whose instance resolves the source for this same check. Queued is never
+reported as delivered; successful per-channel receipts remain intact.
+
+Typed notification targets may additionally include `route_type`, `route_name`,
+`kind`, `calendar_id` and `date`. These select the existing workflow/form, directive
+and calendar detail pages; original `document_type` and IDs remain compatible.
+Announcement update/read-state writes are online-only in the existing registry.

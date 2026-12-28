@@ -93,19 +93,20 @@ def record_native_failure(request_name: str, error: str) -> None:
 
 
 def notify_native_result(request_name: str, reason: str, subject: str) -> None:
-    """Notify the requester and enabled HR/System Managers about a native result."""
-    request = frappe.db.get_value(REQUEST_DOCTYPE, request_name, ["owner", "workflow_instance"], as_dict=True)
-    managers = frappe.get_all("Has Role", filters={"role": ["in", list(MANAGER_ROLES)], "parenttype": "User"},
-                              pluck="parent", limit_page_length=0)
-    enabled = set(frappe.get_all("User", filters={"name": ["in", managers or [""]], "enabled": 1}, pluck="name"))
-    for user in dict.fromkeys([request.owner, *[manager for manager in managers if manager in enabled]]):
+    """Notify currently authorized participants in the request's actual company."""
+    from asoud_erp.services.daily_work import insert_notification, notification_role_users
+
+    request = frappe.db.get_value(REQUEST_DOCTYPE, request_name,
+                                  ["owner", "workflow_instance", "company"], as_dict=True)
+    if not request or not request.company:
+        return
+    managers = notification_role_users(list(MANAGER_ROLES), request.company)
+    for user in dict.fromkeys([request.owner, *managers]):
         if not user or user in {"Guest", "Administrator"}:
             continue
-        # In-app alert, like the workflow runtime's notifications; recipients are the requester and managers.
-        frappe.get_doc({
+        insert_notification({
             "doctype": "Notification Log", "for_user": user, "from_user": frappe.session.user, "type": "Alert",
-            "subject": subject,
-            "document_type": "ASOUD Workflow Instance" if request.workflow_instance else REQUEST_DOCTYPE,
+            "subject": subject, "document_type": "ASOUD Workflow Instance" if request.workflow_instance else REQUEST_DOCTYPE,
             "document_name": request.workflow_instance or request_name,
             "email_content": (reason or "")[:500], "read": 0,
-        }).insert(ignore_permissions=True)
+        })

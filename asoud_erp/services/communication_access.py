@@ -134,6 +134,13 @@ def guard_file(doc, method=None):
 
 
 def guard_share(doc, method=None):
+    if doc.share_doctype == "Notification Log":
+        frappe.throw(DENIED, frappe.PermissionError)
+    if doc.share_doctype == "Note":
+        from asoud_erp.services.announcement_access import PREFIX
+
+        if frappe.db.has_column("Note", PREFIX) and frappe.db.get_value("Note", doc.share_name, PREFIX):
+            frappe.throw(DENIED, frappe.PermissionError)
     if doc.share_doctype != COMMUNICATION:
         return
     kind = frappe.db.get_value(COMMUNICATION, doc.share_name, 'communication_type')
@@ -151,26 +158,93 @@ def linked_notification(doc):
 
 
 def notification_query(user=None):
-    # Raw Log rows can contain legacy confidential titles. The app uses a
-    # separate allowlisted projection; don't return the raw log through REST.
-    return ("(COALESCE(`tabNotification Log`.document_type,'')!='ASOUD Internal Communication' OR "
-            "`tabNotification Log`.document_name IN (SELECT name FROM `tabASOUD Internal Communication` "
-            "WHERE communication_type='Directive'))")
+    """Raw logs cannot use recipient ownership to bypass the referenced record ACL."""
+    from asoud_erp.services import request_access
+    from asoud_erp.services.announcement_access import query as announcement_query
+    from asoud_erp.services.open_tasks import instance_office_clause
+
+    user = user or frappe.session.user
+    if not active_user(user):
+        return "1=0"
+    company = office(user)
+    actor = frappe.db.escape(user)
+    sources = {"Note": announcement_query(user, company)}
+    if company and request_access.company_access(company, user):
+        selected = frappe.db.escape(company)
+        params = {}
+        scoped_instance = instance_office_clause(user, params, company).replace("%(company)s", selected)
+        instance = (request_access.instance_query(user) or "1=1") + " AND " + scoped_instance
+        sources.update({
+            "ASOUD Workflow Instance": instance,
+            "ASOUD Workflow Task": (request_access.task_query(user) or "1=1") +
+                " AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE " + scoped_instance + ")",
+            "ASOUD Workflow Request": (request_access.request_query(user) or "1=1") + " AND company=" + selected,
+            "ASOUD Form Entry": (request_access.form_entry_query(user) or "1=1") + " AND company=" + selected,
+            "Event": "owner=" + actor + " AND status!='Cancelled' AND name IN "
+                "(SELECT event FROM `tabASOUD Calendar Scope` WHERE user=" + actor +
+                " AND company=" + selected + " AND active=1)",
+        })
+    table = "`tabNotification Log`"
+    branches = [f"({table}.document_type={frappe.db.escape(kind)} AND {table}.document_name IN "
+                f"(SELECT name FROM `tab{kind}` WHERE {clause}))" for kind, clause in sources.items()]
+    # Correspondence and other document types use the checked app projection.
+    # In particular, legacy correspondence subjects must never reach raw REST.
+    clause = f"({table}.for_user={actor} AND (" + " OR ".join(branches) + "))"
+    request_access._deny_shared_protected_list("Notification Log", user, "NOT " + clause)
+    return clause
 
 
 def notification_permission(doc, user=None, permission_type=None, ptype=None):
     action = ptype or permission_type or 'read'
-    if action in ('read', 'select', 'print', 'email', 'export', 'report') and linked_notification(doc):
-        return False
+    user = user or frappe.session.user
+    if action in ('read', 'select', 'print', 'email', 'export', 'report', 'write', 'delete'):
+        from asoud_erp.services.daily_work import notification_target
+
+        if linked_notification(doc):
+            frappe.throw(DENIED, frappe.PermissionError)
+        try:
+            target = notification_target(doc, user)
+        except (frappe.DoesNotExistError, frappe.PermissionError):
+            target = None
+        if not target or not target['full']:
+            frappe.throw(DENIED, frappe.PermissionError)
+        return None
     return None
 
 
 def notification_guard(doc, method=None):
+    kind = doc.document_type or ""
+    scoped = kind.startswith("ASOUD ") or kind == "Note" or (kind == "Event" and frappe.db.exists(
+        "ASOUD Calendar Scope", {"event": doc.document_name}))
+    if scoped:
+        from asoud_erp.services.daily_work import notification_target
+
+        target = notification_target(doc, doc.for_user)
+        if not target:
+            frappe.throw("گیرنده به مقصد اعلان دسترسی ندارد.", frappe.PermissionError)
+        if not target['full']:
+            doc.subject = doc.title = "رویداد جدید"
+            doc.email_content = doc.description = doc.link = None
     if linked_notification(doc):
         if (not frappe.db.exists(COMMUNICATION, doc.document_name)
                 or not participant(frappe.get_doc(COMMUNICATION, doc.document_name), doc.for_user)):
             frappe.throw(DENIED, frappe.PermissionError)
-        doc.subject = 'یک مکاتبه برای شما در دسترس است.'
-        doc.email_content = None
+        doc.subject = doc.title = 'یک مکاتبه برای شما در دسترس است.'
+        doc.email_content = doc.description = None
         # Keep record IDs on the server for rechecking access. This hook does
         # not emit a new push, email, SMS or post-commit event.
+
+
+def notify_communication(doc, method=None):
+    """One native notice per recipient on the initial sent transition."""
+    previous = doc.get_doc_before_save()
+    if doc.communication_type not in KINDS or doc.status not in SENT or (previous and previous.status in SENT):
+        return
+    from asoud_erp.services.daily_work import insert_notification
+
+    for user in sorted({row.user for row in doc.recipients if row.user and row.user != doc.sender}):
+        insert_notification({
+            "doctype": "Notification Log", "type": "Alert", "for_user": user,
+            "from_user": doc.sender, "document_type": COMMUNICATION, "document_name": doc.name,
+            "subject": "یک مکاتبه برای شما در دسترس است.",
+        })

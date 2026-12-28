@@ -8,13 +8,16 @@ app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
 doc_events = {
+    "Note": {"validate": "asoud_erp.services.announcement_access.validate"},
+    "ASOUD Internal Communication": {"on_update": "asoud_erp.services.communication_access.notify_communication"},
     "File": {"validate": "asoud_erp.services.communication_access.guard_file",
              "on_trash": "asoud_erp.services.communication_access.guard_file"},
     "DocShare": {"validate": ["asoud_erp.services.communication_access.guard_share",
                               "asoud_erp.services.security_record_access.guard_share",
                               "asoud_erp.services.office_permission_scope.guard_personnel_share"]},
     "Notification Log": {"before_insert": "asoud_erp.services.communication_access.notification_guard"},
-    "Email Queue": {"before_insert": "asoud_erp.services.first_office_setup.block_internal_mail"},
+    "Email Queue": {"before_insert": ["asoud_erp.services.first_office_setup.block_internal_mail",
+                                      "asoud_erp.services.notification_delivery.bind_notification"]},
     "*": {
         "validate": ["asoud_erp.services.setup_reset.guard_write", "asoud_erp.services.directive_access.guard_write", "asoud_erp.services.office_permission_scope.guard_write"],
         "on_trash": ["asoud_erp.services.setup_reset.guard_write", "asoud_erp.services.directive_access.guard_write", "asoud_erp.services.office_permission_scope.guard_write"],
@@ -96,6 +99,7 @@ scheduler_events = {
 }
 
 has_permission = {
+    "Note": "asoud_erp.services.announcement_access.permission",
     "*": "asoud_erp.services.office_permission_scope.permission",
     "ASOUD Access Assignment": "asoud_erp.services.office_permission_scope.access_record_permission",
     "ASOUD Role Definition": "asoud_erp.services.office_permission_scope.access_record_permission",
@@ -117,6 +121,7 @@ has_permission = {
     "Version": "asoud_erp.services.native_bank_access.protect_bank_version",
 }
 permission_query_conditions = {
+    "Note": "asoud_erp.services.announcement_access.raw_query",
     "*": "asoud_erp.services.office_permission_scope.query",
     "ASOUD Access Assignment": "asoud_erp.services.office_permission_scope.assignment_query",
     "ASOUD Security Audit": "asoud_erp.services.security_record_access.audit_query",
@@ -139,6 +144,8 @@ permission_query_conditions = {
 }
 
 override_doctype_class = {
+    "Notification Log": "asoud_erp.services.notification_delivery.ASOUDNotificationLog",
+    "Email Queue": "asoud_erp.services.notification_delivery.ASOUDNotificationEmailQueue",
     "File": "asoud_erp.services.private_file.ASOUDPrivateFile",
     "Report": "asoud_erp.services.native_bank_reports.ASOUDPayrollBankReport",
 }

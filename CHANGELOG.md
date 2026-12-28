@@ -4,6 +4,17 @@
 
 - Essential HR management: native shift types/assignments/defaults, employee leave balances, check-in review, work report detail/review and non-financial exit drafts. Existing permissions and company scope are enforced; writes are online-only. No schema migration.
 
+- Notifications: extend native Note with scoped audience, lifecycle, optimistic editing and read-state APIs; normal migration required (`v0_22.note_announcements`). Existing public notes retain global scope. CI covers recipient, publication, office and legacy boundaries.
+
+- Notification delivery: recheck current recipient access immediately before native queued email delivery; preserve native preferences/transport and link automatic mail to its existing execution receipt. Add exact form/directive/calendar destinations and hard-deny raw Notification Log share bypasses.
+
+- Unify existing native notification reads and counts across HR and daily work,
+  recheck target access on read/replay, and add bounded snapshot-based read-all.
+  Scope native-result recipients to their request company, validate notification
+  producers, and emit generic notices for sent internal correspondence.
+  Existing APIs remain; the new bulk endpoint is online-only. No schema migration.
+  Local execution was intentionally omitted; GitHub CI is required.
+
 - Cartable record authorization before paging/counting, shared legacy mutation locks, scoped lightweight directive pages, bounded authorized history cursors and paged notifications. No migration or core changes. Local execution intentionally omitted; GitHub CI required.
 
 - Use current office and workflow access for notification lists, unread totals and replay.

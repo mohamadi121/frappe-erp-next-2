@@ -77,6 +77,7 @@ MODULES: dict[str, tuple[tuple[str, str], ...]] = {
         ("Full and Final Statement", "تسویه حساب"),
         ("ASOUD Work Report", "گزارش کار"),
         ("ASOUD Internal Communication", "نامه‌ها و دستورات"),
+        ("Note", "اطلاعیه‌های سازمانی"),
         ("ASOUD Employee Invitation", "دعوت‌نامه حساب پرسنل"),
     ),
     "تنظیمات": (("System Settings", "تنظیمات سامانه"),),
