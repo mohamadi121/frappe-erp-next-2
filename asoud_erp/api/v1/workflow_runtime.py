@@ -1641,8 +1641,8 @@ def list_my_workflow_notifications(unread_only: int | str = 0, company: str | No
         require_company(company)
     before = None
     if cursor:
-        if not isinstance(cursor, str) or len(cursor) > 140:
-            frappe.throw("نشانگر اعلان معتبر نیست.")
+        if not isinstance(cursor, str) or len(cursor) > 140 or not frappe.db.exists("Notification Log", cursor):
+            frappe.throw("نشانگر اعلان معتبر نیست.", frappe.PermissionError)
         anchor = frappe.get_doc("Notification Log", cursor)
         if not notification_target(anchor, frappe.session.user, company):
             frappe.throw("اعلان در دسترس نیست.", frappe.PermissionError)
@@ -1668,7 +1668,7 @@ def mark_workflow_notification_read(notification: str, company: str | None = Non
         from asoud_erp.services.request_access import require_company
 
         require_company(company)
-    if not frappe.db.exists("Notification Log", notification):
+    if not isinstance(notification, str) or len(notification) > 140 or not frappe.db.exists("Notification Log", notification):
         frappe.throw(_("اعلان در دسترس نیست."), frappe.PermissionError)
     doc = frappe.get_doc("Notification Log", notification, for_update=True)
     if not notification_target(doc, frappe.session.user, company):

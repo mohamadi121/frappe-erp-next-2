@@ -182,3 +182,5 @@ End stage: [existing settings, terminal outcomes and history](workflow-end.md).
 
 Access profiles: [office-bound templates, account grants and open limitations](access-profiles.md).
 
+
+- [Notifications and native announcements](notifications.md) — scoped inbox, bulk read, publication, read state and delivery.

@@ -292,6 +292,62 @@ def insert_notification(values, *, explicit_channels=False):
     return doc.insert(ignore_permissions=True)
 
 
+def _notification_batch(rows, user, company):
+    """Batch the existing SQL audience rules; workflow adapters retain their central policy."""
+    from asoud_erp.services import announcement_access, communication_access
+
+    result, groups = {}, {}
+    for row in rows:
+        if row.document_type in {"Note", "Event", "ASOUD Internal Communication"}:
+            groups.setdefault(row.document_type, set()).add(row.document_name)
+    if not groups:
+        return result
+    selected = communication_access.office(user)
+    if not communication_access.active_user(user) or (company and selected != company):
+        return {(row.document_type, row.document_name): None for row in rows}
+    company = company or selected
+    names = tuple(groups.get("Note", ()))
+    if names:
+        result.update({("Note", name): None for name in names})
+        allowed = frappe.db.sql("SELECT name FROM `tabNote` WHERE name IN %s AND "
+            + announcement_access.query(user, company), (names,), pluck=True)
+        result.update({("Note", name): {"doctype": "Note", "name": name, "company": company or "", "full": True}
+                       for name in allowed})
+    names = tuple(groups.get("ASOUD Internal Communication", ()))
+    if names:
+        # Only ordinary correspondence uses this rule. Directives keep their own adapter.
+        ordinary = frappe.db.sql("SELECT name FROM `tabASOUD Internal Communication` WHERE name IN %s "
+            "AND COALESCE(communication_type,'')!='Directive'", (names,), pluck=True)
+        result.update({("ASOUD Internal Communication", name): None for name in ordinary})
+        if ordinary:
+            allowed = frappe.db.sql("SELECT name FROM `tabASOUD Internal Communication` WHERE name IN %s AND "
+                + communication_access.query(user), (tuple(ordinary),), pluck=True)
+            result.update({("ASOUD Internal Communication", name): {
+                "doctype": "ASOUD Internal Communication", "name": name, "company": company, "full": False}
+                for name in allowed})
+    names = tuple(groups.get("Event", ()))
+    if names:
+        result.update({("Event", name): None for name in names})
+        if company:
+            from asoud_erp.services.request_access import company_access
+
+            if company_access(company, user):
+                scopes = frappe.db.sql("SELECT event,MIN(client_id) AS client_id FROM `tabASOUD Calendar Scope` "
+                    "WHERE event IN %s AND user=%s AND company=%s AND active=1 GROUP BY event LIMIT 200",
+                    (names, user, company), as_dict=True)
+                clients = {scope.event: scope.client_id for scope in scopes}
+                if clients:
+                    try:
+                        events = frappe.get_list("Event", filters={"name": ["in", list(clients)], "status": ["!=", "Cancelled"]},
+                            fields=["name", "starts_on"], user=user, limit_page_length=200)
+                    except frappe.PermissionError:
+                        events = []
+                    result.update({("Event", event.name): {"doctype": "Event", "name": event.name,
+                        "company": company, "full": True, "calendar_id": clients[event.name], "date": str(event.starts_on)}
+                        for event in events})
+    return result
+
+
 def notifications(company, user, *, limit=3, unread_only=False, before=None, offset=0, until=None):
     from frappe.utils import get_datetime, strip_html
 
@@ -308,7 +364,7 @@ def notifications(company, user, *, limit=3, unread_only=False, before=None, off
             + " ORDER BY n.creation DESC, n.name DESC LIMIT %(batch)s",
             params, as_dict=True,
         )
-        access = {}
+        access = _notification_batch(rows, user, company)
         for row in rows:
             key = (row.document_type, row.document_name)
             if key not in access:

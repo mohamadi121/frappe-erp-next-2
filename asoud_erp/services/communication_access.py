@@ -134,6 +134,13 @@ def guard_file(doc, method=None):
 
 
 def guard_share(doc, method=None):
+    if doc.share_doctype == "Notification Log":
+        frappe.throw(DENIED, frappe.PermissionError)
+    if doc.share_doctype == "Note":
+        from asoud_erp.services.announcement_access import PREFIX
+
+        if frappe.db.has_column("Note", PREFIX) and frappe.db.get_value("Note", doc.share_name, PREFIX):
+            frappe.throw(DENIED, frappe.PermissionError)
     if doc.share_doctype != COMMUNICATION:
         return
     kind = frappe.db.get_value(COMMUNICATION, doc.share_name, 'communication_type')
@@ -182,7 +189,9 @@ def notification_query(user=None):
                 f"(SELECT name FROM `tab{kind}` WHERE {clause}))" for kind, clause in sources.items()]
     # Correspondence and other document types use the checked app projection.
     # In particular, legacy correspondence subjects must never reach raw REST.
-    return f"({table}.for_user={actor} AND (" + " OR ".join(branches) + "))"
+    clause = f"({table}.for_user={actor} AND (" + " OR ".join(branches) + "))"
+    request_access._deny_shared_protected_list("Notification Log", user, "NOT " + clause)
+    return clause
 
 
 def notification_permission(doc, user=None, permission_type=None, ptype=None):

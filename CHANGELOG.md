@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Notifications: extend native Note with scoped audience, lifecycle, optimistic editing and read-state APIs; normal migration required (`v0_22.note_announcements`). Existing public notes retain global scope. CI covers recipient, publication, office and legacy boundaries.
+
 - Notification delivery: recheck current recipient access immediately before native queued email delivery; preserve native preferences/transport and link automatic mail to its existing execution receipt. Add exact form/directive/calendar destinations and hard-deny raw Notification Log share bypasses.
 
 - Unify existing native notification reads and counts across HR and daily work,
@@ -884,5 +886,3 @@ Security:
   setting (both were stored but not checked).
 - `sync.execute_mutation` binds a request key to its user; another user's key no
   longer replays that user's response.
-
-- Notifications: extend native Note with scoped audience, lifecycle, optimistic editing and read-state APIs; normal migration required (`v0_22.note_announcements`). Existing public notes retain global scope. CI covers recipient, publication, office and legacy boundaries.

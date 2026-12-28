@@ -156,10 +156,22 @@ def permission(doc, user=None, permission_type=None, ptype=None):
 
 
 def raw_query(user=None):
+    from asoud_erp.services.communication_access import office
+    from asoud_erp.services.office_permission_scope import has_grant
+    from asoud_erp.services.request_access import _deny_shared_protected_list
+    from asoud_erp.services.system_admin import is_system_admin
+
     user = user or frappe.session.user
-    if not frappe.db.has_column("Note", PREFIX):
+    if not frappe.db.has_column("Note", PREFIX) or is_system_admin(user):
         return ""
-    return f"(COALESCE(`tabNote`.{PREFIX},0)=0 OR " + query(user) + ")"
+    visible_clause = query(user)
+    company = office(user)
+    if company and has_grant(user, company, "Note", "write"):
+        visible_clause = ("(" + visible_clause + f" OR (`tabNote`.{FIELDS['scope']}='Company' AND "
+                          f"`tabNote`.{FIELDS['company']}={frappe.db.escape(company)}))")
+    clause = f"(COALESCE(`tabNote`.{PREFIX},0)=0 OR " + visible_clause + ")"
+    _deny_shared_protected_list("Note", user, "NOT " + clause)
+    return clause
 
 
 def listing(limit=50, start=0, company=None):

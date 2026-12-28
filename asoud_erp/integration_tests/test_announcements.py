@@ -104,3 +104,33 @@ class TestAnnouncements(APITestCase):
         self.assertFalse(permitted(queue))
         queue.recipients[0].status = "Sent"
         self.assertTrue(permitted(queue))  # Revocation must not rewrite a historical delivery.
+
+    def test_batch_inbox_note_projection_matches_single_record_access(self):
+        from asoud_erp.services.daily_work import notification_target, notifications
+
+        name = self.note(users=[EMPLOYEE_USER])
+        log = _row("Notification Log", subject="Authorized title", for_user=EMPLOYEE_USER,
+                   document_type="Note", document_name=name, read=0)
+        frappe.set_user(EMPLOYEE_USER)
+        self.assertIsNotNone(notification_target(log, EMPLOYEE_USER, self.company))
+        rows = notifications(self.company, EMPLOYEE_USER, limit=200)
+        self.assertIn(log.name, [row["id"] for row in rows["items"]])
+        frappe.db.set_value("Note", name, access.FIELDS["status"], "Cancelled")
+        self.assertIsNone(notification_target(log, EMPLOYEE_USER, self.company))
+        self.assertNotIn(log.name, [row["id"] for row in notifications(self.company, EMPLOYEE_USER, limit=200)["items"]])
+
+    def test_native_shares_cannot_expand_scoped_note_or_log_audience(self):
+        from asoud_erp.services.communication_access import guard_share, notification_query
+
+        name = self.note(users=[EMPLOYEE_USER])
+        log = _row("Notification Log", subject="Private subject", for_user=EMPLOYEE_USER,
+                   document_type="Note", document_name=name)
+        for kind, target in (("Note", name), ("Notification Log", log.name)):
+            with self.assertRaises(frappe.PermissionError):
+                guard_share(frappe._dict(share_doctype=kind, share_name=target))
+            _row("DocShare", share_doctype=kind, share_name=target, user=ACCOUNTANT_USER, read=1, everyone=0)
+        frappe.set_user(ACCOUNTANT_USER)
+        with self.assertRaises(frappe.PermissionError):
+            access.raw_query(ACCOUNTANT_USER)
+        with self.assertRaises(frappe.PermissionError):
+            notification_query(ACCOUNTANT_USER)
