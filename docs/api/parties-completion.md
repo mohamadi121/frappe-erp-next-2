@@ -36,3 +36,28 @@ the P01–P23 delivery report, never silently filled with guessed data or rules.
 Validation: code/diff review only. No local test, lint, analysis or build commands;
 no CI/workflow/test-configuration edits. Authored regression cases are not evidence
 of passing execution until GitHub CI runs them.
+
+## Native related records and lifecycle
+
+`party.get_party_related(company, name, section, start=0, page_length=30)` accepts
+`contacts`, `addresses`, `banks`, or `history`. The response contains `items`,
+`next_start`, and native `allowed_actions`. All reads first authorize the Party.
+Contact and Address use exact Dynamic Links to that Party; bank accounts use its
+authorized Customer/Supplier link and always require independent banking rights.
+Employee bank accounts remain exclusively in the HR banking flow. History exposes
+actor/time/change-field labels, never old/new sensitive values.
+
+`party.save_party_related(company, name, section, values, record=None, revision=None)`
+is online-only. `values` contains allowlisted native fields. Existing records must
+already belong to the exact Party and pass native write permission and revision.
+New native records require create permission. No fallback elevation is allowed.
+
+`party.set_party_status(company, name, disabled, reason, revision)` is online-only,
+requires native write permission plus the existing manager role gate, locks the
+Party, rejects stale revisions, checks active HR/financial dependencies, and writes
+a native Comment and Version. It never disables linked Customer/Supplier/Employee.
+Legacy `disable_party` now requires reason/revision too; keyless disabling is refused.
+
+Native field metadata protects credit/opening amounts on raw REST/Desk/report/print
+alongside the existing party banking fields. Only the authorized API can change the
+credit ceiling; opening balances remain owned by accounting documents.
