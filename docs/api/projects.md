@@ -36,3 +36,21 @@ Task object: `name`, `subject`, `project`, `status`, `priority`, `progress`,
 
 ERPNext gives employees no write access to Task, so `update_task_status` saves
 on behalf of an assignee after checking the assignment.
+
+## Task office boundary
+
+ERPNext v15 Task **does** have a native `company` field (fetched from Project).
+Task status updates now require access to that company for assignees as well as
+managers; an assignment is not a cross-company grant. A populated Project company
+must agree with Task.company. Legacy Task rows without company may use the
+project company on an individual update; records without either remain blocked.
+No company or assignment is rewritten automatically.
+
+`list_my_tasks(..., company=None)` defaults to the current office, requires an
+active eligible employee there, filters Task.company before pagination and uses
+native list permissions. Legacy rows with blank company are not silently included
+in an office list; they require administrative review. Status updates reject
+disabled accounts and ended employment. Account-only project managers retain
+native document permissions and company checks; they are not given an Employee.
+Managed office accounts additionally need the central Task read/write grant
+(assignee status updates require read plus the explicit native assignment).
