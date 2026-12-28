@@ -439,6 +439,8 @@ def _cartable_directives(companies, *, query="", view=None, filters=None, sort_o
         if any(key in params and (not value or (getdate(value) < params[key] if key.endswith("from") else getdate(value) > params[key]))
                for key, value in (("date_from", row.creation), ("date_to", row.creation), ("due_from", row.due_date), ("due_to", row.due_date))):
             continue
+        if filters.get("module") and filters["module"] != "HR":
+            continue
         selected.append(row)
     selected.sort(key=lambda r: (str(r.creation), r.name), reverse=sort_order != "oldest")
     if sort_order in ("due", "priority"):

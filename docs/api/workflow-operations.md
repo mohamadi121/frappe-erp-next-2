@@ -86,3 +86,8 @@ applied before totals. Only lightweight native metadata is scanned; bodies/files
 are loaded for detail. `summary=1` returns `after:<name>` cursors; the legacy full
 list retains numeric paging. Closed and Archived directives belong to archive.
 Action drafts exclude directive/request drafts. Names in search use User.full_name.
+
+
+`filters.module` uses the published form revision module key and is checked before
+paging/counting; directives use the existing HR catalog classification. Task detail
+adds optional `draft_saved_on` from the caller's native Draft Saved activity.

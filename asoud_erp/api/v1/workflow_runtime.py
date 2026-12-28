@@ -1272,8 +1272,10 @@ def _cartable_filters(filters, params, *, task=False):
         except ValueError:
             frappe.throw("فیلترهای کارتابل معتبر نیست.")
     filters = filters or {}
-    if not isinstance(filters, dict) or set(filters) - {"priority", "date_from", "date_to", "due_from", "due_to", "status"}:
+    if not isinstance(filters, dict) or set(filters) - {"priority", "date_from", "date_to", "due_from", "due_to", "status", "module"}:
         frappe.throw("فیلترهای کارتابل معتبر نیست.")
+    if filters.get("module") and (not isinstance(filters["module"], str) or len(filters["module"]) > 140):
+        frappe.throw("ماژول فیلتر معتبر نیست.")
     clauses = []
     for lower, upper in (("date_from", "date_to"), ("due_from", "due_to")):
         for key in (lower, upper):
@@ -1306,6 +1308,17 @@ def _cartable_filters(filters, params, *, task=False):
         clauses.append("workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE status=%(instance_status)s)"
                        if task else "status=%(instance_status)s")
     return " AND " + " AND ".join(clauses) if clauses else ""
+
+
+def _cartable_module_rows(rows, filters):
+    filters = json.loads(filters) if isinstance(filters, str) else filters or {}
+    if not filters.get("module"):
+        return rows
+    instances = frappe.get_all("ASOUD Workflow Instance",
+        filters={"name": ["in", list({r.workflow_instance for r in rows if r.workflow_instance}) or [""]]},
+        fields=["name", "reference_doctype", "reference_name"], limit_page_length=0)
+    metadata = _instance_form_types(instances)
+    return [row for row in rows if metadata.get(row.workflow_instance, {}).get("module") == filters["module"]]
 
 
 def _cartable_start(rows, start, cursor):
@@ -1433,6 +1446,7 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
         + where + " ORDER BY " + order, params, as_dict=True)
     visible = (open_tasks.actionable_rows(candidates, user) if status == "Open" or view in {"mine", "overdue", "drafts"}
                else open_tasks.visible_rows(candidates, user))
+    visible = _cartable_module_rows(visible, filters)
     total = len(visible)
     start = _cartable_start(visible, start, cursor)
     page, cursor = lookahead_page(start, visible[start:start + TASK_PAGE + 1], TASK_PAGE)
@@ -1507,7 +1521,7 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False, 
     candidates = frappe.db.sql(
         "SELECT name, name AS workflow_instance FROM `tabASOUD Workflow Instance` WHERE " + where +
         " ORDER BY " + order, params, as_dict=True)
-    visible = open_tasks.visible_rows(candidates, frappe.session.user)
+    visible = _cartable_module_rows(open_tasks.visible_rows(candidates, frappe.session.user), filters)
     start = _cartable_start(visible, start, cursor)
     names = [row.name for row in visible]
     total = len(names)
