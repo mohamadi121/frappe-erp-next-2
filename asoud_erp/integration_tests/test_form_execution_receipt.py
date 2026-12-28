@@ -140,7 +140,13 @@ class TestReceiptConfirmation(FrappeTestCase):
             task_title='عادی', assigned_to=self.user, status='Open',
             draft_json=json.dumps({'followup': 'x'}))).insert()
         listed = self.as_user(self.user, workflow_runtime.list_my_workflow_tasks)['data']
-        self.assertIsNone({row['name']: row['followup'] for row in listed}[plain.name])
+        # A malformed marker cannot make an ordinary task actionable after the
+        # instance completes. History still projects it as an ordinary task.
+        self.assertNotIn(plain.name, [row['name'] for row in listed])
+        history = self.as_user(self.user, workflow_runtime.list_my_workflow_tasks, 'Any')['data']
+        ordinary = {row['name']: row for row in history}[plain.name]
+        self.assertIsNone(ordinary['followup'])
+        self.assertFalse(ordinary['can_act'])
         self.assertNotIn(task, [row['name'] for row in
                                 self.as_user(self.colleague, workflow_runtime.list_my_workflow_tasks)['data']])
         detail = self.as_user(self.user, workflow_runtime.get_workflow_task, task)['data']
