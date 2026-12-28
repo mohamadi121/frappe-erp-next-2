@@ -182,3 +182,5 @@ End stage: [existing settings, terminal outcomes and history](workflow-end.md).
 
 Access profiles: [office-bound templates, account grants and open limitations](access-profiles.md).
 
+
+- [Essential HR operations](hr_operations.md)
