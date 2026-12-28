@@ -81,3 +81,20 @@ independent File permission, returning company/filename/content_base64. Uploadin
 does not grant every recipient file access. Receipt retries return the same File.
 All formal mutations are online-only. Offset-qualified receive/delivery timestamps
 are converted to site time before storage; dates remain date-only.
+
+List/report inputs are `filters={direction,state,view,search,secretariat,register,
+date_from,date_to}` plus `start`. Supported views: pending_registration,
+pending_referral, pending_send, awaiting_response, pending_action and delivery.
+Views constrain the authorized SQL source before counting and paging. Awaiting
+response means a registered letter with a deadline and no registered linked reply;
+pending action means a Running native workflow. Metrics additionally return an
+independent `capabilities` action map. Detail returns display labels separately
+from master identifiers and offset-qualified datetime values.
+
+Upload accepts optional `purpose` (`attachment`, default, or `delivery`). Delivery
+evidence can be added to a Registered letter by its authorized receive/send actor;
+it never replaces an original attachment. Files remain immutable. Delivery events
+retain the private File identifier in native Comment metadata; the public history
+projection never returns that identifier. Independent attachment permission still
+applies. Replies can link a new outgoing draft to an accessible incoming letter
+with `reply_to`; the original is not rewritten.
