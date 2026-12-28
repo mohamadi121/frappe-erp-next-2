@@ -1954,6 +1954,8 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
                             and instance.current_stage == doc.workflow_stage),
             'action': doc.action,
             "assigned_on": doc.assigned_on,
+            "draft_saved_on": frappe.db.get_value("ASOUD Workflow Activity",
+                {"workflow_task": doc.name, "actor": frappe.session.user, "action": "Draft Saved"}, "created_on"),
             "due_on": doc.due_on,
             "reminder_sent_on": doc.reminder_sent_on,
             "escalated_on": doc.escalated_on,
