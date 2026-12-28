@@ -397,6 +397,9 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertTrue(first["created"])
         company = first["office"]["company"]
         self.assertEqual(frappe.db.count("Company"), before + 1)
+        self.assertTrue(frappe.db.exists("User Permission", {
+            "user": ADMIN, "allow": "Company", "for_value": company, "apply_to_all_doctypes": 1,
+        }))
         again = onboarding.create_first_office(office_type="Legal", company_name="Another Name Entirely")["data"]
         self.assertFalse(again["created"])
         self.assertTrue(again["already_exists"])

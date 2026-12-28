@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Repair CI regressions after explicit access rollout: keep historical form
+  fixtures on their original schema ACL while testing the new read/submit grants
+  through real office assignments and the submission API. Require explicit
+  site-admin designation in restricted secretariat cases. Fix named admins'
+  first-office native Company grant, and allow legacy invitations only for the
+  existing eligible linked login without reintroducing retired role mutations.
+
+- Complete native salary settings draft/lifecycle APIs, component catalogue scope,
+  private initial details, reasoned Additional Salary writes and atomic all-component
+  salary-order application. Preserve decimal/unknown values, reject stale/no-op
+  writes, separate history permission and avoid structure copies for base-only edits.
+  Add regressions to existing CI; no local tests, analyze or builds were run.
+  See docs/api/payroll.md for additive contracts and native limitations.
+
 - Add explicit site-admin designation (no legacy/first-login promotion), guarded
   last-admin changes, system-account display and strict designation audit. Add
   stable read/submit grants for newly created generic forms in existing profiles;

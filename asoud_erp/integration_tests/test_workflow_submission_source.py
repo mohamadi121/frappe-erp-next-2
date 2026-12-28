@@ -7,6 +7,7 @@ import frappe
 
 from asoud_erp.api.v1 import forms, workflow, workflow_request, workflow_runtime
 from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, EMPLOYEE_USER, APITestCase
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import valid_pdf_bytes
 from asoud_erp.integration_tests.tenancy import (
@@ -42,7 +43,7 @@ class TestWorkflowSubmissionSource(APITestCase):
         frappe.db.set_value('ASOUD Workflow Definition', self.definition, 'status', 'Inactive')
         workflow.save_start_settings(self.definition, 'Document Event', [], 'Referenced Document')
         self.stage = next(s for s in stages.values() if s.stage_type == 'User Task')
-        saved = forms.save_form(self.company, schema(), client_id=uuid4().hex)['data']
+        saved = save_legacy_form(self.company, schema(), client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
         self.source = forms.get_form(saved['name'])['data']
         self.config = {'title': 'بررسی ثبت اصلی', 'activity_type': 'Review',
@@ -142,7 +143,7 @@ class TestWorkflowSubmissionSource(APITestCase):
         source_schema = schema()
         source_schema['sections'][0]['fields'][2]['columns'].append(
             {'key': 'private_note', 'label': 'یادداشت خصوصی', 'type': 'Text', 'sensitive': True})
-        saved = forms.save_form(self.company, source_schema, client_id=uuid4().hex)['data']
+        saved = save_legacy_form(self.company, source_schema, client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
         source = forms.get_form(saved['name'])['data']
         config = {**self.config, 'submission_source': {'form': source['name'], 'revision': source['revision']},
@@ -415,7 +416,7 @@ class TestWorkflowSubmissionSource(APITestCase):
     def test_explicit_conditional_without_routes_does_not_create_bare_entry(self):
         draft = schema()
         draft['workflow_mode'] = 'Conditional'
-        saved = forms.save_form(self.company, draft, client_id=uuid4().hex)['data']
+        saved = save_legacy_form(self.company, draft, client_id=uuid4().hex)['data']
         before = frappe.db.count('ASOUD Form Entry')
         with self.assertRaisesRegex(frappe.ValidationError, 'هیچ مسیر معتبر'):
             forms.transition(saved['name'], 'publish', saved['draft_version'])
@@ -447,7 +448,7 @@ class TestWorkflowSubmissionSource(APITestCase):
         self.assertEqual(next(row for row in options if row['name'] == chosen)['fields'], [])
 
     def test_fixed_foreign_source_rejected_by_picker_and_publish(self):
-        other = forms.save_form(self.company, schema(), client_id=uuid4().hex)['data']
+        other = save_legacy_form(self.company, schema(), client_id=uuid4().hex)['data']
         forms.transition(other['name'], 'publish', other['draft_version'])
         current = forms.get_form(other['name'], manage=1)['data']
         draft = schema()
@@ -652,7 +653,7 @@ class TestWorkflowSubmissionSource(APITestCase):
                     {'key': 'account', 'label': 'حساب', 'type': 'Link', 'source': 'Account', 'native_key': 'account'},
                     {'key': 'debit', 'label': 'بدهکار', 'type': 'Money', 'native_key': 'debit_in_account_currency'},
                     {'key': 'credit', 'label': 'بستانکار', 'type': 'Money', 'native_key': 'credit_in_account_currency'}]}]}]}
-        saved = forms.save_form(self.company, document, client_id=uuid4().hex)['data']
+        saved = save_legacy_form(self.company, document, client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
         source = forms.get_form(saved['name'])['data']
         frappe.db.set_value('ASOUD Workflow Definition', definition, 'status', 'Inactive')
@@ -693,7 +694,7 @@ class TestWorkflowSubmissionSource(APITestCase):
                     {'key': 'account', 'label': 'حساب', 'type': 'Link', 'source': 'Account', 'native_key': 'account'},
                     {'key': 'debit', 'label': 'بدهکار', 'type': 'Money', 'native_key': 'debit_in_account_currency'},
                     {'key': 'credit', 'label': 'بستانکار', 'type': 'Money', 'native_key': 'credit_in_account_currency'}]}]}]}
-        saved = forms.save_form(self.company, document, client_id=uuid4().hex)['data']
+        saved = save_legacy_form(self.company, document, client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
         source = forms.get_form(saved['name'])['data']
         source_ref = {'form': source['name'], 'revision': source['revision']}
@@ -771,7 +772,7 @@ class TestWorkflowSubmissionSource(APITestCase):
                     {'key': 'account', 'label': 'حساب', 'type': 'Link', 'source': 'Account', 'native_key': 'account'},
                     {'key': 'debit', 'label': 'بدهکار', 'type': 'Money', 'native_key': 'debit_in_account_currency'},
                     {'key': 'credit', 'label': 'بستانکار', 'type': 'Money', 'native_key': 'credit_in_account_currency'}]}]}]}
-        saved = forms.save_form(self.company, document, client_id=uuid4().hex)['data']
+        saved = save_legacy_form(self.company, document, client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
         source = forms.get_form(saved['name'])['data']
         frappe.db.set_value('ASOUD Workflow Definition', definition, 'status', 'Inactive')

@@ -102,10 +102,14 @@ class TestASOUDWorkflowRequest(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             auth.get_employee_access(self.person.name)
         frappe.set_user("Administrator")
-        with self.assertRaises(frappe.ValidationError):
+        with self.assertRaises(frappe.PermissionError):
             auth.sync_employee_access(self.person.name, self.user, ["employee"], {"salary": True})
         with self.assertRaises(frappe.PermissionError):
             auth.sync_employee_access(self.person.name, "administrator", ["employee"])
+        with self.assertRaises(frappe.PermissionError):
+            auth.send_employee_invitation(self.person.name, self.user, ["office_manager"], "audit-role-denial")
+        with self.assertRaises(frappe.PermissionError):
+            auth.send_employee_invitation(self.person.name, "other@example.invalid", ["employee"], "audit-other-denial")
         with self.assertRaises(frappe.ValidationError):
             auth.send_employee_invitation(self.person.name, self.user, ["employee"], "audit-invite-123", method="SMS")
 

@@ -72,6 +72,11 @@ DOSSIER_ONLINE_ONLY = frozenset({
     "asoud_erp.api.v1.employment_contracts.save_contract_draft",
     "asoud_erp.api.v1.personnel_file.save_contract",
     "asoud_erp.api.v1.payroll.create_salary_setup_draft",
+    "asoud_erp.api.v1.payroll.save_salary_setup",
+    "asoud_erp.api.v1.payroll.change_salary_record_state",
+    "asoud_erp.api.v1.payroll.save_employee_compensation_record",
+    "asoud_erp.api.v1.payroll.create_salary_structure_assignment",
+    "asoud_erp.api.v1.salary_change_orders.apply_salary_change_order_to_payroll",
     "asoud_erp.api.v1.personnel_file.save_personnel_catalog",
     "asoud_erp.api.v1.personnel_file.create_manual_checkins",
     "asoud_erp.api.v1.organization.save_designation",
@@ -157,6 +162,7 @@ def _matches_read_rule(method: str) -> bool:
 # nor a read rule. Each entry is the *semantic* kind, with a one-line reason.
 # --------------------------------------------------------------------------- #
 EXACT: dict[str, str] = {
+    "asoud_erp.api.v1.payroll.change_salary_record_state": "write",
     "asoud_erp.api.v1.workflow_operations.get_receipt": "read",
     "asoud_erp.api.v1.workflow_versions.get_versions": "read",
     "asoud_erp.api.v1.workflow_versions.create_draft": "write",
@@ -283,6 +289,8 @@ def classify(method: str) -> str:
 _EFFECTFUL_PREFIXES: tuple[str, ...] = ("submit_", "cancel_", "void_", "approve_", "reject_", "delete_")
 _EFFECTFUL_EXACT: frozenset[str] = frozenset(
     {
+        "asoud_erp.api.v1.payroll.change_salary_record_state",
+        "asoud_erp.api.v1.salary_change_orders.apply_salary_change_order_to_payroll",
         "asoud_erp.api.v1.personnel.remove_personnel_portrait",
         "asoud_erp.api.v1.organization.reset_chart",
         "asoud_erp.api.v1.setup_reset.perform",

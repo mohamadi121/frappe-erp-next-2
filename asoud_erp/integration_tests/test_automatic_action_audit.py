@@ -15,6 +15,7 @@ from asoud_erp.integration_tests.fixtures import (
     _user,
     warehouse,
 )
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import create
 from asoud_erp.services.automatic_action_metadata import identity, validate_config, validate_permissions
@@ -321,7 +322,7 @@ class TestAutomaticActionAudit(APITestCase):
 
     def test_options_read_published_source_without_requiring_a_legacy_first_task(self):
         definition, stage = self.graph()
-        form = forms.save_form(self.company, {'kind': 'Request', 'title': 'فرم مبنای اقدام',
+        form = save_legacy_form(self.company, {'kind': 'Request', 'title': 'فرم مبنای اقدام',
             'sections': [{'id': 'main', 'title': 'اطلاعات', 'fields': [
                 {'key': 'amount', 'label': 'مبلغ', 'type': 'Money'},
                 {'key': 'kind', 'label': 'نوع', 'type': 'Select', 'options': ['اول', 'دوم']},
@@ -352,7 +353,7 @@ class TestAutomaticActionAudit(APITestCase):
 
     def test_published_form_request_creation_uses_existing_entry_route_and_idempotency(self):
         definition, stage, instance, receipt, _ = self.execution()
-        saved = forms.save_form(self.company, {'kind': 'Request', 'title': 'درخواست منتشرشدهٔ مقصد',
+        saved = save_legacy_form(self.company, {'kind': 'Request', 'title': 'درخواست منتشرشدهٔ مقصد',
             'sections': [{'id': 'main', 'title': 'اطلاعات', 'fields': [
                 {'key': 'amount', 'label': 'عدد', 'type': 'Decimal'}]}]}, client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
@@ -440,7 +441,7 @@ class TestAutomaticActionAudit(APITestCase):
     def test_update_fields_on_a_form_entry_is_refused(self):
         from asoud_erp.services.automatic_action_runtime import _update
 
-        saved = forms.save_form(self.company, {'kind': 'Request', 'title': 'فرم به‌روزرسانی خودکار',
+        saved = save_legacy_form(self.company, {'kind': 'Request', 'title': 'فرم به‌روزرسانی خودکار',
             'sections': [{'id': 'main', 'title': 'اطلاعات', 'fields': [
                 {'key': 'amount', 'label': 'عدد', 'type': 'Integer'},
                 {'key': 'note', 'label': 'توضیح', 'type': 'Text'}]}]}, client_id=uuid4().hex)['data']

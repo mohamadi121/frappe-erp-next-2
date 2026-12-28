@@ -8,6 +8,7 @@ from frappe.utils import add_days, now_datetime
 
 from asoud_erp.api.v1 import forms, workflow_request, workflow_runtime
 from asoud_erp.integration_tests.fixtures import APITestCase
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import open_task
 from asoud_erp.services.form_execution.training_enrollment import (
@@ -160,7 +161,7 @@ class TestTrainingEnrollmentDispatch(APITestCase):
                   'execution': {'kind': 'training_enrollment'}, 'sections': [{'id': 'main', 'title': 'اصلی',
                   'fields': [{'key': 'ev', 'label': 'دوره', 'type': 'Link', 'source': 'Training Event',
                               'execution_key': 'training_event'}]}]}
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
         revision = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']['active_revision']
         frappe.set_user(self.user)
         entry = forms.submit_form(saved['name'], revision, 'ثبت‌نام', {'ev': event},
@@ -199,7 +200,7 @@ class TestTrainingEnrollmentDispatch(APITestCase):
                   'sections': [{'id': 'main', 'title': 'اصلی', 'fields': [
                       {'key': 'unit', 'label': 'واحد سازمانی', 'type': 'Link', 'source': 'Department',
                        'readonly': True, 'default_source': 'department'}]}]}
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
         revision = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']['active_revision']
         frappe.set_user(self.user)
         self.assertFalse(frappe.has_permission('Department', 'read', department))

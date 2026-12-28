@@ -38,3 +38,23 @@ def assign_role(user, role, company=None):
 def unassign_role(user, role, company=None):
     require_roles(('System Manager', DELEGATE_ROLE))
     return {'data': role_assignment_service.unassign(user, role, company)}
+
+
+def save_legacy_form(*args, **kwargs):
+    """Seed a historical generic form for pre-explicit-access runtime scenarios.
+
+    These tests exercise the supported legacy schema ACL, workflow execution
+    and record-scoped denials. Only fresh fixture drafts are marked historical;
+    the production save/publish API never permits changing access mode.
+    New-form grants are exercised separately in test_office_permission_profiles.
+    """
+    from asoud_erp.api.v1 import forms
+
+    if not kwargs.get('client_id') or kwargs.get('name') or len(args) > 2:
+        raise AssertionError('The historical fixture must create a new form')
+    result = forms.save_form(*args, **kwargs)
+    doc = result['data']
+    if doc['draft_version'] != 1 or doc.get('active_revision'):
+        raise AssertionError('The historical fixture may only mark a fresh draft')
+    frappe.db.set_value('ASOUD Form', doc['name'], 'explicit_access', 0)
+    return result

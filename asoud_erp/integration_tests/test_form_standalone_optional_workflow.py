@@ -15,6 +15,7 @@ import frappe
 
 from asoud_erp.api.v1 import forms
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, APITestCase
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.services.form_execution import employee_advance
 
@@ -37,7 +38,7 @@ class TestRecordOnlyNeverExecutes(APITestCase):
         # employee_advance also requires an amount; map it so the form is a valid design.
         schema['sections'][0]['fields'].append(
             {'key': 'amount', 'label': 'مبلغ', 'type': 'Money', 'execution_key': 'amount'})
-        saved = forms.save_form(self.company, schema, client_id=uuid4().hex)['data']
+        saved = save_legacy_form(self.company, schema, client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
         published = forms.get_form(saved['name'])['data']
 
@@ -76,7 +77,7 @@ class TestOptionalWorkflowConnection(APITestCase):
         return forms.get_form(self.form)['data']
 
     def test_same_form_switches_from_record_only_to_fixed_and_old_entry_is_unchanged(self):
-        self.form = forms.save_form(self.company, note_schema(), client_id=uuid4().hex)['data']['name']
+        self.form = save_legacy_form(self.company, note_schema(), client_id=uuid4().hex)['data']['name']
         record_only = self.publish('RecordOnly')
         frappe.set_user(EMPLOYEE_USER)
         old = forms.submit_form(record_only['name'], record_only['revision'], 'ثبت مستقل',

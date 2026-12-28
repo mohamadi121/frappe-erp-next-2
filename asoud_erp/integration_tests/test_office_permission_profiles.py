@@ -363,6 +363,41 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         with self.assertRaises(frappe.PermissionError):
             access.save_account_access(self.company, employee.name, {}, granted['token'], action_permissions=[read, submit])
 
+    def test_explicit_form_submit_is_enforced_by_runtime_and_survives_revision(self):
+        from asoud_erp.api.v1 import forms
+        from asoud_erp.integration_tests.test_forms import schema
+
+        self.select_action_office()
+        employee, account = self.account()
+        read, submit = self.form_actions()
+        name = read.split('.')[1]
+        form = forms.get_form(name)['data']
+        self.assertTrue(form['explicit_access'])
+        values = {'amount': '10', 'priority': 'normal'}
+        key = frappe.generate_hash(length=24)
+        frappe.set_user(account['user'])
+        with self.assertRaises(frappe.PermissionError):
+            forms.submit_form(name, form['revision'], 'ثبت آزمون', values, key)
+        frappe.set_user('Administrator')
+        granted = access.save_account_access(self.company, employee.name, {}, account['token'],
+            action_permissions=[read])
+        frappe.set_user(account['user'])
+        self.assertFalse(forms.get_form(name)['data']['can_submit'])
+        with self.assertRaises(frappe.PermissionError):
+            forms.submit_form(name, form['revision'], 'ثبت آزمون', values, key)
+        frappe.set_user('Administrator')
+        granted = access.save_account_access(self.company, employee.name, {}, granted['token'],
+            action_permissions=[read, submit])
+        draft = forms.get_form(name, manage=1)['data']
+        changed = forms.save_form(self.company, schema('فرم بازبینی شده'), name, draft['draft_version'])['data']
+        forms.transition(name, 'publish', changed['draft_version'])
+        frappe.set_user(account['user'])
+        current = forms.get_form(name)['data']
+        self.assertTrue(current['can_submit'])
+        self.assertNotEqual(current['revision'], form['revision'])
+        entry = forms.submit_form(name, current['revision'], 'ثبت آزمون', values, key)['data']
+        self.assertEqual(forms.get_entry(entry['name'])['data']['values']['amount'], '10')
+
     def test_removed_native_membership_invalidates_form_grant(self):
         self.select_action_office()
         employee, account = self.account()

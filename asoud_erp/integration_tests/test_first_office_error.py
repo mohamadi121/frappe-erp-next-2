@@ -13,21 +13,15 @@ from unittest import mock
 import frappe
 
 from asoud_erp.api.v1 import onboarding
-from asoud_erp.integration_tests.fixtures import APITestCase, _user
+from asoud_erp.integration_tests.fixtures import APITestCase
 from asoud_erp.services import first_office_errors
 
-ADMIN = "asoud.fo-error-admin@example.com"
+ADMIN = "Administrator"  # This suite tests error translation, not site designation.
 ENGLISH_ERROR = "Could not find Warehouse Type: Transit"
 PERSIAN_ERROR = "دفتر موجود به سازمان انتخاب‌شده تعلق ندارد."
 
 
 class TestFirstOfficeError(APITestCase):
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        _user(ADMIN, ["System Manager"])
-        frappe.db.commit()
-
     def login(self, user):
         frappe.set_user(user)
 

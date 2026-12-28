@@ -83,12 +83,80 @@ The existing save method accepts values `{record_type:"fixed",from_date,base,var
 components:[{salary_component,amount}]}` plus request_id and a required change reason;
 name/revision edit only a draft in the same employment. Amounts are nonnegative strings.
 The service uses the effective submitted assignment as its source and clones a
-submitted/shared structure into a private draft. Existing formulas and unrelated
+submitted/shared structure into a private draft only when detail amounts actually change. Existing formulas and unrelated
 components remain intact. Formula components cannot be overwritten with constants.
 Native Company, Employee and Salary Structure/Assignment permissions and HRMS
 validation remain authoritative. Nothing is submitted, paid or posted. Existing
-Additional Salary requests and old records keep their contract. Initial setup is
+Additional Salary receipts and old records keep their contract; new writes require a reason. Initial setup is
 still performed through the existing standard payroll configuration flow.
 
 
 Compensation reads accept optional `effective_date` (ISO date) and return that date, the native effective `assignment`, `structure_components`, and `fixed_source_revision`. New fixed drafts require an initial effective assignment. Fixed writes may omit unchanged base/variable/components; `source_revision`, when provided, detects a stale effective assignment/structure. Existing draft revision, native documents, formulas and zero amounts remain intact. Duplicate effective dates are rejected. No payroll calculation or submission is added.
+
+## Salary settings and draft lifecycle (additive)
+
+No monthly payroll calculation is performed by these operations.
+`get_salary_setup(company, kind="structure", name=None, search="", state="", start=0,
+page_length=50)` reads native structures (including drafts/inactive/submitted) or
+shared components. It returns `company_id`, `rows`, `next_start`, `permissions` and
+an optional `record`. Each record has `revision` and effective operation flags.
+`save_salary_setup(company, kind, values, name=None, revision=None)` creates/edits
+native drafts; component identity, type and abbreviation are immutable on edit.
+Global component mutations require site authority and native permission; office
+profiles can read components, never mutate shared global definitions.
+`change_salary_record_state(company, kind, name, revision, action, reason)` supports
+native submit/cancel and supported enable/disable operations, with a record lock,
+revision check and atomic audit. Kinds: structure, component, assignment, additional.
+Assignment submission here is initial allocation only; official later changes
+continue through approved salary orders. No deletion, formula authoring or payment.
+
+Initial assignment accepts optional `components` (component/amount pairs),
+`structure_revision` and `currency`; only changed fixed values create a private
+structure. Draft edits need write rather than create. Existing callers omitting
+new fields keep their former contract. A private initial structure must be approved
+before its assignment can be submitted. New fixed-pay edits return a revision that
+includes both assignment and structure, reject no-op changes and preserve nulls.
+New compensation mutations require `reason`; previously completed receipts can
+still be read with their original payload. Component selection checks native read
+permission, activity and the effective assignment currency. Read APIs additionally
+accept `search` and expose component pagination via `get_salary_setup`.
+
+
+Compensation responses add `records_state`, `future_assignments`, `fixed_history`,
+`state_revision` and per-record lifecycle `permissions`. Drafts include `draft_kind`
+(initial/change) and `can_submit`. Fixed history uses existing Version and operation
+records, never a separate history store. `history_start` pages 50 Version events
+and `fixed_history_next_start` identifies the next page; native permitted
+assignment identities constrain every history page.
+Only initial assignments may submit through the new lifecycle endpoint; later
+submitted assignments through the legacy create API are now rejected in favor of
+approved-order application. Existing draft/create arguments remain accepted.
+
+Salary order application shares fixed-pay validation and persistence. Exact
+component identities, `component.<native name>` and the existing housing/food
+aliases are resolved; unknown mappings, duplicates and nonmonthly proposals fail
+explicitly. An order is marked applied only after the entire native operation and
+audit succeed. Replaying a completed order creates nothing. Comparison amounts
+remain JSON numbers, now preserving fractions; null remains unknown. Partial or
+duplicate monthly comparison rows do not produce a misleading complete total.
+
+Native limitations: zero with a conflicting nonzero Salary Component default is
+rejected if HRMS replaces it during validation; the global default must be reviewed
+by the authorized administrator. No core override or artificial formula is used.
+Nonmonthly awards remain Additional Salary entries, not silently mapped to fixed pay.
+The current_user permission list adds salary.settings.read and salary.orders.*
+(view, issue, design, apply_financial) for the active office; UI uses these flags.
+
+Validation status for this delivery: tests, analyze and builds were deliberately
+not run locally, per request. Regression changes are submitted for existing CI;
+no CI success is claimed before its execution. Existing workflow issuance/design
+still uses its published HR authorization. Fixed history requires native assignment
+read + report (report is now selectively grantable); Additional Salary audit history
+requires its report permission. Existing personal history remains available to its
+owner. Fixed Version history uses the independent paging cursor described above.
+
+Personnel compensation already has its own integration workflow step; no duplicate
+module inventory entry is needed. CI configuration, SDK and dependencies are unchanged. New salary orders capture `payroll_source_revision`;
+application refuses a stale source. Legacy orders lacking that field retain their
+published contract. `fixed_total` sums only distinct known Salary Detail rows,
+subtracting deductions; base/variable inputs are not counted a second time.

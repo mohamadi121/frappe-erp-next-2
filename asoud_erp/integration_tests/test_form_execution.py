@@ -6,6 +6,7 @@ import frappe
 
 from asoud_erp.api.v1 import forms, workflow_request, workflow_runtime
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, APITestCase
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import open_task
 from asoud_erp.services.form_execution import EXECUTORS, Result
@@ -52,7 +53,7 @@ class TestFormExecution(APITestCase):
                           {'key': 'asked', 'label': 'مبلغ', 'type': 'Money', 'execution_key': 'amount'},
                       ]}]}
         with patch.dict(EXECUTORS, {'test_only': ExampleExecutor()}, clear=True):
-            saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+            saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
             published = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']
             revision = forms.get_form(saved['name'])['data']
             self.assertEqual(revision['revision'], published['active_revision'])
@@ -90,7 +91,7 @@ class TestFormExecutionRuntime(APITestCase):
                       'id': 'main', 'title': 'اصلی', 'fields': [
                           {'key': 'asked', 'label': 'مبلغ', 'type': 'Money',
                            'workflow_key': 'amount', 'execution_key': 'amount'}]}]}
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
         published = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']
         frappe.set_user(EMPLOYEE_USER)
         entry = forms.submit_form(saved['name'], published['active_revision'], 'درخواست اجرای آزمون',
@@ -194,7 +195,7 @@ class TestFormExecutionRuntime(APITestCase):
                           'id': 'main', 'title': 'اصلی', 'fields': [
                               {'key': 'asked', 'label': 'مبلغ', 'type': 'Money',
                                'workflow_key': 'amount', 'execution_key': 'amount'}]}]}
-            saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+            saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
             forms.transition(saved['name'], 'publish', saved['draft_version'])
             frappe.db.set_value('ASOUD Workflow Definition', definition, 'status', 'Inactive')
             stage = frappe.db.get_value('ASOUD Workflow Stage', {
@@ -232,7 +233,7 @@ class TestRegisteredFormExecution(APITestCase):
         schema = {'kind': 'Request', 'title': 'درخواست اجرای نهایی', 'workflow': definition,
                   'execution': {'kind': kind}, 'sections': [
                       {'id': 'main', 'title': 'اصلی', 'fields': fields}]}
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
         revision = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']['active_revision']
         frappe.set_user(self.user)
         entry = forms.submit_form(saved['name'], revision, 'اجرای نهایی', values,
