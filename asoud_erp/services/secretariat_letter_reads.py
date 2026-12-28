@@ -8,14 +8,29 @@ from frappe.utils import get_system_timezone
 
 from asoud_erp.services import secretariat_letter_access as access
 from asoud_erp.services import secretariat_letters as letters
-from asoud_erp.services.secretariat_numbering import _known_period
+from asoud_erp.services.secretariat_numbering import _period
 
 
 def filters(company, values):
     access.require(company, 'registration.read')
+    access.require(company, 'correspondence.read')
     if not isinstance(values, dict):
         frappe.throw('فیلتر نامه‌ها معتبر نیست.')
     where, params = [access.query()], {}
+    table = access.TABLE
+    views = {
+        'pending_registration': f"{table}.letter_state IN ('Draft','Approved')",
+        'pending_referral': f"{table}.letter_state='Registered' AND COALESCE({table}.workflow_instance,'')=''",
+        'pending_send': f"{table}.letter_direction='Outgoing' AND {table}.letter_state='Registered' AND {table}.delivery_status IN ('Pending','Failed')",
+        'pending_action': f"EXISTS (SELECT 1 FROM `tabASOUD Workflow Instance` i WHERE i.name={table}.workflow_instance AND i.status='Running')",
+        'awaiting_response': f"{table}.letter_state='Registered' AND {table}.due_date IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {table} reply WHERE reply.reply_to={table}.name AND reply.company={table}.company AND reply.letter_state IN ('Registered','Archived'))",
+        'delivery': f"{table}.letter_state IN ('Registered','Archived') AND {table}.delivery_status IN ('Sent','Received','Failed')",
+    }
+    view = values.get('view')
+    if view:
+        if view not in views:
+            frappe.throw('نمای مکاتبات معتبر نیست.')
+        where.append('(' + views[view] + ')')
     for key, field, choices in (
         ('direction', 'letter_direction', access.DIRECTIONS),
         ('state', 'letter_state', letters.STATES),
@@ -38,7 +53,7 @@ def filters(company, values):
     if not isinstance(search, str) or len(search) > 120:
         frappe.throw('عبارت جست‌وجو معتبر نیست.')
     if search:
-        columns = ('subject', 'official_number', 'reference_number')
+        columns = ('subject', 'official_number', 'reference_number', 'party_name')
         where.append('(' + ' OR '.join(f"LOCATE(%(search)s,COALESCE({access.TABLE}.{field},''))>0" for field in columns)
             + f" OR EXISTS (SELECT 1 FROM `tabUser` u WHERE u.name={access.TABLE}.sender AND LOCATE(%(search)s,u.full_name)>0)"
             + f" OR EXISTS (SELECT 1 FROM `tabASOUD Communication Recipient` r JOIN `tabUser` u ON u.name=r.user "
@@ -77,21 +92,29 @@ def listing(company, values, start=0, report=False):
 
 def metrics(company, secretariat=None):
     where, params = filters(company, {'secretariat': secretariat})
-    _, zone, _ = _known_period(company)
-    today = datetime.now(timezone.utc).astimezone(ZoneInfo(zone)).date()
-    site_zone = ZoneInfo(get_system_timezone())
-    params.update(day_start=datetime.combine(today, time(), ZoneInfo(zone)).astimezone(site_zone).replace(tzinfo=None),
-        day_end=datetime.combine(today + timedelta(days=1), time(), ZoneInfo(zone)).astimezone(site_zone).replace(tzinfo=None))
+    _, zone, _ = _period(company)
+    params.update(day_start=None, day_end=None)
+    if zone:
+        today = datetime.now(timezone.utc).astimezone(ZoneInfo(zone)).date()
+        site_zone = ZoneInfo(get_system_timezone())
+        params.update(day_start=datetime.combine(today, time(), ZoneInfo(zone)).astimezone(site_zone).replace(tzinfo=None),
+            day_end=datetime.combine(today + timedelta(days=1), time(), ZoneInfo(zone)).astimezone(site_zone).replace(tzinfo=None))
     row = frappe.db.sql(f"SELECT COALESCE(SUM(letter_state IN ('Draft','Approved')),0) AS pending_registration,"
         "COALESCE(SUM(letter_state='Registered' AND COALESCE(workflow_instance,'')=''),0) AS pending_referral,"
         "COALESCE(SUM(letter_direction='Outgoing' AND letter_state='Registered' AND delivery_status IN ('Pending','Failed')),0) AS pending_send,"
         "COALESCE(SUM(letter_direction='Incoming' AND received_on >= %(day_start)s AND received_on < %(day_end)s),0) AS received_today "
         f"FROM {access.TABLE} WHERE {where}", params, as_dict=True)[0]
-    return dict(company=company, **{key: int(value) for key, value in row.items()})
+    counts = {key: int(value) for key, value in row.items()}
+    if not zone:
+        counts['received_today'] = None  # Unknown office day is never a fabricated zero.
+    return dict(company=company, **counts,
+        capabilities={key.removeprefix('secretariat.'): access.allowed(company, key.removeprefix('secretariat.'))
+                      for key in access.ACTIONS})
 
 
 def options(company, kind, direction='Incoming', secretariat=None, search='', start=0, party_type='Contact'):
-    access.require(company, 'registration.' + direction.lower() if direction in access.DIRECTIONS else 'registration.read')
+    access.require(company, 'correspondence.route' if kind == 'workflows' else
+        'registration.' + direction.lower() if direction in access.DIRECTIONS else 'registration.read')
     if not isinstance(search, str) or len(search) > 120 or not isinstance(start, int) or not 0 <= start <= 1000000:
         frappe.throw('جست‌وجو معتبر نیست.')
     if kind == 'parties':
@@ -101,9 +124,9 @@ def options(company, kind, direction='Incoming', secretariat=None, search='', st
         rows = frappe.get_list(party_type, filters={label: ['like', '%' + search + '%']},
             fields=['name as id', label + ' as title'], order_by=label + ',name', limit_start=start, limit_page_length=31)
     elif kind == 'people':
-        from asoud_erp.services.correspondence import recipients
+        from asoud_erp.services.correspondence import recipient_options
 
-        return recipients(company, search, start)
+        return recipient_options(company, search, start)
     elif kind == 'departments':
         rows = frappe.get_list('Department', filters={'company': company, 'disabled': 0,
             'department_name': ['like', '%' + search + '%']}, fields=['name as id', 'department_name as title'],
@@ -119,8 +142,15 @@ def options(company, kind, direction='Incoming', secretariat=None, search='', st
         from asoud_erp.services.system_admin import is_system_admin
 
         if not is_system_admin():
+            from asoud_erp.services.form_execution.exit import ended_employees
+
+            candidates = frappe.get_all('Employee', filters={'company': company, 'user_id': frappe.session.user,
+                'status': 'Active'}, pluck='name', limit_page_length=0)
+            eligible = sorted(set(candidates) - ended_employees(company, candidates))
+            params['employees'] = tuple(eligible or [''])
             member = (" AND EXISTS (SELECT 1 FROM `tabASOUD Secretariat Member` m JOIN `tabEmployee` e ON e.name=m.employee "
-                "WHERE m.secretariat=s.name AND m.status='Active' AND e.company=s.company AND e.status='Active' AND e.user_id=%(user)s)")
+                "WHERE m.secretariat=s.name AND m.status='Active' AND e.company=s.company AND e.status='Active' "
+                "AND e.name IN %(employees)s AND e.user_id=%(user)s)")
         if kind == 'secretariats':
             rows = frappe.db.sql("SELECT s.name AS id,s.title FROM `tabASOUD Secretariat` s WHERE s.company=%(company)s "
                 "AND s.active=1 AND LOCATE(%(needle)s,s.title)>0" + member +

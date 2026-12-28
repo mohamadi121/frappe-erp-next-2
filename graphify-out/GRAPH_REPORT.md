@@ -2224,3 +2224,10 @@ Updated AST only for the directive revision, reminder and access changes; unrela
 Changed source files: 29. Current graph: 12526 nodes, 37250 edges.
 
 - Updated directive issue revision, notification creation, history protection and office-aware retry handling; regressions are authored but not executed.
+
+## Secretariat correspondence: targeted update
+
+Updated AST for formal letters, private files, paged history, output and paired screens; unrelated semantic architecture is preserved.
+Changed source files: 57. Current graph: 12669 nodes, 37329 edges.
+
+- Updated correspondence registration, workflow binding, delivery evidence, authorization and client scope handling; regressions are authored but not executed.

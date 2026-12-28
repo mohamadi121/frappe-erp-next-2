@@ -84,6 +84,8 @@ def submit(company, name, revision, definition, request_key):
             doc.letter_state = 'Review'
         letters._save(doc)
         letters.event(doc, 'ارجاع به گردش کار')
+        on_update(frappe.get_doc('ASOUD Workflow Instance', doc.workflow_instance))
+        doc.reload()
         return doc
 
     return letters.mutate(company, 'correspondence.route', request_key, [name, revision, definition], perform)
@@ -117,6 +119,7 @@ def on_update(instance, method=None):
         return
     doc = frappe.get_doc(letters.DT, source.name, for_update=True)
     if instance.status == 'Completed':
+        # workflow_end.finish inserts its terminal evidence before instance.save.
         require_approved(doc)
         doc.letter_state = 'Approved'
         letters.event(doc, 'تکمیل تأیید نامه؛ شماره رسمی هنوز تخصیص نیافته است.')

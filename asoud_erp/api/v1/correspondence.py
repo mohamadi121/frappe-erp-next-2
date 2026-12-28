@@ -51,3 +51,17 @@ def mark_correspondence_read(company, name):
 @frappe.whitelist(methods=['POST'])
 def archive_correspondence(company, name, revision):
     return success(correspondence.archive(company, name, revision))
+
+
+@frappe.whitelist(methods=['POST'])
+def reply_correspondence(company, name, text, request_key):
+    from asoud_erp.services.correspondence_history import reply
+
+    return success(reply(company, name, text, request_key))
+
+
+@frappe.whitelist(methods=['GET', 'POST'])
+def get_history(company, name, start=0):
+    from asoud_erp.services.correspondence_history import history
+
+    return success(history(company, name, _start(start)))

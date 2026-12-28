@@ -7,7 +7,7 @@ import re
 
 import frappe
 from frappe.model.naming import getseries
-from frappe.utils import get_datetime, getdate, now_datetime, strip_html
+from frappe.utils import get_system_timezone, getdate, now_datetime, strip_html
 
 from asoud_erp.services import secretariat_letter_access as access
 from asoud_erp.services.action_permissions import atomic
@@ -106,7 +106,11 @@ def _date(value, label, timestamp=False):
     try:
         if not isinstance(value, str):
             raise ValueError
-        return get_datetime(value) if timestamp else getdate(value)
+        if timestamp:
+            from asoud_erp.services.directive_paging import site_naive_datetime
+
+            return site_naive_datetime(value, get_system_timezone())
+        return getdate(value)
     except (ValueError, TypeError, OverflowError):
         frappe.throw(label + ' معتبر نیست.')
 
@@ -154,6 +158,8 @@ def save(company, payload, request_key):
         doc.received_on = _date(payload.get('received_on'), 'تاریخ دریافت', True)
         if direction == 'Incoming' and not doc.received_on:
             frappe.throw('تاریخ دریافت نامه وارده را وارد کنید.')
+        if doc.received_on and doc.received_on > now_datetime():
+            frappe.throw('تاریخ دریافت نمی‌تواند در آینده باشد.')
         doc.due_date = _date(payload.get('due_date'), 'مهلت پاسخ')
         rows = payload.get('recipients')
         if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
@@ -169,7 +175,9 @@ def save(company, payload, request_key):
             frappe.throw('حداقل یک گیرنده اصلی انتخاب کنید.')
         doc.set('recipients', [dict(user=row['user'], recipient_type=row['kind']) for row in rows])
         if payload.get('reply_to'):
-            document(company, payload['reply_to'])
+            original = document(company, payload['reply_to'])
+            if original.name == doc.name or original.letter_direction != 'Incoming' or direction != 'Outgoing':
+                frappe.throw('پاسخ باید نامه صادره مرتبط با یک نامه وارده باشد.')
         doc.reply_to = payload.get('reply_to') or None
         _save(doc)
         return doc
@@ -188,9 +196,13 @@ def detail(company, name):
     result = {field: doc.get(field) for field in fields}
     capabilities = {}
     for action in ('registration.' + doc.letter_direction.lower(), 'correspondence.route', 'delivery.receive',
-                   'delivery.send', 'registration.void', 'correspondence.archive', 'correspondence.history.read'):
+                   'delivery.send', 'registration.void', 'correspondence.archive', 'correspondence.history.read',
+                   'attachments.read', 'correspondence.report'):
         try:
-            access.operation(doc, action)
+            if action in ('correspondence.history.read', 'attachments.read', 'correspondence.report'):
+                access.require(company, action)
+            else:
+                access.operation(doc, action)
             capabilities[action] = True
         except (frappe.PermissionError, frappe.ValidationError):
             capabilities[action] = False
@@ -200,6 +212,18 @@ def detail(company, name):
         sender=labels.get(doc.sender) or 'فرستنده', content_text=strip_html(doc.content),
         recipients=[dict(user=row.user, title=labels.get(row.user) or 'گیرنده', kind=row.recipient_type,
                          read_at=row.read_at) for row in doc.recipients], attachments=files, capabilities=capabilities)
+    from asoud_erp.services.directive_paging import site_iso_datetime
+
+    for field in ('received_on', 'registered_on', 'delivered_on'):
+        result[field] = site_iso_datetime(doc.get(field), get_system_timezone())
+    for field, doctype, label in (
+        ('secretariat', 'ASOUD Secretariat', 'title'), ('letter_register', 'ASOUD Secretariat Register', 'register_name'),
+        ('letter_unit', 'Department', 'department_name'),
+    ):
+        result[field + '_title'] = frappe.db.get_value(doctype, doc.get(field), label) if doc.get(field) else None
+    result['party_title'] = frappe.db.get_value(doc.party_type, doc.party_name,
+        {'Customer': 'customer_name', 'Supplier': 'supplier_name', 'Contact': 'full_name'}[doc.party_type])
+    result['can_reply'] = doc.letter_direction == 'Incoming' and doc.letter_state == 'Registered' and access.allowed(company, 'registration.outgoing')
     return result
 
 
@@ -286,6 +310,14 @@ def delivery(company, name, expected, kind, method, occurred_at, note, proof_fil
                 frappe.throw(access.DENIED, frappe.PermissionError)
         label = {'Sent': 'ارسال', 'Received': 'دریافت', 'Failed': 'عدم تحویل'}[kind]
         event(doc, f'{label} — {channel} — {at}: {description or ""}' + ('؛ مدرک تحویل پیوست شد.' if proof_file else ''))
+        if proof_file:
+            # Native immutable event metadata retains the association; public
+            # history strips HTML, so it never reveals private File identifiers.
+            from asoud_erp.services.correspondence_history import writing
+
+            with writing(doc.name):
+                doc.add_comment('Info', '<span data-proof-file="' + html.escape(proof_file, quote=True)
+                    + '">ثبت مدرک تحویل خصوصی</span>')
         doc.delivery_status, doc.delivered_on = kind, at
         _save(doc)
         return doc

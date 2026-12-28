@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 491,
+  "method_count": 515,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -1701,6 +1701,37 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.correspondence.get_history": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.correspondence.get_history",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.correspondence.list_correspondence": {
       "description": null,
       "effectful": false,
@@ -1787,6 +1818,42 @@
         "name": {
           "default": null,
           "name": "name",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.correspondence.reply_correspondence": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.correspondence.reply_correspondence",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "text": {
+          "default": null,
+          "name": "text",
           "required": true,
           "type": null
         }
@@ -12315,6 +12382,591 @@
           "name": "name",
           "required": true,
           "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.archive_letter": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.archive_letter",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.download_attachment": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.download_attachment",
+      "parameters": {
+        "attachment": {
+          "default": null,
+          "name": "attachment",
+          "required": true,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.get_export_page": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.get_export_page",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "filters": {
+          "default": null,
+          "name": "filters",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.get_history": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.get_history",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.get_letter": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.get_letter",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.get_metrics": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.get_metrics",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "secretariat": {
+          "default": null,
+          "name": "secretariat",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.get_options": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.get_options",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "direction": {
+          "default": "Incoming",
+          "name": "direction",
+          "required": false,
+          "type": null
+        },
+        "kind": {
+          "default": null,
+          "name": "kind",
+          "required": true,
+          "type": null
+        },
+        "party_type": {
+          "default": "Contact",
+          "name": "party_type",
+          "required": false,
+          "type": null
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": null
+        },
+        "secretariat": {
+          "default": null,
+          "name": "secretariat",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.get_print_html": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.get_print_html",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.get_report": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.get_report",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "filters": {
+          "default": null,
+          "name": "filters",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.list_letters": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.list_letters",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "filters": {
+          "default": null,
+          "name": "filters",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.record_delivery": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.record_delivery",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "kind": {
+          "default": null,
+          "name": "kind",
+          "required": true,
+          "type": null
+        },
+        "method": {
+          "default": null,
+          "name": "method",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "note": {
+          "default": "",
+          "name": "note",
+          "required": false,
+          "type": null
+        },
+        "occurred_at": {
+          "default": null,
+          "name": "occurred_at",
+          "required": true,
+          "type": null
+        },
+        "proof_file": {
+          "default": null,
+          "name": "proof_file",
+          "required": false,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.register_letter": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.register_letter",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.save_letter": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.save_letter",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "payload": {
+          "default": null,
+          "name": "payload",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.submit_letter": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.submit_letter",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": null
+        },
+        "workflow_name": {
+          "default": null,
+          "name": "workflow_name",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.upload_attachment": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.upload_attachment",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "content_base64": {
+          "default": null,
+          "name": "content_base64",
+          "required": true,
+          "type": null
+        },
+        "filename": {
+          "default": null,
+          "name": "filename",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "purpose": {
+          "default": "attachment",
+          "name": "purpose",
+          "required": false,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.secretariat_correspondence.void_letter": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.secretariat_correspondence.void_letter",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": null
         }
       },
       "pilot": false

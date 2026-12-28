@@ -80,12 +80,18 @@ def detail(company, name):
         due_date=doc.due_date, sender=names.get(doc.sender) or 'فرستنده', attachments=files,
         recipients=[dict(user=row.user, title=names.get(row.user) or 'گیرنده', kind=row.recipient_type,
                          read_at=row.read_at) for row in doc.recipients],
+        can_reply=doc.status in ('Sent', 'Closed') and has_grant(frappe.session.user, company, DOCTYPE, 'write'),
         can_edit=doc.status == 'Draft' and access.participant(doc, frappe.session.user, 'write') and doc.has_permission('write'),
         can_archive=doc.status in ('Sent', 'Closed') and access.participant(doc, frappe.session.user, 'write') and doc.has_permission('write'))
 
 
 def recipients(company, search='', start=0):
     office(company, 'create')
+    return recipient_options(company, search, start)
+
+
+def recipient_options(company, search='', start=0):
+    """Caller has authorized its own correspondence action before this shared query."""
     if not isinstance(search, str) or len(search) > 120 or not 0 <= start <= 1000000:
         frappe.throw('جست‌وجوی گیرنده معتبر نیست.')
     # Batch account/employment eligibility before pagination. These identifiers

@@ -48,6 +48,8 @@ def permission(doc, user=None, permission_type=None, ptype=None, **kwargs):
         allowed = letters.readable(doc, user)
         if action in ('write', 'create'):
             allowed = allowed and letters.allowed(doc.company, 'registration.' + doc.letter_direction.lower(), user)
+        elif action in ('print', 'report', 'export'):
+            allowed = allowed and letters.allowed(doc.company, 'correspondence.report', user)
         elif action not in ('read', 'select', 'print', 'report', 'export'):
             allowed = False
         return None if allowed else False
@@ -169,8 +171,14 @@ def guard_file(doc, method=None):
     from asoud_erp.services import secretariat_letter_access as letters
 
     if letters.formal(target):
-        letters.operation(target, 'registration.' + target.letter_direction.lower())
-        if target.letter_state != 'Draft' or not doc.is_private or method == 'on_trash':
+        from asoud_erp.services.secretariat_letter_files import uploading
+
+        action = uploading(doc)
+        if not doc.is_new() or not action:
+            frappe.throw('پیوست نامه را از عملیات مجاز همان نامه بارگذاری کنید.', frappe.PermissionError)
+        letters.operation(target, action)
+        expected = 'Registered' if action.startswith('delivery.') else 'Draft'
+        if target.letter_state != expected or not doc.is_private or method == 'on_trash':
             frappe.throw(DENIED, frappe.PermissionError)
         if old and any(previous.get(field) != doc.get(field) for field in
                        ('attached_to_doctype', 'attached_to_name', 'file_url', 'is_private', 'owner')):

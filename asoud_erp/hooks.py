@@ -8,6 +8,8 @@ app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
 doc_events = {
+    "Comment": {"validate": "asoud_erp.services.correspondence_history.guard",
+                "on_trash": "asoud_erp.services.correspondence_history.guard"},
     "Note": {"validate": "asoud_erp.services.announcement_access.validate"},
     "ASOUD Internal Communication": {"on_update": "asoud_erp.services.communication_access.notify_communication"},
     "File": {"validate": "asoud_erp.services.communication_access.guard_file",

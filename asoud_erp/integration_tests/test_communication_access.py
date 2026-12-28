@@ -19,6 +19,84 @@ from asoud_erp.services.office_permission_profiles import normalize
 from asoud_erp.services.request_access import file_permission
 
 
+class TestFormalLetters(APITestCase):
+    """Real rows and public services; no mocked authorization or SQL."""
+
+    def setUp(self):
+        super().setUp()
+        frappe.set_user('Administrator')
+        frappe.defaults.set_user_default('company', self.company)
+        frappe.cache.hdel('defaults', 'Administrator')
+        self.old_zones = frappe.conf.get('asoud_secretariat_numbering_office_timezones')
+        frappe.conf.asoud_secretariat_numbering_office_timezones = {self.company: 'Asia/Tehran'}
+        if frappe.db.exists('ASOUD Company Setup', self.company):
+            frappe.db.set_value('ASOUD Company Setup', self.company, 'office_saved', 1)
+        else:
+            _row('ASOUD Company Setup', name=self.company, company=self.company, office_saved=1)
+        self.parent = _row('ASOUD Secretariat', company=self.company, title='نامه آزمایشی',
+                           code=uuid4().hex[:12], active=1, coverage='Company')
+        self.register = _row('ASOUD Secretariat Register', secretariat=self.parent.name,
+                            register_name='دفتر وارده', register_code=uuid4().hex[:12],
+                            register_type='Incoming', is_active=1)
+        self.contact = _row('Contact', first_name='مخاطب', full_name='مخاطب آزمایشی')
+        from asoud_erp.services.secretariat_numbering import _known_period
+
+        year, _, _ = _known_period(self.company)
+        _row('ASOUD Secretariat Numbering Settings', register=self.register.name,
+             company=self.company, jalali_year=year, secretariat_abbreviation=uuid4().hex[:8].upper(),
+             register_abbreviation='IN', separator='/', digit_width=4, start_number=1)
+
+    def tearDown(self):
+        frappe.conf.asoud_secretariat_numbering_office_timezones = self.old_zones
+        super().tearDown()
+        frappe.cache.hdel('defaults', 'Administrator')
+
+    def _draft(self):
+        from asoud_erp.api.v1.secretariat_correspondence import save_letter
+
+        payload = dict(direction='Incoming', secretariat=self.parent.name, register=self.register.name,
+            subject='نامه آزمایشی', content='متن بدون اطلاعات واقعی', party_type='Contact',
+            party_name=self.contact.name, received_on=str(frappe.utils.now_datetime()),
+            recipients=[dict(user=APPROVER_USER, kind='To')])
+        return save_letter(self.company, payload, uuid4().hex)['data']
+
+    def test_registration_replay_void_and_archive_keep_the_number(self):
+        from asoud_erp.api.v1 import secretariat_correspondence as api
+
+        draft = self._draft()
+        self.assertFalse(draft['official_number'])
+        key = uuid4().hex
+        args = dict(company=self.company, name=draft['id'], revision=draft['revision'], request_key=key)
+        registered = api.register_letter(**args)['data']
+        replay = api.register_letter(**args)['data']
+        self.assertEqual(registered['official_number'], replay['official_number'])
+        self.assertEqual(registered['letter_state'], 'Registered')
+        with self.assertRaises(frappe.TimestampMismatchError):
+            api.void_letter(self.company, draft['id'], draft['revision'], 'اشتباه', uuid4().hex)
+        voided = api.void_letter(self.company, draft['id'], registered['revision'], 'اشتباه', uuid4().hex)['data']
+        archived = api.archive_letter(self.company, draft['id'], voided['revision'], uuid4().hex)['data']
+        self.assertEqual(archived['official_number'], registered['official_number'])
+        history = api.get_history(self.company, draft['id'])['data']['items']
+        self.assertTrue(any('ابطال' in row['text'] for row in history))
+        self.assertEqual(api.list_letters(self.company, {'secretariat': self.parent.name, 'state': 'Archived'})['data']['total'], 1)
+        self.assertEqual(api.list_letters(self.company, {'secretariat': self.parent.name, 'view': 'pending_registration'})['data']['total'], 0)
+
+    def test_raw_write_and_foreign_office_do_not_bypass_letter_actions(self):
+        from asoud_erp.api.v1 import secretariat_correspondence as api
+
+        draft = self._draft()
+        doc = frappe.get_doc(access.COMMUNICATION, draft['id'])
+        doc.official_number = 'forged'
+        with self.assertRaises(frappe.PermissionError):
+            doc.save(ignore_permissions=True)
+        with self.assertRaises(frappe.PermissionError):
+            api.get_letter('different-office', draft['id'])
+        frappe.set_user(EMPLOYEE_USER)
+        frappe.defaults.set_user_default('company', self.company)
+        with self.assertRaises(frappe.PermissionError):
+            api.get_letter(self.company, draft['id'])
+
+
 class TestCommunicationAccess(APITestCase):
     def setUp(self):
         super().setUp()
