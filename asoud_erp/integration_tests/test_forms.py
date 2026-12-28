@@ -1019,8 +1019,7 @@ class TestCalendarCompanyScope(APITestCase):
         cls.second = setup_tenancy()["second"]
 
     def test_personal_scope_is_private_and_second_company_is_refused(self):
-        for user in (MANAGER_USER, EMPLOYEE_USER):
-            frappe.defaults.set_user_default('company', self.company, user=user)
+        frappe.defaults.set_user_default('company', self.company, user=MANAGER_USER)
         frappe.set_user(MANAGER_USER)
         calendar.save_personal(company=self.company, payload={
             "id": "1" * 24, "mutation_id": "2" * 24, "kind": "Reminder", "title": "پیگیری آزمایشی",

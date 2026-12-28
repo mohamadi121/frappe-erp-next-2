@@ -1,7 +1,7 @@
 # Graph Report - calendar-backend  (2026-12-29)
 
 ## Corpus Check
-- 1114 files · ~816,342 words
+- 1114 files · ~816,337 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 6 file(s) not represented in the graph (top: (none) 4, .in 1, .lock 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `cabb8e6c`
+- Built from commit: `5544abb3`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -2118,7 +2118,7 @@ Nodes (9): execute(), ensure_insurance_fields(), _field(), ensure_dossier_fields
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `success()` connect `success` to `hr.py`, `user_access.py`, `services/personnel_bank.py`, `automatic_action_metadata.py`, `party.py`, `execute_mutation`, `v1/personnel_file.py`, `stock.py`, `support.py`, `TestOfficePermissionProfiles`, `company`, `transition`, `workflow_operations.py`, `fail`, `form_excel.py`, `services/onboarding.py`, `workflow_runtime.py`, `v1/hiring_orders.py`, `update_personnel`, `.create`, `v1/salary_change_orders.py`, `workflow_user_action.py`, `person_identity.py`, `setup.py`, `services/setup_reset.py`, `json`, `notification_target`, `hr_self_service.py`, `personnel.py`, `list_forms`, `account.py`, `TestRecovery`, `TestSecretariats`, `role_management.py`, `v1/employment_certificates.py`, `organization.py`, `add_request_comment`, `validate_workflow`, `services/first_office_setup.py`, `report.py`, `v1/secretariat_members.py`, `v1/personnel_introduction_letters.py`, `.login`, `workflow_request.py`, `v1/secretariat_coverage.py`, `get_link_options`, `personnel_representation.py`, `hashlib`, `get_attendance`, `save_stage_settings`, `save_stage_routes`, `forms.py`, `auth.py`, `get_request`, `start_workflow_instance`, `paging`, `personnel_documents.py`, `open_tasks.py`, `get_home_summary`, `confirm_receipt`, `payroll.py`, `v1/hr_onboarding.py`, `get_workflow_design`, `_activate_stage`, `pathlib`, `access_profiles.py`, `manifest`, `workflow_task_recovery.py`, `v1/secretariat_workflows.py`, `erp_documents.py`, `insert_workflow_stage`, `TestPersonnelInsuranceCoverage`, `company_access`?**
-  _High betweenness centrality (0.057) - this node is a cross-community bridge._
+  _High betweenness centrality (0.066) - this node is a cross-community bridge._
 - **What connects `PYTHONPATH`, `asoud_erp`, `API route: request` to the rest of the system?**
   _622 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `directives.py` be split into smaller, more focused modules?**
@@ -2127,7 +2127,7 @@ _Questions this graph is uniquely positioned to answer:_
   _High betweenness centrality (0.049) - this node is a cross-community bridge._
 - **Should `hr.py` be split into smaller, more focused modules?**
   _Cohesion score 0.14795008912655971 - nodes in this community are weakly interconnected._
-- **Why does `APITestCase` connect `json` to `directives.py`, `automatic_action_metadata.py`, `valid_pdf_bytes`, `TestRequestList`, `party.py`, `execute_mutation`, `stock.py`, `support.py`, `TestDirectiveStartProgressAndReminders`, `setup_tenancy`, `company`, `transition`, `workflow_operations.py`, `workflow_runtime.py`, `v1/hiring_orders.py`, `record`, `automatic_action_runtime.py`, `.create`, `v1/salary_change_orders.py`, `setup.py`, `services/setup_reset.py`, `.submit_confidential`, `success`, `test_phase_a_acceptance.py`, `notification_target`, `CertificateCase`, `TestRequestVoid`, `hr_self_service.py`, `CommentVisibilityCase`, `list_forms`, `account.py`, `ensure_system_templates`, `TestSecretariats`, `v1/employment_certificates.py`, `organization.py`, `TestAiAssistant`, `add_request_comment`, `validate_workflow`, `report.py`, `make_definition`, `TestPersonnelIdentityForms`, `system_admin.py`, `.day`, `TestWorkflowWait`, `ensure_erpnext_base_data`, `.submit`, `v1/personnel_introduction_letters.py`, `.login`, `get_link_options`, `personnel_representation.py`, `hashlib`, `get_attendance`, `UnlinkedWorkflowAccessTest`, `save_stage_settings`, `test_account_ops.py`, `save_stage_routes`, `forms.py`, `get_request`, `start_workflow_instance`, `phase231_http.py`, `.test_five_documents_role_scope_approval_number_print_and_replay_matrix`, `.submit`, `paging`, `.tearDown`, `TestPartyWriteCompanyScope`, `get_home_summary`, `payroll.py`, `v1/hr_onboarding.py`, `get_workflow_design`, `TestRequestExecution`, `TestResultFormRefusesStageKind`, `_row`, `._executed_request`, `TestFirstOfficeError`, `TestDocumentTemplates`, `manifest`, `workflow_task_recovery.py`, `v1/secretariat_workflows.py`, `TestWorkflowStartPhase3`, `TestSyncReplayPilot`, `TestStageSupplementaryForm`, `erp_documents.py`, `insert_workflow_stage`, `TestApprovalQuorum`?**
-  _High betweenness centrality (0.028) - this node is a cross-community bridge._
+- **Why does `گزارش کارتابل — ۲۸ دسامبر ۲۰۲۶` connect `workflow_task_recovery.py` to `workflow_runtime.py`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
 - **Should `TestPersonnelDocuments` be split into smaller, more focused modules?**
   _Cohesion score 0.10801393728222997 - nodes in this community are weakly interconnected._
