@@ -2,6 +2,8 @@
 
 [ASOUD-ARCH-01](arch01.md)
 
+Personal calendar, display holidays, import preview and source coverage: [calendar](calendar.md).
+
 Office cards and selection: [shared authorised scope and contact validation](offices.md).
 
 General request and document definitions: [batch Excel import/export](form_excel.md).
