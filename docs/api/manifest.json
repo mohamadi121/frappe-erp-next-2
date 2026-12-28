@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 484,
+  "method_count": 485,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -5697,6 +5697,42 @@
         "shift_type": {
           "default": null,
           "name": "shift_type",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.update_shift_end": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_operations.update_shift_end",
+      "parameters": {
+        "assignment": {
+          "default": null,
+          "name": "assignment",
+          "required": true,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "end_date": {
+          "default": null,
+          "name": "end_date",
           "required": true,
           "type": null
         }

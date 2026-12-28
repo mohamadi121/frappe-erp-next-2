@@ -173,6 +173,10 @@ def decide(company, review_id, decision, reason):
     review_access(company)
     if decision not in ("approve", "reject") or not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
         frappe.throw("تصمیم معتبر و دلیل بازبینی (حداکثر ۵۰۰ نویسه) الزامی است.")
+    if decision == "approve":
+        from asoud_erp.services.hr_operations import require
+
+        require(company, "Employee Checkin", "create")
     existing = frappe.db.get_value(RECEIPT, {"name": review_id, "company": company}, "employee")
     if not existing:
         frappe.throw("ثبت حضور در دفتر انتخاب‌شده قابل دسترسی نیست.", frappe.PermissionError)

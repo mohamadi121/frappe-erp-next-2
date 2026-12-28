@@ -299,6 +299,7 @@ _EFFECTFUL_EXACT: frozenset[str] = frozenset(
         "asoud_erp.api.v1.hr_operations.save_exit",
         "asoud_erp.api.v1.hr_operations.create_shift_assignment",
         "asoud_erp.api.v1.hr_operations.update_default_shift",
+        "asoud_erp.api.v1.hr_operations.update_shift_end",
         "asoud_erp.api.v1.hr_operations.save_shift_type",
         "asoud_erp.api.v1.hr.review_report",
         "asoud_erp.api.v1.hr_self_service.review_checkin",

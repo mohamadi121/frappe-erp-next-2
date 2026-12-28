@@ -34,12 +34,14 @@ def access(company):
     report = (can(company, "ASOUD Work Report") and can(company, "ASOUD Work Report", "write")
               and (reviewer_pool(company) or bool(direct_reports(company))))
     return {"hr.shifts": shift, "hr.leave_balances": leave, "hr.checkin_reviews": checkin,
+            "hr.checkin_approve": checkin and can(company, "Employee Checkin", "create"),
             "hr.report_reviews": report,
             "hr.shift_type_create": shift and is_system_admin() and can(company, "Shift Type", "create"),
             "hr.shift_type_write": shift and is_system_admin() and can(company, "Shift Type", "write"),
             "hr.shift_assign": shift and can(company, "Shift Assignment", "create")
             and can(company, "Shift Assignment", "submit"),
-            "hr.shift_default": shift and can(company, "Employee", "write")}
+            "hr.shift_default": shift and can(company, "Employee", "write"),
+            "hr.shift_edit": shift and can(company, "Shift Assignment", "write")}
 
 
 def employee_record(company, employee, action="read"):
@@ -160,6 +162,33 @@ def assign_shift(company, employee, shift_type, start_date, end_date=None):
     return {"name": doc.name}
 
 
+def update_shift_end(company, employee, assignment, end_date):
+    person = employee_record(company, employee)
+    require(company, "Shift Assignment", "write")
+    if not frappe.db.exists("Shift Assignment", {"name": assignment, "employee": employee, "company": company}):
+        frappe.throw("تخصیص شیفت در این دفتر قابل دسترسی نیست.", frappe.PermissionError)
+    doc = frappe.get_doc("Shift Assignment", assignment)
+    doc.check_permission("write")
+    first = getdate(doc.start_date)
+    last = iso_day(end_date)
+    if last < first:
+        frappe.throw("تاریخ پایان نمی‌تواند پیش از شروع باشد.")
+    person = frappe.get_doc("Employee", person.name, for_update=True)
+    doc = frappe.get_doc("Shift Assignment", assignment, for_update=True)
+    if (person.company != company or doc.company != company or doc.employee != employee
+            or doc.docstatus != 1 or doc.status != "Active" or getdate(doc.start_date) != first):
+        frappe.throw("تخصیص فعال تغییر کرده است؛ فهرست را دوباره دریافت کنید.")
+    if frappe.get_all("Shift Assignment", filters={"employee": employee, "company": company,
+                      "name": ["!=", assignment], "docstatus": 1, "status": "Active",
+                      "start_date": ["<=", last]},
+                      or_filters=[["end_date", ">=", first], ["end_date", "is", "not set"]],
+                      pluck="name", limit_page_length=1):
+        frappe.throw("برنامه شیفت با تخصیص فعال دیگری هم‌پوشانی دارد.")
+    doc.end_date = last
+    doc.save()
+    return {"name": doc.name, "end_date": str(doc.end_date)}
+
+
 def default_shift(company, employee, shift_type):
     person = employee_record(company, employee, "write")
     selected_shift(company, shift_type)
@@ -202,7 +231,8 @@ def direct_reports(company):
     managers = [row.name for row in live_employee_links(user, company)]
     if not managers:
         return []
-    eligible = frappe.get_list("Employee", filters={"company": company, "status": "Active",
+    # Technical membership query; the actual report access is checked separately.
+    eligible = frappe.get_all("Employee", filters={"company": company, "status": "Active",
         "reports_to": ["in", managers]}, fields=["name", "user_id"], limit_page_length=0)
     return [row.name for row in eligible if row.user_id != user and row.name not in managers]
 
@@ -219,7 +249,11 @@ def can_review_report(doc):
         return True
     owner = frappe.get_doc("Employee", doc.employee) if doc.employee else None
     superior = _report_superior(owner, doc.company)
-    return bool(superior and superior.user_id == user)
+    if not superior or superior.user_id != user:
+        return False
+    from asoud_erp.services.form_execution.exit import live_employee_links
+
+    return superior.name in {row.name for row in live_employee_links(user, doc.company)}
 
 
 def report_reviews(company, status=None, start=0, length=20):

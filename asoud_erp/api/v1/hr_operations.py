@@ -31,6 +31,11 @@ def create_shift_assignment(company, employee, shift_type, start_date, end_date=
 
 
 @frappe.whitelist(methods=["POST"])
+def update_shift_end(company, employee, assignment, end_date):
+    return success(ops.update_shift_end(company, employee, assignment, end_date))
+
+
+@frappe.whitelist(methods=["POST"])
 def update_default_shift(company, employee, shift_type):
     return success(ops.default_shift(company, employee, shift_type))
 
