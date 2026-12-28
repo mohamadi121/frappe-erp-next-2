@@ -514,7 +514,8 @@ def _final_failure(receipt, instance):
         from asoud_erp.api.v1.workflow_runtime import _notify_user, _users_for_roles
 
         # The requester must learn their request stopped, not only System Managers.
-        recipients = [instance.started_by] + _users_for_roles(["System Manager"])
+        company = _company(instance)
+        recipients = [instance.started_by] + (_users_for_roles(["System Manager"], company) if company else [])
         for user in dict.fromkeys(recipients):
             frappe.db.savepoint("automatic_failure_notice")
             try:

@@ -127,49 +127,72 @@ def _approved_travel(company, employee, day):
     ).limit(1).run())
 
 
-def notifications(company, user, *, limit=3, unread_only=False):
+def workflow_notification_instance(row, user, company=None):
+    """Apply the same current office and document checks for reads and replay."""
     from asoud_erp.api.v1.workflow_runtime import _assert_instance_access
-    from asoud_erp.services.request_access import request_level
+    from asoud_erp.services.open_tasks import instance_office_clause
+
+    if row.for_user != user or row.document_type != "ASOUD Workflow Instance" or not row.document_name:
+        return None
+    params = {"instance": row.document_name}
+    scope = instance_office_clause(user, params, company)
+    if not frappe.db.sql_list(
+        "SELECT name FROM `tabASOUD Workflow Instance` WHERE name=%(instance)s AND " + scope, params
+    ):
+        return None
+    instance = frappe.get_doc("ASOUD Workflow Instance", row.document_name)
+    _assert_instance_access(instance)
+    return instance
+
+
+def notifications(company, user, *, limit=3, unread_only=False):
+    from asoud_erp.api.v1.workflow_runtime import _assert_instance_access, _instance_level_of
+    from asoud_erp.services.open_tasks import instance_office_clause
     from asoud_erp.services.request_access_policy import FULL
 
-    logs = frappe.qb.DocType("Notification Log")
-    req = frappe.qb.DocType("ASOUD Workflow Request")
-    instance_table = frappe.qb.DocType("ASOUD Workflow Instance")
-    entry = frappe.qb.DocType("ASOUD Form Entry")
-    rows = (frappe.qb.from_(logs).join(instance_table).on(logs.document_name == instance_table.name)
-            .left_join(req).on(logs.document_name == req.workflow_instance)
-            .left_join(entry).on((instance_table.reference_doctype == "ASOUD Form Entry")
-                                 & (instance_table.reference_name == entry.name))
-            .select(logs.name, logs.subject, logs.email_content, logs.document_name,
-                    logs.read, logs.creation, req.name.as_("request_name"), entry.owner.as_("entry_owner"))
-            .where((logs.for_user == user) & (logs.document_type == "ASOUD Workflow Instance")
-                   & ((req.company == company) | (req.name.isnull() & (entry.company == company))))
-            .orderby(logs.creation, logs.name, order=Order.desc).limit(401).run(as_dict=True))
-    items, unread, seen, accessible, full_access = [], 0, set(), {}, {}
-    for row in rows[:400]:
-        if row.name in seen:
-            continue
-        seen.add(row.name)
-        if row.document_name not in accessible:
-            instance = frappe.get_doc("ASOUD Workflow Instance", row.document_name)
-            try:
-                _assert_instance_access(instance)
-            except frappe.PermissionError:
-                accessible[row.document_name] = False
-            else:
-                accessible[row.document_name] = True
-        if not accessible[row.document_name]:
-            continue
-        unread += not row.read
-        if len(items) < limit and (not unread_only or not row.read):
-            if row.request_name and row.request_name not in full_access:
-                full_access[row.request_name] = (
-                    request_level(frappe.get_doc("ASOUD Workflow Request", row.request_name), user) == FULL)
-            full = full_access[row.request_name] if row.request_name else row.entry_owner == user
-            items.append({"id": row.name, "instance": row.document_name, "read": bool(row.read),
-                          "creation": str(row.creation), "title": row.subject if full else "رویداد گردش‌کار",
-                          "message": strip_html(row.email_content or "")[:240] if full else ""})
-    return {"items": items, "unread": unread if len(rows) <= 400 else None}
+    params = {"user": user, "batch": 200}
+    scope = instance_office_clause(user, params, company)
+    items, unread, access = [], 0, {}
+    cursor = ""
+    while True:
+        rows = frappe.db.sql(
+            """SELECT n.name, n.subject, n.email_content, n.document_name, n.`read`, n.creation
+               FROM `tabNotification Log` n
+               WHERE n.for_user=%(user)s AND n.document_type='ASOUD Workflow Instance'
+                 AND n.document_name IN (
+                     SELECT name FROM `tabASOUD Workflow Instance` WHERE """ + scope + ") " + cursor
+            + " ORDER BY n.creation DESC, n.name DESC LIMIT %(batch)s",
+            params, as_dict=True,
+        )
+        for row in rows:
+            if row.document_name not in access:
+                before = len(frappe.local.message_log)
+                try:
+                    instance = frappe.get_doc("ASOUD Workflow Instance", row.document_name)
+                    _assert_instance_access(instance)
+                    full = _instance_level_of(instance) == FULL
+                except (frappe.DoesNotExistError, frappe.PermissionError):
+                    del frappe.local.message_log[before:]
+                    access[row.document_name] = False, False
+                else:
+                    access[row.document_name] = True, full
+            allowed, full = access[row.document_name]
+            if not allowed:
+                continue
+            unread += not row.read
+            if len(items) < limit and (not unread_only or not row.read):
+                items.append({
+                    "id": row.name, "instance": row.document_name, "read": bool(row.read),
+                    "creation": str(row.creation), "title": row.subject if full else "رویداد گردش‌کار",
+                    "message": strip_html(row.email_content or "")[:240] if full else "",
+                })
+        if len(rows) < params["batch"]:
+            break
+        params.update(creation=rows[-1].creation, name=rows[-1].name)
+        cursor = " AND (n.creation < %(creation)s OR (n.creation = %(creation)s AND n.name < %(name)s))"
+        if len(items) >= limit:
+            cursor += " AND n.`read`=0"
+    return {"items": items, "unread": unread}
 
 
 def overview(company):

@@ -35,6 +35,7 @@ def aar(monkeypatch):
          "asoud_erp.services.request_link_values"])
     module = importlib.import_module("asoud_erp.services.automatic_action_runtime")
     runtime = importlib.import_module("asoud_erp.api.v1.workflow_runtime")
+    monkeypatch.setattr(module, "_company", lambda instance: "WP")
     yield module, site, runtime
     restore()
 
@@ -59,7 +60,7 @@ def _notified(site):
 
 def test_final_failure_notifies_the_initiator(aar, monkeypatch):
     module, site, runtime = aar
-    monkeypatch.setattr(runtime, "_users_for_roles", lambda roles: ["sm@example.com"])
+    monkeypatch.setattr(runtime, "_users_for_roles", lambda roles, company: ["sm@example.com"] if company == "WP" else [])
     instance = _instance(site, "initiator@example.com")
     receipt = _receipt(site)
     module._final_failure(receipt, instance)
@@ -71,7 +72,7 @@ def test_final_failure_notifies_the_initiator(aar, monkeypatch):
 
 def test_final_failure_notifies_initiator_even_without_system_managers(aar, monkeypatch):
     module, site, runtime = aar
-    monkeypatch.setattr(runtime, "_users_for_roles", lambda roles: [])
+    monkeypatch.setattr(runtime, "_users_for_roles", lambda roles, company: [])
     instance = _instance(site, "initiator@example.com")
     receipt = _receipt(site)
     module._final_failure(receipt, instance)

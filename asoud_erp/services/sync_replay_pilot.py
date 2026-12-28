@@ -130,10 +130,9 @@ def _ack_notification(values, historical):
     name = values.get("notification")
     if not isinstance(name, str) or not name or historical.get("name") != name or historical.get("read") is not True:
         return None
-    # Same visibility predicate as list_my_workflow_notifications. No title,
-    # source office, linked workflow, identifier, or historical data is sent.
-    if not frappe.db.exists("Notification Log", {
-        "name": name, "for_user": frappe.session.user, "document_type": "ASOUD Workflow Instance",
-    }):
+    from asoud_erp.services.daily_work import workflow_notification_instance
+
+    log = frappe.get_doc("Notification Log", name)
+    if not workflow_notification_instance(log, frappe.session.user):
         return None
     return success({"read": True}, meta={"replay": "acknowledgement"})

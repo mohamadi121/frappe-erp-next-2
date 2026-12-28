@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Use current office and workflow access for notification lists, unread totals and replay.
+- Isolate calendar reminder failures so other due reminders can still be dispatched.
+
 - HR dashboard returns existing office-scoped salary capability flags; the document privacy integration fixtures now link salary snapshots to genuine employees instead of bypassing employee guards.
 
 - Repair CI regressions after explicit access rollout: keep historical form

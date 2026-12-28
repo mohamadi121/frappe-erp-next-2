@@ -411,24 +411,51 @@ def import_official(payload):
 
 def dispatch_reminders():
     """Native in-app Notification Log only; not a workflow task or mobile push."""
-    records = frappe.db.sql('''select s.name from `tabASOUD Calendar Scope` s
-        inner join `tabEvent` e on e.name=s.event
-        where s.active=1 and s.kind='Reminder' and e.status='Open' and e.starts_on <= %s
-        and (s.notified_version is null or s.notified_version != e.modified)
-        order by e.starts_on limit 200''', (now_datetime(),), as_dict=True)
-    for record in records:
-        scope = frappe.get_doc(SCOPE, record.name, for_update=True)
-        event = frappe.get_doc('Event', scope.event, for_update=True)
-        if (not scope.active or event.status != 'Open' or get_datetime(event.starts_on) > now_datetime()
-                or str(scope.notified_version) == str(event.modified)):
-            continue
-        if event.owner != scope.user or not company_access(scope.company, scope.user) or not frappe.db.get_value('User', scope.user, 'enabled'):
-            continue
-        frappe.get_doc(dict(doctype='Notification Log', for_user=scope.user, type='Alert',
-            subject=escape(event.subject), document_type='Event', document_name=event.name,
-            from_user=scope.user)).insert(ignore_permissions=True)
-        scope.notified_version = event.modified
-        store(scope)
+    current = now_datetime()
+    params = {"current": current}
+    cursor = ""
+    sent = 0
+    while sent < 200:
+        records = frappe.db.sql(
+            """SELECT s.name, e.starts_on FROM `tabASOUD Calendar Scope` s
+               INNER JOIN `tabEvent` e ON e.name=s.event
+               INNER JOIN `tabUser` u ON u.name=s.user AND u.enabled=1
+               WHERE s.active=1 AND s.kind='Reminder' AND e.status='Open'
+                 AND e.owner=s.user AND e.starts_on <= %(current)s
+                 AND (s.notified_version IS NULL OR s.notified_version != e.modified)"""
+            + cursor + " ORDER BY e.starts_on, s.name LIMIT 200",
+            params, as_dict=True,
+        )
+        for record in records:
+            frappe.db.savepoint("calendar_reminder")
+            try:
+                sent += _dispatch_reminder(record.name, current)
+            except Exception:
+                frappe.db.rollback(save_point="calendar_reminder")
+                frappe.logger("asoud.calendar").warning("Could not dispatch a calendar reminder")
+            if sent == 200:
+                return
+        if len(records) < 200:
+            return
+        params.update(start=records[-1].starts_on, name=records[-1].name)
+        cursor = " AND (e.starts_on > %(start)s OR (e.starts_on = %(start)s AND s.name > %(name)s))"
+
+
+def _dispatch_reminder(name, current):
+    scope = frappe.get_doc(SCOPE, name, for_update=True)
+    event = frappe.get_doc("Event", scope.event, for_update=True)
+    if (not scope.active or scope.kind != "Reminder" or event.status != "Open"
+            or get_datetime(event.starts_on) > current or str(scope.notified_version) == str(event.modified)):
+        return False
+    if (event.owner != scope.user or not company_access(scope.company, scope.user)
+            or not frappe.db.get_value("User", scope.user, "enabled")):
+        return False
+    frappe.get_doc(dict(doctype="Notification Log", for_user=scope.user, type="Alert",
+        subject=escape(event.subject), document_type="Event", document_name=event.name,
+        from_user=scope.user)).insert(ignore_permissions=True)
+    scope.notified_version = event.modified
+    store(scope)
+    return True
 
 
 def refresh_official_holidays():

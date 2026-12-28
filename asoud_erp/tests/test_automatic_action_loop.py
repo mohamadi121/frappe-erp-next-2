@@ -106,7 +106,7 @@ def env(monkeypatch):
     monkeypatch.setattr(aar, "perform", lambda receipt, instance, config, company: {})
     monkeypatch.setattr(aar, "identity", lambda company: contextlib.nullcontext("svc@example.com"))
     monkeypatch.setattr(rt, "_notify_user", lambda *a, **k: None)
-    monkeypatch.setattr(rt, "_users_for_roles", lambda roles: [])
+    monkeypatch.setattr(rt, "_users_for_roles", lambda roles, company: [])
     yield types.SimpleNamespace(site=site, rt=rt, aar=aar)
     restore()
 

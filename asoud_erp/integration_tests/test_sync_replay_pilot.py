@@ -109,9 +109,12 @@ class TestSyncReplayPilot(APITestCase):
         self.assertEqual(frappe.db.count(pilot.DEFINITION, {'workflow_title': self.key}), 1)
 
     def test_notification_acknowledgement_is_small_and_respects_recipient(self):
+        task = self.prepare_action()
+        instance = frappe.db.get_value('ASOUD Workflow Task', task, 'workflow_instance')
+        frappe.set_user('Administrator')
         note = frappe.get_doc({
             'doctype': 'Notification Log', 'subject': self.key, 'for_user': EMPLOYEE_USER,
-            'document_type': 'ASOUD Workflow Instance', 'type': 'Alert',
+            'document_type': 'ASOUD Workflow Instance', 'document_name': instance, 'type': 'Alert',
         }).insert(ignore_permissions=True)
         values = {'notification': note.name}
         frappe.set_user(EMPLOYEE_USER)
@@ -122,7 +125,11 @@ class TestSyncReplayPilot(APITestCase):
         self.assertEqual(again['data'], {'read': True})
         self.assertEqual(again['meta']['replay'], 'acknowledgement')
         self.assertEqual(frappe.db.get_value('Notification Log', note.name, 'read'), 0)
-        frappe.db.set_value('Notification Log', note.name, 'for_user', ACCOUNTANT_USER)
+        frappe.db.set_value('Notification Log', note.name, 'document_name', None)
+        self.assertEqual(self.run_pilot(NOTIFICATION, values)['error']['code'], 'REPLAY_RESULT_UNAVAILABLE')
+        frappe.db.set_value('Notification Log', note.name, {
+            'for_user': ACCOUNTANT_USER, 'document_name': instance,
+        })
         self.assertEqual(self.run_pilot(NOTIFICATION, values)['error']['code'], 'REPLAY_RESULT_UNAVAILABLE')
         self.assertEqual(self.snapshot(), before)
 

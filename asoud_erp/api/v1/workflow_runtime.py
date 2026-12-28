@@ -725,7 +725,7 @@ def _execute_system_action(instance, stage, config: dict) -> tuple[str, str | No
     action = config.get("action_type")
     context = _action_context(instance)
     if action == "Send Notification":
-        users = _users_for_roles(config.get("target_roles") or [])
+        users = _scoped_role_users(config.get("target_roles") or [], instance)
         if config.get("notify_initiator"):
             users.append(instance.started_by)
         message = render_placeholders(config.get("message") or "", context)
@@ -814,7 +814,7 @@ def _run_system_action(instance, stage, config: dict, source_task=None) -> None:
     instance.status = "Failed"
     instance.completed_on = now_datetime()
     instance.save(ignore_permissions=True)
-    for user in _users_for_roles(["System Manager"]):
+    for user in _scoped_role_users(["System Manager"], instance):
         _notify_user(
             user,
             _("Workflow automatic action failed: {0}").format(stage.stage_title),
@@ -1398,73 +1398,28 @@ def get_workflow_instance_summaries(names) -> dict:
 
 @frappe.whitelist()
 def list_my_workflow_notifications(unread_only: int | str = 0, company: str | None = None) -> dict:
+    from asoud_erp.services.daily_work import notifications
+    from asoud_erp.services.request_access import require_company
+
     _require_signed_in()
     if company is not None:
-        from asoud_erp.services.daily_work import notifications
-        from asoud_erp.services.request_access import require_company
-
         require_company(company)
-        result = notifications(company, frappe.session.user, limit=200,
-                               unread_only=str(unread_only).lower() in {"1", "true"})
-        rows = [{"name": row["id"], "subject": row["title"], "email_content": row["message"],
-                 "document_name": row["instance"], "read": int(row["read"]), "creation": row["creation"]}
-                for row in result["items"]]
-        return success(rows, meta={"total": len(rows), "unread": result["unread"]})
-    filters = {
-        "for_user": frappe.session.user,
-        "document_type": "ASOUD Workflow Instance",
-    }
-    from asoud_erp.services.open_tasks import instance_office_clause
-
-    params = {}
-    office_scope = instance_office_clause(frappe.session.user, params)
-    filters["document_name"] = ["in", frappe.db.sql_list(
-        "SELECT name FROM `tabASOUD Workflow Instance` WHERE " + office_scope, params) or [""]]
-    rows = frappe.get_all(
-        "Notification Log",
-        filters=filters,
-        fields=[
-            "name",
-            "subject",
-            "email_content",
-            "document_name",
-            "read",
-            "creation",
-        ],
-        order_by="creation desc",
-        limit_page_length=0,
-    )
-    visible, checked, unread = [], {}, 0
-    only_unread = str(unread_only).lower() in {"1", "true"}
-    for row in rows:
-        if row.document_name not in checked:
-            instance = frappe.get_doc("ASOUD Workflow Instance", row.document_name)
-            try:
-                _assert_instance_access(instance)
-            except frappe.PermissionError:
-                checked[row.document_name] = False, False
-            else:
-                checked[row.document_name] = True, _instance_level_of(instance) == "FULL"
-        allowed, full = checked[row.document_name]
-        if not allowed:
-            continue
-        unread += not row.read
-        if len(visible) < 200 and (not only_unread or not row.read):
-            if not full:
-                row.subject, row.email_content = "رویداد گردش‌کار", ""
-            visible.append(row)
-    return success(visible, meta={"total": len(visible), "unread": unread})
+    result = notifications(company, frappe.session.user, limit=200,
+                           unread_only=str(unread_only).lower() in {"1", "true"})
+    rows = [{"name": row["id"], "subject": row["title"], "email_content": row["message"],
+             "document_name": row["instance"], "read": int(row["read"]), "creation": row["creation"]}
+            for row in result["items"]]
+    return success(rows, meta={"total": len(rows), "unread": result["unread"]})
 
 
 @frappe.whitelist(methods=["POST"])
 def mark_workflow_notification_read(notification: str) -> dict:
+    from asoud_erp.services.daily_work import workflow_notification_instance
+
+    _require_signed_in()
     doc = frappe.get_doc("Notification Log", notification)
-    if doc.for_user != frappe.session.user:
-        frappe.throw(_("این اعلان متعلق به کاربر دیگری است."), frappe.PermissionError)
-    if doc.document_type != "ASOUD Workflow Instance":
-        frappe.throw(_("اعلان گردش‌کار نامعتبر است."))
-    if doc.document_name and frappe.db.exists("ASOUD Workflow Instance", doc.document_name):
-        _assert_instance_access(frappe.get_doc("ASOUD Workflow Instance", doc.document_name))
+    if not workflow_notification_instance(doc, frappe.session.user):
+        frappe.throw(_("اعلان در دسترس نیست."), frappe.PermissionError)
     doc.read = 1
     doc.save(ignore_permissions=True)
     return success({"name": doc.name, "read": True})
