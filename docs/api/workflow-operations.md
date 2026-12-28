@@ -61,3 +61,19 @@ filters applied before paging and do not mutate official status. Task `status=An
 selects all existing task statuses. `can_act` is an additive boolean, distinct
 from read permission. `due` is an additional stable sort order. Existing status
 values and default view remain unchanged.
+
+Lists add `filters` (object or JSON object) with `priority`, `date_from`,
+`date_to`, `due_from`, `due_to`, `status`; dates are canonical ISO dates and bounds
+are inclusive. Text search normalizes Arabic/Persian letter variants, ZWNJ and
+Persian/Arabic digits on both SQL values and input. `document_type=form:<id>`
+filters the stable ASOUD Form identity, including referenced request entries.
+`document_catalog` contains published revision titles (`key,label,module`) for
+the authorized candidate set, independently of the visible page. Summary fields
+`document_type_key`, `document_type_label`, `started_by_name` and
+`current_assignee_names` are additive; original identifier fields remain intact.
+
+`keyset=1` opts into `next_cursor=after:<record-name>`; pass that as `cursor` on
+the next call. The anchor must remain in the currently authorized and filtered
+ordered set. New insertions before the anchor do not shift page boundaries; a
+removed/revoked anchor causes an explicit refresh error. Legacy numeric `start`
+paging is unchanged. History and notifications use their timestamp/name cursors.

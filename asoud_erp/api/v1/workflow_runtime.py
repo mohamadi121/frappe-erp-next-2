@@ -1117,6 +1117,47 @@ def _require_signed_in() -> None:
         frappe.throw(_("برای مشاهدهٔ کارتابل باید وارد حساب شوید."), frappe.PermissionError)
 
 
+def _instance_form_types(instances):
+    """Batch published form metadata for already-authorized workflow references."""
+    direct = {row.reference_name: row.name for row in instances
+              if row.reference_doctype == "ASOUD Form Entry" and row.reference_name}
+    requests = {row.reference_name: row.name for row in instances
+                if row.reference_doctype == "ASOUD Workflow Request" and row.reference_name}
+    fields = ["name", "form", "revision", "reference_name"]
+    entries = frappe.get_all("ASOUD Form Entry", filters={"name": ["in", list(direct)]},
+                             fields=fields, limit_page_length=0) if direct else []
+    if requests:
+        entries += frappe.get_all("ASOUD Form Entry", filters={
+            "reference_doctype": "ASOUD Workflow Request", "reference_name": ["in", list(requests)]},
+            fields=fields, order_by="creation asc, name asc", limit_page_length=0)
+    revisions = {row.name: json.loads(row.schema_json or "{}") for row in frappe.get_all(
+        "ASOUD Form Revision", filters={"name": ["in", list({row.revision for row in entries if row.revision})]},
+        fields=["name", "schema_json"], limit_page_length=0)} if entries else {}
+    result = {}
+    for entry in entries:
+        instance = direct.get(entry.name) or requests.get(entry.reference_name)
+        schema = revisions.get(entry.revision, {})
+        if instance and entry.form and schema.get("title"):
+            result[instance] = {"document_type_key": "form:" + entry.form,
+                                "document_type_label": schema["title"], "module": schema.get("module", "")}
+    return result
+
+
+def _document_catalog(names):
+    if not names:
+        return []
+    instances = frappe.get_all("ASOUD Workflow Instance", filters={"name": ["in", names]},
+        fields=["name", "reference_doctype", "reference_name"], limit_page_length=0)
+    forms = _instance_form_types(instances)
+    catalog = {row["document_type_key"]: {"key": row["document_type_key"],
+        "label": row["document_type_label"], "module": row["module"]} for row in forms.values()}
+    return sorted(catalog.values(), key=lambda row: (row["label"], row["key"]))
+
+
+def _form_instance_filter():
+    return "((reference_doctype='ASOUD Form Entry' AND reference_name IN (SELECT name FROM `tabASOUD Form Entry` WHERE form=%(form)s)) OR (reference_doctype='ASOUD Workflow Request' AND reference_name IN (SELECT reference_name FROM `tabASOUD Form Entry` WHERE reference_doctype='ASOUD Workflow Request' AND form=%(form)s)))"
+
+
 def _instance_summaries(names) -> list[dict]:
     """`_instance_summary` for many instances with four queries instead of three per row."""
     if not names:
@@ -1148,6 +1189,11 @@ def _instance_summaries(names) -> list[dict]:
     ):
         assignees.setdefault(row.workflow_instance, []).append(row.assigned_to)
     end_outcomes = _end_outcomes(names)
+    form_types = _instance_form_types(list(instances.values()))
+    users = set().union(*[set(values) for values in assignees.values()]) if assignees else set()
+    users.update(row.started_by for row in instances.values() if row.started_by)
+    people = {row.name: row.full_name for row in frappe.get_all("User", filters={"name": ["in", list(users)]},
+        fields=["name", "full_name"], limit_page_length=0)} if users else {}
     summaries = []
     for name in names:
         row = instances[name]
@@ -1156,6 +1202,9 @@ def _instance_summaries(names) -> list[dict]:
             stage = stage_for(row, row.current_stage)
             stage_title = stage.stage_title if stage else None
         summaries.append({
+            **form_types.get(name, {}),
+            "started_by_name": people.get(row.started_by) or "درخواست‌کننده",
+            "current_assignee_names": [people.get(user) or "مسئول اقدام" for user in dict.fromkeys(assignees.get(name, []))],
             "name": row.name,
             "subject": row.subject,
             "status": row.status,
@@ -1197,7 +1246,72 @@ def _workflow_query(query):
         return ''
     if not isinstance(query, str) or len(query) > 200:
         frappe.throw('عبارت جست‌وجو باید متن و حداکثر ۲۰۰ نویسه باشد.')
-    return query.strip()
+    from asoud_erp.api.v1.workflow_request import _workspace_search
+
+    return _workspace_search(query).strip()
+
+
+def _normalized_search_sql(expression):
+    pairs = [("ي", "ی"), ("ى", "ی"), ("ك", "ک"), ("\u200c", " "), ("ـ", "")]
+    pairs += list(zip("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+    for old, new in pairs:
+        expression = f"REPLACE({expression}, '{old}', '{new}')"
+    return f"LOWER({expression})"
+
+
+def _cartable_filters(filters, params, *, task=False):
+    if isinstance(filters, str):
+        try:
+            filters = json.loads(filters)
+        except ValueError:
+            frappe.throw("فیلترهای کارتابل معتبر نیست.")
+    filters = filters or {}
+    if not isinstance(filters, dict) or set(filters) - {"priority", "date_from", "date_to", "due_from", "due_to", "status"}:
+        frappe.throw("فیلترهای کارتابل معتبر نیست.")
+    clauses = []
+    for lower, upper in (("date_from", "date_to"), ("due_from", "due_to")):
+        for key in (lower, upper):
+            value = filters.get(key)
+            if value:
+                if not isinstance(value, str) or len(value) != 10:
+                    frappe.throw("تاریخ فیلتر معتبر نیست.")
+                try:
+                    params[key] = getdate(value)
+                except (ValueError, TypeError):
+                    frappe.throw("تاریخ فیلتر معتبر نیست.")
+                column = ("assigned_on" if task else "started_on") if key.startswith("date") else (
+                    "due_on" if task else "(SELECT MIN(t.due_on) FROM `tabASOUD Workflow Task` t WHERE t.workflow_instance=`tabASOUD Workflow Instance`.name AND t.status='Open')")
+                clauses.append(f"DATE({column}) {'>=' if key == lower else '<='} %({key})s")
+        if lower in params and upper in params and params[lower] > params[upper]:
+            frappe.throw("شروع بازه نمی‌تواند پس از پایان آن باشد.")
+    if filters.get("priority"):
+        priorities = {"Low": 1, "Normal": 2, "High": 3, "Urgent": 4}
+        if filters["priority"] not in priorities:
+            frappe.throw("اولویت فیلتر معتبر نیست.")
+        params["priority_filter"] = priorities[filters["priority"]]
+        if task:
+            clauses.append("workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE " + _request_priority("`tabASOUD Workflow Instance`") + "=%(priority_filter)s)")
+        else:
+            clauses.append(_request_priority("`tabASOUD Workflow Instance`") + "=%(priority_filter)s")
+    if filters.get("status"):
+        if filters["status"] not in {"Running", "Completed", "Rejected", "Cancelled", "Failed"}:
+            frappe.throw("وضعیت فیلتر معتبر نیست.")
+        params["instance_status"] = filters["status"]
+        clauses.append("workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE status=%(instance_status)s)"
+                       if task else "status=%(instance_status)s")
+    return " AND " + " AND ".join(clauses) if clauses else ""
+
+
+def _cartable_start(rows, start, cursor):
+    if cursor is None:
+        return start
+    if not isinstance(cursor, str) or not cursor.startswith("after:") or len(cursor) > 146:
+        frappe.throw("نشانگر صفحه معتبر نیست.")
+    anchor = cursor[6:]
+    for index, row in enumerate(rows):
+        if row.name == anchor:
+            return index + 1
+    frappe.throw("مرجع صفحه تغییر کرده یا دسترسی آن لغو شده است؛ فهرست را تازه کنید.")
 
 
 def _cartable_view(view):
@@ -1242,7 +1356,7 @@ def _request_priority(instance_table):
 
 @frappe.whitelist()
 def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=None, all_offices=False,
-                           cartable_counts=False, query="", document_type=None, sort_order="newest", view=None) -> dict:
+                           cartable_counts=False, query="", document_type=None, sort_order="newest", view=None, filters=None, keyset=False, cursor=None) -> dict:
     """Open/closed workflow tasks assigned to the current user.
 
     `paged=1` returns `{items, next_cursor}` with `meta.total`; without it the legacy list
@@ -1276,6 +1390,9 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     if document_type == "__no_document__":
         where += (" AND (COALESCE(workflow_instance,'')='' OR workflow_instance IN "
                   "(SELECT name FROM `tabASOUD Workflow Instance` WHERE COALESCE(reference_doctype,'')=''))")
+    elif document_type and document_type.startswith("form:"):
+        params["form"] = document_type[5:]
+        where += " AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE " + _form_instance_filter() + ")"
     elif document_type:
         params["document_type"] = document_type
         where += (" AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` "
@@ -1291,10 +1408,11 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     query = _workflow_query(query)
     if query:
         params['query'] = '%' + query + '%'
-        where += (" AND (task_title LIKE %(query)s OR name LIKE %(query)s OR workflow_instance IN "
-                  "(SELECT name FROM `tabASOUD Workflow Instance` WHERE subject LIKE %(query)s "
-                  "OR name LIKE %(query)s OR reference_doctype LIKE %(query)s OR name IN "
-                  "(SELECT workflow_instance FROM `tabASOUD Workflow Task` WHERE assigned_to LIKE %(query)s)))")
+        where += (f" AND ({_normalized_search_sql('task_title')} LIKE %(query)s OR {_normalized_search_sql('name')} LIKE %(query)s OR workflow_instance IN "
+                  f"(SELECT name FROM `tabASOUD Workflow Instance` WHERE {_normalized_search_sql('subject')} LIKE %(query)s "
+                  f"OR {_normalized_search_sql('name')} LIKE %(query)s OR {_normalized_search_sql('reference_doctype')} LIKE %(query)s OR name IN "
+                  f"(SELECT workflow_instance FROM `tabASOUD Workflow Task` WHERE {_normalized_search_sql('assigned_to')} LIKE %(query)s)))")
+    where += _cartable_filters(filters, params, task=True)
     start = max(0, int(start))
     select = (
         "SELECT name, workflow_instance, workflow_stage, task_title, status, action, assigned_on, completed_on, "
@@ -1310,16 +1428,22 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     visible = (open_tasks.actionable_rows(candidates, user) if status == "Open" or view in {"mine", "overdue", "drafts"}
                else open_tasks.visible_rows(candidates, user))
     total = len(visible)
+    start = _cartable_start(visible, start, cursor)
     page, cursor = lookahead_page(start, visible[start:start + TASK_PAGE + 1], TASK_PAGE)
+    if _is_paged(keyset) and cursor:
+        cursor = "after:" + page[-1].name
     items = frappe.db.sql(select + " AND name IN %(page)s ORDER BY " + order,
         {**params, "page": tuple(row.name for row in page)}, as_dict=True) if page else []
     open_rows = [row for row in visible if row.get("status") == "Open"]
-    actionable_names = {row.name for row in open_tasks.actionable_rows(open_rows, user)}
+    actionable_names = {row.name for row in (open_rows if status == "Open" or view in {"mine", "overdue", "drafts"}
+                                            else open_tasks.actionable_rows(open_rows, user))}
     for item in items:
         item["can_act"] = item.name in actionable_names
     _mark_followups(items)
     if _is_paged(paged):
         data = dict(items=items, next_cursor=cursor, total=total)
+        if start == 0 and not document_type:
+            data["document_catalog"] = _document_catalog(list({row.workflow_instance for row in visible if row.workflow_instance}))
         if start == 0 and _is_paged(cartable_counts):
             data['cartable_counts'] = open_tasks.cartable_counts(user, company=office)
         return success(data, meta={"total": total})
@@ -1328,7 +1452,7 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
 
 @frappe.whitelist()
 def list_my_workflow_instances(status: str | None = None, start=0, paged=False, company=None,
-                               all_offices=False, query="", document_type=None, sort_order="newest", view=None) -> dict:
+                               all_offices=False, query="", document_type=None, sort_order="newest", view=None, filters=None, keyset=False, cursor=None) -> dict:
     """Workflow instances started by the current user, with the same paging contract as
     `list_my_workflow_tasks`: access is filtered in SQL, `next_cursor` is null on the last
     visible page and `meta.total` counts all visible rows in paged mode.
@@ -1353,15 +1477,19 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False, 
     where += " AND " + open_tasks.instance_office_clause(frappe.session.user, params, office)
     if document_type == "__no_document__":
         where += " AND COALESCE(reference_doctype,'')=''"
+    elif document_type and document_type.startswith("form:"):
+        params["form"] = document_type[5:]
+        where += " AND " + _form_instance_filter()
     elif document_type:
         params["document_type"] = document_type
         where += " AND reference_doctype=%(document_type)s"
     query = _workflow_query(query)
     if query:
         params['query'] = '%' + query + '%'
-        where += (" AND (subject LIKE %(query)s OR name LIKE %(query)s OR reference_doctype LIKE %(query)s "
+        where += (f" AND ({_normalized_search_sql('subject')} LIKE %(query)s OR {_normalized_search_sql('name')} LIKE %(query)s OR {_normalized_search_sql('reference_doctype')} LIKE %(query)s "
                   "OR name IN (SELECT workflow_instance FROM `tabASOUD Workflow Task` "
-                  "WHERE assigned_to LIKE %(query)s OR task_title LIKE %(query)s))")
+                  f"WHERE {_normalized_search_sql('assigned_to')} LIKE %(query)s OR {_normalized_search_sql('task_title')} LIKE %(query)s))")
+    where += _cartable_filters(filters, params)
     start = max(0, int(start))
     deadline = ("(SELECT MIN(t.due_on) FROM `tabASOUD Workflow Task` t "
                 "WHERE t.workflow_instance=`tabASOUD Workflow Instance`.name AND t.status='Open')")
@@ -1374,12 +1502,18 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False, 
         "SELECT name, name AS workflow_instance FROM `tabASOUD Workflow Instance` WHERE " + where +
         " ORDER BY " + order, params, as_dict=True)
     visible = open_tasks.visible_rows(candidates, frappe.session.user)
+    start = _cartable_start(visible, start, cursor)
     names = [row.name for row in visible]
     total = len(names)
     names, cursor = lookahead_page(start, names[start:start + INSTANCE_PAGE + 1], INSTANCE_PAGE)
+    if _is_paged(keyset) and cursor:
+        cursor = "after:" + names[-1]
     rows = _instance_summaries(names)
     if _is_paged(paged):
-        return success(dict(items=rows, next_cursor=cursor, total=total), meta={"total": total})
+        data = dict(items=rows, next_cursor=cursor, total=total)
+        if start == 0 and not document_type:
+            data["document_catalog"] = _document_catalog([row.name for row in visible])
+        return success(data, meta={"total": total})
     return success(rows, meta={"total": len(rows)})
 
 
@@ -1476,10 +1610,10 @@ def get_workflow_instance_summaries(names) -> dict:
 @frappe.whitelist()
 def list_my_workflow_notifications(unread_only: int | str = 0, company: str | None = None,
                                    paged=False, cursor=None) -> dict:
+    _require_signed_in()
     from asoud_erp.services.daily_work import notifications, workflow_notification_instance
     from asoud_erp.services.request_access import require_company
 
-    _require_signed_in()
     if company:
         require_company(company)
     before = None

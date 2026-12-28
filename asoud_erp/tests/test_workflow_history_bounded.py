@@ -19,6 +19,11 @@ def world(monkeypatch):
 
 def test_workflow_history_is_bounded_and_chronological(world):
     site = world.site
+    site.user = "u@example.com"
+    site.add("User", site.user, enabled=1, user_type="System User")
+    site.add("Company", "History Office", owner=site.user)
+    site.add("ASOUD Workflow Definition", "DEF-H", company="History Office")
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-H", started_by=site.user)
     for i in range(250):
         site.add("ASOUD Workflow Activity", f"ACT-{i:03d}", workflow_instance="WFI-1",
                  actor="u@example.com", action="Approve",
