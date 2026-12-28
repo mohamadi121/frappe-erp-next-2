@@ -172,9 +172,9 @@ def _notification_instance_level(instance, user):
 
 def notification_target(row, user, company=None):
     """Resolve an existing native log through the source document's current ACL."""
+    from asoud_erp.services.communication_access import office, participant
     from asoud_erp.services.request_access import company_access, request_level
     from asoud_erp.services.request_access_policy import FULL, NONE
-    from asoud_erp.services.communication_access import office, participant
 
     if (row.for_user != user or user == "Guest" or not row.document_type or not row.document_name
             or not frappe.db.get_value("User", user, "enabled")):
@@ -353,6 +353,7 @@ def overview(company):
 
 def mark_notifications_read(company, cutoff=None, cursor=None):
     from frappe.utils import get_datetime, now_datetime
+
     from asoud_erp.services.communication_access import office
 
     user = frappe.session.user

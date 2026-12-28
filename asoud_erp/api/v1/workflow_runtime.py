@@ -1634,7 +1634,7 @@ def get_workflow_instance_summaries(names) -> dict:
 def list_my_workflow_notifications(unread_only: int | str = 0, company: str | None = None,
                                    paged=False, cursor=None) -> dict:
     _require_signed_in()
-    from asoud_erp.services.daily_work import notifications, notification_target
+    from asoud_erp.services.daily_work import notification_target, notifications
     from asoud_erp.services.request_access import require_company
 
     if company:

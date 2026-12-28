@@ -130,6 +130,7 @@ def add_comment(request, content) -> dict:
 def _notify(request, subject: str, message: str) -> None:
     """In-app Notification Log for the owner and the open task assignees, never the author."""
     import frappe
+
     from asoud_erp.services.daily_work import insert_notification
 
     recipients = [request.owner]

@@ -236,9 +236,9 @@ def _notification_recipients(op, instance, stage):
 
 
 def _notify(op, context, instance, stage):
-    from asoud_erp.services.request_access import company_access
     from asoud_erp.services.communication_access import office
     from asoud_erp.services.daily_work import insert_notification
+    from asoud_erp.services.request_access import company_access
 
     def replacement(match):
         value = context["current"].get(match.group(1))
