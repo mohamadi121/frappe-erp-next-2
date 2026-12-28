@@ -91,3 +91,23 @@ Action drafts exclude directive/request drafts. Names in search use User.full_na
 `filters.module` uses the published form revision module key and is checked before
 paging/counting; directives use the existing HR catalog classification. Task detail
 adds optional `draft_saved_on` from the caller's native Draft Saved activity.
+
+Notification cursor regression: permission-error message cleanup must not overwrite the
+(timestamp, name) page boundary. Unread totals remain independent of that boundary.
+
+### Shared native notification projection
+
+The existing notification list adds `document_type` and a permission-checked
+`target: {doctype,name,company,full}`. Existing keys remain. HR and daily work use
+this projection. Ordinary correspondence keeps generic titles; the legacy HR
+fields remain null for its document identifiers and email content.
+
+`mark_workflow_notification_read(notification, company=null)` rechecks current
+recipient, office and target access, including offline replay.
+
+`mark_all_workflow_notifications_read(company=null, cutoff=null, cursor=null)` is an
+online POST. Omitted company resolves the active office; an unresolved office is denied. It marks at most 200 authorized unread rows per call. The first call
+captures server time in `cutoff`; subsequent calls must pass the returned cutoff
+and `next_cursor`. Newer notifications are excluded. Results are
+`{marked,cutoff,next_cursor}`. Concurrent batches serialize on the caller's User
+row; already-read rows are harmless. No business schema migration is required.
