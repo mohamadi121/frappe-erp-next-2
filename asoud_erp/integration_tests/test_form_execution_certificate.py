@@ -8,6 +8,7 @@ from frappe.utils import add_days, nowdate
 
 from asoud_erp.api.v1 import forms, workflow_request, workflow_runtime
 from asoud_erp.integration_tests.fixtures import APITestCase
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import open_task
 from asoud_erp.integration_tests.test_payroll import STRUCTURE, setup_payroll
@@ -98,7 +99,7 @@ class CertificateCase(APITestCase):
                        'options': [{'id': 'bank', 'label': 'ارائه به بانک'}, {'id': 'other', 'label': 'سایر'}]},
                       {'key': 'cmp', 'label': 'حقوق', 'type': 'Select', 'execution_key': 'include_compensation',
                        'options': [{'id': 'no', 'label': 'خیر'}, {'id': 'yes', 'label': 'بله'}]}]}]}
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
         revision = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']['active_revision']
         frappe.set_user(self.user)
         entry = forms.submit_form(saved['name'], revision, 'گواهی', values, frappe.generate_hash(length=24))['data']

@@ -489,7 +489,17 @@ def _save_account_access(company, employee, grants, token, profile, action_permi
         frappe.throw('حساب یا همکاری فعال و معتبر نیست؛ تغییر مجوز مجاز نیست.', frappe.PermissionError)
     wanted = normalize(grants)
     before_native = get_account(company, employee)['grants']
-    before_actions = actions.assigned(record.get('action_permissions_json'))
+    corrupt_actions = False
+    try:
+        before_actions = actions.assigned(record.get('action_permissions_json'))
+    except (TypeError, ValueError):
+        frappe.logger('asoud.security').warning('Invalid action permission assignment: %s', record.name)
+        if explicit or profile_operation or (record.managed_role or None) != (profile or None):
+            frappe.throw('داده مجوز تخصصی تخصیص نیازمند بررسی مدیر است.')
+        # Native-only updates do not repair, re-encode or discard corrupt
+        # specialized grants or their provenance. Runtime grants stay denied.
+        corrupt_actions = True
+        before_actions = []
     sources = reconcile_sources(permission_sources(record.get('permission_sources_json'), before_native,
         before_actions), before_native, before_actions)
     if profile_operation:
@@ -556,10 +566,13 @@ def _save_account_access(company, employee, grants, token, profile, action_permi
     record.managed_role = profile or None
     previous_source_flag = frappe.flags.get('asoud_permission_sources_write')
     frappe.flags.asoud_permission_sources_write = record.name
-    record.permission_sources_json = json.dumps(sources, ensure_ascii=False, sort_keys=True)
     try:
-        with actions.writing(record, actions.assignment_json(action_permissions if explicit else before_actions)):
+        if corrupt_actions:
             record.save(ignore_permissions=True)
+        else:
+            record.permission_sources_json = json.dumps(sources, ensure_ascii=False, sort_keys=True)
+            with actions.writing(record, actions.assignment_json(action_permissions if explicit else before_actions)):
+                record.save(ignore_permissions=True)
     finally:
         frappe.flags.asoud_permission_sources_write = previous_source_flag
     if any(changed.values()):

@@ -7,6 +7,7 @@ from frappe.utils import now_datetime
 
 from asoud_erp.api.v1 import calendar, forms
 from asoud_erp.integration_tests.fixtures import APITestCase
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.tenancy import HR_MANAGER_USER, MANAGER_USER, setup_tenancy
 
 
@@ -54,12 +55,12 @@ class TestForms(APITestCase):
         from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER
 
         frappe.set_user("Administrator")
-        document = forms.save_form(self.company, document_schema(), client_id=str(uuid4()))["data"]
+        document = save_legacy_form(self.company, document_schema(), client_id=str(uuid4()))["data"]
         doc_revision = forms.transition(document["name"], "publish", document["draft_version"])["data"]["active_revision"]
         gated_schema = {**schema("فرم مدیر منابع انسانی"), "access": {"mode": "roles", "roles": ["HR Manager"]}}
-        request = forms.save_form(self.company, gated_schema, client_id=str(uuid4()))["data"]
+        request = save_legacy_form(self.company, gated_schema, client_id=str(uuid4()))["data"]
         req_revision = forms.transition(request["name"], "publish", request["draft_version"])["data"]["active_revision"]
-        pending = forms.save_form(self.company, document_schema("سند منتشرنشده"), client_id=str(uuid4()))["data"]
+        pending = save_legacy_form(self.company, document_schema("سند منتشرنشده"), client_id=str(uuid4()))["data"]
         listed = forms.list_forms(self.company, "Document")
         self.assertTrue(listed["meta"]["registration_allowed"])
         self.assertIn(document["name"], {item["name"] for item in listed["data"]})
@@ -649,7 +650,7 @@ class TestForms(APITestCase):
         cls.second = cls.scope["second"]
 
     def test_draft_publish_revision_and_entry_are_company_scoped(self):
-        created = forms.save_form(company=self.company, schema=schema(), client_id="a" * 24)["data"]
+        created = save_legacy_form(company=self.company, schema=schema(), client_id="a" * 24)["data"]
         self.assertEqual(created["status"], "Draft")
         self.assertEqual(forms.list_forms(company=self.company, manage=1)["data"][0]["name"], created["name"])
 
@@ -713,7 +714,7 @@ class TestForms(APITestCase):
             }],
         }
         frappe.set_user("Administrator")
-        created = forms.save_form(company=self.company, schema=extension_schema, client_id="e" * 24)["data"]
+        created = save_legacy_form(company=self.company, schema=extension_schema, client_id="e" * 24)["data"]
         published = forms.transition(name=created["name"], action="publish", expected_version=1)["data"]
 
         frappe.set_user(employee_user)
@@ -769,10 +770,10 @@ class TestForms(APITestCase):
 
         # 3. Publish a Request form and a Document form as Administrator
         frappe.set_user("Administrator")
-        req_form = forms.save_form(company=self.company, schema=schema("فرم درخواست پرسنلی"), client_id="r" * 24)["data"]
+        req_form = save_legacy_form(company=self.company, schema=schema("فرم درخواست پرسنلی"), client_id="r" * 24)["data"]
         published_req = forms.transition(name=req_form["name"], action="publish", expected_version=1)["data"]
 
-        doc_form = forms.save_form(company=self.company, schema=document_schema("فرم سند حسابداری"), client_id="d" * 24)["data"]
+        doc_form = save_legacy_form(company=self.company, schema=document_schema("فرم سند حسابداری"), client_id="d" * 24)["data"]
         published_doc = forms.transition(name=doc_form["name"], action="publish", expected_version=1)["data"]
 
         # 4. As an Employee-only user:
@@ -962,7 +963,7 @@ class TestForms(APITestCase):
                   'sections': [{'id': 'main', 'title': 'اصلی', 'fields': [
                       {'key': 'note', 'label': 'توضیح', 'type': 'LongText', 'workflow_key': 'reason'},
                       {'key': 'doc', 'label': 'مدرک', 'type': 'File', 'workflow_key': 'proof'}]}]}
-        saved = forms.save_form(company=self.company, schema=schema, client_id='pa049-' + 'f' * 20)['data']
+        saved = save_legacy_form(company=self.company, schema=schema, client_id='pa049-' + 'f' * 20)['data']
         published = forms.transition(name=saved['name'], action='publish', expected_version=1)['data']
 
         # A private File owned by the submitting user, as the form's upload path creates it.
@@ -1073,7 +1074,7 @@ class TestFormRecordSources(APITestCase):
     def publish(self, fields):
         frappe.set_user("Administrator")
         self.published = getattr(self, "published", 0) + 1
-        created = forms.save_form(company=self.company, client_id=f"s{self.published}".ljust(24, "s"), schema={
+        created = save_legacy_form(company=self.company, client_id=f"s{self.published}".ljust(24, "s"), schema={
             "kind": "Request", "title": "منابع رکورد", "schema_version": 2,
             "sections": [{"id": "main", "title": "اصلی", "fields": fields}]})["data"]
         published = forms.transition(name=created["name"], action="publish", expected_version=1)["data"]

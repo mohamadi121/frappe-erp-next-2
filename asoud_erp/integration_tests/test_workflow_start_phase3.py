@@ -11,6 +11,7 @@ import frappe
 
 from asoud_erp.api.v1 import forms, workflow
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, APITestCase
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 
 
@@ -24,7 +25,7 @@ class TestWorkflowStartPhase3(APITestCase):
     def setUp(self):
         super().setUp()
         self.definition, _ = make_definition(self.company, approvals=0, fields=[])
-        saved = forms.save_form(self.company, _schema(), client_id=uuid4().hex)['data']
+        saved = save_legacy_form(self.company, _schema(), client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
         self.source = forms.get_form(saved['name'])['data']
         workflow.save_start_settings(

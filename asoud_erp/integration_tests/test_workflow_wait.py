@@ -6,6 +6,7 @@ from unittest.mock import patch
 import frappe
 
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, APITestCase
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import create
 from asoud_erp.services import workflow_wait as waits
@@ -236,7 +237,7 @@ class TestWorkflowWait(APITestCase):
         from asoud_erp.api.v1 import forms, workflow, workflow_runtime
 
         definition, stage = self.setup_wait()
-        saved = forms.save_form(self.company, {'kind': 'Request', 'title': 'فرم تاریخ‌وساعت واقعی',
+        saved = save_legacy_form(self.company, {'kind': 'Request', 'title': 'فرم تاریخ‌وساعت واقعی',
             'sections': [{'id': 'main', 'title': 'اطلاعات', 'fields': [
                 {'key': 'when', 'label': 'تاریخ برنامه', 'type': 'DateTime'}]}]}, client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])

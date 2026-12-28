@@ -88,7 +88,7 @@ def world(monkeypatch):
                          "asoud_erp.services.automatic_action_runtime": actions}.items():
         monkeypatch.setitem(sys.modules, name, module)
     restore = fake.isolate(RELOADED)
-    site.add("User", "sara@example.com")
+    site.add("User", "sara@example.com", enabled=1, user_type="System User")
     site.add("Employee", "HR-EMP-1", user_id="sara@example.com", company="WP", status="Active",
              employee_name="سارا محمدی", department="ICU - WP", branch="Tehran")
     site.add("Department", "ICU - WP", department_name="ICU")

@@ -5,6 +5,7 @@ from frappe.utils import add_days, nowdate
 
 from asoud_erp.api.v1 import forms, workflow_request, workflow_runtime
 from asoud_erp.integration_tests.fixtures import APPROVER_USER, APITestCase
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import open_task
 from asoud_erp.services.form_execution import leave_application, mission, overtime
@@ -320,7 +321,7 @@ class TestDispatch(Base):
         schema = {'kind': 'Request', 'title': 'اجرای آزمایشی', 'workflow': definition,
                   'execution': {'kind': kind},
                   'sections': [{'id': 'main', 'title': 'اصلی', 'fields': fields}]}
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
         revision = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']['active_revision']
         frappe.set_user(self.user)
         entry = forms.submit_form(saved['name'], revision, 'درخواست', values,
@@ -445,7 +446,7 @@ class TestLeaveTypeSource(Base):
         fields = [{'key': 'kind', 'label': 'نوع', 'type': 'Link', 'source': 'Leave Type', 'required': True}]
         schema = {'kind': 'Request', 'title': 'نمونه', 'workflow': definition,
                   'sections': [{'id': 'main', 'title': 'اصلی', 'fields': fields}]}
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
         revision = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']['active_revision']
         frappe.set_user(self.user)
         names = [row['name'] for row in forms.get_link_options(
@@ -469,7 +470,7 @@ class TestDateUpperBound(Base):
              'before_or_equal': 'end', 'before_or_equal_message': 'تاریخ نیم‌روز باید در بازه درخواست باشد.'}]
         schema = {'kind': 'Request', 'title': 'بازه', 'workflow': definition,
                   'sections': [{'id': 'main', 'title': 'اصلی', 'fields': fields}]}
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
         revision = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']['active_revision']
         frappe.set_user(self.user)
         values = {'start': self.day(0), 'end': self.day(2)}
@@ -491,7 +492,7 @@ class TestTimeOrder(Base):
              'time_after': 'from', 'time_after_message': 'ساعت پایان باید پس از ساعت شروع باشد.'}]
         schema = {'kind': 'Request', 'title': 'ساعت', 'workflow': definition,
                   'sections': [{'id': 'main', 'title': 'اصلی', 'fields': fields}]}
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))['data']
         revision = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']['active_revision']
         frappe.set_user(self.user)
         with self.assertRaisesRegex(frappe.ValidationError, 'ساعت پایان باید پس از ساعت شروع باشد.'):

@@ -35,6 +35,7 @@ from asoud_erp.integration_tests.fixtures import (
     EMPLOYEE_USER,
     APITestCase,
 )
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition, native_workflow
 from asoud_erp.integration_tests.request_helpers import act, create, open_task, status_key, valid_pdf_bytes
 from asoud_erp.integration_tests.tenancy import HR_MANAGER_USER, MANAGER_USER, SECOND_COMPANY, setup_tenancy
@@ -377,7 +378,7 @@ class ConfidentialCase(APITestCase):
                       {"key": "doc", "label": "مدرک", "type": "File", "workflow_key": "proof",
                        "sensitive": True}]}]}
         frappe.set_user("Administrator")
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))["data"]
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))["data"]
         published = forms.transition(saved["name"], "publish", saved["draft_version"])["data"]
         frappe.set_user(EMPLOYEE_USER)
         file = frappe.get_doc({"doctype": "File", "file_name": "madrak.pdf",

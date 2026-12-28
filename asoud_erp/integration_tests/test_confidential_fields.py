@@ -22,6 +22,7 @@ from asoud_erp.integration_tests.fixtures import (
     ITEM,
     APITestCase,
 )
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition, native_workflow
 from asoud_erp.integration_tests.request_helpers import act
 from asoud_erp.integration_tests.service_identity import patch_service_conf
@@ -76,7 +77,7 @@ class FormRequestCase(APITestCase):
 
     def submit(self, *, execution=None, sensitive=True, values=None):
         frappe.set_user('Administrator')
-        saved = forms.save_form(self.company, form_schema(self.definition, execution=execution,
+        saved = save_legacy_form(self.company, form_schema(self.definition, execution=execution,
                                                           sensitive=sensitive),
                                 client_id=frappe.generate_hash(length=24))['data']
         published = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']

@@ -6,6 +6,7 @@ import frappe
 
 from asoud_erp.api.v1 import forms, workflow, workflow_runtime
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, APITestCase, _user
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.tenancy import MANAGER_USER, setup_tenancy
 
@@ -68,7 +69,7 @@ class TestWorkflowStartSettings(APITestCase):
     def test_form_binding_moves_only_source_metadata_and_replays_without_duplicate(self):
         definition, stages = make_definition(self.company, approvals=0, fields=[])
         task = next(stage for stage in stages.values() if stage.stage_type == 'User Task')
-        saved = forms.save_form(self.company, {'kind': 'Request', 'title': 'فرم آزمون شروع', 'sections': [
+        saved = save_legacy_form(self.company, {'kind': 'Request', 'title': 'فرم آزمون شروع', 'sections': [
             {'id': 'main', 'title': 'اطلاعات', 'fields': [{'key': 'note', 'label': 'توضیح', 'type': 'Text'}]}]},
             client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
@@ -107,7 +108,7 @@ class TestWorkflowStartSettings(APITestCase):
         # Running instance; only structural changes (trigger/source/route) are.
         definition, stages = make_definition(self.company, approvals=0, fields=[])
         task = next(stage for stage in stages.values() if stage.stage_type == 'User Task')
-        saved = forms.save_form(self.company, {'kind': 'Request', 'title': 'فرم آزمون شروع', 'sections': [
+        saved = save_legacy_form(self.company, {'kind': 'Request', 'title': 'فرم آزمون شروع', 'sections': [
             {'id': 'main', 'title': 'اطلاعات', 'fields': [{'key': 'note', 'label': 'توضیح', 'type': 'Text'}]}]},
             client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
@@ -140,7 +141,7 @@ class TestWorkflowStartSettings(APITestCase):
         # Start -> User Task (no Condition), so the save must be refused.
         definition, _ = make_definition(self.company, approvals=0, fields=[])
         self.assertEqual(frappe.db.get_value('ASOUD Workflow Definition', definition, 'status'), 'Active')
-        saved = forms.save_form(self.company, {'kind': 'Request', 'title': 'فرم آزمون مشروط', 'sections': [
+        saved = save_legacy_form(self.company, {'kind': 'Request', 'title': 'فرم آزمون مشروط', 'sections': [
             {'id': 'main', 'title': 'اطلاعات', 'fields': [{'key': 'note', 'label': 'توضیح', 'type': 'Text'}]}]},
             client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])
@@ -162,7 +163,7 @@ class TestWorkflowStartSettings(APITestCase):
 
     def test_manager_restart_by_different_user_and_rejections(self):
         definition, stages = make_definition(self.company, approvals=0, fields=[])
-        saved = forms.save_form(self.company, {'kind': 'Request', 'title': 'فرم تست مدیر', 'sections': [
+        saved = save_legacy_form(self.company, {'kind': 'Request', 'title': 'فرم تست مدیر', 'sections': [
             {'id': 'main', 'title': 'اطلاعات', 'fields': [{'key': 'note', 'label': 'توضیح', 'type': 'Text'}]}]},
             client_id=uuid4().hex)['data']
         forms.transition(saved['name'], 'publish', saved['draft_version'])

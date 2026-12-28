@@ -670,6 +670,13 @@ class TestSecretariats(APITestCase):
                             apply_to_all_doctypes=1)).insert(ignore_permissions=True)
         frappe.set_user(admin)
         frappe.defaults.set_user_default("company", self.company, user=admin)
+        with self.assertRaises(frappe.PermissionError):
+            list_secretariats(self.company)  # Native System Manager alone is not site authority.
+        frappe.set_user("Administrator")
+        from asoud_erp.services.system_admin import bootstrap
+
+        bootstrap(admin, "Explicit secretariat integration fixture")
+        frappe.set_user(admin)
         baseline = list_secretariats(self.company)["data"]["counts"]
         frappe.set_user("Administrator")
         foreign_unit = frappe.get_doc(dict(doctype="Department", department_name="واحد خارجی دفتر", company=self.second)).insert()
@@ -697,7 +704,7 @@ class TestSecretariats(APITestCase):
         self.assertEqual(len(list_secretariats(self.company, start=1)["data"]["items"]), min(30, before["total"] - 1))
         with self.assertRaisesRegex(frappe.ValidationError, "دفتر کار را انتخاب کنید"):
             list_secretariats()
-        with self.assertRaises(frappe.PermissionError):
+        with self.assertRaisesRegex(frappe.ValidationError, "دفتر جاری تغییر کرده"):
             list_secretariats(self.second)
         self.assertTrue(frappe.has_permission(DOCTYPE, "read", doc=first))
         self.assertFalse(frappe.has_permission(DOCTYPE, "read", doc=foreign))

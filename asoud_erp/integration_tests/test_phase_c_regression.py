@@ -25,6 +25,7 @@ from asoud_erp.integration_tests.fixtures import (
     APITestCase,
     warehouse,
 )
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import create, open_task
 from asoud_erp.integration_tests.request_template_support import TemplateTestCase
@@ -62,7 +63,7 @@ class TestFinalResultFailureMessage(APITestCase):
                       "id": "main", "title": "اصلی", "fields": [
                           {"key": "asked", "label": "مبلغ", "type": "Money",
                            "workflow_key": "amount", "execution_key": "amount"}]}]}
-        saved = forms.save_form(self.company, schema, client_id=frappe.generate_hash(length=24))["data"]
+        saved = save_legacy_form(self.company, schema, client_id=frappe.generate_hash(length=24))["data"]
         published = forms.transition(saved["name"], "publish", saved["draft_version"])["data"]
         frappe.set_user(EMPLOYEE_USER)
         entry = forms.submit_form(saved["name"], published["active_revision"], "ثبت نتیجه آزمون",

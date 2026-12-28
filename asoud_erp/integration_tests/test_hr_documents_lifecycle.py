@@ -34,6 +34,10 @@ class TestHRDocumentsLifecycle(APITestCase):
         token = uuid4().hex[:10]
         if not frappe.db.exists("Role", "Payroll Manager"):
             frappe.get_doc({"doctype": "Role", "role_name": "Payroll Manager", "desk_access": 1}).insert()
+        if not any(p.role == "Payroll Manager" and p.read and not p.if_owner
+                   for p in frappe.get_meta("Employee").permissions):
+            frappe.permissions.add_permission("Employee", "Payroll Manager", 0)
+            frappe.permissions.update_permission_property("Employee", "Payroll Manager", 0, "read", 1)
         for label, roles in (
             ("operational", ["HR User"]), ("designer", ["HR Manager"]),
             ("payroll", ["Payroll Manager"]), ("employee", ["Employee"]),
@@ -139,6 +143,12 @@ class TestHRDocumentsLifecycle(APITestCase):
                     contract_start = add_days(nowdate(), index * 2)
                     writable = label == "designer" or (label == "operational" and kind != "salary")
                     readable = writable or (label == "payroll" and kind == "salary")
+                    if kind == "salary" and label == "operational":
+                        # Native read access is independent of permission to issue orders.
+                        from asoud_erp.services.salary_setup_templates import permitted
+
+                        frappe.set_user(user)
+                        readable = permitted(company(), "Salary Structure Assignment", "read")
                     frappe.set_user(user)
                     if not writable:
                         self._denied(lambda: self._save(kind, employee, contract_start=contract_start))

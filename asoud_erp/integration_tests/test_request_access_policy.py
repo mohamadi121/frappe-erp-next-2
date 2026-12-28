@@ -21,6 +21,7 @@ from asoud_erp.integration_tests.fixtures import (
     EMPLOYEE_USER,
     APITestCase,
 )
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition
 from asoud_erp.integration_tests.request_helpers import act, valid_pdf_bytes
 from asoud_erp.integration_tests.tenancy import (
@@ -81,7 +82,7 @@ class ConfidentialRequestCase(APITestCase):
     def submit_confidential(self):
         """Submit the confidential form as EMPLOYEE_USER; returns (request, file_name)."""
         frappe.set_user("Administrator")
-        saved = forms.save_form(self.company, form_schema(self.definition),
+        saved = save_legacy_form(self.company, form_schema(self.definition),
                                 client_id=frappe.generate_hash(length=24))["data"]
         published = forms.transition(saved["name"], "publish", saved["draft_version"])["data"]
         frappe.set_user(EMPLOYEE_USER)

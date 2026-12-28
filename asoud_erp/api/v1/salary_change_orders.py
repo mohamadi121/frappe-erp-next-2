@@ -44,6 +44,19 @@ def _permissions(company, order=None):
             'reject': hr, 'apply_financial': _can_apply(company)}
 
 
+def office_salary_permission_keys(company):
+    """Existing salary permissions, evaluated for the specified accessible office."""
+    from asoud_erp.services.salary_setup_templates import permitted
+
+    keys = []
+    if any(permitted(company, dt, "read") for dt in ("Salary Structure", "Salary Component")):
+        keys.append("salary.settings.read")
+    permissions = _permissions(company)
+    keys.extend("salary.orders." + action for action in ("view", "issue", "design", "apply_financial")
+                if permissions[action])
+    return keys
+
+
 def _can_apply(company):
     from asoud_erp.services.salary_setup_templates import permitted
 

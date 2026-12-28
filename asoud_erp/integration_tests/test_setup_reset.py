@@ -7,7 +7,7 @@ from frappe.utils import now_datetime
 
 from asoud_erp.api.v1 import setup_reset
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, APITestCase
-from asoud_erp.services import security_audit
+from asoud_erp.services import security_audit, system_admin
 from asoud_erp.services import setup_reset as service
 
 
@@ -67,6 +67,7 @@ class TestSetupReset(APITestCase):
             'first_name': 'مدیر آزمایش', 'send_welcome_email': 0, 'user_type': 'System User',
             'roles': [{'role': 'System Manager'}]}).insert(ignore_permissions=True)
         update_password(actor, uuid4().hex)
+        system_admin.bootstrap(actor, "مدیر کل آزمایشی بازنشانی")
         frappe.set_user(actor)
         office = save_office('Personal', f'دفتر بازنشانی {suffix}')['data']['company']
         chart = frappe.get_doc({'doctype': 'ASOUD Organization Chart', 'company': office,
@@ -204,6 +205,7 @@ class TestSetupReset(APITestCase):
             'first_name': 'مدیر آزمایش', 'send_welcome_email': 0, 'user_type': 'System User',
             'roles': [{'role': 'System Manager'}]}).insert(ignore_permissions=True)
         update_password(actor, uuid4().hex)
+        system_admin.bootstrap(actor, "مدیر کل آزمایشی بازنشانی")
         frappe.set_user(actor)
         office = save_office('Personal', f'دفتر تست آنبوردینگ {suffix}')['data']['company']
         party = frappe.get_doc({
@@ -331,6 +333,7 @@ class TestSetupReset(APITestCase):
             'first_name': 'مدیر آزمایش', 'send_welcome_email': 0, 'user_type': 'System User',
             'roles': [{'role': 'System Manager'}]}).insert(ignore_permissions=True)
         update_password(actor, uuid4().hex)
+        system_admin.bootstrap(actor, "مدیر کل آزمایشی بازنشانی")
         frappe.set_user(actor)
         office = setup.save_office('Personal', f'دفتر بازنشانی هویت {suffix}')['data']['company']
         frappe.db.set_value('ASOUD Company Setup', office, 'parent_office', 'ندارد')

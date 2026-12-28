@@ -389,5 +389,17 @@ def guard_write(doc, method=None):
         action = 'submit'
     elif method == 'before_cancel':
         action = 'cancel'
+    if (doc.doctype == 'ASOUD Form Entry' and action == 'create'
+            and doc.flags.get('form_service') and doc.form and doc.revision):
+        from asoud_erp.services.action_permissions import form_allowed
+        from asoud_erp.services.request_access import company_access
+
+        form = frappe.get_doc('ASOUD Form', doc.form)
+        if (form.company == company and form.active_revision == doc.revision
+                and not form.disabled and company_access(company)
+                and form_allowed(form, 'submit')):
+            # submit_form already validates schema, registration and native
+            # target permissions. The private snapshot is not a native grant.
+            return
     if permission(doc, ptype=action) is False:
         frappe.throw('مجوز این عملیات را در دفتر این سند ندارید.', frappe.PermissionError)

@@ -8,6 +8,7 @@ from frappe.utils import add_days, nowdate
 
 from asoud_erp.api.v1 import forms, session, workflow_request
 from asoud_erp.integration_tests.fixtures import APITestCase, _employee, _user
+from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
 from asoud_erp.integration_tests.request_fixtures import make_definition, patched_specs, seed_test_templates
 from asoud_erp.integration_tests.request_helpers import act, create
 from asoud_erp.integration_tests.tenancy import setup_tenancy
@@ -79,10 +80,10 @@ class TestRequestList(APITestCase):
         from asoud_erp.integration_tests.test_forms import document_schema, schema
 
         frappe.set_user("Administrator")
-        request = forms.save_form(self.company, {**schema("فرم کمک مالی"), "module": "HR"},
+        request = save_legacy_form(self.company, {**schema("فرم کمک مالی"), "module": "HR"},
                                   client_id=str(uuid4()))["data"]
         revision = forms.transition(request["name"], "publish", request["draft_version"])["data"]["active_revision"]
-        document = forms.save_form(self.company, document_schema(), client_id=str(uuid4()))["data"]
+        document = save_legacy_form(self.company, document_schema(), client_id=str(uuid4()))["data"]
         doc_revision = forms.transition(document["name"], "publish", document["draft_version"])["data"]["active_revision"]
         frappe.set_user(self.user)
         params = dict(name=request["name"], revision_name=revision, subject="درخواست كمك ۱۲۸",
@@ -138,7 +139,7 @@ class TestRequestList(APITestCase):
         from asoud_erp.integration_tests.test_forms import schema
 
         frappe.set_user("Administrator")
-        form = forms.save_form(self.company, {**schema("ثبت پیوست"), "workflow_mode": "RecordOnly"},
+        form = save_legacy_form(self.company, {**schema("ثبت پیوست"), "workflow_mode": "RecordOnly"},
                                client_id=uuid4().hex)["data"]
         revision = forms.transition(form["name"], "publish", form["draft_version"])["data"]["active_revision"]
         frappe.set_user(self.user)
@@ -265,7 +266,7 @@ class TestRequestList(APITestCase):
         grant = frappe.get_doc({"doctype": "User Permission", "user": self.user, "allow": "Company",
                                 "for_value": self.second, "apply_to_all_doctypes": 1}).insert()
         definition, _ = make_definition(self.second, approvals=0, fields=[])
-        other_form = forms.save_form(self.second, schema("درخواست دفتر دوم"), client_id=uuid4().hex)["data"]
+        other_form = save_legacy_form(self.second, schema("درخواست دفتر دوم"), client_id=uuid4().hex)["data"]
         other_revision = forms.transition(other_form["name"], "publish", other_form["draft_version"])["data"]["active_revision"]
         frappe.set_user(self.user)
         other = create(self.second, user=self.user, definition=definition)

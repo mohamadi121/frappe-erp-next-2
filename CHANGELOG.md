@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- HR dashboard returns existing office-scoped salary capability flags; the document privacy integration fixtures now link salary snapshots to genuine employees instead of bypassing employee guards.
+
+- Repair CI regressions after explicit access rollout: keep historical form
+  fixtures on their original schema ACL while testing the new read/submit grants
+  through real office assignments and the submission API. Require explicit
+  site-admin designation in restricted secretariat cases. Fix named admins'
+  first-office native Company grant, and allow legacy invitations only for the
+  existing eligible linked login without reintroducing retired role mutations.
+
 - Complete native salary settings draft/lifecycle APIs, component catalogue scope,
   private initial details, reasoned Additional Salary writes and atomic all-component
   salary-order application. Preserve decimal/unknown values, reject stale/no-op

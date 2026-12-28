@@ -13,7 +13,11 @@ must not be treated as a successful server selection. `get_setup_status()` uses
 the saved user default, rather than arbitrarily choosing a different office.
 
 `setup.save_office` and `onboarding.create_first_office` keep their existing
-creation/edit permission gates. National identity checksums remain unchanged:
+creation/edit permission gates. When a named site administrator already has
+native Company User Permissions, creating an office also grants that creator
+the newly created Company, so the existing native scope does not block saving
+its setup. No other office is granted, and unrestricted site administrators
+are not converted into scoped accounts. National identity checksums remain unchanged:
 personal identity is exactly 10 digits; legal identity exactly 11. `phone`
 retains its existing mobile meaning (11 digits beginning 09). New optional
 `landline` is 11 digits beginning 0; Persian/Arabic digits are normalized.

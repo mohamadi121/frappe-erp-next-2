@@ -82,8 +82,8 @@ session blob are never returned.
 | Method | HTTP | Purpose |
 | --- | --- | --- |
 | `set_account_enabled(party_profile, enabled, request_id)` | POST | «فعال/غیرفعال کردن حساب» |
-| `send_employee_invitation(party_profile, email, personnel_roles, request_id, access_matrix, method)` | POST | invite or re-send an invitation |
-| `sync_employee_access(party_profile, email, personnel_roles, access_matrix)` | POST | create/link the login and apply the allow-listed ERPNext roles |
+| `send_employee_invitation(party_profile, email, personnel_roles, request_id, access_matrix, method)` | POST | re-send email to the existing linked active account; no access change |
+| `sync_employee_access(party_profile, email, personnel_roles, access_matrix)` | POST | retired; returns PermissionError; use office access management |
 
 `enabled` is a truthy/falsy value; `1` re-enables, `0` disables. A disabled
 login's open sessions are cleared in the same call (`clear_sessions`), which also
@@ -106,13 +106,14 @@ already exists **and** `User.last_login` is set:
 > ارسال مجدد دعوت برای این حساب ممکن نیست؛ کاربر قبلاً وارد سامانه شده است.
 > برای حساب فعال، از «بازنشانی رمز عبور» در تنظیمات کاربر استفاده کنید.
 
-A new login, or one that was invited but never signed in, may be invited again.
-`can_resend_invitation` in the status payload tells the client which case it is
-before the button is pressed.
-
-`sync_employee_access` keeps the Employee's Company and Department in step with
-native `User Permission` rows (`apply_to_all_doctypes = 1`) after every successful
-call, so the login's data scope matches the personnel file.
+Only an existing, enabled, unshared Employee login that has never signed in may
+be invited again. The email must match the linked login, the account must not
+be protected, requested roles must already be held, and the access matrix must
+be empty. This compatibility operation only queues the invitation; it never
+provisions an account, adds a role or changes User Permissions. Use the existing
+office access-management API for those operations and for new activation codes.
+`can_resend_invitation` in the status payload remains a preliminary indication;
+the server verifies the linked account and company again before queuing.
 
 ## Tests
 

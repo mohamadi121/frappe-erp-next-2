@@ -6,7 +6,7 @@ from frappe import _
 from frappe import sessions as frappe_sessions
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services.access_policy import frappe_roles_for
+from asoud_erp.services.access_policy import frappe_roles_for, normalize_asoud_roles
 
 
 def _employee_context(user: str) -> dict | None:
@@ -45,15 +45,9 @@ def current_user() -> dict:
     if company and company_access(company, user_id):
         if site_admin or 'ASOUD Role Assigner' in effective_roles(user_id, company):
             permissions.append('access.manage')
-        from asoud_erp.api.v1.salary_change_orders import _permissions as salary_permissions
-        from asoud_erp.services.salary_setup_templates import permitted
+        from asoud_erp.api.v1.salary_change_orders import office_salary_permission_keys
 
-        if any(permitted(company, dt, 'read') for dt in ('Salary Structure', 'Salary Component')):
-            permissions.append('salary.settings.read')
-        salary = salary_permissions(company)
-        for action in ('view', 'issue', 'design', 'apply_financial'):
-            if salary[action]:
-                permissions.append('salary.orders.' + action)
+        permissions.extend(office_salary_permission_keys(company))
 
     return success(
         {
@@ -398,32 +392,48 @@ def send_employee_invitation(party_profile, email, personnel_roles, request_id,
                              access_matrix=None, method="ایمیل"):
     profile = _access_profile(party_profile)
     if method != "ایمیل":
-        frappe.throw("Only email invitations are implemented")
+        frappe.throw("تنها دعوت از طریق ایمیل در این مسیر پشتیبانی می‌شود.")
     if not isinstance(request_id, str) or not 8 <= len(request_id) <= 100:
-        frappe.throw("Invalid request ID")
-    roles = json.loads(personnel_roles) if isinstance(personnel_roles, str) else personnel_roles
-    matrix = json.loads(access_matrix) if isinstance(access_matrix, str) else (access_matrix or {})
+        frappe.throw("شناسه درخواست معتبر نیست.")
+    # This compatibility endpoint can resend a link, never create a login or
+    # grant permissions through the retired sync_employee_access mutation.
+    employee = frappe.get_doc("Employee", profile.employee, for_update=True)
+    user_id = _linked_user(employee)
+    if (not user_id or not isinstance(email, str) or email.strip().lower() != user_id.lower()
+            or user_id == frappe.session.user or employee.status != "Active"
+            or user_id == frappe.conf.get("asoud_workflow_service_user")
+            or frappe.db.exists("Employee", {"user_id": user_id, "name": ["!=", employee.name]})):
+        frappe.throw("دعوت فقط برای حساب فعال و متصل به همین پرونده مجاز است.", frappe.PermissionError)
+    user = frappe.get_doc("User", user_id, for_update=True)
+    if not user.enabled or user.user_type != "System User":
+        frappe.throw("دعوت برای حساب غیرفعال یا غیر داخلی مجاز نیست.", frappe.PermissionError)
+    try:
+        roles = json.loads(personnel_roles) if isinstance(personnel_roles, str) else personnel_roles
+        matrix = json.loads(access_matrix) if isinstance(access_matrix, str) else (access_matrix or {})
+    except (TypeError, ValueError):
+        frappe.throw("اطلاعات دعوت معتبر نیست.")
+    if (not isinstance(roles, list) or any(not isinstance(role, str) for role in roles)
+            or not isinstance(matrix, dict) or matrix
+            or set(frappe_roles_for(roles)) - set(frappe.get_roles(user_id))
+            or len(normalize_asoud_roles(roles)) != len(set(roles))):
+        frappe.throw("تغییر نقش یا دسترسی از مسیر دعوت مجاز نیست.", frappe.PermissionError)
     fingerprint = hashlib.sha256(json.dumps([party_profile, email.strip().lower(), roles, matrix], sort_keys=True).encode()).hexdigest()
     existing = frappe.db.get_value("ASOUD Employee Invitation", {"request_id": request_id},
         ["name", "request_fingerprint", "status"], as_dict=True, for_update=True)
     if existing:
         if existing.request_fingerprint != fingerprint:
-            frappe.throw("Request ID conflict")
+            frappe.throw("شناسه درخواست قبلاً با اطلاعات دیگری ثبت شده است.")
         return success({"name": existing.name, "status": existing.status})
     from asoud_erp.services.account_status import can_resend_invitation, resend_blocked_message
 
-    login = frappe.db.get_value("User", email.strip().lower(), "last_login")
-    if frappe.db.exists("User", email.strip().lower()) and not can_resend_invitation(email.strip().lower(), login):
-        # «ارسال مجدد دعوت» is only for a created account that never signed in.
-        frappe.throw(resend_blocked_message(bool(login)))
+    if not can_resend_invitation(user_id, user.last_login):
+        frappe.throw(resend_blocked_message(bool(user.last_login)))
     if not frappe.db.exists("Email Account", {"enable_outgoing": 1}):
         frappe.throw("Configure an outgoing Email Account before sending invitations")
-    result = sync_employee_access(party_profile, email, roles, matrix)["data"]
     invitation = frappe.get_doc({"doctype": "ASOUD Employee Invitation", "company": profile.company,
         "party_profile": profile.name, "email": email.strip().lower(), "status": "Queued", "method": method,
-        "roles": json.dumps(result["personnel_roles"]), "access_matrix": "{}",
+        "roles": json.dumps(normalize_asoud_roles(roles)), "access_matrix": "{}",
         "request_id": request_id, "request_fingerprint": fingerprint}).insert(ignore_permissions=True)
-    user = frappe.get_doc("User", result["user_id"])
     link = user._reset_password(send_email=False)
     from html import escape
 

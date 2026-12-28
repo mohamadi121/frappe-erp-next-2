@@ -384,10 +384,17 @@ def save_office(
         company_doc.insert(ignore_permissions=True)
         from asoud_erp.services.system_admin import is_system_admin
 
-        if not is_system_admin():
+        # A designated administrator can still carry native Company User
+        # Permissions. Extend that existing scope only to the office just
+        # authorised and created, without narrowing an unrestricted admin.
+        actor = frappe.session.user
+        scoped_admin = actor != 'Administrator' and frappe.db.exists(
+            'User Permission', {'user': actor, 'allow': 'Company'})
+        if not is_system_admin() or scoped_admin:
             from frappe.permissions import add_user_permission
 
-            add_user_permission('Company', company_doc.name, frappe.session.user, ignore_permissions=True)
+            add_user_permission('Company', company_doc.name, actor, ignore_permissions=True)
+            frappe.cache.hdel('user_permissions', actor)
 
     setup_exists = bool(frappe.db.exists("ASOUD Company Setup", company_doc.name))
     setup = (
