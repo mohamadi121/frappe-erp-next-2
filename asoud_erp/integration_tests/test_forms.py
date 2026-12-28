@@ -807,6 +807,7 @@ class TestForms(APITestCase):
         self.assertIn(entry["name"], my_entries)
 
         # c) CAN use the personal calendar
+        frappe.defaults.set_user_default('company', self.company)
         cal_res = calendar.save_personal(
             company=self.company,
             payload={
@@ -1018,6 +1019,8 @@ class TestCalendarCompanyScope(APITestCase):
         cls.second = setup_tenancy()["second"]
 
     def test_personal_scope_is_private_and_second_company_is_refused(self):
+        for user in (MANAGER_USER, EMPLOYEE_USER):
+            frappe.defaults.set_user_default('company', self.company, user=user)
         frappe.set_user(MANAGER_USER)
         calendar.save_personal(company=self.company, payload={
             "id": "1" * 24, "mutation_id": "2" * 24, "kind": "Reminder", "title": "پیگیری آزمایشی",
