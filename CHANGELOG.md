@@ -9,6 +9,26 @@
   depend on them, and parent deactivation while registers remain active. Batch
   candidate eligibility before paging. No schema migration; tests authored for
   CI, not run locally. Formal registration and workflow execution remain pending.
+- Directives: add structured progress/obstacles/next steps, separate read receipts,
+  controlled draft discard and explicit archive, confidential draft editing and
+  paged eligible recipient lookup. Native Task/ToDo lists and status changes now
+  keep assignees inside their company and enforce active employment/scoped grants.
+  Deploy with `bench migrate` for Internal Communication.directive_discarded,
+  then deploy the paired Flutter client. Local tests, lint, analysis, builds and
+  E2E were not run by explicit user instruction. No CI configuration was changed.
+
+- Directives: require the exact saved revision before issue; retain it in retry receipts.
+  Separate executor deadlines from new review/close tasks, create authorized notices
+  independently of office selection, and mark reminders only after insertion.
+  Enforce native office grants and ended-employment checks, protect raw audit/share
+  routes, validate attachment content, and return timezone-qualified reminder times.
+  `archived` now means Archived only. Deploy with the paired Flutter change; older
+  clients cannot issue without a revision. No schema migration. Local tests were
+  not run by user instruction; authored regressions await automatic CI.
+
+- HR review: align report-list ownership with detail/edit authorization, recheck report ownership after locking, and derive exit action eligibility from the complete office-local set without displaying restricted interviews.
+
+- HR: correct independent exit drafts with optimistic date checks and audited cancellation/restoration; exclude ended employment from shift assignment; scope and page own work reports, return all eligible review statuses, and include hourly leave history without duplicating native daily applications. No schema migration.
 
 - Restore authorized directive reminder text and deliver escalation notices after
   persisting reassignment. Keep dedicated HR review follow-ups visible and actionable

@@ -1,6 +1,6 @@
 {
   "doctype":"DocType","name":"ASOUD Internal Communication","module":"ASOUD ERP","autoname":"format:HR-COM-{YYYY}-{#####}","track_changes":1,
-  "field_order":["company","sender","communication_type","subject","content","priority","confidential","due_date","reminder_at","status","recipients","directive_version","primary_executor","allow_transfer","issued_on","closed_on","workflow_instance","letter_direction","secretariat","letter_register","letter_unit","letter_state","party_type","party_name","reference_number","reference_date","received_on","official_number","registration_year","registered_on","registered_by","delivery_status","delivered_on","void_reason","reply_to"],
+  "field_order":["company","sender","communication_type","subject","content","priority","confidential","due_date","reminder_at","status","recipients","directive_version","primary_executor","allow_transfer","issued_on","closed_on","workflow_instance","letter_direction","secretariat","letter_register","letter_unit","letter_state","party_type","party_name","reference_number","reference_date","received_on","official_number","registration_year","registered_on","registered_by","delivery_status","delivered_on","void_reason","reply_to","directive_discarded"],
   "fields":[
     {"fieldname":"company","label":"Company","fieldtype":"Link","options":"Company","reqd":1,"in_list_view":1},
     {"fieldname":"sender","label":"Sender","fieldtype":"Link","options":"User","reqd":1,"in_list_view":1},
@@ -37,6 +37,7 @@
     {"fieldname":"delivered_on","label":"Delivered On","fieldtype":"Datetime","read_only":1},
     {"fieldname":"void_reason","label":"Void Reason","fieldtype":"Small Text","read_only":1},
     {"fieldname":"reply_to","label":"Reply To","fieldtype":"Link","options":"ASOUD Internal Communication","read_only":1}
+    ,{"fieldname":"directive_discarded","label":"Discarded Directive Draft","fieldtype":"Check","read_only":1,"default":0}
   ],
   "permissions":[
     {"role":"Employee","read":1,"create":1,"write":1},

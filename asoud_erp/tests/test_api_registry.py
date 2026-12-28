@@ -67,6 +67,13 @@ def test_access_mutations_are_online_only():
         assert not registry.is_queued_mutation(method)
 
 
+def test_directive_terminal_actions_and_read_receipts_are_online_only():
+    for action in ('mark_directive_read', 'archive_directive', 'discard_directive_draft'):
+        method = 'asoud_erp.api.v1.directives.' + action
+        assert registry.classify(method) == 'write'
+        assert not registry.is_queued_mutation(method)
+
+
 def test_sync_allow_list_matches_the_registry(monkeypatch):
     # The offline outbox must accept exactly the methods the registry marks as
     # queued mutations; a drift between the two would silently change routing.

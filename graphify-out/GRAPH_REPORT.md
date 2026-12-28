@@ -2218,9 +2218,9 @@ _Questions this graph is uniquely positioned to answer:_
   _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **Should `base64` be split into smaller, more focused modules?**
   _Cohesion score 0.06820119352088662 - nodes in this community are weakly interconnected._
-## Secretariat correspondence: targeted update
+## Directive revision and access: targeted update
 
-Updated AST only for the internal correspondence and Secretariat dependency changes; unrelated semantic architecture is preserved.
-Changed source files: 12. Current graph: 12495 nodes, 37250 edges.
+Updated AST only for the directive revision, reminder and access changes; unrelated semantic architecture is preserved.
+Changed source files: 29. Current graph: 12526 nodes, 37250 edges.
 
-- Updated correspondence APIs, native record guards, office-aware UI and authored regressions. Formal registration remains pending its data-model contract.
+- Updated directive issue revision, notification creation, history protection and office-aware retry handling; regressions are authored but not executed.

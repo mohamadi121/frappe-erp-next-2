@@ -1993,6 +1993,42 @@
       "parameters": {},
       "pilot": false
     },
+    "asoud_erp.api.v1.directives.archive_directive": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.directives.archive_directive",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "directive": {
+          "default": null,
+          "name": "directive",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "version": {
+          "default": null,
+          "name": "version",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.directives.close": {
       "description": null,
       "effectful": false,
@@ -2017,6 +2053,42 @@
         "request_key": {
           "default": null,
           "name": "request_key",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.directives.discard_directive_draft": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.directives.discard_directive_draft",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "directive": {
+          "default": null,
+          "name": "directive",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "version": {
+          "default": null,
+          "name": "version",
           "required": true,
           "type": null
         }
@@ -2068,6 +2140,12 @@
           "default": null,
           "name": "directive",
           "required": true,
+          "type": null
+        },
+        "paged_choices": {
+          "default": false,
+          "name": "paged_choices",
+          "required": false,
           "type": null
         }
       },
@@ -2129,6 +2207,55 @@
           "default": null,
           "name": "request_key",
           "required": true,
+          "type": null
+        },
+        "version": {
+          "default": null,
+          "name": "version",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.directives.list_directive_people": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.directives.list_directive_people",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "directive": {
+          "default": null,
+          "name": "directive",
+          "required": false,
+          "type": null
+        },
+        "page_length": {
+          "default": 50,
+          "name": "page_length",
+          "required": false,
+          "type": null
+        },
+        "query": {
+          "default": "",
+          "name": "query",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
           "type": null
         }
       },
@@ -2213,6 +2340,36 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.directives.mark_directive_read": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.directives.mark_directive_read",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "directive": {
+          "default": null,
+          "name": "directive",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.directives.options": {
       "description": null,
       "effectful": false,
@@ -2227,6 +2384,12 @@
           "default": null,
           "name": "company",
           "required": true,
+          "type": null
+        },
+        "include_people": {
+          "default": true,
+          "name": "include_people",
+          "required": false,
           "type": null
         }
       },
@@ -5015,6 +5178,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.hr.list_reports",
       "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
         "limit_page_length": {
           "default": 30,
           "name": "limit_page_length",
@@ -5471,6 +5640,60 @@
         }
       }
     },
+    "asoud_erp.api.v1.hr_operations.cancel_exit_draft": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_operations.cancel_exit_draft",
+      "parameters": {
+        "clear_date": {
+          "default": 0,
+          "name": "clear_date",
+          "required": false,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "expected_day": {
+          "default": null,
+          "name": "expected_day",
+          "required": true,
+          "type": null
+        },
+        "interview": {
+          "default": null,
+          "name": "interview",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        },
+        "restore_day": {
+          "default": null,
+          "name": "restore_day",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.hr_operations.create_shift_assignment": {
       "description": null,
       "effectful": true,
@@ -5564,6 +5787,12 @@
           "default": null,
           "name": "employee",
           "required": true,
+          "type": null
+        },
+        "history_kind": {
+          "default": "daily",
+          "name": "history_kind",
+          "required": false,
           "type": null
         },
         "length": {
@@ -5874,6 +6103,54 @@
         "shift_type": {
           "default": null,
           "name": "shift_type",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.update_exit_draft": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_operations.update_exit_draft",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "expected_day": {
+          "default": null,
+          "name": "expected_day",
+          "required": true,
+          "type": null
+        },
+        "interview": {
+          "default": null,
+          "name": "interview",
+          "required": true,
+          "type": null
+        },
+        "last_day": {
+          "default": null,
+          "name": "last_day",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
           "required": true,
           "type": null
         }
@@ -10678,6 +10955,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.projects.list_my_tasks",
       "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
         "limit_page_length": {
           "default": 20,
           "name": "limit_page_length",

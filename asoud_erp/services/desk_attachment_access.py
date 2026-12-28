@@ -15,6 +15,9 @@ def _filter_attachments():
     if not info:
         return
     redact_versions(info)
+    from asoud_erp.services.directive_history_access import redact_docinfo
+
+    redact_docinfo(info)
     visible = []
     hidden = set()
     for row in info.get("attachments", []):

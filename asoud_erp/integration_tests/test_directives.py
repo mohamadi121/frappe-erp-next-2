@@ -2,6 +2,7 @@
 
 import base64
 import uuid
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, add_to_date, get_datetime, get_fullname, now_datetime, nowdate
@@ -89,7 +90,7 @@ class TestDirectivesLifecycle(APITestCase):
 
         # 3. Approver issues the directive
         frappe.set_user(APPROVER_USER)
-        issued = directives.issue(company=self.company, directive=directive_id, request_key="req-issue-" + "2" * 20)["data"]
+        issued = directives.issue(company=self.company, directive=directive_id, version=draft["version"], request_key="req-issue-" + "2" * 20)["data"]
         self.assertEqual(issued["id"], directive_id)
 
         # 4. Employee sees directive with Pending state (all executors Pending reads as "Issued")
@@ -178,6 +179,15 @@ class TestDirectivesLifecycle(APITestCase):
         # 12. Verify final closed state
         closed_view = directives.get_directive(company=self.company, directive=directive_id)["data"]
         self.assertEqual(closed_view["status"], "Closed")
+        self.assertIn('archive', closed_view['allowed_actions'])
+        with self.assertRaises(frappe.ValidationError):
+            directives.archive_directive(self.company, directive_id, closed_view['version'] + 1, _key('stale-archive'))
+        key = _key('archive')
+        directives.archive_directive(self.company, directive_id, closed_view['version'], key)
+        directives.archive_directive(self.company, directive_id, closed_view['version'], key)
+        archived = directives.get_directive(self.company, directive_id)['data']
+        self.assertEqual(archived['status'], 'Archived')
+        self.assertTrue(archived['archived'])
 
     def test_directive_access_control_and_tenant_isolation(self):
         frappe.set_user(APPROVER_USER)
@@ -203,7 +213,7 @@ class TestDirectivesLifecycle(APITestCase):
 
         # Issue the directive
         frappe.set_user(APPROVER_USER)
-        directives.issue(company=self.company, directive=directive_id, request_key="req-issue-sec-" + "a" * 20)
+        directives.issue(company=self.company, directive=directive_id, version=draft["version"], request_key="req-issue-sec-" + "a" * 20)
 
         # Unrelated user still cannot read issued directive
         frappe.set_user(UNRELATED_USER)
@@ -227,6 +237,102 @@ def _reminder(days):
 
 
 class TestDirectiveStartProgressAndReminders(APITestCase):
+    def test_raw_history_and_shares_cannot_bypass_directive_projection(self):
+        from frappe.share import add as share_document
+
+        name = self._issue([EMPLOYEE_USER], EMPLOYEE_USER)
+        from asoud_erp.services.directive_access import service_write
+
+        with service_write():
+            comment = frappe.get_doc(COMMUNICATION, name).add_comment('Info', 'Restricted audit detail')
+        frappe.set_user(EMPLOYEE_USER)
+        with self.assertRaises(frappe.PermissionError):
+            comment.check_permission('read')
+        version = frappe.get_last_doc('Version', filters={'ref_doctype': COMMUNICATION, 'docname': name})
+        with self.assertRaises(frappe.PermissionError):
+            version.check_permission('read')
+        self.assertNotIn(comment.name, frappe.get_list('Comment', pluck='name'))
+        frappe.set_user('Administrator')
+        with self.assertRaises(frappe.PermissionError):
+            share_document(COMMUNICATION, name, user=UNRELATED_USER, read=1, notify=0)
+        frappe.set_user(EMPLOYEE_USER)
+        self.assertTrue(directives.history(self.company, name)['data']['items'])
+
+    def test_issue_requires_the_saved_revision_before_creating_runtime(self):
+        frappe.set_user(APPROVER_USER)
+        payload = self._payload([EMPLOYEE_USER], EMPLOYEE_USER)
+        draft = directives.save_draft(self.company, payload, _key('draft'))['data']
+        updated = directives.save_draft(self.company, dict(
+            payload, id=draft['id'], version=draft['version'], subject='نسخه تازه'), _key('edit'))['data']
+        for version in (None, draft['version'], True, 'invalid'):
+            with self.assertRaises(frappe.ValidationError):
+                directives.issue(self.company, draft['id'], _key('issue'), version=version)
+            self.assertFalse(frappe.db.get_value(COMMUNICATION, draft['id'], 'workflow_instance'))
+            self.assertFalse(frappe.db.exists('ASOUD Workflow Definition',
+                {'workflow_code': 'ASOUD-DIRECTIVE-' + draft['id']}))
+        frappe.defaults.set_user_default('company', self.company, user=APPROVER_USER)
+        key = _key('issue')
+        directives.issue(self.company, draft['id'], key, version=updated['version'])
+        instance = self._instance(draft['id'])
+        count = frappe.db.count('ASOUD Workflow Task', {'workflow_instance': instance})
+        directives.issue(self.company, draft['id'], key, version=updated['version'])
+        self.assertEqual(frappe.db.count('ASOUD Workflow Task', {'workflow_instance': instance}), count)
+
+    def test_notification_creation_does_not_depend_on_selected_office(self):
+        name = self._issue([EMPLOYEE_USER], EMPLOYEE_USER, reminder_at=_reminder(2))
+        task = self._report_task(name, EMPLOYEE_USER)
+        frappe.defaults.set_user_default('company', '', user=EMPLOYEE_USER)
+        frappe.db.set_value('ASOUD Workflow Task', task, 'reminder_on', add_to_date(now_datetime(), minutes=-5))
+        before = self._reminder_count(EMPLOYEE_USER)
+        directives.notify_reminder(frappe.get_doc('ASOUD Workflow Task', task))
+        self.assertEqual(self._reminder_count(EMPLOYEE_USER), before + 1)
+        directives.notify_reminder(frappe.get_doc('ASOUD Workflow Task', task))
+        self.assertEqual(self._reminder_count(EMPLOYEE_USER), before + 1)
+        from asoud_erp.services.daily_work import notification_target
+
+        log = frappe.get_last_doc('Notification Log', filters={
+            'for_user': EMPLOYEE_USER, 'document_name': self._instance(name)})
+        self.assertIsNone(notification_target(log, EMPLOYEE_USER))
+
+    def test_unsent_notice_does_not_consume_reminder(self):
+        name = self._issue([EMPLOYEE_USER], EMPLOYEE_USER, reminder_at=_reminder(2))
+        task = self._report_task(name, EMPLOYEE_USER)
+        frappe.db.set_value('ASOUD Workflow Task', task, 'reminder_on', add_to_date(now_datetime(), minutes=-5))
+        with patch.object(directives, '_notify', return_value=None):
+            directives.notify_reminder(frappe.get_doc('ASOUD Workflow Task', task))
+        self.assertFalse(frappe.db.get_value('ASOUD Workflow Task', task, 'reminder_sent_on'))
+
+    def test_review_and_close_do_not_inherit_executor_deadline(self):
+        name = self._issue([EMPLOYEE_USER], EMPLOYEE_USER)
+        task = self._report_task(name, EMPLOYEE_USER)
+        self.assertTrue(frappe.db.get_value('ASOUD Workflow Task', task, 'due_on'))
+        frappe.set_user(EMPLOYEE_USER)
+        directives.report(self.company, name, {'body': FINAL_BODY, 'done_date': nowdate()}, _key('report'))
+        frappe.set_user(APPROVER_USER)
+        review_task = frappe.get_doc('ASOUD Workflow Task', {'workflow_instance': self._instance(name),
+            'directive_kind': 'Review', 'status': 'Open'})
+        self.assertFalse(review_task.due_on)
+        directives.review(self.company, name, task, True, '', _key('review'))
+        close_task = frappe.get_doc('ASOUD Workflow Task', {'workflow_instance': self._instance(name),
+            'directive_kind': 'Close', 'status': 'Open'})
+        self.assertFalse(close_task.due_on)
+        directives.close(self.company, name, _key('close'))
+        self.assertFalse(directives.get_directive(self.company, name)['data']['archived'])
+        archived = directives.list_directives(self.company, view='archive')['data']['items']
+        self.assertNotIn(name, [row['id'] for row in archived])
+        completed = directives.list_directives(self.company, view='done', box='sent')['data']['items']
+        self.assertIn(name, [row['id'] for row in completed])
+
+    def test_upload_rejects_mismatched_content_without_creating_file(self):
+        frappe.set_user(APPROVER_USER)
+        draft = directives.save_draft(self.company, self._payload([EMPLOYEE_USER], EMPLOYEE_USER), _key('draft'))['data']
+        filters = {'attached_to_doctype': COMMUNICATION, 'attached_to_name': draft['id']}
+        before = frappe.db.count('File', filters)
+        with self.assertRaises(frappe.ValidationError):
+            directives.upload_attachment(self.company, draft['id'], 'fake.pdf',
+                base64.b64encode(b'not a PDF').decode(), _key('upload'))
+        self.assertEqual(frappe.db.count('File', filters), before)
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -260,11 +366,87 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
             payload=self._payload(executors, primary, reminder_at=reminder_at),
             request_key=_key("draft"),
         )["data"]
-        directives.issue(company=self.company, directive=draft["id"], request_key=_key("issue"))
+        directives.issue(company=self.company, directive=draft["id"], version=draft["version"], request_key=_key("issue"))
         return draft["id"]
 
     def _instance(self, directive):
         return frappe.db.get_value(COMMUNICATION, directive, "workflow_instance")
+
+    def test_candidate_pages_preserve_eligibility_and_native_scope(self):
+        frappe.set_user(APPROVER_USER)
+        first = directives.list_directive_people(self.company, page_length=1)['data']
+        self.assertEqual(len(first['items']), 1)
+        seen = {first['items'][0]['id']}
+        cursor = first['next_cursor']
+        while cursor is not None:
+            page = directives.list_directive_people(self.company, start=cursor, page_length=1)['data']
+            for row in page['items']:
+                self.assertNotIn(row['id'], seen)
+                seen.add(row['id'])
+            cursor = page['next_cursor']
+        self.assertIn(EMPLOYEE_USER, seen)
+        self.assertIn(EXECUTOR2_USER, seen)
+        self.assertNotIn(UNRELATED_USER, seen)
+        frappe.db.set_value('User', EXECUTOR2_USER, 'enabled', 0)
+        rows = directives.list_directive_people(self.company, query='Executor Two')['data']['items']
+        self.assertEqual(rows, [])
+        with self.assertRaises(frappe.PermissionError):
+            directives.list_directive_people(self.second)
+
+    def test_read_receipt_is_idempotent_and_does_not_start_work(self):
+        directive = self._issue([EMPLOYEE_USER], EMPLOYEE_USER)
+        frappe.set_user(EMPLOYEE_USER)
+        key = _key('read')
+        directives.mark_directive_read(self.company, directive, key)
+        first = directives.get_directive(self.company, directive)['data']
+        directives.mark_directive_read(self.company, directive, key)
+        second = directives.get_directive(self.company, directive)['data']
+        self.assertEqual(first['executors'][0]['read_at'], second['executors'][0]['read_at'])
+        self.assertTrue(first['executors'][0]['read_at'])
+        self.assertEqual(first['executors'][0]['status'], 'Pending')
+        self.assertIsNotNone(self._report_task(directive, EMPLOYEE_USER))
+        frappe.set_user(UNRELATED_USER)
+        with self.assertRaises(frappe.PermissionError):
+            directives.mark_directive_read(self.company, directive, _key('denied-read'))
+
+    def test_structured_progress_keeps_task_open_and_aggregate_scoped(self):
+        directive = self._issue([EMPLOYEE_USER, EXECUTOR2_USER], EMPLOYEE_USER)
+        frappe.set_user(EMPLOYEE_USER)
+        directives.report(self.company, directive, {
+            'report_type': 'progress', 'body': PROGRESS_BODY, 'done_date': nowdate(),
+            'percentage': 100, 'obstacles': 'dependency', 'next_steps': 'review',
+        }, _key('percent'))
+        view = directives.get_directive(self.company, directive)['data']
+        self.assertIsNone(view['progress'])
+        self.assertEqual(view['executors'][0]['progress'], 100)
+        self.assertEqual(view['executors'][0]['status'], 'In Progress')
+        self.assertIsNotNone(self._report_task(directive, EMPLOYEE_USER))
+        frappe.set_user(APPROVER_USER)
+        self.assertEqual(directives.get_directive(self.company, directive)['data']['progress'], 50)
+        row = directives.reports(self.company, directive)['data']['items'][0]
+        self.assertEqual((row['percentage'], row['obstacles'], row['next_steps']), (100, 'dependency', 'review'))
+        with self.assertRaises(frappe.PermissionError):
+            directives.close(self.company, directive, _key('premature-close'))
+
+    def test_discard_preserves_draft_and_rejects_stale_revision(self):
+        frappe.set_user(APPROVER_USER)
+        draft = directives.save_draft(self.company, {
+            **self._payload([EMPLOYEE_USER], EMPLOYEE_USER), 'confidential': True,
+        }, _key('discard-draft'))['data']
+        with self.assertRaises(frappe.ValidationError):
+            directives.discard_directive_draft(self.company, draft['id'], draft['version'] + 1, _key('stale'))
+        key = _key('discard')
+        for _ in range(2):
+            directives.discard_directive_draft(self.company, draft['id'], draft['version'], key)
+        view = directives.get_directive(self.company, draft['id'])['data']
+        self.assertTrue(view['discarded'])
+        self.assertTrue(view['confidential'])
+        self.assertEqual(view['allowed_actions'], [])
+        self.assertEqual(view['version'], draft['version'] + 1)
+        self.assertNotIn(draft['id'], [r['id'] for r in directives.list_directives(self.company)['data']['items']])
+        frappe.set_user(EMPLOYEE_USER)
+        with self.assertRaises(frappe.PermissionError):
+            directives.get_directive(self.company, draft['id'])
 
     def _report_task(self, directive, user):
         return frappe.db.get_value("ASOUD Workflow Task", {
@@ -330,7 +512,7 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
             self.company, dict(payload, id=draft["id"], version=draft["version"], attachment_ids=[attached]),
             _key("bind"),
         )
-        directives.issue(self.company, draft["id"], _key("issue"))
+        directives.issue(self.company, draft["id"], _key("issue"), version=draft["version"] + 1)
         # A normal share to a currently authorized recipient is not permanent
         # authority to read a private file once the source policy denies access.
         from frappe.share import add as share_file
@@ -570,9 +752,9 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
             request_key=_key("draft"),
         )["data"]
         view = directives.get_directive(company=self.company, directive=draft["id"])["data"]
-        self.assertEqual(get_datetime(view["reminder_at"]), get_datetime(reminder))
+        self.assertEqual(directives._reminder_time(view["reminder_at"]), get_datetime(reminder))
 
-        directives.issue(company=self.company, directive=draft["id"], request_key=_key("issue"))
+        directives.issue(company=self.company, directive=draft["id"], version=draft["version"], request_key=_key("issue"))
         task = self._report_task(draft["id"], EMPLOYEE_USER)
         self.assertEqual(get_datetime(frappe.db.get_value("ASOUD Workflow Task", task, "reminder_on")),
                          get_datetime(reminder))
@@ -590,7 +772,7 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
                 )["data"]
                 frappe.db.set_value(COMMUNICATION, draft["id"], "reminder_at", reminder)
                 with self.assertRaises(frappe.ValidationError):
-                    directives.issue(company=self.company, directive=draft["id"], request_key=_key("issue"))
+                    directives.issue(company=self.company, directive=draft["id"], version=draft["version"], request_key=_key("issue"))
                 self.assertEqual(frappe.db.get_value(COMMUNICATION, draft["id"], "status"), "Draft")
 
     def test_notify_reminder_sends_once(self):

@@ -105,14 +105,15 @@ def create_task(project: str, subject: str, priority: str = "Medium", exp_start_
     erp_documents.require_roles(MANAGER_ROLES)
     from frappe.desk.form.assign_to import add as assign
 
-    erp_documents.load("Project", project)
+    project_doc = erp_documents.load("Project", project)
     if priority not in PRIORITIES:
         frappe.throw(_("Invalid priority"))
     users = parse_json(assign_to, "assign_to") or []
     if not isinstance(users, list) or any(not isinstance(user, str) for user in users):
         frappe.throw(_("assign_to must be a list of users"))
     doc = frappe.get_doc({
-        "doctype": "Task", "project": project, "subject": (subject or "").strip(), "priority": priority,
+        "doctype": "Task", "project": project, "company": project_doc.company,
+        "subject": (subject or "").strip(), "priority": priority,
         "exp_start_date": getdate(exp_start_date) if exp_start_date else None,
         "exp_end_date": getdate(exp_end_date) if exp_end_date else None,
         "description": (description or "").strip() or None,
@@ -126,17 +127,26 @@ def create_task(project: str, subject: str, priority: str = "Medium", exp_start_
 # ---------------------------------------------------------------- employees
 
 @frappe.whitelist()
-def list_my_tasks(status: str | None = None, limit_start: int = 0, limit_page_length: int = 20) -> dict:
+def list_my_tasks(status: str | None = None, limit_start: int = 0, limit_page_length: int = 20,
+                  company: str | None = None) -> dict:
     """Tasks assigned to the session user."""
+    from asoud_erp.services.communication_access import office
+    from asoud_erp.services.native_task_scope import actor
+
+    company = actor(company or office(frappe.session.user), needs_employee=True)
     start, length = paging(limit_start, limit_page_length)
-    filters: dict = {"_assign": ["like", f'%"{frappe.session.user}"%']}
+    assigned = frappe.get_all('ToDo', filters={'reference_type': 'Task',
+        'allocated_to': frappe.session.user, 'status': ['!=', 'Cancelled']}, pluck='reference_name')
+    filters: dict = {"company": company, 'name': ['in', assigned or ['']]}
     if status:
         if status not in TASK_STATUSES:
             frappe.throw(_("Invalid task status"))
         filters["status"] = status
     else:
         filters["status"] = ["not in", ["Cancelled", "Template"]]
-    rows = frappe.get_all("Task", filters=filters,
+    if not assigned:
+        return success([], meta=erp_documents.list_meta(start, length, []))
+    rows = frappe.get_list("Task", filters=filters,
                           fields=["name", "subject", "project", "status", "priority", "progress", "exp_end_date"],
                           order_by="exp_end_date asc, creation asc", limit_start=start, limit_page_length=length)
     return success(rows, meta=erp_documents.list_meta(start, length, rows))
@@ -154,14 +164,13 @@ def update_task_status(name: str, status: str, progress=None) -> dict:
     is_assignee = frappe.session.user in _assignees(doc)
     if not is_manager and not is_assignee:
         frappe.throw(_("This task is not assigned to you"), frappe.PermissionError)
-    # A Task has no company field; its project does. Managers save with
-    # ignore_permissions=True, so the project's company is the tenant guard:
-    # a manager may only move tasks of a company they can access (F-P5).
-    # Assignees keep moving their own tasks regardless of the project company.
-    if not is_assignee and doc.project:
-        project_company = frappe.db.get_value("Project", doc.project, "company")
-        if project_company:
-            require_company(project_company)
+    from asoud_erp.services.native_task_scope import document
+
+    document(doc, is_manager=bool(is_manager))
+    doc = frappe.get_doc('Task', name, for_update=True)
+    document(doc, is_manager=bool(is_manager))
+    if not is_manager and frappe.session.user not in _assignees(doc):
+        frappe.throw('تخصیص وظیفه تغییر کرده است.', frappe.PermissionError)
     doc.status = status
     if progress not in (None, ""):
         try:
