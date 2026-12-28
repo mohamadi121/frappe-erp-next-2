@@ -139,3 +139,77 @@ class TestCommunicationAccess(APITestCase):
             access.guard_share(share)
         with self.assertRaises(frappe.ValidationError):
             normalize({'secretariat.register_incoming': ['read']})
+
+    def test_sent_content_cannot_be_rewritten_or_returned_to_draft(self):
+        frappe.set_user(APPROVER_USER)
+        for field, value in (('subject', 'changed'), ('content', 'changed'),
+                             ('priority', 'Urgent'), ('status', 'Draft')):
+            doc = frappe.get_doc(access.COMMUNICATION, self.name)
+            setattr(doc, field, value)
+            with self.assertRaises(frappe.PermissionError):
+                doc.save()
+        doc = frappe.get_doc(access.COMMUNICATION, self.name)
+        doc.recipients[0].recipient_type = 'CC'
+        with self.assertRaises(frappe.PermissionError):
+            doc.save()
+
+    def test_sent_correspondence_cannot_be_deleted(self):
+        frappe.set_user(APPROVER_USER)
+        with self.assertRaises(frappe.PermissionError):
+            frappe.delete_doc(access.COMMUNICATION, self.name, ignore_permissions=True)
+
+    def test_correspondence_count_and_pages_exclude_other_audiences_and_drafts(self):
+        from asoud_erp.services import correspondence
+
+        label = self.marker + '-pages'
+        for index in range(34):
+            parent = _row(access.COMMUNICATION, company=self.company, sender=APPROVER_USER,
+                communication_type='Internal Letter', status='Draft' if index == 33 else 'Sent',
+                subject=label)
+            _row('ASOUD Communication Recipient', parent=parent.name, parenttype=parent.doctype,
+                parentfield='recipients', user=ACCOUNTANT_USER if index == 32 else EMPLOYEE_USER,
+                recipient_type='To')
+        frappe.set_user(EMPLOYEE_USER)
+        first = correspondence.listing(self.company, search=label)
+        second = correspondence.listing(self.company, search=label, start=first['next_start'])
+        self.assertEqual(first['total'], 32)
+        self.assertEqual(second['total'], 32)
+        self.assertEqual(len(first['items']), 30)
+        self.assertEqual(len(second['items']), 2)
+        self.assertIsNone(second['next_start'])
+        self.assertFalse({row.id for row in first['items']} & {row.id for row in second['items']})
+
+    def test_recipient_read_timestamp_cannot_be_forged_in_native_write(self):
+        frappe.set_user(APPROVER_USER)
+        doc = frappe.get_doc(access.COMMUNICATION, self.name)
+        doc.recipients[0].read_at = frappe.utils.now_datetime()
+        with self.assertRaises(frappe.PermissionError):
+            doc.save()
+
+    def test_draft_send_retry_and_recipient_read_are_separate(self):
+        from asoud_erp.services import correspondence
+
+        frappe.set_user(APPROVER_USER)
+        payload = dict(subject=self.marker, content='draft body', recipients=[
+            {'user': EMPLOYEE_USER, 'kind': 'To'}, {'user': ACCOUNTANT_USER, 'kind': 'CC'}])
+        key = uuid4().hex
+        draft = correspondence.save(self.company, payload, key)
+        self.assertEqual(draft['status'], 'Draft')
+        self.assertEqual(draft['id'], correspondence.save(self.company, payload, key)['id'])
+        frappe.set_user(EMPLOYEE_USER)
+        with self.assertRaises(frappe.PermissionError):
+            correspondence.detail(self.company, draft['id'])
+        frappe.set_user(APPROVER_USER)
+        send_key = uuid4().hex
+        payload.update(id=draft['id'], revision=draft['revision'], send=True)
+        sent = correspondence.save(self.company, payload, send_key)
+        self.assertEqual(sent['status'], 'Sent')
+        self.assertEqual(sent['id'], correspondence.save(self.company, payload, send_key)['id'])
+        frappe.set_user(EMPLOYEE_USER)
+        correspondence.mark_read(self.company, sent['id'])
+        current = frappe.get_doc(access.COMMUNICATION, sent['id'])
+        self.assertTrue(next(row.read_at for row in current.recipients if row.user == EMPLOYEE_USER))
+        self.assertFalse(next(row.read_at for row in current.recipients if row.user == ACCOUNTANT_USER))
+        frappe.defaults.set_user_default('company', 'another-office')
+        with self.assertRaises(frappe.PermissionError):
+            correspondence.detail(self.company, sent['id'])

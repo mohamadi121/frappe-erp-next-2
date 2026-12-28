@@ -69,6 +69,9 @@ QUEUED_EXACT: frozenset[str] = frozenset(
 
 
 DOSSIER_ONLINE_ONLY = frozenset({
+    "asoud_erp.api.v1.correspondence.save_correspondence",
+    "asoud_erp.api.v1.correspondence.mark_correspondence_read",
+    "asoud_erp.api.v1.correspondence.archive_correspondence",
     "asoud_erp.api.v1.personnel_file.update_announcement",
     "asoud_erp.api.v1.personnel_file.mark_announcement_read",
     "asoud_erp.api.v1.workflow_runtime.mark_all_workflow_notifications_read",

@@ -99,6 +99,8 @@ def guard_communication(doc, *, action='write'):
     if doc.communication_type == 'Directive' or (previous and previous.communication_type == 'Directive'):
         return  # Existing directive controller hooks own this path.
     user = frappe.session.user
+    if action == 'delete' and doc.status in SENT:
+        frappe.throw(DENIED, frappe.PermissionError)
     if not participant(doc, user, 'create' if doc.is_new() else action):
         frappe.throw(DENIED, frappe.PermissionError)
     if previous and (previous.sender != doc.sender or previous.company != doc.company
@@ -108,13 +110,19 @@ def guard_communication(doc, *, action='write'):
             for key in ('workflow_instance', 'primary_executor', 'issued_on', 'closed_on') if doc.get(key)):
         frappe.throw(DENIED, frappe.PermissionError)
     if previous and previous.status in SENT and (
-        previous.confidential != doc.confidential or previous.communication_type != doc.communication_type
-        or {row.user for row in previous.recipients} != {row.user for row in doc.recipients}
+        action == 'delete' or doc.status not in SENT
+        or any(previous.get(field) != doc.get(field) for field in
+               ('subject', 'content', 'priority', 'due_date', 'confidential', 'communication_type'))
+        or {(row.user, row.recipient_type) for row in previous.recipients}
+           != {(row.user, row.recipient_type) for row in doc.recipients}
     ):
         frappe.throw(DENIED, frappe.PermissionError)
     if action != 'delete':
         from asoud_erp.services.request_access import company_access
 
+        old_reads = {row.name: row.read_at for row in previous.recipients} if previous else {}
+        if any(row.read_at != old_reads.get(row.name) for row in doc.recipients):
+            frappe.throw(DENIED, frappe.PermissionError)
         if any(not active_user(row.user) or not company_access(doc.company, row.user) for row in doc.recipients):
             frappe.throw(DENIED, frappe.PermissionError)
 

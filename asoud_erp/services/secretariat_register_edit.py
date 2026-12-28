@@ -67,6 +67,10 @@ def update(company, secretariat_id, register_id, revision, register_name, regist
         expected = {key: (before[key], value) for key, value in after.items() if before[key] != value}
         if not expected:
             return _detail_data(parent, doc)
+        if (doc.is_active and not active) or 'register_type' in expected:
+            from asoud_erp.services.secretariat_dependencies import require_unused
+
+            require_unused(parent.name, doc.name)
         if "register_code" in expected and any(
             canonical(code) == canonical(other) for other in _codes(parent.name, lock=True, excluding=doc.name)
         ):

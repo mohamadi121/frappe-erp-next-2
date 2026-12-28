@@ -17,6 +17,13 @@ from asoud_erp.api.v1 import registry
 _API_DIR = Path(__file__).resolve().parent.parent / "api" / "v1"
 
 
+def test_correspondence_writes_require_online_confirmation():
+    for action in ('save_correspondence', 'mark_correspondence_read', 'archive_correspondence'):
+        method = 'asoud_erp.api.v1.correspondence.' + action
+        assert registry.classify(method) == 'write'
+        assert not registry.is_queued_mutation(method)
+
+
 def _whitelisted_methods() -> list[str]:
     """Every ``@frappe.whitelist``-decorated function in ``api/v1`` as a full method name."""
     methods: list[str] = []

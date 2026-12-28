@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Internal correspondence: add scoped paged mailboxes, revision-checked drafts,
+  idempotent confirmed sending, To/CC recipients, personal read state and archive
+  using existing native models. Prevent sent-content rewrites, forged read state
+  and deletion. Block secretariat/register deactivation while active/running links
+  depend on them, and parent deactivation while registers remain active. Batch
+  candidate eligibility before paging. No schema migration; tests authored for
+  CI, not run locally. Formal registration and workflow execution remain pending.
+
 - Restore authorized directive reminder text and deliver escalation notices after
   persisting reassignment. Keep dedicated HR review follow-ups visible and actionable
   after approval completes. Align integration fixtures with current office access
