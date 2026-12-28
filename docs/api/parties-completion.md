@@ -61,3 +61,22 @@ Legacy `disable_party` now requires reason/revision too; keyless disabling is re
 Native field metadata protects credit/opening amounts on raw REST/Desk/report/print
 alongside the existing party banking fields. Only the authorized API can change the
 credit ceiling; opening balances remain owned by accounting documents.
+
+## Foreign identity and workbook scope
+
+Party `nationality` and `residence_country` reuse existing Country links. A new
+optional `foreign_identifier` stores a foreign registration/passport reference,
+never a fabricated Iranian national ID. Country plus identifier plus company is
+unique. Existing verified domestic identities cannot silently change country.
+Blank country on legacy records continues to mean the existing domestic contract.
+Foreign identity evidence remains pending until explicitly reviewed; the client
+must not label it verified merely because the form saved.
+
+Spreadsheet import uses the existing XLSX/file-picker infrastructure. Import rows
+are explicitly limited to basic identity/contact fields and one role, 100 rows per
+request; banking and financial columns are refused. Each row has a stable request
+UUID. Preview invokes the same validation in a rolled-back savepoint. Commit
+rechecks authorization and reports real row success/failure, keeping successful
+receipts for retries. Export is permission-checked and limited to the currently
+requested authorized page and safe basic columns; it does not claim whole-database
+export or expose bank/financial values.
