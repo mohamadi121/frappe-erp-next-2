@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 470,
+  "method_count": 473,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -8573,7 +8573,7 @@
       "pilot": false
     },
     "asoud_erp.api.v1.personnel_file.create_announcement": {
-      "description": "A public announcement shown on every employee's home screen (HR managers).",
+      "description": null,
       "effectful": false,
       "http": [
         "POST"
@@ -8581,11 +8581,23 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.personnel_file.create_announcement",
       "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
         "content": {
           "default": null,
           "name": "content",
           "required": true,
           "type": "str"
+        },
+        "department": {
+          "default": null,
+          "name": "department",
+          "required": false,
+          "type": null
         },
         "expire_on": {
           "default": null,
@@ -8593,11 +8605,47 @@
           "required": false,
           "type": "str | None"
         },
+        "important": {
+          "default": 0,
+          "name": "important",
+          "required": false,
+          "type": null
+        },
+        "roles": {
+          "default": null,
+          "name": "roles",
+          "required": false,
+          "type": null
+        },
+        "scope": {
+          "default": null,
+          "name": "scope",
+          "required": false,
+          "type": "str | None"
+        },
+        "starts_on": {
+          "default": null,
+          "name": "starts_on",
+          "required": false,
+          "type": null
+        },
+        "status": {
+          "default": "Published",
+          "name": "status",
+          "required": false,
+          "type": null
+        },
         "title": {
           "default": null,
           "name": "title",
           "required": true,
           "type": "str"
+        },
+        "users": {
+          "default": null,
+          "name": "users",
+          "required": false,
+          "type": null
         }
       },
       "pilot": false
@@ -8637,6 +8685,25 @@
           "saved": "boolean"
         }
       }
+    },
+    "asoud_erp.api.v1.personnel_file.get_announcement": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.personnel_file.get_announcement",
+      "parameters": {
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
     },
     "asoud_erp.api.v1.personnel_file.get_attendance": {
       "description": "Attendance and check-ins of one person per day, newest first, in a bounded date range.",
@@ -8957,7 +9024,38 @@
       ],
       "kind": "read",
       "name": "asoud_erp.api.v1.personnel_file.list_announcements",
-      "parameters": {},
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": "int"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.personnel_file.mark_announcement_read": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.personnel_file.mark_announcement_read",
+      "parameters": {
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        }
+      },
       "pilot": false
     },
     "asoud_erp.api.v1.personnel_file.save_background": {
@@ -9273,6 +9371,36 @@
           "rank": "integer | null"
         }
       }
+    },
+    "asoud_erp.api.v1.personnel_file.update_announcement": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.personnel_file.update_announcement",
+      "parameters": {
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        },
+        "payload": {
+          "default": null,
+          "name": "payload",
+          "required": true,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
     },
     "asoud_erp.api.v1.personnel_introduction_letters.finalize_letter": {
       "description": null,

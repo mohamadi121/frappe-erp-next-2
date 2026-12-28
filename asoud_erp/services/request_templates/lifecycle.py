@@ -94,14 +94,13 @@ def record_native_failure(request_name: str, error: str) -> None:
 
 def notify_native_result(request_name: str, reason: str, subject: str) -> None:
     """Notify currently authorized participants in the request's actual company."""
-    from asoud_erp.api.v1.workflow_runtime import _users_for_roles
-    from asoud_erp.services.daily_work import insert_notification
+    from asoud_erp.services.daily_work import insert_notification, notification_role_users
 
     request = frappe.db.get_value(REQUEST_DOCTYPE, request_name,
                                   ["owner", "workflow_instance", "company"], as_dict=True)
     if not request or not request.company:
         return
-    managers = _users_for_roles(list(MANAGER_ROLES), request.company)
+    managers = notification_role_users(list(MANAGER_ROLES), request.company)
     for user in dict.fromkeys([request.owner, *managers]):
         if not user or user in {"Guest", "Administrator"}:
             continue

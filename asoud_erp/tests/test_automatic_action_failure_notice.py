@@ -12,6 +12,7 @@ import sys
 import pytest
 
 from asoud_erp.tests import _fake_site as fake
+from asoud_erp.tests import _notification_fixture as notice
 
 _EXTRA_UTILS = [
     "add_to_date", "cint", "cstr", "get_first_day", "get_last_day", "date_diff", "add_days",
@@ -32,7 +33,8 @@ def aar(monkeypatch):
     monkeypatch.setitem(sys.modules, "frappe.utils", utils)
     restore = fake.isolate(
         ["asoud_erp.services.automatic_action_runtime", "asoud_erp.api.v1.workflow_runtime",
-         "asoud_erp.services.request_link_values"])
+         "asoud_erp.services.request_link_values"] + notice.MODULES)
+    notice.install(monkeypatch, frappe, site)
     module = importlib.import_module("asoud_erp.services.automatic_action_runtime")
     runtime = importlib.import_module("asoud_erp.api.v1.workflow_runtime")
     monkeypatch.setattr(module, "_company", lambda instance: "WP")
@@ -49,6 +51,8 @@ def _receipt(site):
 
 
 def _instance(site, started_by):
+    notice.actor(site, started_by, "WP", roles=["Employee"], definition="WF-FF")
+    notice.actor(site, "sm@example.com", "WP", roles=["System Manager"])
     return fake.FakeDoc(site, site.add("ASOUD Workflow Instance", "WFI-FF",
                                        workflow_definition="WF-FF", status="Running",
                                        current_stage="SA", started_by=started_by))

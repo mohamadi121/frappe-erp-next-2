@@ -15,6 +15,7 @@ import pytest
 
 from asoud_erp.services.request_templates import base as templates
 from asoud_erp.tests import _fake_site as fake
+from asoud_erp.tests import _notification_fixture as notice
 
 RELOADED = [
     "asoud_erp.api.v1.workflow_request", "asoud_erp.services.request_access",
@@ -87,7 +88,8 @@ def world(monkeypatch):
                          "asoud_erp.api.v1.workflow_runtime": runtime,
                          "asoud_erp.services.automatic_action_runtime": actions}.items():
         monkeypatch.setitem(sys.modules, name, module)
-    restore = fake.isolate(RELOADED)
+    restore = fake.isolate(RELOADED + notice.MODULES)
+    notice.install(monkeypatch, frappe, site)
     site.add("User", "sara@example.com", enabled=1, user_type="System User")
     site.add("Employee", "HR-EMP-1", user_id="sara@example.com", company="WP", status="Active",
              employee_name="سارا محمدی", department="ICU - WP", branch="Tehran")

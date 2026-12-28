@@ -22,3 +22,4 @@ asoud_erp.patches.v0_22.person_policy
 asoud_erp.patches.v0_22.office_insurance_scope
 asoud_erp.patches.v0_22.access_provenance
 asoud_erp.patches.v0_22.site_admin_designation
+asoud_erp.patches.v0_22.note_announcements

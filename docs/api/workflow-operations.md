@@ -111,3 +111,23 @@ captures server time in `cutoff`; subsequent calls must pass the returned cutoff
 and `next_cursor`. Newer notifications are excluded. Results are
 `{marked,cutoff,next_cursor}`. Concurrent batches serialize on the caller's User
 row; already-read rows are harmless. No business schema migration is required.
+
+
+### Native Note announcement rollout
+
+Run the normal site migration before deploying the client: patch
+`asoud_erp.patches.v0_22.note_announcements` adds only custom fields and an index to
+native Note. It is idempotent; existing public notes remain global, with no company
+backfill. Scoped notes disable native global login popups and use the shared app list.
+
+`personnel_file.list_announcements(company?, start=0)` retains its list response
+(up to 50 authorized rows). `create_announcement` accepts optional scope, company,
+department, roles/users JSON arrays, starts_on, status and important. An omitted
+scope uses the active company, or the legacy administrator-only global publication.
+`get_announcement(name)` rechecks visibility and returns full plain text and revision.
+`mark_announcement_read(name)` is idempotent using native Note Seen By.
+`update_announcement(name,payload,revision)` rejects stale revisions and requires
+current office write rights; publishing additionally requires the native Note share
+grant. Only the designated system administrator can manage global announcements.
+Draft, cancelled, future and expired notes are excluded before pagination. Explicit
+user, role and department audiences are alternatives within the selected scope.

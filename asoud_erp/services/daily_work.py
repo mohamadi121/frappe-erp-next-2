@@ -132,8 +132,8 @@ def _approved_travel(company, employee, day):
 
 def workflow_notification_instance(row, user, company=None):
     """Apply the same current office and document checks for reads and replay."""
-    from asoud_erp.api.v1.workflow_runtime import _assert_instance_access
     from asoud_erp.services.open_tasks import instance_office_clause
+    from asoud_erp.services.request_access import workflow_read_allowed
 
     if row.for_user != user or row.document_type != "ASOUD Workflow Instance" or not row.document_name:
         return None
@@ -144,15 +144,10 @@ def workflow_notification_instance(row, user, company=None):
     ):
         return None
     instance = frappe.get_doc("ASOUD Workflow Instance", row.document_name)
-    if user == frappe.session.user:
-        _assert_instance_access(instance)
-    else:
-        from asoud_erp.services.request_access import workflow_read_allowed
-
-        decision = workflow_read_allowed(instance, user, "read")
-        if decision is False or (decision is None and not frappe.has_permission(
-                instance.doctype, "read", instance, user=user)):
-            return None
+    decision = workflow_read_allowed(instance, user, "read")
+    if decision is False or (decision is None and not frappe.has_permission(
+            instance.doctype, "read", instance, user=user)):
+        return None
     return instance
 
 
@@ -180,6 +175,15 @@ def notification_target(row, user, company=None):
             or not frappe.db.get_value("User", user, "enabled")):
         return None
     company = company or office(user)
+    if row.document_type == "Note":
+        from asoud_erp.services.announcement_access import visible
+
+        if not frappe.db.exists("Note", row.document_name):
+            return None
+        note = frappe.get_doc("Note", row.document_name)
+        if not visible(note, user, company):
+            return None
+        return {"doctype": "Note", "name": note.name, "company": company or "", "full": True}
     if not company or not company_access(company, user):
         return None
     if row.document_type == "ASOUD Workflow Instance":
@@ -227,6 +231,18 @@ def notification_target(row, user, company=None):
         return None
     return {"doctype": target.doctype, "name": target.name, "company": company, "full": True}
 
+
+
+def notification_role_users(roles, company):
+    from asoud_erp.services.request_access import company_access
+
+    if not company or not roles:
+        return []
+    holders = frappe.get_all("Has Role", filters={"role": ["in", roles], "parenttype": "User"},
+                              pluck="parent", limit_page_length=0)
+    enabled = frappe.get_all("User", filters={"name": ["in", holders or [""]], "enabled": 1},
+                             pluck="name", limit_page_length=0)
+    return sorted({user for user in enabled if user != "Guest" and company_access(company, user)})
 
 
 def insert_notification(values):

@@ -1539,36 +1539,77 @@ def _unread_notifications(user):
     return notifications(None, user, limit=0)["unread"]
 
 
-def _announcements(limit=ANNOUNCEMENT_LIMIT):
-    today = getdate()
-    rows = frappe.get_all("Note", filters={"public": 1},
-                          or_filters=[["expire_notification_on", ">=", today],
-                                      ["expire_notification_on", "is", "not set"]],
-                          fields=["name", "title", "content", "modified", "expire_notification_on"],
-                          order_by="modified desc", limit_page_length=limit)
-    return [{"name": row.name, "title": row.title, "summary": strip_html(row.content or "")[:280],
-             "date": str(row.modified), "expires_on": str(row.expire_notification_on or "")} for row in rows]
+def _announcements(limit=ANNOUNCEMENT_LIMIT, company=None, start=0):
+    from asoud_erp.services.announcement_access import listing
+
+    return listing(limit=limit, company=company, start=start)
 
 
 @frappe.whitelist()
-def list_announcements() -> dict:
+def list_announcements(company: str | None = None, start: int = 0) -> dict:
     """Public company announcements (Frappe Note), newest first, not expired."""
     if frappe.session.user == "Guest":
         frappe.throw(_("Sign in required"), frappe.PermissionError)
-    return success(_announcements(limit=50))
+    if company:
+        from asoud_erp.services.request_access import require_company
+
+        require_company(company)
+    return success(_announcements(limit=50, company=company, start=start))
 
 
 @frappe.whitelist(methods=["POST"])
-def create_announcement(title: str, content: str, expire_on: str | None = None) -> dict:
-    """A public announcement shown on every employee's home screen (HR managers)."""
-    _require_manager()
-    if not 3 <= len((title or "").strip()) <= 140:
-        frappe.throw(_("Title must contain 3 to 140 characters"))
-    note = frappe.get_doc({"doctype": "Note", "title": title.strip(), "public": 1, "notify_on_login": 0,
-                           "content": html.escape((content or "").strip()).replace("\n", "<br>"),
-                           "expire_notification_on": getdate(expire_on) if expire_on else None})
-    note.insert(ignore_permissions=True)
-    return success(_announcements(limit=50))
+def create_announcement(title: str, content: str, expire_on: str | None = None,
+                        company: str | None = None, scope: str | None = None, department=None,
+                        roles=None, users=None, starts_on=None, status="Published", important=0) -> dict:
+    if frappe.session.user == "Guest":
+        frappe.throw("برای مدیریت اطلاعیه وارد حساب شوید.", frappe.PermissionError)
+    from asoud_erp.services.announcement_access import apply
+    from asoud_erp.services.communication_access import office
+
+    selected = company or office(frappe.session.user)
+    # Legacy global publication is still restricted by Note.validate to the designated administrator.
+    scope = scope or ("Company" if selected else "Global")
+    note = apply(frappe.new_doc("Note"), dict(title=title, content=content, expire_on=expire_on,
+        company=selected, scope=scope, department=department,
+        roles=roles, users=users, starts_on=starts_on, status=status, important=important))
+    note.insert(ignore_permissions=True)  # Note validate enforces office and publication grants.
+    return success(_announcements(limit=50), meta={"created_note": note.name, "revision": str(note.modified)})
+
+
+@frappe.whitelist(methods=["POST"])
+def update_announcement(name: str, payload, revision: str) -> dict:
+    if frappe.session.user == "Guest":
+        frappe.throw("برای مدیریت اطلاعیه وارد حساب شوید.", frappe.PermissionError)
+    from asoud_erp.services.announcement_access import FIELDS, apply, can_manage
+
+    if not isinstance(name, str) or not frappe.db.exists("Note", name):
+        frappe.throw("اطلاعیه در دسترس نیست.", frappe.PermissionError)
+    note = frappe.get_doc("Note", name, for_update=True)
+    if not can_manage(note, "write"):
+        frappe.throw("مجوز ویرایش اطلاعیه وجود ندارد.", frappe.PermissionError)
+    if str(note.modified) != revision:
+        frappe.throw("اطلاعیه تغییر کرده است؛ نسخه جدید را دریافت کنید.")
+    values = frappe.parse_json(payload) if isinstance(payload, str) else payload
+    apply(note, values).save(ignore_permissions=True)
+    return success({"name": note.name, "revision": str(note.modified), "status": note.get(FIELDS["status"])})
+
+
+@frappe.whitelist()
+def get_announcement(name: str) -> dict:
+    if frappe.session.user == "Guest":
+        frappe.throw("برای مشاهده اطلاعیه وارد حساب شوید.", frappe.PermissionError)
+    from asoud_erp.services.announcement_access import detail
+
+    return success(detail(name))
+
+
+@frappe.whitelist(methods=["POST"])
+def mark_announcement_read(name: str) -> dict:
+    if frappe.session.user == "Guest":
+        frappe.throw("برای مشاهده اطلاعیه وارد حساب شوید.", frappe.PermissionError)
+    from asoud_erp.services.announcement_access import mark_read
+
+    return success(mark_read(name))
 
 
 @frappe.whitelist()
