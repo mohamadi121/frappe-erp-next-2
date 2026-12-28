@@ -81,3 +81,7 @@ def test_salary_assignment_scope_and_global_component_read_only():
     assert levels['advanced'] == ['read', 'create', 'write', 'submit', 'cancel', 'report']
     assert levels_for('Salary Component') == {key: ['read'] for key in ('simple', 'medium', 'advanced')}
     assert 'Salary Component' in dict(MODULES['منابع انسانی'])
+
+
+def test_ledger_catalog_does_not_offer_mutations():
+    assert levels_for('GL Entry') == {'simple': ['read'], 'medium': ['read'], 'advanced': ['read', 'report']}

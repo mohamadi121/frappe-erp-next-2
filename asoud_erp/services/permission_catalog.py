@@ -36,7 +36,8 @@ PROTECTED_HR_DOCTYPES = frozenset({
 })
 
 MODULES: dict[str, tuple[tuple[str, str], ...]] = {
-    "حسابداری": (("Journal Entry", "سند حسابداری"), ("Payment Entry", "دریافت و پرداخت"), ("Account", "حساب‌ها")),
+    "حسابداری": (("Journal Entry", "سند حسابداری"), ("Payment Entry", "دریافت و پرداخت"), ("Account", "حساب‌ها"),
+                 ("GL Entry", "دفتر کل و تراز آزمایشی")),
     "اشخاص و شرکت‌ها": (("Customer", "مشتریان"), ("Supplier", "تأمین‌کنندگان"), ("Contact", "مخاطبان")),
     "کالا و انبار": (("Item", "کالاها"), ("Warehouse", "انبارها"), ("Stock Entry", "ورود و خروج انبار")),
     "خرید": (("Material Request", "درخواست کالا"), ("Purchase Order", "سفارش خرید"), ("Purchase Invoice", "فاکتور خرید")),
@@ -86,6 +87,8 @@ MODULES: dict[str, tuple[tuple[str, str], ...]] = {
 
 def levels_for(doctype: str, is_submittable: bool = False) -> dict[str, list[str]]:
     """The actions each level offers for one document type."""
+    if doctype == 'GL Entry':
+        return {'simple': ['read'], 'medium': ['read'], 'advanced': ['read', 'report']}
     if doctype in READ_ONLY_DOCTYPES:
         return {"simple": ["read"], "medium": ["read"], "advanced": ["read"]}
     if doctype == 'Salary Structure Assignment':

@@ -10,6 +10,7 @@ from frappe import _
 
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services.financial_reports import REPORTS, report_filters
+from asoud_erp.services.office_permission_scope import has_grant, managed
 from asoud_erp.services.request_access import require_company
 
 MAX_ROWS = 2000
@@ -50,6 +51,15 @@ def run_financial_report(company: str, report: str, from_date: str | None = None
         frappe.throw(_(str(error)))
     from frappe.desk.query_report import run
 
+    user = frappe.session.user
+    ref_doctype = frappe.get_cached_value("Report", name, "ref_doctype")
+    if not ref_doctype or not all(frappe.has_permission(ref_doctype, action) and
+            (not managed(user) or has_grant(user, company, ref_doctype, action))
+            for action in ("read", "report")):
+        frappe.throw(_("مجوز مشاهده این گزارش در دفتر انتخاب‌شده را ندارید."), frappe.PermissionError)
+    if warehouse and report == "stock_balance" and not frappe.get_list(
+            "Warehouse", filters={"name": warehouse, "company": company}, pluck="name", limit_page_length=1):
+        frappe.throw(_("انبار انتخاب‌شده در این دفتر قابل مشاهده نیست."))
     data = run(name, filters=filters, ignore_prepared_report=True)
     rows = [row for row in (data.get("result") or []) if isinstance(row, dict)]
     return success({

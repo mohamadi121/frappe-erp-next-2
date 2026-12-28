@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Correct existing accounting report period validation, native/office permissions, full ledger totals and truncation metadata; scope dashboard figures and use the shared actionable-task count in HR. No schema migration or new reports.
+
 - Use current office and workflow access for notification lists, unread totals and replay.
 - Isolate calendar reminder failures so other due reminders can still be dispatched.
 

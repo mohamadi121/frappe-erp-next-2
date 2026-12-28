@@ -1666,7 +1666,7 @@
       "pilot": true
     },
     "asoud_erp.api.v1.dashboard.get_system_summary": {
-      "description": "Site health for the settings dashboard. System Manager only.",
+      "description": "Site health for the settings dashboard. Designated site administrator only.",
       "effectful": false,
       "http": [
         "GET",
