@@ -1345,7 +1345,7 @@ def _instance_view_clause(view, params):
     view = _cartable_view(view)
     own_open = ("SELECT workflow_instance FROM `tabASOUD Workflow Task` "
                 "WHERE assigned_to=%(user)s AND status='Open'")
-    active = "(status='Running' OR (status='Completed' AND name IN (" + own_open + " AND draft_json LIKE '{\"followup\":%%'))))"
+    active = "(status='Running' OR (status='Completed' AND name IN (" + own_open + " AND draft_json LIKE '{\"followup\":%%')))"
     if view == "archive":
         return "status IN ('Completed','Rejected','Cancelled','Failed')"
     if view == "active":

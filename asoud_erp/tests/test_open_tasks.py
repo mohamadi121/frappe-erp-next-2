@@ -219,5 +219,5 @@ def test_native_receipt_remains_actionable_after_approval_completed(monkeypatch)
         "followup": {"kind": "confirm_receipt", "doctype": "Asset Movement", "name": "A"}}))
     row = fake.Dict(name="T", workflow_instance="I", workflow_stage="END")
     assert open_tasks.actionable_rows([row], "u") == [row]
-    task.draft_json = "{}"
+    task["draft_json"] = "{}"
     assert open_tasks.actionable_rows([row], "u") == []

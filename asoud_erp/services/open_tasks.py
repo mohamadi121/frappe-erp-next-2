@@ -259,7 +259,6 @@ def cartable_counts(user, company=None):
     running = {row.name for row in visible_rows(
         [frappe._dict(name=name, workflow_instance=name) for name in running], user)}
     current = now_datetime()
-    overdue = {key(row) for row in actionable if row.due_on and get_datetime(row.due_on) < current
-}
+    overdue = {key(row) for row in actionable if row.due_on and get_datetime(row.due_on) < current}
     return {'open': len(running | actions),
             'action': len(actions), 'overdue': len(overdue)}

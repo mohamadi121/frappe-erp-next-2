@@ -262,3 +262,14 @@ class UnlinkedWorkflowAccessTest(APITestCase):
         self.assertTrue(second["activities"])
         self.assertFalse({row["name"] for row in first["activities"]} &
                          {row["name"] for row in second["activities"]})
+
+
+    def test_cartable_views_and_bound_filters_execute_against_native_schema(self):
+        run = self.build()
+        for view in ("all", "active", "archive", "mine", "others", "done", "drafts", "referrals", "overdue"):
+            for method in (workflow_runtime.list_my_workflow_tasks, workflow_runtime.list_my_workflow_instances):
+                page = as_user(run.starter, method, company=self.office, paged=1, keyset=1,
+                    view=view, query="request", filters={"priority": "Normal", "status": "Running",
+                    "date_from": "2020-01-01", "due_to": "2099-12-31"})["data"]
+                self.assertIsInstance(page["items"], list)
+                self.assertGreaterEqual(page["total"], 0)
