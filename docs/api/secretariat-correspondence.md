@@ -98,3 +98,10 @@ retain the private File identifier in native Comment metadata; the public histor
 projection never returns that identifier. Independent attachment permission still
 applies. Replies can link a new outgoing draft to an accessible incoming letter
 with `reply_to`; the original is not rewritten.
+
+`get_print_html(company,name)` returns `company,html` after fresh content,
+confidentiality and report authorization. It renders inert, escaped text with
+official number and draft/void/archive marking; no file links or history payloads.
+`get_export_page(company,filters,start)` returns `company,csv,next_start,total` for
+the same 30-row authorized report page. CSV cells are formula-neutralized. The app
+exports the displayed page, never an implicitly unlimited ledger dump.
