@@ -15907,6 +15907,12 @@
           "name": "status",
           "required": false,
           "type": "str | None"
+        },
+        "view": {
+          "default": null,
+          "name": "view",
+          "required": false,
+          "type": null
         }
       },
       "pilot": false
@@ -16011,6 +16017,12 @@
           "name": "status",
           "required": false,
           "type": "str"
+        },
+        "view": {
+          "default": null,
+          "name": "view",
+          "required": false,
+          "type": null
         }
       },
       "pilot": true

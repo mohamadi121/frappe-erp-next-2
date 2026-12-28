@@ -107,9 +107,9 @@ TASK_PAGE = INSTANCE_PAGE = 200
 
 def _workflow_history(instance_name, fields, cursor=None):
     """Apply history visibility before the bounded chronological page."""
+    from asoud_erp.services.request_access_policy import FULL, NONE
     from asoud_erp.services.workflow_history_limits import HISTORY_LIMIT
     from asoud_erp.services.workflow_secretariat_members import marked_instance
-    from asoud_erp.services.request_access_policy import FULL, NONE
 
     instance = frappe.get_doc("ASOUD Workflow Instance", instance_name)
     _assert_instance_access(instance)
@@ -1200,6 +1200,39 @@ def _workflow_query(query):
     return query.strip()
 
 
+def _cartable_view(view):
+    value = view or "all"
+    if value not in {"all", "active", "archive", "mine", "others", "done", "drafts", "referrals", "overdue"}:
+        frappe.throw("فیلتر کارتابل معتبر نیست.")
+    return value
+
+
+def _instance_view_clause(view, params):
+    """Existing lifecycle/activities define cartable views; no extra status store."""
+    view = _cartable_view(view)
+    own_open = ("SELECT workflow_instance FROM `tabASOUD Workflow Task` "
+                "WHERE assigned_to=%(user)s AND status='Open'")
+    if view == "archive":
+        return "status IN ('Completed','Rejected','Cancelled','Failed')"
+    if view == "active":
+        return "status='Running'"
+    if view == "others":
+        return "status='Running' AND name NOT IN (" + own_open + ")"
+    if view in {"mine", "overdue", "drafts"}:
+        extra = ""
+        if view == "overdue":
+            params['now'] = now_datetime()
+            extra = " AND due_on < %(now)s"
+        if view == "drafts":
+            extra = " AND name IN (SELECT workflow_task FROM `tabASOUD Workflow Activity` WHERE action='Draft Saved' AND actor=%(user)s)"
+        return "status='Running' AND name IN (" + own_open + extra + ")"
+    if view == "referrals":
+        return "name IN (SELECT workflow_instance FROM `tabASOUD Workflow Activity` WHERE actor=%(user)s AND action='Reassigned')"
+    if view == "done":
+        return "name IN (SELECT workflow_instance FROM `tabASOUD Workflow Task` WHERE assigned_to=%(user)s AND status IN ('Completed','Rejected'))"
+    return "1=1"
+
+
 def _request_priority(instance_table):
     return ("COALESCE((SELECT FIELD(r.priority, 'Low', 'Normal', 'High', 'Urgent') "
             "FROM `tabASOUD Workflow Request` r WHERE r.name=" + instance_table
@@ -1209,7 +1242,7 @@ def _request_priority(instance_table):
 
 @frappe.whitelist()
 def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=None, all_offices=False,
-                           cartable_counts=False, query="", document_type=None, sort_order="newest") -> dict:
+                           cartable_counts=False, query="", document_type=None, sort_order="newest", view=None) -> dict:
     """Open/closed workflow tasks assigned to the current user.
 
     `paged=1` returns `{items, next_cursor}` with `meta.total`; without it the legacy list
@@ -1221,12 +1254,25 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     passes the active office explicitly).
     """
     _require_signed_in()
-    if status not in {"Open", "Completed", "Rejected", "Cancelled"}:
+    if status not in {"Open", "Completed", "Rejected", "Cancelled", "Any"}:
         frappe.throw(_("وضعیت وظیفه نامعتبر است."))
     from asoud_erp.services import open_tasks
     user = frappe.session.user
     office = open_tasks.resolve_office(company, all_offices=_is_paged(all_offices))
     where, params = open_tasks.where_clause(user, company=office, status=status)
+    view = _cartable_view(view)
+    if status == "Any":
+        where = where.replace("status=%(status)s", "status IN ('Open','Completed','Rejected','Cancelled')")
+    if view != "all":
+        where += " AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE " + _instance_view_clause(view, params) + ")"
+    if view == "drafts":
+        where += " AND status='Open' AND name IN (SELECT workflow_task FROM `tabASOUD Workflow Activity` WHERE action='Draft Saved' AND actor=%(user)s)"
+    if view == "done":
+        where += " AND status IN ('Completed','Rejected')"
+    if view in {"mine", "overdue"}:
+        where += " AND status='Open'"
+    if view == "overdue":
+        where += " AND due_on < %(now)s"
     if document_type == "__no_document__":
         where += (" AND (COALESCE(workflow_instance,'')='' OR workflow_instance IN "
                   "(SELECT name FROM `tabASOUD Workflow Instance` WHERE COALESCE(reference_doctype,'')=''))")
@@ -1237,6 +1283,7 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     priority = ("(SELECT " + _request_priority("`tabASOUD Workflow Instance`")
                 + " FROM `tabASOUD Workflow Instance` WHERE name=workflow_instance)")
     order = {
+        "due": "due_on IS NULL, due_on ASC, assigned_on DESC, name DESC",
         "oldest": "assigned_on ASC, name ASC",
         "newest": "assigned_on DESC, name DESC",
         "priority": f"COALESCE({priority}, 2) DESC, due_on IS NULL, due_on ASC, assigned_on DESC, name DESC",
@@ -1258,18 +1305,22 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
         "due_on, reminder_sent_on, escalated_on, draft_json LIKE '{\"followup\":%%' AS is_followup "
         "FROM `tabASOUD Workflow Task` WHERE " + where)
     candidates = frappe.db.sql(
-        "SELECT name, workflow_instance, workflow_stage FROM `tabASOUD Workflow Task` WHERE "
+        "SELECT name, workflow_instance, workflow_stage, status FROM `tabASOUD Workflow Task` WHERE "
         + where + " ORDER BY " + order, params, as_dict=True)
-    visible = (open_tasks.actionable_rows(candidates, user) if status == "Open"
+    visible = (open_tasks.actionable_rows(candidates, user) if status == "Open" or view in {"mine", "overdue", "drafts"}
                else open_tasks.visible_rows(candidates, user))
     total = len(visible)
     page, cursor = lookahead_page(start, visible[start:start + TASK_PAGE + 1], TASK_PAGE)
     items = frappe.db.sql(select + " AND name IN %(page)s ORDER BY " + order,
         {**params, "page": tuple(row.name for row in page)}, as_dict=True) if page else []
+    open_rows = [row for row in visible if row.get("status") == "Open"]
+    actionable_names = {row.name for row in open_tasks.actionable_rows(open_rows, user)}
+    for item in items:
+        item["can_act"] = item.name in actionable_names
     _mark_followups(items)
     if _is_paged(paged):
         data = dict(items=items, next_cursor=cursor, total=total)
-        if status == "Open" and start == 0 and _is_paged(cartable_counts):
+        if start == 0 and _is_paged(cartable_counts):
             data['cartable_counts'] = open_tasks.cartable_counts(user, company=office)
         return success(data, meta={"total": total})
     return success(items, meta={"total": len(items)})
@@ -1277,7 +1328,7 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
 
 @frappe.whitelist()
 def list_my_workflow_instances(status: str | None = None, start=0, paged=False, company=None,
-                               all_offices=False, query="", document_type=None, sort_order="newest") -> dict:
+                               all_offices=False, query="", document_type=None, sort_order="newest", view=None) -> dict:
     """Workflow instances started by the current user, with the same paging contract as
     `list_my_workflow_tasks`: access is filtered in SQL, `next_cursor` is null on the last
     visible page and `meta.total` counts all visible rows in paged mode.
@@ -1291,6 +1342,11 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False, 
     where = ("started_by=%(user)s AND " + ("status=%(status)s AND " if status else "") + instance_clause()
              + " AND (" + guarded_instance_clause() + ")")
     params = {"user": frappe.session.user, "status": status}
+    view = _cartable_view(view)
+    if view in {"others", "referrals", "done"}:
+        related = "(started_by=%(user)s OR name IN (SELECT workflow_instance FROM `tabASOUD Workflow Activity` WHERE actor=%(user)s) OR name IN (SELECT workflow_instance FROM `tabASOUD Workflow Task` WHERE assigned_to=%(user)s))"
+        where = where.replace("started_by=%(user)s", related, 1)
+    where += " AND " + _instance_view_clause(view, params)
     from asoud_erp.services import open_tasks
 
     office = open_tasks.resolve_office(company, all_offices=_is_paged(all_offices))
@@ -1310,7 +1366,8 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False, 
     deadline = ("(SELECT MIN(t.due_on) FROM `tabASOUD Workflow Task` t "
                 "WHERE t.workflow_instance=`tabASOUD Workflow Instance`.name AND t.status='Open')")
     priority = _request_priority("`tabASOUD Workflow Instance`")
-    order = {"oldest": "started_on ASC, name ASC",
+    order = {"due": f"{deadline} IS NULL, {deadline} ASC, started_on DESC, name DESC",
+             "oldest": "started_on ASC, name ASC",
              "priority": f"{priority} DESC, {deadline} IS NULL, {deadline} ASC, started_on DESC, name DESC",
              }.get(sort_order, "started_on DESC, name DESC")
     candidates = frappe.db.sql(
@@ -1753,6 +1810,8 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
             "request_company": request_row.get("company", ""),
             "task_title": doc.task_title,
             "status": doc.status,
+            "can_act": bool(doc.status == "Open" and instance.status == "Running"
+                            and instance.current_stage == doc.workflow_stage),
             'action': doc.action,
             "assigned_on": doc.assigned_on,
             "due_on": doc.due_on,

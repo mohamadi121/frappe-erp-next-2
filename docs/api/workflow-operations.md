@@ -54,3 +54,10 @@ is unchanged. Existing single-office calls and full-detail default are preserved
 in the selected company (omitting company means all permitted companies). Cursors
 are existing notifications owned by the caller and reauthorized against the office
 and instance. The legacy list output is unchanged.
+
+Cartable lists accept optional `view`: `all`, `active`, `archive`, `mine`,
+`others`, `done`, `drafts`, `referrals`, `overdue`. These are presentation
+filters applied before paging and do not mutate official status. Task `status=Any`
+selects all existing task statuses. `can_act` is an additive boolean, distinct
+from read permission. `due` is an additional stable sort order. Existing status
+values and default view remain unchanged.
