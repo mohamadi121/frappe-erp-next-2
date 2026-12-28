@@ -94,6 +94,8 @@ def is_queued_mutation(method: str) -> bool:
     This is the exact behaviour of the previous ``sync._is_mutation``: a write-verb
     prefix, or one of the exact names in :data:`QUEUED_EXACT`.
     """
+    if method.startswith('asoud_erp.api.v1.hr_operations.'):
+        return False
     if method.startswith(tuple('asoud_erp.api.v1.' + module + '.' for module in
                                ('access_profiles', 'role_management', 'role_access', 'user_access'))):
         return False
@@ -171,6 +173,7 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.workflow_versions.create_draft": "write",
     "asoud_erp.api.v1.workflow_versions.publish_version": "write",
     "asoud_erp.api.v1.hr_self_service.review_checkin": "write",
+    "asoud_erp.api.v1.hr.review_report": "write",
     "asoud_erp.api.v1.party.review_person_identity": "write",
     "asoud_erp.api.v1.personnel.remove_personnel_portrait": "write",
     # Secretariat administrative actions are online-only, not queued mutations.
@@ -293,6 +296,13 @@ _EFFECTFUL_PREFIXES: tuple[str, ...] = ("submit_", "cancel_", "void_", "approve_
 _EFFECTFUL_EXACT: frozenset[str] = frozenset(
     {
         "asoud_erp.api.v1.payroll.change_salary_record_state",
+        "asoud_erp.api.v1.hr_operations.save_exit",
+        "asoud_erp.api.v1.hr_operations.create_shift_assignment",
+        "asoud_erp.api.v1.hr_operations.update_default_shift",
+        "asoud_erp.api.v1.hr_operations.update_shift_end",
+        "asoud_erp.api.v1.hr_operations.save_shift_type",
+        "asoud_erp.api.v1.hr.review_report",
+        "asoud_erp.api.v1.hr_self_service.review_checkin",
         "asoud_erp.api.v1.salary_change_orders.apply_salary_change_order_to_payroll",
         "asoud_erp.api.v1.personnel.remove_personnel_portrait",
         "asoud_erp.api.v1.organization.reset_chart",

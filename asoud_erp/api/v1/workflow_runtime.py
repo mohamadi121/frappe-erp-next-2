@@ -1236,6 +1236,7 @@ def _instance_summaries(names) -> list[dict]:
 
 def _mark_followups(items: list) -> None:
     """Adds ``followup`` (the kind, or None) to each task row; only candidate drafts are read."""
+    from asoud_erp.services.hr_review_task import hr_review_of
     from asoud_erp.services.request_followup import followup_of
 
     candidates = [row["name"] for row in items if row.pop("is_followup", 0)]
@@ -1243,7 +1244,7 @@ def _mark_followups(items: list) -> None:
     if candidates:
         for row in frappe.get_all("ASOUD Workflow Task", filters={"name": ["in", candidates]},
                                   fields=["name", "draft_json"], limit_page_length=0):
-            marker = followup_of(row.draft_json)
+            marker = followup_of(row.draft_json) or hr_review_of(row.draft_json)
             kinds[row.name] = marker["kind"] if marker else None
     for row in items:
         row["followup"] = kinds.get(row["name"])

@@ -182,13 +182,14 @@ def actionable_rows(rows, user):
                 instances[row.workflow_instance] = frappe.get_doc("ASOUD Workflow Instance", row.workflow_instance)
             instance = instances[row.workflow_instance]
             if instance.status != "Running":
-                # Native receipt follow-ups are deliberately created after the
-                # approval instance completes. They keep their dedicated guard.
+                # Native receipt and HR review follow-ups are deliberately created
+                # after approval completes. They keep their dedicated action guards.
+                from asoud_erp.services.hr_review_task import hr_review_of
                 from asoud_erp.services.request_followup import followup_of
 
                 task = frappe.get_doc("ASOUD Workflow Task", row.name) if instance.status == "Completed" else None
                 if (task and task.status == "Open" and task.assigned_to == user
-                        and followup_of(task.draft_json)):
+                        and (followup_of(task.draft_json) or hr_review_of(task.draft_json))):
                     result.append(row)
                 continue
             if instance.current_stage != row.workflow_stage:

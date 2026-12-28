@@ -184,3 +184,5 @@ Access profiles: [office-bound templates, account grants and open limitations](a
 
 
 - [Notifications and native announcements](notifications.md) — scoped inbox, bulk read, publication, read state and delivery.
+
+- [Essential HR operations](hr_operations.md)

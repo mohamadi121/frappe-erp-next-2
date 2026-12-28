@@ -221,3 +221,19 @@ def test_native_receipt_remains_actionable_after_approval_completed(monkeypatch)
     assert open_tasks.actionable_rows([row], "u") == [row]
     task["draft_json"] = "{}"
     assert open_tasks.actionable_rows([row], "u") == []
+
+
+def test_hr_review_remains_actionable_after_approval_completed(monkeypatch):
+    site, open_tasks, _ = _install(monkeypatch)
+    instance = site.add("ASOUD Workflow Instance", "I", workflow_definition="D",
+                        status="Completed", current_stage=None)
+    task = site.add("ASOUD Workflow Task", "T", status="Open", assigned_to="u",
+                    draft_json=json.dumps({"followup": {"kind": "hr_review", "request": "REQ"}}))
+    row = fake.Dict(name="T", workflow_instance="I", workflow_stage="END")
+    assert open_tasks.actionable_rows([row], "u") == [row]
+    assert open_tasks.actionable_rows([row], "other") == []
+    task["status"] = "Completed"
+    assert open_tasks.actionable_rows([row], "u") == []
+    task["status"] = "Open"
+    instance["status"] = "Cancelled"
+    assert open_tasks.actionable_rows([row], "u") == []

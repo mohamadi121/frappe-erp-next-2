@@ -191,8 +191,14 @@ class TestHrReviewTask(Base):
         self.assertGreaterEqual(counted, 1)
         self.assertEqual(request_followup_runtime.hr_review_state(
             frappe.get_doc("ASOUD Workflow Request", request["name"])), "pending")
-        # The officer records the outcome.
+        # The completed approval instance retains its dedicated HR follow-up in
+        # the officer's cartable, with the marker needed for the HR review action.
         frappe.set_user(hr)
+        listed = workflow_runtime.list_my_workflow_tasks(company=self.company)['data']
+        pending = {row['name']: row for row in listed}[task]
+        self.assertEqual(pending['followup'], 'hr_review')
+        self.assertTrue(pending['can_act'])
+        # The officer records the outcome.
         result = request_followup.record_hr_review(task, "completed", "اضافه‌کار ثبت شد")["data"]
         self.assertEqual((result["task"], result["status"], result["request"]),
                          (task, "Completed", request["name"]))

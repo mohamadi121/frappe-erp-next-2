@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 473,
+  "method_count": 485,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -4899,11 +4899,11 @@
     },
     "asoud_erp.api.v1.hr.review_report": {
       "description": null,
-      "effectful": false,
+      "effectful": true,
       "http": [
         "POST"
       ],
-      "kind": "read",
+      "kind": "write",
       "name": "asoud_erp.api.v1.hr.review_report",
       "parameters": {
         "action": {
@@ -4915,6 +4915,12 @@
         "comment": {
           "default": null,
           "name": "comment",
+          "required": false,
+          "type": "str | None"
+        },
+        "company": {
+          "default": null,
+          "name": "company",
           "required": false,
           "type": "str | None"
         },
@@ -5287,6 +5293,451 @@
           "profile_id": "string"
         }
       }
+    },
+    "asoud_erp.api.v1.hr_operations.create_shift_assignment": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_operations.create_shift_assignment",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "end_date": {
+          "default": null,
+          "name": "end_date",
+          "required": false,
+          "type": null
+        },
+        "shift_type": {
+          "default": null,
+          "name": "shift_type",
+          "required": true,
+          "type": null
+        },
+        "start_date": {
+          "default": null,
+          "name": "start_date",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.get_exit_state": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_operations.get_exit_state",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.get_leave_details": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_operations.get_leave_details",
+      "parameters": {
+        "as_of": {
+          "default": null,
+          "name": "as_of",
+          "required": false,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "length": {
+          "default": 20,
+          "name": "length",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        },
+        "status": {
+          "default": null,
+          "name": "status",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.get_report_detail": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_operations.get_report_detail",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "report": {
+          "default": null,
+          "name": "report",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.list_people": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_operations.list_people",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "length": {
+          "default": 20,
+          "name": "length",
+          "required": false,
+          "type": null
+        },
+        "query": {
+          "default": null,
+          "name": "query",
+          "required": false,
+          "type": null
+        },
+        "section": {
+          "default": null,
+          "name": "section",
+          "required": true,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.list_report_reviews": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_operations.list_report_reviews",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "length": {
+          "default": 20,
+          "name": "length",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        },
+        "status": {
+          "default": null,
+          "name": "status",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.list_shift_assignments": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_operations.list_shift_assignments",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "length": {
+          "default": 20,
+          "name": "length",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.list_shift_types": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_operations.list_shift_types",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "length": {
+          "default": 20,
+          "name": "length",
+          "required": false,
+          "type": null
+        },
+        "query": {
+          "default": null,
+          "name": "query",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.save_exit": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_operations.save_exit",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "finish": {
+          "default": 0,
+          "name": "finish",
+          "required": false,
+          "type": null
+        },
+        "last_day": {
+          "default": null,
+          "name": "last_day",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.save_shift_type": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_operations.save_shift_type",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "edit": {
+          "default": 0,
+          "name": "edit",
+          "required": false,
+          "type": null
+        },
+        "end_time": {
+          "default": null,
+          "name": "end_time",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "start_time": {
+          "default": null,
+          "name": "start_time",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.update_default_shift": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_operations.update_default_shift",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "shift_type": {
+          "default": null,
+          "name": "shift_type",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.update_shift_end": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_operations.update_shift_end",
+      "parameters": {
+        "assignment": {
+          "default": null,
+          "name": "assignment",
+          "required": true,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "end_date": {
+          "default": null,
+          "name": "end_date",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
     },
     "asoud_erp.api.v1.hr_self_service.approve_leave_application": {
       "description": null,
@@ -5939,7 +6390,7 @@
     },
     "asoud_erp.api.v1.hr_self_service.review_checkin": {
       "description": null,
-      "effectful": false,
+      "effectful": true,
       "http": [
         "POST"
       ],

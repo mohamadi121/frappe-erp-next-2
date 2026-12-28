@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Restore authorized directive reminder text and deliver escalation notices after
+  persisting reassignment. Keep dedicated HR review follow-ups visible and actionable
+  after approval completes. Align integration fixtures with current office access
+  and additive document catalogs; retain denied-recipient and inactive-task checks.
+  No schema migration or new permissions.
+
+- Essential HR management: native shift types/assignments/defaults, employee leave balances, check-in review, work report detail/review and non-financial exit drafts. Existing permissions and company scope are enforced; writes are online-only. No schema migration.
+
 - Notifications: extend native Note with scoped audience, lifecycle, optimistic editing and read-state APIs; normal migration required (`v0_22.note_announcements`). Existing public notes retain global scope. CI covers recipient, publication, office and legacy boundaries.
 
 - Notification delivery: recheck current recipient access immediately before native queued email delivery; preserve native preferences/transport and link automatic mail to its existing execution receipt. Add exact form/directive/calendar destinations and hard-deny raw Notification Log share bypasses.

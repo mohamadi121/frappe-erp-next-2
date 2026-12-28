@@ -221,11 +221,14 @@ def list_checkin_reviews(company: str, limit_start: int = 0, limit_page_length: 
 
     review_access(company)
     start, length = paging(limit_start, limit_page_length, maximum=MY_LIST_LIMIT)
-    visible_employees = frappe.get_list(
-        "Employee", filters={"company": company}, pluck="name", limit_page_length=0,
-    )
+    visible_employees = {row.name: row.employee_name for row in frappe.get_list(
+        "Employee", filters={"company": company}, fields=["name", "employee_name", "user_id"],
+        limit_page_length=0,
+    ) if row.user_id != frappe.session.user}
     rows = list_reviews({"company": company, "status": "pending_review",
-                         "employee": ["in", visible_employees]}, start, length) if visible_employees else []
+                         "employee": ["in", list(visible_employees)]}, start, length) if visible_employees else []
+    for row in rows:
+        row["employee_name"] = visible_employees.get(row["employee"], "")
     return success(rows, meta=erp_documents.list_meta(start, length, rows))
 
 

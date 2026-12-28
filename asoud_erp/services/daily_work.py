@@ -153,6 +153,12 @@ def workflow_notification_instance(row, user, company=None):
 
 def _notification_instance_level(instance, user):
     from asoud_erp.services import request_access
+    from asoud_erp.services.directive_access import can_read, directive_for
+    from asoud_erp.services.request_access_policy import FULL, NONE
+
+    directive = directive_for(instance)
+    if directive:
+        return FULL if can_read(directive, user) else NONE
 
     if instance.reference_doctype == "ASOUD Form Entry":
         from asoud_erp.services.workflow_submission_source import submission_level
