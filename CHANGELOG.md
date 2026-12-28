@@ -1,3 +1,7 @@
+# Cartable completion (unreleased)
+
+- Cartable record authorization before paging/counting, shared legacy mutation locks, scoped lightweight directive pages, bounded authorized history cursors and paged notifications. No migration or core changes. Local execution intentionally omitted; GitHub CI required.
+
 # Changelog
 
 ## Unreleased

@@ -142,6 +142,32 @@ def _held_by_transfer(task_name, user):
         return False
 
 
+def visible_rows(rows, user):
+    """Recheck authoritative record access before counting or slicing candidates."""
+    from asoud_erp.services.request_access import company_access, instance_company, workflow_read_allowed
+
+    checked = {}
+    result = []
+    for row in rows:
+        name = row.get("workflow_instance")
+        if not name:
+            # Native permission remains authoritative for orphan/standalone tasks.
+            if frappe.has_permission("ASOUD Workflow Task", "read", row.name, user=user):
+                result.append(row)
+            continue
+        if name not in checked:
+            instance = frappe.get_doc("ASOUD Workflow Instance", name)
+            allowed = company_access(instance_company(instance), user)
+            if allowed:
+                decision = workflow_read_allowed(instance, user)
+                allowed = decision if decision is not None else frappe.has_permission(
+                    "ASOUD Workflow Instance", "read", instance, user=user)
+            checked[name] = bool(allowed)
+        if checked[name]:
+            result.append(row)
+    return result
+
+
 def actionable_rows(rows, user):
     """Filter task rows (each with ``name``/``workflow_instance``/``workflow_stage``) to
     the ones ``user`` can still act on. The stage check is batched so each stage is
@@ -149,7 +175,14 @@ def actionable_rows(rows, user):
     per-task transfer check."""
     checked = {}
     result = []
-    for row in rows:
+    instances = {}
+    for row in visible_rows(rows, user):
+        if row.workflow_instance:
+            if row.workflow_instance not in instances:
+                instances[row.workflow_instance] = frappe.get_doc("ASOUD Workflow Instance", row.workflow_instance)
+            instance = instances[row.workflow_instance]
+            if instance.status != "Running" or instance.current_stage != row.workflow_stage:
+                continue
         # A task with no stage (e.g. an instance-less task) has no stage to resolve,
         # so the current rules apply and it is kept.
         if not row.workflow_stage:
@@ -206,6 +239,8 @@ def cartable_counts(user, company=None):
         + " WHERE status='Running' AND COALESCE(reference_doctype,'') != 'ASOUD Internal Communication'"
         + " AND (name IN (SELECT workflow_instance FROM " + TASK_TABLE + " WHERE "
         + related_tasks + ") OR name IN %(action_instances)s OR (" + own + "))", params))
+    running = {row.name for row in visible_rows(
+        [frappe._dict(name=name, workflow_instance=name) for name in running], user)}
     current = now_datetime()
     overdue = {key(row) for row in actionable if row.due_on and get_datetime(row.due_on) < current
                and (not row.workflow_instance or row.workflow_instance in running)}

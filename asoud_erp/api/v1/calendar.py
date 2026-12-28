@@ -176,7 +176,7 @@ def _action_items(company, start, end, *, only_range=False):
     cursor = 0
     clock = now_datetime()
     while True:
-        page = list_my_workflow_tasks(status="Open", start=cursor, paged=1)["data"]
+        page = list_my_workflow_tasks(status="Open", start=cursor, paged=1, company=company)["data"]
         for task in page["items"]:
             due = get_datetime(task["due_on"]) if task.get("due_on") else None
             if only_range and (not due or not start <= due.date() <= end):

@@ -25,3 +25,32 @@ with the same input. A known identifier with changed input is refused.
 Instance stage titles, history labels and runtime configuration use the stored
 graph. Runs that predate snapshots can read the original live definition.
 A corrupt saved graph raises a validation error for review.
+
+## Cartable mutation consistency
+
+Both legacy and versioned task draft/attachment writes authorize before locking,
+lock Instance then Task, and recheck owner, read access, Open status and the
+Running instance/current stage under those locks. Payloads and response keys are
+unchanged. Closed or reassigned tasks cannot receive drafts or new private files.
+Approval comments are optional unless the stage requires them; a nonempty comment
+is sent for every approval type. Reject and Return always require a reason.
+
+`get_workflow_instance(instance, history_cursor=None)` now accepts an optional
+activity-name cursor and returns `history_next_cursor` (string or null). Each
+page is at most 200 visible activities in chronological order; prepend older
+pages. Cursor anchors must belong to this instance and the current viewer's
+authorized activity subset. An exactly full last page can yield one empty final
+page. MASKED and restricted secretariat views filter by actor before the limit,
+including the task detail history. Existing callers retain the newest page.
+
+`directives.list_directives` adds `all_offices=false` and `summary=false`.
+With all offices, only effective company grants with the existing directive
+Employee/administrator eligibility are included. Summary lists omit body, files
+and transfer candidates; each item retains its real company. File-office policy
+is unchanged. Existing single-office calls and full-detail default are preserved.
+
+`list_my_workflow_notifications` adds `paged=false,cursor=null`. Paged output is
+`{items,next_cursor,unread}`; unread counts all currently permitted notifications
+in the selected company (omitting company means all permitted companies). Cursors
+are existing notifications owned by the caller and reauthorized against the office
+and instance. The legacy list output is unchanged.

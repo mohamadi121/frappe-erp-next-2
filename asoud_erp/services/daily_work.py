@@ -145,7 +145,7 @@ def workflow_notification_instance(row, user, company=None):
     return instance
 
 
-def notifications(company, user, *, limit=3, unread_only=False):
+def notifications(company, user, *, limit=3, unread_only=False, before=None):
     from asoud_erp.api.v1.workflow_runtime import _assert_instance_access, _instance_level_of
     from asoud_erp.services.open_tasks import instance_office_clause
     from asoud_erp.services.request_access_policy import FULL
@@ -180,7 +180,8 @@ def notifications(company, user, *, limit=3, unread_only=False):
             if not allowed:
                 continue
             unread += not row.read
-            if len(items) < limit and (not unread_only or not row.read):
+            after_cursor = before is None or (str(row.creation), row.name) < before
+            if after_cursor and len(items) < limit and (not unread_only or not row.read):
                 items.append({
                     "id": row.name, "instance": row.document_name, "read": bool(row.read),
                     "creation": str(row.creation), "title": row.subject if full else "رویداد گردش‌کار",

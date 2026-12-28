@@ -134,3 +134,15 @@ def test_history_is_bounded_like_the_instance_path(world):
                  comment="", created_on=f"2026-02-01 00:{i // 60:02d}:{i % 60:02d}")
     data = _task(world, APPROVER)
     assert len(data["history"]) == 200
+
+
+def test_masked_history_filters_before_limit(world):
+    site = world.site
+    _seed(site, task_status="Completed")
+    for i in range(250):
+        site.add("ASOUD Workflow Activity", f"PRIVATE-{i:03d}", workflow_instance="WFI-1",
+                 workflow_task="TASK-1", workflow_stage="STG-1", actor=OTHER, action="Note",
+                 comment="private", created_on=f"2026-02-01 00:{i // 60:02d}:{i % 60:02d}")
+    data = _task(world, APPROVER)
+    assert len(data["history"]) == 1
+    assert data["history"][0]["actor"] == APPROVER

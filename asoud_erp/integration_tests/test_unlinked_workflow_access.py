@@ -230,3 +230,35 @@ class UnlinkedWorkflowAccessTest(APITestCase):
         self.assertEqual(self.raw_tasks(run.system_manager, run), [])
         self.assertEqual(as_user(run.system_manager, frappe.get_list, "ASOUD Workflow Instance",
                                  filters={"name": run.instance}), [])
+
+
+    def test_cartable_omits_cancelled_holder_and_blocks_closed_legacy_draft(self):
+        run = self.build()
+        self.approve(run)
+        page = as_user(run.cancelled, workflow_runtime.list_my_workflow_tasks,
+                       status="Cancelled", company=self.office, paged=1)["data"]
+        self.assertNotIn(run.cancelled_task, [row["name"] for row in page["items"]])
+        before = frappe.db.get_value(TASK, run.approval, "draft_json")
+        with self.assertRaises(frappe.ValidationError):
+            as_user(run.current, workflow_runtime.save_workflow_task_draft, run.approval, {})
+        self.assertEqual(frappe.db.get_value(TASK, run.approval, "draft_json"), before)
+
+    def test_history_pages_do_not_starve_masked_actor(self):
+        run = self.build()
+        self.approve(run)
+        from frappe.utils import now_datetime
+
+        for index in range(205):
+            frappe.get_doc({"doctype": "ASOUD Workflow Activity", "workflow_instance": run.instance,
+                            "workflow_task": run.approval, "actor": run.starter, "action": "Note",
+                            "comment": f"private {index}", "created_on": now_datetime()}).insert(ignore_permissions=True)
+        own = as_user(run.current, workflow_runtime.get_workflow_instance, run.instance)["data"]
+        self.assertTrue(own["activities"])
+        self.assertEqual({row["actor"] for row in own["activities"]}, {run.current})
+        first = as_user(run.starter, workflow_runtime.get_workflow_instance, run.instance)["data"]
+        self.assertEqual(len(first["activities"]), 200)
+        second = as_user(run.starter, workflow_runtime.get_workflow_instance, run.instance,
+                         history_cursor=first["history_next_cursor"])["data"]
+        self.assertTrue(second["activities"])
+        self.assertFalse({row["name"] for row in first["activities"]} &
+                         {row["name"] for row in second["activities"]})

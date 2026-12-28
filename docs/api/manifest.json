@@ -1967,10 +1967,16 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.directives.list_directives",
       "parameters": {
+        "all_offices": {
+          "default": false,
+          "name": "all_offices",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
-          "required": true,
+          "required": false,
           "type": null
         },
         "page_length": {
@@ -1982,6 +1988,12 @@
         "start": {
           "default": 0,
           "name": "start",
+          "required": false,
+          "type": null
+        },
+        "summary": {
+          "default": false,
+          "name": "summary",
           "required": false,
           "type": null
         }
@@ -15773,6 +15785,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.workflow_runtime.get_workflow_instance",
       "parameters": {
+        "history_cursor": {
+          "default": null,
+          "name": "history_cursor",
+          "required": false,
+          "type": null
+        },
         "instance": {
           "default": null,
           "name": "instance",
@@ -15908,6 +15926,18 @@
           "name": "company",
           "required": false,
           "type": "str | None"
+        },
+        "cursor": {
+          "default": null,
+          "name": "cursor",
+          "required": false,
+          "type": null
+        },
+        "paged": {
+          "default": false,
+          "name": "paged",
+          "required": false,
+          "type": null
         },
         "unread_only": {
           "default": 0,

@@ -454,7 +454,7 @@ def handle(task_name, action, response, comment, assignee=None, *, request_id=No
         return {'task': task.name, 'claimed': True, 'instance_status': instance.status}
     assert_writable(task, config)
     if action == 'Reassign':
-        return reassign(task, stage, instance, config, assignee, request_id=request_id, fingerprint=fingerprint)
+        return reassign(task, stage, instance, config, assignee, comment=comment, request_id=request_id, fingerprint=fingerprint)
     if config['result_mode'] != 'Simple' or config.get('simple_result_style') == 'Report' or action not in ('Follow Up', 'Blocked'):
         frappe.throw('عملیات ثبت وضعیت اقدام معتبر نیست.')
     checked = prepare(task, config, values=response)
@@ -518,7 +518,7 @@ def reassignment_candidates(task, config, query, start):
         for row in matches[start:start + 25]], 'has_more': len(matches) > start + 25}
 
 
-def reassign(task, stage, instance, config, assignee, *, request_id=None, fingerprint=None):
+def reassign(task, stage, instance, config, assignee, *, comment=None, request_id=None, fingerprint=None):
     from asoud_erp.api.v1.workflow_runtime import _notify_user, _record_activity
     from asoud_erp.services.workflow_task_completion import completion_change_json
 
@@ -526,11 +526,14 @@ def reassign(task, stage, instance, config, assignee, *, request_id=None, finger
         frappe.throw('واگذاری مجدد برای این اقدام فعال نیست.', frappe.PermissionError)
     if not isinstance(assignee, str) or assignee == task.assigned_to or assignee not in delegation_users(stage, instance):
         frappe.throw('کاربر انتخاب‌شده واجد شرایط این اقدام نیست.', frappe.PermissionError)
+    if comment is not None and (not isinstance(comment, str) or len(comment) > 1000):
+        frappe.throw('علت واگذاری باید متن و حداکثر ۱۰۰۰ نویسه باشد.')
     previous = task.assigned_to
     previous_name = frappe.db.get_value('User', previous, 'full_name') or 'مسئول قبلی'
     next_name = frappe.db.get_value('User', assignee, 'full_name') or 'مسئول جدید'
     change_assignee(task, assignee)
-    _record_activity(task, 'Reassigned', f'واگذاری از {previous_name} به {next_name}',
+    _record_activity(task, 'Reassigned', f'واگذاری از {previous_name} به {next_name}'
+        + (f'؛ علت: {comment.strip()}' if comment and comment.strip() else ''),
         reference_doctype='User', reference_name=assignee, change_json=completion_change_json(
             request_id, fingerprint=fingerprint, result={'task': task.name, 'reassigned': True, 'instance_status': instance.status}))
     _notify_user(assignee, 'اقدام به شما واگذار شد.', instance, message=task.task_title)

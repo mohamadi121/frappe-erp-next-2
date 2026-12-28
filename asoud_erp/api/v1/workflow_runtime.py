@@ -105,23 +105,48 @@ def _assert_instance_access(instance) -> None:
 TASK_PAGE = INSTANCE_PAGE = 200
 
 
-def _workflow_history(instance_name, fields):
-    """The instance's activity history, bounded to the newest ``HISTORY_LIMIT`` rows.
+def _workflow_history(instance_name, fields, cursor=None):
+    """Apply history visibility before the bounded chronological page."""
+    from asoud_erp.services.workflow_history_limits import HISTORY_LIMIT
+    from asoud_erp.services.workflow_secretariat_members import marked_instance
+    from asoud_erp.services.request_access_policy import FULL, NONE
 
-    Reads newest-first so the cap keeps the recent rows, then returns them in
-    chronological order (the timeline shows the oldest first). An unbounded read
-    would load every activity of a long-running process into memory.
-    """
+    instance = frappe.get_doc("ASOUD Workflow Instance", instance_name)
+    _assert_instance_access(instance)
+    level = _instance_level_of(instance)
+    if level == NONE:
+        return []
+    filters = {"workflow_instance": instance_name}
+    if marked_instance(instance) or (level is not None and level != FULL):
+        filters["actor"] = frappe.session.user
+    if cursor:
+        if not isinstance(cursor, str) or len(cursor) > 140:
+            frappe.throw("نشانگر تاریخچه معتبر نیست.")
+        anchor = frappe.db.get_value("ASOUD Workflow Activity", {**filters, "name": cursor},
+                                     ["name", "created_on"], as_dict=True)
+        if not anchor:
+            frappe.throw("نشانگر تاریخچه معتبر نیست؛ صفحه را تازه کنید.")
+        # Fields are fixed internal projections, never supplied by the caller.
+        where = "workflow_instance=%(instance)s"
+        params = {"instance": instance_name, "created": anchor.created_on, "name": anchor.name,
+                  "limit": HISTORY_LIMIT}
+        if "actor" in filters:
+            where += " AND actor=%(actor)s"
+            params["actor"] = filters["actor"]
+        rows = frappe.db.sql("SELECT " + ", ".join(fields) +
+            " FROM `tabASOUD Workflow Activity` WHERE " + where +
+            " AND (created_on < %(created)s OR (created_on = %(created)s AND name < %(name)s))"
+            " ORDER BY created_on desc, name desc LIMIT %(limit)s", params, as_dict=True)
+    else:
+        rows = frappe.get_all("ASOUD Workflow Activity", filters=filters, fields=fields,
+            order_by="created_on desc, name desc", limit_page_length=HISTORY_LIMIT)
+    return list(reversed(rows))
+
+
+def _history_next_cursor(rows):
     from asoud_erp.services.workflow_history_limits import HISTORY_LIMIT
 
-    rows = frappe.get_all(
-        "ASOUD Workflow Activity",
-        filters={"workflow_instance": instance_name},
-        fields=fields,
-        order_by="created_on desc, name desc",
-        limit_page_length=HISTORY_LIMIT,
-    )
-    return list(reversed(rows))
+    return rows[0]["name"] if len(rows) == HISTORY_LIMIT else None
 
 
 def _instance_summary(instance) -> dict:
@@ -1232,21 +1257,15 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
         f"ELT(COALESCE({priority}, 2), 'Low', 'Normal', 'High', 'Urgent') AS priority, "
         "due_on, reminder_sent_on, escalated_on, draft_json LIKE '{\"followup\":%%' AS is_followup "
         "FROM `tabASOUD Workflow Task` WHERE " + where)
-    if status == "Open":
-        candidates = frappe.db.sql(
-            "SELECT name, workflow_instance, workflow_stage FROM `tabASOUD Workflow Task` WHERE "
-            + where + " ORDER BY " + order, params, as_dict=True)
-        actionable = open_tasks.actionable_rows(candidates, user)
-        total = len(actionable)
-        page, cursor = lookahead_page(start, actionable[start:start + TASK_PAGE + 1], TASK_PAGE)
-        items = frappe.db.sql(select + " AND name IN %(page)s ORDER BY " + order,
-            {**params, "page": tuple(row.name for row in page)}, as_dict=True) if page else []
-    else:
-        rows = frappe.db.sql(select + " ORDER BY " + order + " LIMIT %(start)s, %(limit)s",
-            {**params, "start": start, "limit": TASK_PAGE + 1}, as_dict=True)
-        items, cursor = lookahead_page(start, rows, TASK_PAGE)
-        if _is_paged(paged):
-            total = frappe.db.sql("SELECT COUNT(*) FROM `tabASOUD Workflow Task` WHERE " + where, params)[0][0]
+    candidates = frappe.db.sql(
+        "SELECT name, workflow_instance, workflow_stage FROM `tabASOUD Workflow Task` WHERE "
+        + where + " ORDER BY " + order, params, as_dict=True)
+    visible = (open_tasks.actionable_rows(candidates, user) if status == "Open"
+               else open_tasks.visible_rows(candidates, user))
+    total = len(visible)
+    page, cursor = lookahead_page(start, visible[start:start + TASK_PAGE + 1], TASK_PAGE)
+    items = frappe.db.sql(select + " AND name IN %(page)s ORDER BY " + order,
+        {**params, "page": tuple(row.name for row in page)}, as_dict=True) if page else []
     _mark_followups(items)
     if _is_paged(paged):
         data = dict(items=items, next_cursor=cursor, total=total)
@@ -1294,20 +1313,21 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False, 
     order = {"oldest": "started_on ASC, name ASC",
              "priority": f"{priority} DESC, {deadline} IS NULL, {deadline} ASC, started_on DESC, name DESC",
              }.get(sort_order, "started_on DESC, name DESC")
-    names = frappe.db.sql_list(
-        "SELECT name FROM `tabASOUD Workflow Instance` WHERE " + where +
-        " ORDER BY " + order + " LIMIT %(start)s, %(limit)s",
-        {**params, "start": start, "limit": INSTANCE_PAGE + 1})
-    names, cursor = lookahead_page(start, names, INSTANCE_PAGE)
+    candidates = frappe.db.sql(
+        "SELECT name, name AS workflow_instance FROM `tabASOUD Workflow Instance` WHERE " + where +
+        " ORDER BY " + order, params, as_dict=True)
+    visible = open_tasks.visible_rows(candidates, frappe.session.user)
+    names = [row.name for row in visible]
+    total = len(names)
+    names, cursor = lookahead_page(start, names[start:start + INSTANCE_PAGE + 1], INSTANCE_PAGE)
     rows = _instance_summaries(names)
     if _is_paged(paged):
-        total = frappe.db.sql("SELECT COUNT(*) FROM `tabASOUD Workflow Instance` WHERE " + where, params)[0][0]
         return success(dict(items=rows, next_cursor=cursor, total=total), meta={"total": total})
     return success(rows, meta={"total": len(rows)})
 
 
 @frappe.whitelist()
-def get_workflow_instance(instance: str) -> dict:
+def get_workflow_instance(instance: str, history_cursor=None) -> dict:
     from asoud_erp.services.workflow_secretariat_members import marked_instance
 
     doc = frappe.get_doc("ASOUD Workflow Instance", instance)
@@ -1328,7 +1348,7 @@ def get_workflow_instance(instance: str) -> dict:
             "reference_doctype",
             "reference_name",
             *(["change_json"] if frappe.db.has_column("ASOUD Workflow Activity", "change_json") else []),
-        ],
+        ], cursor=history_cursor,
     )
     # Approved policy (PA-055 close-out): a MASKED previous assignee sees only their own
     # activity rows; another actor's comment or change_json is not part of their authorized
@@ -1361,7 +1381,7 @@ def get_workflow_instance(instance: str) -> dict:
         activity["actor_name"] = names.get(activity.actor) or activity.actor or ""
     from asoud_erp.services.workflow_start_settings import restart_allowed
 
-    return success({**_instance_summary(doc), "activities": activities, "can_restart": restart_allowed(doc)})
+    return success({**_instance_summary(doc), "activities": activities, "history_next_cursor": _history_next_cursor(activities), "can_restart": restart_allowed(doc)})
 
 
 @frappe.whitelist()
@@ -1397,18 +1417,30 @@ def get_workflow_instance_summaries(names) -> dict:
 
 
 @frappe.whitelist()
-def list_my_workflow_notifications(unread_only: int | str = 0, company: str | None = None) -> dict:
-    from asoud_erp.services.daily_work import notifications
+def list_my_workflow_notifications(unread_only: int | str = 0, company: str | None = None,
+                                   paged=False, cursor=None) -> dict:
+    from asoud_erp.services.daily_work import notifications, workflow_notification_instance
     from asoud_erp.services.request_access import require_company
 
     _require_signed_in()
-    if company is not None:
+    if company:
         require_company(company)
-    result = notifications(company, frappe.session.user, limit=200,
+    before = None
+    if cursor:
+        if not isinstance(cursor, str) or len(cursor) > 140:
+            frappe.throw("نشانگر اعلان معتبر نیست.")
+        anchor = frappe.get_doc("Notification Log", cursor)
+        if not workflow_notification_instance(anchor, frappe.session.user, company):
+            frappe.throw("اعلان در دسترس نیست.", frappe.PermissionError)
+        before = (str(anchor.creation), anchor.name)
+    result = notifications(company, frappe.session.user, limit=200, before=before,
                            unread_only=str(unread_only).lower() in {"1", "true"})
     rows = [{"name": row["id"], "subject": row["title"], "email_content": row["message"],
              "document_name": row["instance"], "read": int(row["read"]), "creation": row["creation"]}
             for row in result["items"]]
+    if _is_paged(paged):
+        return success({"items": rows, "unread": result["unread"],
+                        "next_cursor": rows[-1]["name"] if len(rows) == 200 else None})
     return success(rows, meta={"total": len(rows), "unread": result["unread"]})
 
 
@@ -1431,9 +1463,8 @@ def _followup_task(doc, followup: dict, activity_type: str) -> dict:
 
     request_row = frappe.db.get_value("ASOUD Workflow Request", {"workflow_instance": doc.workflow_instance},
                                       ["name", "company"], as_dict=True) or {}
-    history = frappe.get_all("ASOUD Workflow Activity", filters={"workflow_instance": doc.workflow_instance},
-        fields=["name", "workflow_task", "workflow_stage", "actor", "action", "comment", "created_on"],
-        order_by="created_on asc", limit_page_length=0)
+    history = _workflow_history(doc.workflow_instance,
+        ["name", "workflow_task", "workflow_stage", "actor", "action", "comment", "created_on"])
     return {
         "name": doc.name, "workflow_instance": doc.workflow_instance, "workflow_stage": doc.workflow_stage,
         "company": workflow_company(doc.workflow_instance),
@@ -1751,18 +1782,30 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
     )
 
 
-@frappe.whitelist(methods=["POST"])
-def save_workflow_task_draft(task: str, response: str | dict, supplementary_values: str | dict | None = None) -> dict:
-    doc = frappe.get_doc("ASOUD Workflow Task", task)
+def _locked_editable_task(task):
+    """Authorize before locking, then recheck the fresh parent and task together."""
     from asoud_erp.services.directive_access import reject_generic
+
+    original = frappe.get_doc("ASOUD Workflow Task", task)
+    reject_generic(original)
+    _assert_task_owner(original)
+    instance = frappe.get_doc("ASOUD Workflow Instance", original.workflow_instance, for_update=True)
+    doc = frappe.get_doc("ASOUD Workflow Task", task, for_update=True)
     reject_generic(doc)
     _assert_task_owner(doc)
-    if doc.status != "Open":
-        frappe.throw(_("فقط وظیفهٔ گردش‌کاری که باز است قابل ویرایش است."))
+    if (doc.workflow_instance != instance.name or doc.status != "Open"
+            or instance.status != "Running" or instance.current_stage != doc.workflow_stage):
+        frappe.throw("این وظیفه دیگر در مرحلهٔ جاری یک فرایند فعال نیست؛ وضعیت صفحه را تازه کنید.")
+    return doc, instance
+
+
+@frappe.whitelist(methods=["POST"])
+def save_workflow_task_draft(task: str, response: str | dict, supplementary_values: str | dict | None = None) -> dict:
+    doc, instance = _locked_editable_task(task)
     values = json.loads(response) if isinstance(response, str) else response
     if not isinstance(values, dict):
         frappe.throw(_("پیش‌نویس گردش‌کار باید یک شیء باشد."))
-    stage = require_stage(frappe.get_doc("ASOUD Workflow Instance", doc.workflow_instance), doc.workflow_stage)
+    stage = require_stage(instance, doc.workflow_stage)
     stage_config = json.loads(stage.config_json or "{}")
     binding = read_binding(stage_config)
     if binding:
@@ -1778,8 +1821,6 @@ def save_workflow_task_draft(task: str, response: str | dict, supplementary_valu
     if stage_config.get('action_contract_version') == 1:
         from asoud_erp.services.workflow_user_action import assert_writable, prepare
 
-        frappe.get_doc('ASOUD Workflow Instance', doc.workflow_instance, for_update=True)
-        doc = frappe.get_doc('ASOUD Workflow Task', task, for_update=True)
         _assert_task_owner(doc)
         assert_writable(doc, stage_config, operation='Draft')
         if not stage_config.get('allow_draft', True):
@@ -1798,22 +1839,17 @@ def save_workflow_task_draft(task: str, response: str | dict, supplementary_valu
     _validate_response_attachments(fields, values)
     doc.draft_json = json.dumps(values, ensure_ascii=False)
     doc.save(ignore_permissions=True)
+    _record_draft_saved(doc)
     return success({"task": doc.name, "saved": True})
 
 
 @frappe.whitelist(methods=["POST"])
 def upload_workflow_attachment(task: str, filename: str, content_base64: str) -> dict:
-    doc = frappe.get_doc("ASOUD Workflow Task", task)
-    from asoud_erp.services.directive_access import reject_generic
-    reject_generic(doc)
-    _assert_task_owner(doc)
-    stage_config = json.loads(require_stage(frappe.get_doc('ASOUD Workflow Instance', doc.workflow_instance),
-        doc.workflow_stage).config_json or '{}')
+    doc, instance = _locked_editable_task(task)
+    stage_config = json.loads(require_stage(instance, doc.workflow_stage).config_json or '{}')
     if stage_config.get('action_contract_version') == 1:
         from asoud_erp.services.workflow_user_action import assert_writable
 
-        frappe.get_doc('ASOUD Workflow Instance', doc.workflow_instance, for_update=True)
-        doc = frappe.get_doc('ASOUD Workflow Task', task, for_update=True)
         assert_writable(doc, stage_config, operation='Attachment')
         _assert_task_owner(doc)
         if not stage_config.get('allow_add_attachments'):

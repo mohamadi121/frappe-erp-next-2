@@ -162,19 +162,19 @@ def _state(doc):
     return "Issued" if states and all(s == "Pending" for s in states) else "In Progress"
 
 
-def _view(doc):
+def _view(doc, *, summary=False):
     issuer = doc.sender == frappe.session.user
     used = {r.user for r in doc.recipients} | {doc.sender}
     actions = _actions(doc)
     manager = frappe.db.get_value("Employee", {"company": doc.company,
         "user_id": doc.sender, "status": "Active"}, "name")
     people = (_people(doc.company, manager, doc.sender)
-              if (manager or is_system_admin(doc.sender)) and "transfer" in actions and active_user(doc.sender)
+              if not summary and (manager or is_system_admin(doc.sender)) and "transfer" in actions and active_user(doc.sender)
               else [])
     if not people and "transfer" in actions:
         actions.remove("transfer")
     return dict(id=doc.name, number=doc.name, company=doc.company, subject=doc.subject or "",
-        body=doc.content or "", priority=doc.priority, status=_state(doc), version=doc.directive_version,
+        body="" if summary else doc.content or "", priority=doc.priority, status=_state(doc), version=doc.directive_version,
         is_draft=doc.status == "Draft", issuer=_person(doc.sender), current_user_id=frappe.session.user,
         today=nowdate(), issue_date=str(doc.issued_on or "")[:10] or None,
         due_date=str(doc.due_date or "") or None, allow_transfer=bool(doc.allow_transfer),
@@ -186,7 +186,7 @@ def _view(doc):
             overdue=bool(doc.status == "Sent" and doc.due_date and getdate(doc.due_date) < getdate(nowdate())
                 and r.directive_state not in ("Approved", "Transferred")))
             for r in doc.recipients if issuer or r.user == frappe.session.user],
-        attachments=_files(COMMUNICATION, doc.name, "directive"), file_policy=_policy(),
+        attachments=[] if summary else _files(COMMUNICATION, doc.name, "directive"), file_policy=None if summary else _policy(),
         workflow_instance=doc.workflow_instance or "", incoming=doc.status!='Draft' and any(r.user==frappe.session.user for r in doc.recipients),
         sent=issuer or any(r.user==frappe.session.user and r.directive_state=='Transferred' for r in doc.recipients), archived=doc.status == "Archived", open=doc.status == "Sent",
         overdue=bool(doc.status=='Sent' and doc.due_date and getdate(doc.due_date)<getdate(nowdate()) and any(r.directive_state!='Approved' for r in _active(doc))),
@@ -370,13 +370,30 @@ def get_directive(company, directive):
 
 
 @frappe.whitelist()
-def list_directives(company, start=0, page_length=100):
-    _employee(company)
-    # get_list applies both DocType and row-level permissions.
-    names = frappe.get_list(COMMUNICATION, filters={"company":company, "communication_type":"Directive"},
-        pluck="name", order_by="creation desc, name desc", limit_start=max(0,int(start)), limit_page_length=min(100,max(1,int(page_length))))
-    return success(dict(items=[_view(_get(n, company)) for n in names],
-        next_cursor=str(int(start)+len(names)) if len(names)==min(100,max(1,int(page_length))) else None))
+def list_directives(company=None, start=0, page_length=100, all_offices=False, summary=False):
+    from asoud_erp.services.open_tasks import accessible_companies
+
+    all_offices = str(all_offices).lower() in {"true", "1"}
+    summary = str(summary).lower() in {"true", "1"}
+    companies = []
+    if all_offices:
+        for office in accessible_companies(frappe.session.user):
+            try:
+                _employee(office)
+            except frappe.PermissionError:
+                continue
+            companies.append(office)
+    else:
+        _employee(company)
+        companies = [company]
+    start = max(0, int(start))
+    size = min(100, max(1, int(page_length)))
+    # Native row permissions and effective offices precede the page boundary.
+    names = frappe.get_list(COMMUNICATION,
+        filters={"company": ["in", companies or [""]], "communication_type": "Directive"},
+        pluck="name", order_by="creation desc, name desc", limit_start=start, limit_page_length=size + 1)
+    items = [_view(_get(n, None if all_offices else company), summary=summary) for n in names[:size]]
+    return success(dict(items=items, next_cursor=str(start + size) if len(names) > size else None))
 
 
 @frappe.whitelist(methods=["POST"])
