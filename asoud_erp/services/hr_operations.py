@@ -418,13 +418,19 @@ def workflow_exit(company, interview):
 def exit_state(company, employee):
     person = employee_record(company, employee)
     require(company, "Exit Interview")
-    rows = exit_rows(company, employee, visible=True)
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    visible = exit_rows(company, employee, visible=True)
+    visible_names = {row.name for row in visible}
+    # Eligibility must match the mutation's complete office-local set, but the
+    # response must still expose only rows the caller is allowed to read.
+    rows = exit_rows(company, employee)
     audits = exit_audits(company, rows)
     active = active_exit_rows(rows, audits)
     allowed = (exit_access(company, employee) and person.user_id != frappe.session.user
-               and person.status == "Active")
+               and person.status == "Active" and employee not in ended_employees(company, [employee]))
     draft = active[0] if len(active) == 1 and active[0].docstatus == 0 and active[0].status == "Pending" else None
-    if draft and workflow_exit(company, draft.name):
+    if draft and (draft.name not in visible_names or workflow_exit(company, draft.name)):
         draft = None
     write = bool(allowed and draft and can(company, "Exit Interview", "write")
                  and frappe.has_permission("Exit Interview", "write", doc=draft.name))
@@ -432,18 +438,23 @@ def exit_state(company, employee):
     current = str(person.relieving_date or "")
     compatible = not tracked.get("last_day") or tracked["last_day"] == current
     write = write and compatible
-    reuse = any(row.docstatus == 0 and audits.get(row.name, {}).get("action") == "hr.exit.cancel"
-                and not workflow_exit(company, row.name) for row in rows)
+    reusable = next((row for row in rows if row.docstatus == 0
+                     and audits.get(row.name, {}).get("action") == "hr.exit.cancel"
+                     and not workflow_exit(company, row.name)), None)
+    can_reuse = reusable is None or (
+        reusable.name in visible_names and can(company, "Exit Interview", "write")
+        and frappe.has_permission("Exit Interview", "write", doc=reusable.name))
     return {"employee_name": person.employee_name, "status": person.status,
             "relieving_date": person.relieving_date,
             "interviews": [{"name": row.name,
-                "status": "Cancelled" if audits.get(row.name, {}).get("action") == "hr.exit.cancel" else row.status}
-                for row in rows],
+                "status": {"hr.exit.cancel": "Cancelled", "hr.exit.finish": "Completed"}.get(
+                    audits.get(row.name, {}).get("action"), row.status)}
+                for row in visible],
             "can_write": allowed,  # legacy key
-            "can_create": bool(allowed and not active and can(company, "Exit Interview", "create")
-                               and (not reuse or can(company, "Exit Interview", "write"))),
+            "can_create": bool(allowed and not active and can(company, "Exit Interview", "create") and can_reuse),
             "active_draft": draft.name if draft else None,
-            "can_edit": write, "can_cancel": write, "can_finish": write and bool(current),
+            "can_edit": write, "can_cancel": write,
+            "can_finish": bool(write and current and getdate(current) < getdate(nowdate())),
             "restore_known": bool(tracked.get("restore_known")),
             "previous_relieving_date": tracked.get("previous_relieving_date") if tracked.get("restore_known") else None}
 
@@ -483,6 +494,7 @@ def locked_exit_draft(company, person, rows, audits, interview=None, expected_da
     if len(rows) != 1 or (interview and rows[0].name != interview):
         frappe.throw("پیش‌نویس خروج تغییر کرده است؛ پرونده را دوباره دریافت کنید.")
     doc = frappe.get_doc("Exit Interview", rows[0].name)
+    doc.check_permission("read")
     doc.check_permission("write")
     doc = frappe.get_doc("Exit Interview", doc.name, for_update=True)
     doc.check_permission("write")
@@ -544,6 +556,7 @@ def save_exit(company, employee, last_day, reason, finish=False):
     if reusable:
         require(company, "Exit Interview", "write")
         doc = frappe.get_doc("Exit Interview", reusable.name, for_update=True)
+        doc.check_permission("read")
         doc.check_permission("write")
         if doc.company != company or doc.employee != employee or doc.docstatus != 0:
             frappe.throw("پیش‌نویس خروج تغییر کرده است؛ دوباره دریافت کنید.")
@@ -565,6 +578,8 @@ def save_exit(company, employee, last_day, reason, finish=False):
 
 
 def update_exit_draft(company, employee, interview, expected_day, last_day, reason):
+    if not interview:
+        frappe.throw("پیش‌نویس خروج را مشخص کنید.")
     reason = exit_reason(reason)
     person = lock_exit_employee(company, employee)
     day = validate_exit_day(person, last_day)
@@ -584,6 +599,8 @@ def update_exit_draft(company, employee, interview, expected_day, last_day, reas
 def cancel_exit_draft(company, employee, interview, expected_day, reason, restore_day=None, clear_date=0):
     from frappe.utils import cint
 
+    if not interview:
+        frappe.throw("پیش‌نویس خروج را مشخص کنید.")
     reason = exit_reason(reason)
     person = lock_exit_employee(company, employee)
     rows = exit_rows(company, employee)

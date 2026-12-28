@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- HR review: align report-list ownership with detail/edit authorization, recheck report ownership after locking, and derive exit action eligibility from the complete office-local set without displaying restricted interviews.
+
 - HR: correct independent exit drafts with optimistic date checks and audited cancellation/restoration; exclude ended employment from shift assignment; scope and page own work reports, return all eligible review statuses, and include hourly leave history without duplicating native daily applications. No schema migration.
 
 - Restore authorized directive reminder text and deliver escalation notices after

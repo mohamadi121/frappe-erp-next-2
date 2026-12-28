@@ -207,15 +207,21 @@ def list_reports(status: str | None = None, limit_start: int = 0, limit_page_len
     employee, company = _report_actor(company)
     require_company(company)
     start, length = paging(limit_start, limit_page_length, maximum=100)
-    filters = {"company": company}
-    if status:
-        filters["status"] = status
-    or_filters = {"reporter": frappe.session.user}
-    if employee:
-        or_filters["employee"] = employee.name
-    return success(frappe.get_all("ASOUD Work Report", filters=filters, or_filters=or_filters,
-        fields=["name", "report_date", "status", "total_minutes", "manager_comment", "modified"],
-        order_by="report_date desc, name desc", limit_start=start, limit_page_length=length))
+    # Match _report_owner_is_me: the explicit reporter owns the report;
+    # only older rows without a reporter fall back to the Employee link.
+    return success(frappe.db.sql("""
+        select name, report_date, status, total_minutes, manager_comment, modified
+        from `tabASOUD Work Report`
+        where company = %(company)s
+          and (%(status)s is null or status = %(status)s)
+          and (reporter = %(user)s or
+               (coalesce(reporter, '') = '' and employee = %(employee)s))
+        order by report_date desc, name desc
+        limit %(length)s offset %(start)s
+        """, {"company": company, "status": status or None, "user": frappe.session.user,
+              "employee": employee.name if employee else None,
+              "length": length, "start": start}, as_dict=True))
+
 
 @frappe.whitelist(methods=["POST"])
 def save_report(payload):
@@ -228,6 +234,8 @@ def save_report(payload):
         frappe.throw(_("Not permitted"), frappe.PermissionError)
     if name:
         doc = frappe.get_doc("ASOUD Work Report", name, for_update=True)
+        if doc.company != company or not _report_owner_is_me(doc, frappe.session.user):
+            frappe.throw(_("Not permitted"), frappe.PermissionError)
     if name and doc.status in ("Under Review", "Approved", "Archived"):
         frappe.throw(_("A reviewed report cannot be edited"), frappe.PermissionError)
     doc.company, doc.reporter = company, frappe.session.user
