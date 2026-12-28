@@ -16,7 +16,8 @@ doc_events = {
                               "asoud_erp.services.security_record_access.guard_share",
                               "asoud_erp.services.office_permission_scope.guard_personnel_share"]},
     "Notification Log": {"before_insert": "asoud_erp.services.communication_access.notification_guard"},
-    "Email Queue": {"before_insert": "asoud_erp.services.first_office_setup.block_internal_mail"},
+    "Email Queue": {"before_insert": ["asoud_erp.services.first_office_setup.block_internal_mail",
+                                      "asoud_erp.services.notification_delivery.bind_notification"]},
     "*": {
         "validate": ["asoud_erp.services.setup_reset.guard_write", "asoud_erp.services.directive_access.guard_write", "asoud_erp.services.office_permission_scope.guard_write"],
         "on_trash": ["asoud_erp.services.setup_reset.guard_write", "asoud_erp.services.directive_access.guard_write", "asoud_erp.services.office_permission_scope.guard_write"],
@@ -143,6 +144,8 @@ permission_query_conditions = {
 }
 
 override_doctype_class = {
+    "Notification Log": "asoud_erp.services.notification_delivery.ASOUDNotificationLog",
+    "Email Queue": "asoud_erp.services.notification_delivery.ASOUDNotificationEmailQueue",
     "File": "asoud_erp.services.private_file.ASOUDPrivateFile",
     "Report": "asoud_erp.services.native_bank_reports.ASOUDPayrollBankReport",
 }

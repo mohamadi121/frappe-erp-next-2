@@ -131,3 +131,18 @@ current office write rights; publishing additionally requires the native Note sh
 grant. Only the designated system administrator can manage global announcements.
 Draft, cancelled, future and expired notes are excluded before pagination. Explicit
 user, role and department audiences are alternatives within the selected scope.
+
+
+Notification email continues through native Notification Settings and Email Queue.
+The Notification Log subclass delegates its native after-insert behavior and binds the
+resulting mail to the log. The Email Queue subclass rechecks the recipient and current
+FULL access before native transport. Revoked or masked targets retain an Error queue
+row with a generic explanation; a manual retry repeats authorization. Other native
+mail is unchanged. Automatic-action email references its existing Action Execution
+receipt, whose instance resolves the source for this same check. Queued is never
+reported as delivered; successful per-channel receipts remain intact.
+
+Typed notification targets may additionally include `route_type`, `route_name`,
+`kind`, `calendar_id` and `date`. These select the existing workflow/form, directive
+and calendar detail pages; original `document_type` and IDs remain compatible.
+Announcement update/read-state writes are online-only in the existing registry.

@@ -11,7 +11,7 @@ function fixture<T>(action: string, options = {}): T {
   return JSON.parse(line.slice('@@CONFIDENTIAL_JSON@@'.length));
 }
 
-type Prepared = { form: string; revision: string; definition: string };
+type Prepared = { form: string; revision: string; definition: string; note: string };
 type Request = { company: string; name: string; workflow_instance: string; values: { reason: string } };
 const forms = 'asoud_erp.api.v1.forms.';
 const requests = 'asoud_erp.api.v1.workflow_request.';
@@ -20,7 +20,7 @@ const SECRET = 'درمان بیماری خاص e2e';
 let prepared: Prepared;
 
 test.beforeAll(() => { prepared = fixture<Prepared>('prepare'); });
-test.afterAll(() => { if (prepared) fixture('cleanup', { form: prepared.form, definition: prepared.definition }); });
+test.afterAll(() => { if (prepared) fixture('cleanup', { form: prepared.form, definition: prepared.definition, note: prepared.note }); });
 
 test('a confidential form field is readable by the requester, the approver and HR only', async ({ api }) => {
   const employee = await api.login('employee');
@@ -72,4 +72,32 @@ test('a confidential form field is readable by the requester, the approver and H
   expect(preview.request_values.reason).toBe(SECRET);
   const found = await employee.read<Array<{ name: string }>>(requests + 'list_my_requests', { company: request.company, search: 'درمان بیماری' });
   expect(found.find(item => item.name === name)).toBeUndefined();
+});
+
+
+test('native Note HTTP reads recheck audience and reject unauthorized publication', async ({ api }) => {
+  const prefix = 'asoud_erp.api.v1.personnel_file.';
+  const employee = await api.login('employee');
+  const accountOnly = await api.login('admin');
+  for (const session of [employee, accountOnly]) {
+    const note = await session.read<{ name: string; content: string }>(prefix + 'get_announcement', { name: prepared.note });
+    expect(note.name).toBe(prepared.note);
+    expect(note.content).toBe('Audience-only notice body');
+    const read = await session.mutate<{ read: boolean }>(prefix + 'mark_announcement_read', { name: prepared.note });
+    expect(read.read).toBe(true);
+  }
+  for (const key of ['accountant', 'outsider'] as const) {
+    const session = await api.login(key);
+    const result = await session.get(prefix + 'get_announcement', { name: prepared.note });
+    expect(result.status).toBe(403);
+    expect(JSON.stringify(result)).not.toContain('Audience-only notice body');
+    const mark = await session.post(prefix + 'mark_announcement_read', { name: prepared.note });
+    expect(mark.status).toBe(403);
+    const listing = await session.read<Array<{ name: string }>>(prefix + 'list_announcements', {});
+    expect(listing.some(row => row.name === prepared.note)).toBe(false);
+  }
+  const denied = await employee.post(prefix + 'create_announcement', {
+    title: 'Forbidden publication', content: 'No global rights', scope: 'Global',
+  });
+  expect(denied.status).toBe(403);
 });

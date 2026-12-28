@@ -174,7 +174,10 @@ def notification_target(row, user, company=None):
     if (row.for_user != user or user == "Guest" or not row.document_type or not row.document_name
             or not frappe.db.get_value("User", user, "enabled")):
         return None
-    company = company or office(user)
+    selected = office(user)
+    company = company or selected
+    if company and company != selected:
+        return None
     if row.document_type == "Note":
         from asoud_erp.services.announcement_access import visible
 
@@ -222,6 +225,17 @@ def notification_target(row, user, company=None):
     elif target.get("company") != company:
         # Unscoped records need an explicit source adapter, not a guessed office.
         return None
+    if target.doctype == "ASOUD Form Entry":
+        instance_name = frappe.db.get_value("ASOUD Workflow Instance", {
+            "reference_doctype": target.doctype, "reference_name": target.name}, "name", order_by="creation desc")
+        if instance_name:
+            proxy = frappe._dict(for_user=user, document_type="ASOUD Workflow Instance", document_name=instance_name)
+            instance = workflow_notification_instance(proxy, user, company)
+            if not instance:
+                return None
+            return {"doctype": target.doctype, "name": target.name, "company": company,
+                    "full": _notification_instance_level(instance, user) == FULL,
+                    "route_type": "ASOUD Workflow Instance", "route_name": instance.name}
     if target.doctype == "ASOUD Workflow Request":
         level = request_level(target, user)
         if level == NONE:
@@ -229,7 +243,14 @@ def notification_target(row, user, company=None):
         return {"doctype": target.doctype, "name": target.name, "company": company, "full": level == FULL}
     if not frappe.has_permission(target.doctype, "read", target, user=user):
         return None
-    return {"doctype": target.doctype, "name": target.name, "company": company, "full": True}
+    resolved = {"doctype": target.doctype, "name": target.name, "company": company, "full": True}
+    if target.doctype == "ASOUD Internal Communication":
+        resolved["kind"] = target.communication_type
+    elif target.doctype == "Event":
+        resolved["calendar_id"] = frappe.db.get_value("ASOUD Calendar Scope", {
+            "event": target.name, "user": user, "company": company, "active": 1}, "client_id")
+        resolved["date"] = str(target.starts_on)
+    return resolved
 
 
 
@@ -238,14 +259,22 @@ def notification_role_users(roles, company):
 
     if not company or not roles:
         return []
-    holders = frappe.get_all("Has Role", filters={"role": ["in", roles], "parenttype": "User"},
-                              pluck="parent", limit_page_length=0)
-    enabled = frappe.get_all("User", filters={"name": ["in", holders or [""]], "enabled": 1},
-                             pluck="name", limit_page_length=0)
-    return sorted({user for user in enabled if user != "Guest" and company_access(company, user)})
+    result, start = set(), 0
+    while True:
+        holders = frappe.get_all("Has Role", filters={"role": ["in", roles], "parenttype": "User"},
+                                 pluck="parent", order_by="parent asc,name asc", limit_start=start, limit_page_length=200)
+        if not holders:
+            break
+        enabled = frappe.get_all("User", filters={"name": ["in", list(set(holders))], "enabled": 1},
+                                 pluck="name", limit_page_length=200)
+        result.update(user for user in enabled if user != "Guest" and user not in result and company_access(company, user))
+        if len(holders) < 200:
+            break
+        start += 200
+    return sorted(result)
 
 
-def insert_notification(values):
+def insert_notification(values, *, explicit_channels=False):
     """Use native storage and commit hooks after checking the actual recipient."""
     doc = frappe.get_doc(values)
     message_count = len(frappe.local.message_log)
@@ -259,6 +288,7 @@ def insert_notification(values):
     if not target["full"]:
         doc.subject = doc.title = "رویداد جدید"
         doc.email_content = doc.description = None
+    doc._asoud_explicit_channels = explicit_channels
     return doc.insert(ignore_permissions=True)
 
 

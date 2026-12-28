@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Notification delivery: recheck current recipient access immediately before native queued email delivery; preserve native preferences/transport and link automatic mail to its existing execution receipt. Add exact form/directive/calendar destinations and hard-deny raw Notification Log share bypasses.
+
 - Unify existing native notification reads and counts across HR and daily work,
   recheck target access on read/replay, and add bounded snapshot-based read-all.
   Scope native-result recipients to their request company, validate notification

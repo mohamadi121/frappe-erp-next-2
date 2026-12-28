@@ -7,7 +7,7 @@ from uuid import uuid4
 
 
 def prepare():
-    from asoud_erp.api.v1 import forms
+    from asoud_erp.api.v1 import forms, personnel_file
     from asoud_erp.integration_tests.fixtures import company
     from asoud_erp.integration_tests.request_fixtures import make_definition
 
@@ -18,12 +18,18 @@ def prepare():
             {'key': 'why', 'label': 'علت', 'type': 'LongText', 'workflow_key': 'reason', 'sensitive': True}]}]}
     saved = forms.save_form(company(), schema, client_id=uuid4().hex)['data']
     published = forms.transition(saved['name'], 'publish', saved['draft_version'])['data']
-    return {'form': saved['name'], 'revision': published['active_revision'], 'definition': definition}
+    note = personnel_file.create_announcement(title='E2E scoped announcement', content='Audience-only notice body',
+        scope='Global', users=['asoud.employee@example.com', 'e2e.admin@example.com'])['meta']['created_note']
+    return {'form': saved['name'], 'revision': published['active_revision'], 'definition': definition, 'note': note}
 
 
-def cleanup(form, definition):
+def cleanup(form, definition, note=None):
     import frappe
 
+    if note:
+        frappe.db.delete('Note Seen By', {'parent': note})
+        frappe.db.delete('Notification Log', {'document_type': 'Note', 'document_name': note})
+        frappe.db.delete('Note', {'name': note})
     requests = frappe.get_all('ASOUD Workflow Request', filters={'workflow_definition': definition},
                               fields=['name', 'workflow_instance'], limit_page_length=0)
     for request in requests:

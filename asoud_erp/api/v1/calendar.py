@@ -272,8 +272,8 @@ def get_calendar(company, start, end, summary_only=0):
         from `tabNotification Log` n inner join `tabASOUD Calendar Scope` s on s.event=n.document_name
         inner join `tabEvent` e on e.name=s.event
         where n.document_type='Event' and n.for_user=%s and n.`read`=0
-        and s.user=%s and s.company=%s and s.active=1 and e.owner=%s
-        order by n.creation desc limit 20''',
+        and s.user=%s and s.company=%s and s.active=1 and e.owner=%s and e.status!='Cancelled'
+        order by n.creation desc,n.name desc limit 20''',
         (frappe.session.user, frappe.session.user, company, frappe.session.user), as_dict=True)
     return success(dict(items=items, alerts=alerts, action_counts=counts, source_warnings=source_warnings, can_manage=manager(), timezone=get_system_timezone(),
         official_status='تعطیلات رسمی از آخرین داده تأییدشده نمایش داده می‌شوند.' if frappe.conf.get('asoud_calendar_provider') else
@@ -282,12 +282,11 @@ def get_calendar(company, start, end, summary_only=0):
 
 @frappe.whitelist(methods=['POST'])
 def read_alert(company, name):
-    require_company(company)
-    doc = frappe.get_doc('Notification Log', name)
-    if doc.for_user != frappe.session.user or doc.document_type != 'Event' or not frappe.db.exists(
-            SCOPE, {'event': doc.document_name, 'user': frappe.session.user, 'company': company}):
-        frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
-    doc.db_set('read', 1)
+    from asoud_erp.api.v1.workflow_runtime import mark_workflow_notification_read
+
+    if not isinstance(name, str) or frappe.db.get_value('Notification Log', name, 'document_type') != 'Event':
+        frappe.throw('اعلان در دسترس نیست.', frappe.PermissionError)
+    mark_workflow_notification_read(name, company)
     return success(dict(saved=True))
 
 

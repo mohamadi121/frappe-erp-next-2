@@ -153,26 +153,30 @@ def linked_notification(doc):
 def notification_query(user=None):
     """Raw logs cannot use recipient ownership to bypass the referenced record ACL."""
     from asoud_erp.services import request_access
+    from asoud_erp.services.announcement_access import query as announcement_query
     from asoud_erp.services.open_tasks import instance_office_clause
 
     user = user or frappe.session.user
-    company = office(user)
-    if not company or not request_access.company_access(company, user):
+    if not active_user(user):
         return "1=0"
-    actor, selected = frappe.db.escape(user), frappe.db.escape(company)
-    params = {}
-    scoped_instance = instance_office_clause(user, params, company).replace("%(company)s", selected)
-    instance = request_access.instance_query(user) + " AND " + scoped_instance
-    sources = {
-        "ASOUD Workflow Instance": instance,
-        "ASOUD Workflow Task": request_access.task_query(user) +
-            " AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE " + scoped_instance + ")",
-        "ASOUD Workflow Request": request_access.request_query(user) + " AND company=" + selected,
-        "ASOUD Form Entry": request_access.form_entry_query(user) + " AND company=" + selected,
-        "Event": "owner=" + actor + " AND status!='Cancelled' AND name IN "
-            "(SELECT event FROM `tabASOUD Calendar Scope` WHERE user=" + actor +
-            " AND company=" + selected + " AND active=1)",
-    }
+    company = office(user)
+    actor = frappe.db.escape(user)
+    sources = {"Note": announcement_query(user, company)}
+    if company and request_access.company_access(company, user):
+        selected = frappe.db.escape(company)
+        params = {}
+        scoped_instance = instance_office_clause(user, params, company).replace("%(company)s", selected)
+        instance = (request_access.instance_query(user) or "1=1") + " AND " + scoped_instance
+        sources.update({
+            "ASOUD Workflow Instance": instance,
+            "ASOUD Workflow Task": (request_access.task_query(user) or "1=1") +
+                " AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE " + scoped_instance + ")",
+            "ASOUD Workflow Request": (request_access.request_query(user) or "1=1") + " AND company=" + selected,
+            "ASOUD Form Entry": (request_access.form_entry_query(user) or "1=1") + " AND company=" + selected,
+            "Event": "owner=" + actor + " AND status!='Cancelled' AND name IN "
+                "(SELECT event FROM `tabASOUD Calendar Scope` WHERE user=" + actor +
+                " AND company=" + selected + " AND active=1)",
+        })
     table = "`tabNotification Log`"
     branches = [f"({table}.document_type={frappe.db.escape(kind)} AND {table}.document_name IN "
                 f"(SELECT name FROM `tab{kind}` WHERE {clause}))" for kind, clause in sources.items()]
@@ -188,18 +192,20 @@ def notification_permission(doc, user=None, permission_type=None, ptype=None):
         from asoud_erp.services.daily_work import notification_target
 
         if linked_notification(doc):
-            return False
+            frappe.throw(DENIED, frappe.PermissionError)
         try:
             target = notification_target(doc, user)
         except (frappe.DoesNotExistError, frappe.PermissionError):
-            return False
-        return None if target and target['full'] else False
+            target = None
+        if not target or not target['full']:
+            frappe.throw(DENIED, frappe.PermissionError)
+        return None
     return None
 
 
 def notification_guard(doc, method=None):
     kind = doc.document_type or ""
-    scoped = kind.startswith("ASOUD ") or (kind == "Event" and frappe.db.exists(
+    scoped = kind.startswith("ASOUD ") or kind == "Note" or (kind == "Event" and frappe.db.exists(
         "ASOUD Calendar Scope", {"event": doc.document_name}))
     if scoped:
         from asoud_erp.services.daily_work import notification_target

@@ -9,6 +9,7 @@ from asoud_erp.api.v1 import personnel_file as api
 from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER, EMPLOYEE_USER, APITestCase
 from asoud_erp.integration_tests.test_secretariat_member_eligibility import _row
 from asoud_erp.services import announcement_access as access
+from asoud_erp.services.notification_delivery import permitted
 
 
 class TestAnnouncements(APITestCase):
@@ -75,7 +76,7 @@ class TestAnnouncements(APITestCase):
 
     def test_cancel_and_revision_conflict_revoke_detail_and_read(self):
         name = self.note(users=[EMPLOYEE_USER])
-        revision = api.get_announcement(name)["data"]["revision"] if access.visible(frappe.get_doc("Note", name)) else str(frappe.get_doc("Note", name).modified)
+        revision = str(frappe.get_doc("Note", name).modified)
         with self.assertRaises(frappe.ValidationError):
             api.update_announcement(name, {"title": "Changed title"}, "old-revision")
         api.update_announcement(name, {"status": "Cancelled"}, revision)
@@ -91,3 +92,15 @@ class TestAnnouncements(APITestCase):
             api.create_announcement(title=self.marker, content="Denied", scope="Global")
         with self.assertRaises(frappe.PermissionError):
             frappe.get_doc(doctype="Note", title=self.marker, content="Denied", public=1).insert(ignore_permissions=True)
+
+    def test_queued_mail_rechecks_current_audience_without_sending(self):
+        name = self.note(users=[EMPLOYEE_USER])
+        log = _row("Notification Log", subject="Private subject", for_user=EMPLOYEE_USER,
+                   document_type="Note", document_name=name)
+        queue = frappe._dict(reference_doctype="Notification Log", reference_name=log.name,
+            recipients=[frappe._dict(recipient=frappe.db.get_value("User", EMPLOYEE_USER, "email"), status="Not Sent")])
+        self.assertTrue(permitted(queue))
+        frappe.db.set_value("Note", name, access.FIELDS["status"], "Cancelled")
+        self.assertFalse(permitted(queue))
+        queue.recipients[0].status = "Sent"
+        self.assertTrue(permitted(queue))  # Revocation must not rewrite a historical delivery.
