@@ -200,17 +200,22 @@ def _review_route(employee, company) -> dict:
 
 
 @frappe.whitelist()
-def list_reports(status: str | None = None, limit_start: int = 0, limit_page_length: int = 30):
-    employee, company = _report_actor()
+def list_reports(status: str | None = None, limit_start: int = 0, limit_page_length: int = 30,
+                 company: str | None = None):
+    from asoud_erp.services.transaction_lines import paging
+
+    employee, company = _report_actor(company)
     require_company(company)
+    start, length = paging(limit_start, limit_page_length, maximum=100)
     filters = {"company": company}
     if status:
         filters["status"] = status
     or_filters = {"reporter": frappe.session.user}
     if employee:
         or_filters["employee"] = employee.name
-    return success(frappe.get_all("ASOUD Work Report", filters=filters, or_filters=or_filters, fields=["name", "report_date", "status", "total_minutes", "manager_comment", "modified"], order_by="report_date desc", limit_start=int(limit_start), limit_page_length=min(int(limit_page_length), 100)))
-
+    return success(frappe.get_all("ASOUD Work Report", filters=filters, or_filters=or_filters,
+        fields=["name", "report_date", "status", "total_minutes", "manager_comment", "modified"],
+        order_by="report_date desc, name desc", limit_start=start, limit_page_length=length))
 
 @frappe.whitelist(methods=["POST"])
 def save_report(payload):

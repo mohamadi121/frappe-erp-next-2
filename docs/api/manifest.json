@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 485,
+  "method_count": 487,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -4838,6 +4838,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.hr.list_reports",
       "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
         "limit_page_length": {
           "default": 30,
           "name": "limit_page_length",
@@ -5294,6 +5300,60 @@
         }
       }
     },
+    "asoud_erp.api.v1.hr_operations.cancel_exit_draft": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_operations.cancel_exit_draft",
+      "parameters": {
+        "clear_date": {
+          "default": 0,
+          "name": "clear_date",
+          "required": false,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "expected_day": {
+          "default": null,
+          "name": "expected_day",
+          "required": true,
+          "type": null
+        },
+        "interview": {
+          "default": null,
+          "name": "interview",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        },
+        "restore_day": {
+          "default": null,
+          "name": "restore_day",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.hr_operations.create_shift_assignment": {
       "description": null,
       "effectful": true,
@@ -5387,6 +5447,12 @@
           "default": null,
           "name": "employee",
           "required": true,
+          "type": null
+        },
+        "history_kind": {
+          "default": "daily",
+          "name": "history_kind",
+          "required": false,
           "type": null
         },
         "length": {
@@ -5697,6 +5763,54 @@
         "shift_type": {
           "default": null,
           "name": "shift_type",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.update_exit_draft": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.hr_operations.update_exit_draft",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "employee": {
+          "default": null,
+          "name": "employee",
+          "required": true,
+          "type": null
+        },
+        "expected_day": {
+          "default": null,
+          "name": "expected_day",
+          "required": true,
+          "type": null
+        },
+        "interview": {
+          "default": null,
+          "name": "interview",
+          "required": true,
+          "type": null
+        },
+        "last_day": {
+          "default": null,
+          "name": "last_day",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
           "required": true,
           "type": null
         }
