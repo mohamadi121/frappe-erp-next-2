@@ -62,6 +62,17 @@ continues to require the existing file/parent authorization.
 
 ## Completion contract
 
+Candidate selection: `options(company, include_people=true)` retains the legacy
+response by default. New clients pass false and use
+`list_directive_people(company, query='', start=0, page_length=50, directive=None)`.
+It returns `{items, next_cursor}`; filtering includes enabled accounts, active and
+not-ended employment, the issuer's reporting line and exclusion of self/previous
+recipients for transfer. Eligibility is applied before filling the requested page.
+The cursor is an opaque source offset; clients must use it without calculating it.
+`get_directive(..., paged_choices=true)` omits the legacy full transfer-choice list.
+Read grants and actor eligibility are checked before candidate reads; transfers
+also require the existing directive's transfer action. Submit revalidates choices.
+
 - `report.payload` accepts optional `percentage` (integer 0–100), `obstacles` and
   `next_steps` (strings up to 4000 characters each). They are stored in the existing
   immutable report task response, alongside body/date/version. Missing values on
