@@ -75,7 +75,8 @@ must not label it verified merely because the form saved.
 Spreadsheet import uses the existing XLSX/file-picker infrastructure. Import rows
 are explicitly limited to basic identity/contact fields and one role, 100 rows per
 request; banking and financial columns are refused. Each row has a stable request
-UUID. Preview invokes the same validation in a rolled-back savepoint. Commit
+UUID. Preview performs read-only input/permission validation and does not promise
+that native constraints will remain unchanged before commit. Commit
 rechecks authorization and reports real row success/failure, keeping successful
 receipts for retries. Export is permission-checked and limited to the currently
 requested authorized page and safe basic columns; it does not claim whole-database
