@@ -8,7 +8,8 @@ from frappe.tests.utils import FrappeTestCase
 
 from asoud_erp.api.v1 import employment_certificates, hiring_orders, salary_change_orders
 from asoud_erp.integration_tests.fixtures import company
-from asoud_erp.integration_tests.tenancy import HR_MANAGER_USER, setup_tenancy
+from asoud_erp.integration_tests.tenancy import EMPLOYEE_A_USER, HR_MANAGER_USER, MANAGER_USER, setup_tenancy
+from asoud_erp.services.salary_setup_templates import permitted
 
 
 class TestHRDocumentPrivacy(FrappeTestCase):
@@ -64,7 +65,7 @@ class TestHRDocumentPrivacy(FrappeTestCase):
     def _entry(self, kind, data):
         frappe.set_user("Administrator")
         if kind == "ASOUD Salary Change Order":
-            employee = frappe.db.get_value("Employee", {"company": company(), "status": "Active"}, "name")
+            employee = frappe.db.get_value("Employee", {"company": company(), "user_id": EMPLOYEE_A_USER}, "name")
             self.assertTrue(employee)
             data = {**data, "employee": employee}
         entry = frappe.get_doc({"doctype": "ASOUD Form Entry", "company": company(),
@@ -84,9 +85,16 @@ class TestHRDocumentPrivacy(FrappeTestCase):
     def test_salary_detail_and_print_mask_payroll_without_permission(self):
         entry = self._entry("ASOUD Salary Change Order", {"comparison_table": {"rows": [{"new_amount": 987654321}]}})
         self.assertEqual(salary_change_orders.get_salary_change_order(entry.name)["data"]["comparison_table"]["rows"][0]["new_amount"], 987654321)
-        frappe.set_user(HR_MANAGER_USER)
-        for endpoint in (salary_change_orders.get_salary_change_order, salary_change_orders.print_salary_change_order):
-            self.assertNotIn("987654321", json.dumps(endpoint(entry.name)))
+        # Accounts Manager may view this employee's order but cannot read payroll.
+        frappe.set_user(MANAGER_USER)
+        self.assertFalse(permitted(company(), "Salary Structure Assignment", "read"))
+        detail = salary_change_orders.get_salary_change_order(entry.name)["data"]
+        self.assertTrue(detail["permissions"]["view"])
+        self.assertEqual(detail["comparison_table"], {})
+        self.assertNotIn("987654321", json.dumps(detail))
+        printed = salary_change_orders.print_salary_change_order(entry.name)["data"]["html"]
+        normalized = printed.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")).replace(",", "").replace("٬", "")
+        self.assertNotIn("987654321", normalized)
 
     def test_certificate_salary_is_removed_from_nested_snapshots(self):
         entry = self._entry("ASOUD Employment Certificate", {

@@ -508,7 +508,29 @@ class TestSalaryChangeOrders(APITestCase):
         self.assertEqual(base_row["difference"], 30000000)
         # 3. percent_change must be recomputed on server ((30000000 / 150000000) * 100 = 20.0), NOT 1.0
         self.assertEqual(base_row["percent_change"], 20.0)
-        # 4. Totals must be recomputed on server
+        # The default template includes housing and food, with missing new amounts.
+        # A partial sum must never be shown as the complete monthly salary.
+        self.assertEqual({row["id"] for row in table["rows"]}, {"base_salary", "housing", "food"})
+        for key in ("monthly_previous_total", "monthly_new_total", "monthly_difference"):
+            self.assertIsNone(table[key])
+
+        # Publish a complete, base-only template and repeat the same tampered request.
+        # All monthly totals must now be recomputed from authoritative values.
+        template = default_template()
+        template["comparison_rows"] = [row for row in template["comparison_rows"] if row["id"] == "base_salary"]
+        saved_template = api.save_salary_change_order_template(comp, template=template)["data"]
+        api.publish_salary_change_order_template(comp, saved_template["revision"])
+        complete = api.save_salary_change_order(
+            company=comp,
+            request_id=f"tamper-complete-{uuid4().hex[:8]}",
+            employee=emp,
+            effective_date=nowdate(),
+            reason="annual",
+            description="تست جمع کامل ارقام",
+            comparison_rows=tampered_rows,
+        )["data"]
+        table = api.get_salary_change_order(complete["name"])["data"]["comparison_table"]
+        self.assertEqual([row["id"] for row in table["rows"]], ["base_salary"])
         self.assertEqual(table["monthly_previous_total"], 150000000)
         self.assertEqual(table["monthly_new_total"], 180000000)
         self.assertEqual(table["monthly_difference"], 30000000)
