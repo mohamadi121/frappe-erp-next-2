@@ -66,3 +66,18 @@ limits and parent association are validated by the existing attachment policy.
 
 Validation for this change is authored for automatic GitHub CI. Local tests,
 analyzer/lint, builds and manual CI dispatch/reruns are intentionally not executed.
+
+History uses a paged union of native Info/Comment events and Version metadata;
+historical field values and attachment links are not returned. Raw Comment and
+Version routes for communication documents remain unavailable. Dedicated internal
+reply `correspondence.reply_correspondence(company,name,text,request_key)` appends
+an immutable Comment with a native API Request receipt; history is available at
+`correspondence.get_history(company,name,start)` under the current participant ACL.
+
+Formal attachments: `upload_attachment(company,name,filename,content_base64,request_key)`
+accepts validated private PDF/PNG/JPEG/DOCX/XLSX bytes on an editable draft only.
+`download_attachment(company,name,attachment)` rechecks both the parent and the
+independent File permission, returning company/filename/content_base64. Uploading
+does not grant every recipient file access. Receipt retries return the same File.
+All formal mutations are online-only. Offset-qualified receive/delivery timestamps
+are converted to site time before storage; dates remain date-only.
