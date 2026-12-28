@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Directives: require the exact saved revision before issue; retain it in retry receipts.
+  Separate executor deadlines from new review/close tasks, create authorized notices
+  independently of office selection, and mark reminders only after insertion.
+  Enforce native office grants and ended-employment checks, protect raw audit/share
+  routes, validate attachment content, and return timezone-qualified reminder times.
+  `archived` now means Archived only. Deploy with the paired Flutter change; older
+  clients cannot issue without a revision. No schema migration. Local tests were
+  not run by user instruction; authored regressions await automatic CI.
+
 - HR review: align report-list ownership with detail/edit authorization, recheck report ownership after locking, and derive exit action eligibility from the complete office-local set without displaying restricted interviews.
 
 - HR: correct independent exit drafts with optimistic date checks and audited cancellation/restoration; exclude ended employment from shift assignment; scope and page own work reports, return all eligible review statuses, and include hourly leave history without duplicating native daily applications. No schema migration.

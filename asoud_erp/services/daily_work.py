@@ -285,7 +285,9 @@ def insert_notification(values, *, explicit_channels=False):
     doc = frappe.get_doc(values)
     message_count = len(frappe.local.message_log)
     try:
-        target = notification_target(doc, doc.for_user)
+        from asoud_erp.services.directive_access import notification_creation_target
+
+        target = notification_creation_target(doc, doc.for_user) or notification_target(doc, doc.for_user)
     except (frappe.DoesNotExistError, frappe.PermissionError):
         del frappe.local.message_log[message_count:]
         return None

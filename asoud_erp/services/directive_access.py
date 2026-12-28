@@ -35,18 +35,43 @@ def can_read(doc, user=None):
     """Sender or recipient with an active personnel file in the company; a system administrator
     needs no personnel file (still only for directives they sent or received)."""
     user = user or frappe.session.user
-    if not active_user(user) or not (frappe.db.exists("Employee", {
-        "user_id": user, "company": doc.company, "status": "Active"
-    }) or _admin_in_company(user, doc.company)):
+    from asoud_erp.services.form_execution.exit import ended_employees
+    from asoud_erp.services.office_permission_scope import has_grant
+    from asoud_erp.services.request_access import company_access
+
+    if (not active_user(user) or not company_access(doc.company, user)
+            or not has_grant(user, doc.company, COMMUNICATION, 'read')):
+        return False
+    employees = set(frappe.get_all('Employee', filters={
+        'user_id': user, 'company': doc.company, 'status': 'Active'}, pluck='name'))
+    if not (employees - ended_employees(doc.company, employees) or _admin_in_company(user, doc.company)):
         return False
     return doc.sender == user or (doc.status != "Draft" and any(
         row.user == user for row in doc.recipients))
 
 
+def notification_creation_target(row, user):
+    """Creation is independent of the selected office; opening remains office-scoped."""
+    if row.document_type not in {'ASOUD Workflow Instance', 'ASOUD Workflow Task'}:
+        return None
+    if not row.document_name or not frappe.db.exists(row.document_type, row.document_name):
+        return None
+    source = frappe.get_doc(row.document_type, row.document_name)
+    directive = directive_for(source)
+    if not directive or not can_read(directive, user):
+        return None
+    if source.doctype == 'ASOUD Workflow Task' and user not in (directive.sender, source.assigned_to):
+        return None
+    return {'doctype': source.doctype, 'name': source.name, 'company': directive.company,
+            'full': not bool(directive.confidential)}
+
+
 def communication_permission(doc, user=None, permission_type=None):
     if doc.communication_type != "Directive":
         return None
-    return permission_type in (None, "read", "select") and can_read(doc, user)
+    if permission_type not in (None, "read", "select") or not can_read(doc, user):
+        frappe.throw('اجازه دسترسی به این دستور را ندارید.', frappe.PermissionError)
+    return True
 
 
 def directive_for(doc):
@@ -144,18 +169,33 @@ def reject_generic(doc):
 
 def communication_query(user=None):
     from asoud_erp.services.communication_access import query
+    from asoud_erp.services.form_execution.exit import ended_employees
+    from asoud_erp.services.office_permission_scope import has_grant
+    from asoud_erp.services.request_access import company_access
     from asoud_erp.services.system_admin import is_system_admin
 
     raw_user = user or frappe.session.user
     user = frappe.db.escape(raw_user)
     table = "`tabASOUD Internal Communication`"
-    employee_clause = ("1=1" if is_system_admin(raw_user) else
-        f"EXISTS (SELECT 1 FROM `tabEmployee` de WHERE de.user_id={user} AND de.status='Active' AND de.company={table}.company)")
-    return (f"({query(raw_user)} OR ({table}.communication_type='Directive' AND "
+    personnel = frappe.get_all('Employee', filters={'user_id': raw_user, 'status': 'Active'},
+        fields=['name', 'company'])
+    companies = set(frappe.get_all('Company', pluck='name')) if is_system_admin(raw_user) else {r.company for r in personnel}
+    visible = []
+    for company in sorted(companies):
+        employees = {row.name for row in personnel if row.company == company}
+        if (company_access(company, raw_user) and has_grant(raw_user, company, COMMUNICATION, 'read')
+                and (is_system_admin(raw_user) or employees - ended_employees(company, employees))):
+            visible.append(frappe.db.escape(company))
+    employee_clause = f"{table}.company IN ({','.join(visible) or 'NULL'})"
+    clause = (f"({query(raw_user)} OR ({table}.communication_type='Directive' AND "
         f"EXISTS (SELECT 1 FROM `tabUser` du WHERE du.name={user} AND du.enabled=1) AND "
         f"{employee_clause} AND "
         f"({table}.sender={user} OR ({table}.status!='Draft' AND EXISTS (SELECT 1 FROM "
         f"`tabASOUD Communication Recipient` dr WHERE dr.parent={table}.name AND dr.parenttype='{COMMUNICATION}' AND dr.user={user})))))")
+    from asoud_erp.services.request_access import _deny_shared_protected_list
+
+    _deny_shared_protected_list(COMMUNICATION, raw_user, f"{table}.communication_type='Directive' AND NOT {clause}")
+    return clause
 
 
 def instance_clause(user=None):

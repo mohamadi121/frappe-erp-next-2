@@ -134,6 +134,10 @@ def guard_file(doc, method=None):
 
 
 def guard_share(doc, method=None):
+    from asoud_erp.services.directive_history_access import protected
+
+    if protected(doc.share_doctype, doc.share_name):
+        frappe.throw(DENIED, frappe.PermissionError)
     if doc.share_doctype == "Notification Log":
         frappe.throw(DENIED, frappe.PermissionError)
     if doc.share_doctype == "Note":
@@ -218,8 +222,9 @@ def notification_guard(doc, method=None):
         "ASOUD Calendar Scope", {"event": doc.document_name}))
     if scoped:
         from asoud_erp.services.daily_work import notification_target
+        from asoud_erp.services.directive_access import notification_creation_target
 
-        target = notification_target(doc, doc.for_user)
+        target = notification_creation_target(doc, doc.for_user) or notification_target(doc, doc.for_user)
         if not target:
             frappe.throw("گیرنده به مقصد اعلان دسترسی ندارد.", frappe.PermissionError)
         if not target['full']:

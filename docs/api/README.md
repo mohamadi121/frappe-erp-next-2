@@ -13,6 +13,7 @@ Personnel registration and verified identity search: [HR onboarding](hr_onboardi
 Office-scoped HR home and personal employment: [HR home](hr.md).
 
 Organisation settings: [secretariat directory](secretariats.md).
+Directives: [revision, permission and reminder delivery contract](directives.md).
 For directives, completed mutation receipts return a minimal acknowledgement only
 after verifying the account, selected office and current directive access.
 Attachment acknowledgements are rebuilt with the current private-file policy.

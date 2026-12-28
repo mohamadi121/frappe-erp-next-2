@@ -119,6 +119,7 @@ has_permission = {
     "ASOUD Form Entry": "asoud_erp.services.request_access.form_entry_permission",
     "Prepared Report": "asoud_erp.services.native_bank_reports.prepared_report_permission",
     "Version": "asoud_erp.services.native_bank_access.protect_bank_version",
+    "Comment": "asoud_erp.services.directive_history_access.comment_permission",
 }
 permission_query_conditions = {
     "Note": "asoud_erp.services.announcement_access.raw_query",
@@ -127,6 +128,7 @@ permission_query_conditions = {
     "ASOUD Security Audit": "asoud_erp.services.security_record_access.audit_query",
     "ASOUD API Request": "asoud_erp.services.security_record_access.receipt_query",
     "Version": "asoud_erp.services.native_bank_access.bank_version_query",
+    "Comment": "asoud_erp.services.directive_history_access.comment_query",
     "ASOUD Role Definition": "asoud_erp.services.office_permission_scope.role_definition_query",
     "ASOUD Secretariat": "asoud_erp.services.secretariat_scope.permission_query",
     "ASOUD Secretariat Coverage": "asoud_erp.services.secretariat_scope.coverage_query",

@@ -7,6 +7,21 @@ only; see `next_cursor`.
 
 HISTORY_PAGE = 50
 
+
+def matching_revision(value, current):
+    """HTTP form integers are strings; booleans and floating versions are not revisions."""
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value)
+    return type(value) is int and value > 0 and value == current
+
+
+def site_iso_datetime(value, site_timezone):
+    from zoneinfo import ZoneInfo
+
+    if not value:
+        return None
+    return site_naive_datetime(value, site_timezone).replace(tzinfo=ZoneInfo(site_timezone)).isoformat()
+
 # Every value is a named parameter. The branch limit is applied inside each UNION
 # member, so the outer sort reads at most `offset + page + 1` rows per branch and
 # each branch can walk `(workflow_instance, created_on)` in index order.

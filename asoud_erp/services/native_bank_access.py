@@ -254,8 +254,11 @@ def _redact_fields(value, fields):
 
 
 def protect_bank_version(doc, user=None, **kwargs):
+    from asoud_erp.services.directive_history_access import protected
     from asoud_erp.services.personnel_insurer_scope import guard_insurer_version
 
+    if protected(doc.ref_doctype, doc.docname):
+        frappe.throw('سوابق دستور را از صفحه مجاز همان دستور مشاهده کنید.', frappe.PermissionError)
     user = user or frappe.session.user
     guard_insurer_version(doc, user)
     fields = BANK_FIELDS_BY_DOCTYPE.get(doc.ref_doctype)
@@ -269,13 +272,16 @@ def protect_bank_version(doc, user=None, **kwargs):
 
 
 def bank_version_query(user=None):
+    from asoud_erp.services.directive_history_access import denied_clause
     from asoud_erp.services.personnel_insurer_scope import insurer_version_denials
     from asoud_erp.services.request_access import _deny_shared_protected_list
 
     user = user or frappe.session.user
+    directive_denied = denied_clause('Version', 'ref_doctype', 'docname')
     if user == "Administrator":
-        return ""
+        return 'NOT ' + directive_denied
     protected = insurer_version_denials(user)
+    protected.append(directive_denied)
     for doctype, fields in BANK_FIELDS_BY_DOCTYPE.items():
         field_terms = " OR ".join(
             f"LOCATE({frappe.db.escape(json.dumps(field))}, `tabVersion`.data) > 0" for field in fields

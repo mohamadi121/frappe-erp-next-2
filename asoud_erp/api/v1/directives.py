@@ -11,7 +11,15 @@ import re
 from pathlib import Path
 
 import frappe
-from frappe.utils import get_datetime, get_fullname, getdate, now_datetime, nowdate, strip_html
+from frappe.utils import (
+    get_datetime,
+    get_fullname,
+    get_system_timezone,
+    getdate,
+    now_datetime,
+    nowdate,
+    strip_html,
+)
 
 from asoud_erp.api.v1.responses import failure, success
 from asoud_erp.services.directive_access import (
@@ -22,13 +30,23 @@ from asoud_erp.services.directive_access import (
     selected_file_office,
     service_write,
 )
-from asoud_erp.services.directive_paging import HISTORY_SQL, history_limits, review_index, site_naive_datetime
+from asoud_erp.services.directive_paging import (
+    HISTORY_SQL,
+    history_limits,
+    matching_revision,
+    review_index,
+    site_iso_datetime,
+    site_naive_datetime,
+)
 from asoud_erp.services.request_access import require_company
 from asoud_erp.services.system_admin import is_system_admin
 
 
 def _data(value):
-    value = json.loads(value) if isinstance(value, str) else value
+    try:
+        value = json.loads(value) if isinstance(value, str) else value
+    except (ValueError, RecursionError):
+        frappe.throw("اطلاعات ارسالی معتبر نیست.")
     if not isinstance(value, dict):
         frappe.throw("اطلاعات ارسالی معتبر نیست.")
     return value
@@ -43,6 +61,10 @@ def _employee(company, user=None):
         frappe.throw("حساب فعال لازم است.", frappe.PermissionError)
     row = frappe.db.get_value("Employee", {"company": company, "user_id": user,
         "status": "Active"}, ["name", "employee_name", "department", "designation", "reports_to"], as_dict=True)
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    if row and ended_employees(company, [row.name]):
+        row = None
     if not row and is_system_admin(user):
         return frappe._dict(name=None, employee_name=get_fullname(user), department=None,
                             designation=None, reports_to=None)
@@ -55,18 +77,20 @@ def _people(company, manager=None, sender=None):
     """Who the sender may direct: the whole company for a system administrator (global scope),
     otherwise the sender's active direct reports."""
     sender = sender or frappe.session.user
-    if manager is None and is_system_admin(sender):
-        rows = frappe.get_all("Employee", filters={"company": company, "status": "Active",
-            "user_id": ["is", "set"]}, fields=["user_id", "employee_name", "department", "designation"],
-            limit_page_length=0)
-        return [dict(id=r.user_id, name=r.employee_name, department=r.department or "",
-            position=r.designation or "") for r in rows if active_user(r.user_id) and r.user_id != sender]
-    manager = manager or _employee(company, sender).name
-    rows = frappe.get_all("Employee", filters={"company": company, "reports_to": manager,
-        "status": "Active", "user_id": ["is", "set"]},
-        fields=["user_id", "employee_name", "department", "designation"], limit_page_length=0)
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    filters = {"company": company, "status": "Active", "user_id": ["is", "set"]}
+    if not is_system_admin(sender):
+        filters['reports_to'] = manager or _employee(company, sender).name
+    rows = frappe.get_all("Employee", filters=filters,
+        fields=["name", "user_id", "employee_name", "department", "designation"],
+        order_by='employee_name asc, name asc', limit_page_length=0)
+    ended = ended_employees(company, [row.name for row in rows])
+    enabled = set(frappe.get_all('User', filters={
+        'name': ['in', list({row.user_id for row in rows})], 'enabled': 1}, pluck='name')) if rows else set()
     return [dict(id=r.user_id, name=r.employee_name, department=r.department or "",
-        position=r.designation or "") for r in rows if active_user(r.user_id) and r.user_id != frappe.session.user]
+        position=r.designation or "") for r in rows if r.user_id in enabled
+        and r.name not in ended and r.user_id not in {sender, frappe.session.user}]
 
 
 def _person(user):
@@ -81,11 +105,17 @@ def _policy():
 
 
 def _get(name, company, lock=False):
-    doc = frappe.get_doc(COMMUNICATION, name, for_update=lock)
+    if not isinstance(name, str) or not frappe.db.exists(COMMUNICATION, name):
+        frappe.throw("اجازه مشاهده این دستور را ندارید.", frappe.PermissionError)
+    doc = frappe.get_doc(COMMUNICATION, name)
     company = company or doc.company
     _employee(company)
     if doc.communication_type != "Directive" or doc.company != company or not can_read(doc):
         frappe.throw("اجازه مشاهده این دستور را ندارید.", frappe.PermissionError)
+    if lock:
+        doc = frappe.get_doc(COMMUNICATION, name, for_update=True)
+        if doc.company != company or doc.communication_type != 'Directive' or not can_read(doc):
+            frappe.throw("اجازه مشاهده این دستور را ندارید.", frappe.PermissionError)
     return doc
 
 
@@ -107,6 +137,10 @@ def _tasks(doc):
 
 
 def _actions(doc):
+    from asoud_erp.services.office_permission_scope import has_grant
+
+    if not has_grant(frappe.session.user, doc.company, COMMUNICATION, 'write'):
+        return []
     issuer = doc.sender == frappe.session.user
     if doc.status == "Draft":
         return ["save_draft", "issue"] if issuer else []
@@ -178,7 +212,7 @@ def _view(doc, *, summary=False):
         is_draft=doc.status == "Draft", issuer=_person(doc.sender), current_user_id=frappe.session.user,
         today=nowdate(), issue_date=str(doc.issued_on or "")[:10] or None,
         due_date=str(doc.due_date or "") or None, allow_transfer=bool(doc.allow_transfer),
-        reminder_at=str(doc.reminder_at) if doc.reminder_at else None,
+        reminder_at=site_iso_datetime(doc.reminder_at, get_system_timezone()),
         allowed_actions=actions, all_reports_approved=bool(_active(doc)) and all(r.directive_state == "Approved" for r in _active(doc)),
         transfer_choices=[r for r in people if r['id'] not in used] if "transfer" in actions else [],
         executors=[dict(person=_person(r.user), status=r.directive_state or "Pending",
@@ -188,7 +222,7 @@ def _view(doc, *, summary=False):
             for r in doc.recipients if issuer or r.user == frappe.session.user],
         attachments=[] if summary else _files(COMMUNICATION, doc.name, "directive"), file_policy=None if summary else _policy(),
         workflow_instance=doc.workflow_instance or "", incoming=doc.status!='Draft' and any(r.user==frappe.session.user for r in doc.recipients),
-        sent=issuer or any(r.user==frappe.session.user and r.directive_state=='Transferred' for r in doc.recipients), archived=doc.status in ("Closed", "Archived"), open=doc.status == "Sent",
+        sent=issuer or any(r.user==frappe.session.user and r.directive_state=='Transferred' for r in doc.recipients), archived=doc.status == "Archived", open=doc.status == "Sent",
         overdue=bool(doc.status=='Sent' and doc.due_date and getdate(doc.due_date)<getdate(nowdate()) and any(r.directive_state!='Approved' for r in _active(doc))),
         needs_action=bool(doc.workflow_instance and frappe.db.exists('ASOUD Workflow Task',
             {'workflow_instance':doc.workflow_instance,'assigned_to':frappe.session.user,'status':'Open'})),
@@ -254,6 +288,17 @@ def _mutation(action, payload, request_key, fn):
     actor = frappe.session.user
     if actor == "Guest":
         frappe.throw("ورود به حساب لازم است.", frappe.PermissionError)
+    from asoud_erp.services.office_permission_scope import has_grant
+
+    company = payload.get('company')
+    _employee(company)
+    from asoud_erp.services.communication_access import office
+
+    if office(actor) != company:
+        frappe.throw('دفتر فعال تغییر کرده است؛ اطلاعات را دوباره دریافت کنید.', frappe.PermissionError)
+    grant = 'create' if action == 'save_draft' and not payload.get('payload', {}).get('id') else 'write'
+    if not all(has_grant(actor, company, COMMUNICATION, item) for item in ('read', grant)):
+        frappe.throw('مجوز اقدام روی دستورات این دفتر را ندارید.', frappe.PermissionError)
     # Serialize retries and actions by this actor; document locks serialize peers.
     frappe.db.sql("select name from `tabUser` where name=%s for update", actor)
     key = hashlib.sha256(f"{actor}:{request_key}".encode()).hexdigest()
@@ -289,7 +334,7 @@ def _audit(doc, action, comment="", task=None):
 def _notify(doc, user, title):
     from asoud_erp.services.daily_work import insert_notification
 
-    insert_notification(dict(doctype="Notification Log", for_user=user, from_user=frappe.session.user,
+    return insert_notification(dict(doctype="Notification Log", for_user=user, from_user=frappe.session.user,
         subject=title[:140], document_type="ASOUD Workflow Instance", document_name=doc.workflow_instance,
         type="Alert"))
 
@@ -307,7 +352,7 @@ def _new_task(doc, user, kind, subject_task=None):
     task = frappe.get_doc(dict(doctype="ASOUD Workflow Task", workflow_instance=doc.workflow_instance,
         workflow_stage=_stage(doc, kind), task_title=f"{title}: {doc.subject}"[:140],
         assigned_to=user, status="Open", assigned_on=now_datetime(),
-        due_on=f"{doc.due_date} 23:59:59" if doc.due_date else None,
+        due_on=f"{doc.due_date} 23:59:59" if kind == 'Report' and doc.due_date else None,
         reminder_on=doc.reminder_at if kind=='Report' and doc.reminder_at and get_datetime(doc.reminder_at)>now_datetime() else None,
         directive_kind=kind, directive_subject_task=subject_task)).insert(ignore_permissions=True)
     _notify(doc, user, task.task_title)
@@ -360,10 +405,16 @@ def _bind(doc, ids, task=None):
 @frappe.whitelist()
 def options(company):
     _employee(company)
+    from asoud_erp.services.office_permission_scope import has_grant
+
+    if not has_grant(frappe.session.user, company, COMMUNICATION, 'read'):
+        frappe.throw('مجوز مشاهده دستورات این دفتر را ندارید.', frappe.PermissionError)
     people = _people(company)
     return success(dict(people=people, priorities=[dict(value=value, label=label) for value,label in
         [("Medium","عادی"),("High","مهم"),("Urgent","فوری")]],
-        allowed_actions=["save_draft","issue"] if people else [], today=nowdate(), file_policy=_policy()))
+        allowed_actions=["save_draft","issue"] if people and all(has_grant(
+            frappe.session.user, company, COMMUNICATION, action) for action in ('create', 'write')) else [],
+        today=nowdate(), file_policy=_policy()))
 
 
 @frappe.whitelist()
@@ -419,16 +470,16 @@ def _cartable_directives(companies, *, query="", view=None, filters=None, sort_o
         counts["action"] += int(action)
         counts["overdue"] += int(overdue)
         referred = any(r.user == actor and r.directive_state == "Transferred" for r in members)
-        if ((view == "active" and not is_open) or (view == "archive" and row.status not in ("Closed", "Archived"))
+        if ((view == "active" and not is_open) or (view == "archive" and row.status != "Archived")
                 or (view == "mine" and not action) or (view == "others" and (not is_open or action))
                 or (view == "overdue" and not overdue) or (view == "referrals" and not referred)
                 or (view == "done" and row.workflow_instance not in done_ids) or view == "drafts"):
             continue  # Request drafts are not action drafts.
         if box and view not in ("others", "referrals"):
-            if ((box == "incoming" and not (row.status not in ("Draft", "Closed", "Archived") and any(r.user == actor for r in members)))
-                    or (box == "sent" and not ((row.sender == actor or referred) and row.status not in ("Closed", "Archived")))
+            if ((box == "incoming" and not (row.status not in ("Draft", "Archived") and any(r.user == actor for r in members)))
+                    or (box == "sent" and not ((row.sender == actor or referred) and row.status != "Archived"))
                     or (box == "inprogress" and not is_open)
-                    or (box == "archive" and row.status not in ("Closed", "Archived"))):
+                    or (box == "archive" and row.status != "Archived")):
                 continue
         visible_people = [people.get(r.user) or "" for r in members if row.sender == actor or r.user == actor]
         if query and query not in _workflow_query(" ".join([row.name, row.subject or "", people.get(row.sender) or "", *visible_people])):
@@ -492,7 +543,7 @@ def save_draft(company, payload, request_key):
         old_primary = doc.primary_executor
         if not doc.is_new() and (doc.sender != frappe.session.user or doc.status != "Draft"):
             frappe.throw("ویرایش دستور صادرشده مجاز نیست.", frappe.PermissionError)
-        if not doc.is_new() and int(data.get('version', -1)) != doc.directive_version:
+        if not doc.is_new() and not matching_revision(data.get('version'), doc.directive_version):
             frappe.throw("پیش‌نویس تغییر کرده است؛ دوباره دریافت کنید.")
         available = {p['id'] for p in _people(company)}
         users = list(dict.fromkeys(data.get('executor_ids') or []))
@@ -527,11 +578,13 @@ def save_draft(company, payload, request_key):
 
 
 @frappe.whitelist(methods=["POST"])
-def issue(company, directive, request_key):
+def issue(company, directive, request_key, version=None):
     def run():
         doc = _get(directive,company,True)
         if doc.sender != frappe.session.user or doc.status != 'Draft':
             frappe.throw("فقط صادرکننده می‌تواند پیش‌نویس را ابلاغ کند.",frappe.PermissionError)
+        if not matching_revision(version, doc.directive_version):
+            frappe.throw("پیش‌نویس تغییر کرده است؛ دوباره دریافت کنید.")
         users = [r.user for r in doc.recipients]
         if not (doc.subject or '').strip() or not (doc.content or '').strip() or not users or doc.primary_executor not in users:
             frappe.throw("موضوع، شرح، مجریان و مسئول اصلی الزامی‌اند.")
@@ -564,7 +617,7 @@ def issue(company, directive, request_key):
             _new_task(doc,user,'Report')
         _audit(doc,'ابلاغ دستور')
         return dict(id=doc.name),doc
-    return _mutation('issue',dict(company=company,directive=directive),request_key,run)
+    return _mutation('issue',dict(company=company,directive=directive,version=version),request_key,run)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -705,6 +758,9 @@ def close(company,directive,request_key):
 @frappe.whitelist()
 def reports(company,directive,start=0,author=None):
     doc=_get(directive,company)
+    from asoud_erp.services.office_permission_scope import has_grant
+
+    can_review = has_grant(frappe.session.user, doc.company, COMMUNICATION, 'write')
     filters={'workflow_instance':doc.workflow_instance or '', 'directive_kind':'Report', 'action':['in',['Report','Progress']]}
     if doc.sender != frappe.session.user:
         if author and author != frappe.session.user:
@@ -735,7 +791,7 @@ def reports(company,directive,start=0,author=None):
             review_note=review_task.comment if review_task else '',
             reviewed_at=str(review_task.completed_on) if review_task and review_task.completed_on else None,
             reviewer=_person(review_task.assigned_to) if review_task and review_task.completed_on else None,
-            allowed_actions=['approve','request_changes'] if review_task and review_task.status=='Open' and doc.status=='Sent' and doc.sender==frappe.session.user and task.assigned_to!=doc.sender else [],
+            allowed_actions=['approve','request_changes'] if can_review and review_task and review_task.status=='Open' and doc.status=='Sent' and doc.sender==frappe.session.user and task.assigned_to!=doc.sender else [],
             attachments=_files('ASOUD Workflow Task',task.name)))
     return success(dict(items=rows,next_cursor=str(offset+50) if len(tasks)>50 else None))
 
@@ -755,6 +811,8 @@ def history(company,directive,start=0):
 
 @frappe.whitelist(methods=["POST"])
 def upload_attachment(company,directive,filename,content_base64,request_key):
+    if not isinstance(filename, str) or not filename.strip() or not isinstance(content_base64, str):
+        frappe.throw('نام یا محتوای فایل معتبر نیست.')
     def run():
         doc=_get(directive,company,True)
         if not set(_actions(doc)).intersection({'save_draft','report'}):
@@ -771,6 +829,10 @@ def upload_attachment(company,directive,filename,content_base64,request_key):
             frappe.throw('محتوای فایل معتبر نیست.')
         if not content or len(content)>policy['max_bytes']:
             frappe.throw('حجم فایل معتبر نیست.')
+        from asoud_erp.services.workflow_attachment_content import content_matches_extension
+
+        if not content_matches_extension(content, Path(safe).suffix):
+            frappe.throw('محتوای فایل با نوع انتخاب‌شده مطابقت ندارد.')
         f=frappe.get_doc(dict(doctype='File',file_name=safe,content=content,is_private=1,
             attached_to_doctype=COMMUNICATION,attached_to_name=doc.name,attached_to_field='directive_pending')).insert(ignore_permissions=True)
         return _file_row(f),doc
@@ -803,7 +865,8 @@ def notify_overdue(task):
     if not can_read(doc,task.assigned_to):
         return
     with service_write():
-        _notify(doc,task.assigned_to,'مهلت اقدام دستور گذشته است')
+        if not _notify(doc,task.assigned_to,'مهلت اقدام دستور گذشته است'):
+            return
         task.escalated_on=now_datetime()
         task.save(ignore_permissions=True)
 
@@ -833,7 +896,8 @@ def notify_reminder(task):
     if not can_read(doc,task.assigned_to):
         return
     with service_write():
-        _notify(doc,task.assigned_to,'یادآوری انجام دستور: '+doc.subject)
+        if not _notify(doc,task.assigned_to,'یادآوری انجام دستور: '+doc.subject):
+            return
         task.reminder_sent_on=current
         task.save(ignore_permissions=True)
 

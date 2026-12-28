@@ -40,3 +40,32 @@ a Persian validation message before creating a File.
 No local tests, analyzer, lint, build or E2E are run for this change, at the user's
 request. Regression cases are authored for the existing GitHub jobs; no passing
 CI result is asserted here. No schema migration is required for these fixes.
+
+## Record, file and history boundaries
+
+The existing office catalogue entry `ASOUD Internal Communication` supplies
+`read` for viewing, `create` plus `read` for a new draft, and `write` plus `read`
+for mutations. Actor eligibility and sender/recipient checks are additional;
+permission never makes an unrelated user a participant. Mutation requests must
+match the selected office (the existing single-office legacy resolution remains).
+Completed employment revokes eligibility even if Employee.status was not updated.
+Options and action buttons reflect the same native grants. This does not introduce
+separate granular action permissions or auto-grant anything to existing accounts.
+
+Raw Comment and Version payloads linked to directives or their workflow records
+are denied; Desk docinfo removes those payloads. Participants use the existing
+filtered `history` and `reports` endpoints instead. Native document sharing cannot
+add participants or override the directive's record policy. Private File sharing
+continues to require the existing file/parent authorization.
+
+## Remaining scope
+
+This revision does not claim completion of the comprehensive directives/tasks
+audit. Percentage progress, structured obstacles/next steps, full UI lifecycle
+invalidation, independent tab errors, paged candidate selection and server-side
+cartable filtering still need completion. Confidentiality editing, controlled
+draft deletion, a formal archive action and independent Task/ToDo integration are
+not introduced. Cancellation, extension and substitute approval remain disabled
+without an approved business policy. No staged-file cleanup policy is invented.
+The exact D01–D26 mapping requires the original audit file, which was not accessible
+through the supplied account-private Library link during this revision.

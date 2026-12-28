@@ -2218,3 +2218,9 @@ _Questions this graph is uniquely positioned to answer:_
   _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **Should `base64` be split into smaller, more focused modules?**
   _Cohesion score 0.06820119352088662 - nodes in this community are weakly interconnected._
+## Directive revision and access: targeted update
+
+Updated AST only for the directive revision, reminder and access changes; unrelated semantic architecture is preserved.
+Changed source files: 15. Current graph: 12486 nodes, 37169 edges.
+
+- Updated directive issue revision, notification creation, history protection and office-aware retry handling; regressions are authored but not executed.
