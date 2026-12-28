@@ -273,3 +273,14 @@ class UnlinkedWorkflowAccessTest(APITestCase):
                     "date_from": "2020-01-01", "due_to": "2099-12-31"})["data"]
                 self.assertIsInstance(page["items"], list)
                 self.assertGreaterEqual(page["total"], 0)
+
+
+    def test_cancelled_task_with_existing_history_permission_is_read_only(self):
+        run = self.build()
+        self.approve(run)
+        frappe.db.set_value(TASK, run.approval, "status", "Cancelled")
+        detail = as_user(run.current, workflow_runtime.get_workflow_task, run.approval)["data"]
+        self.assertEqual(detail["status"], "Cancelled")
+        self.assertFalse(detail["can_act"])
+        with self.assertRaises(frappe.ValidationError):
+            as_user(run.current, workflow_runtime.save_workflow_task_draft, run.approval, {})

@@ -1769,7 +1769,7 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
                                           else {"instance": instance.name})},
                               commit=True)
         frappe.throw(_("مشاهدهٔ این وظیفه برای شما مجاز نیست."), frappe.PermissionError)
-    _assert_task_owner(doc)
+    _assert_task_owner(doc, check_cancelled=False)
     from asoud_erp.services.directive_access import directive_for
     directive = directive_for(doc)
     if directive:
