@@ -422,6 +422,8 @@ def personnel_detail(doc, profile=None):
         writable = (writable and hr_subject_access(doc.company, doc.employee, "Employee", "write")
                     and frappe.has_permission("Employee", "write", doc=doc.employee))
     revision = profile["revision"]
+    from asoud_erp.services.hr_operations import exit_access
+
     return {**{key: profile[key] for key in ("profile_id", "employee_id", "person_id", "shared_person_code",
                                           "personnel_number", "effective_personnel_number", "identity_link_conflict",
                                           "company_id", "branch_id", "user_id", "record_state")},
@@ -430,6 +432,8 @@ def personnel_detail(doc, profile=None):
                if not compatibility_records else {}),
             "can_add_records": writable and compatibility_records,
             "can_complete_employment": bool(writable and can_link_employee(doc)),
+            "can_manage_exit": bool(doc.employee and employee_user != frappe.session.user
+                                    and exit_access(doc.company, doc.employee)),
             "can_add_portrait": writable and compatibility_records and record_access(doc, "File", "create"),
             "can_remove_portrait": writable and compatibility_records and record_access(doc, "File", "write"),
             "revision": revision}

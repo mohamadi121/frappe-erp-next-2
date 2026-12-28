@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Essential HR management: native shift types/assignments/defaults, employee leave balances, check-in review, work report detail/review and non-financial exit drafts. Existing permissions and company scope are enforced; writes are online-only. No schema migration.
+
 - Cartable record authorization before paging/counting, shared legacy mutation locks, scoped lightweight directive pages, bounded authorized history cursors and paged notifications. No migration or core changes. Local execution intentionally omitted; GitHub CI required.
 
 - Use current office and workflow access for notification lists, unread totals and replay.

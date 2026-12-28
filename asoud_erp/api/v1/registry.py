@@ -91,6 +91,8 @@ def is_queued_mutation(method: str) -> bool:
     This is the exact behaviour of the previous ``sync._is_mutation``: a write-verb
     prefix, or one of the exact names in :data:`QUEUED_EXACT`.
     """
+    if method.startswith('asoud_erp.api.v1.hr_operations.'):
+        return False
     if method.startswith(tuple('asoud_erp.api.v1.' + module + '.' for module in
                                ('access_profiles', 'role_management', 'role_access', 'user_access'))):
         return False

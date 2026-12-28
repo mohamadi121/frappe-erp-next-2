@@ -102,6 +102,9 @@ def get_dashboard(company: str | None = None):
     from asoud_erp.api.v1.salary_change_orders import office_salary_permission_keys
 
     access.update(dict.fromkeys(office_salary_permission_keys(selected_company), True))
+    from asoud_erp.services.hr_operations import access as operations_access
+
+    access.update(operations_access(selected_company))
     manager_access = can_manage or access['organization']
     if len(rows) != 1 and not manager_access:
         frappe.throw('رابطهٔ استخدامی فعال و یکتایی در این دفتر یافت نشد؛ انتخاب دفتر یا پرونده را بررسی کنید.')
@@ -244,30 +247,26 @@ def save_report(payload):
 
 
 @frappe.whitelist(methods=["POST"])
-def review_report(report: str, action: str, comment: str | None = None):
+def review_report(report: str, action: str, comment: str | None = None, company: str | None = None):
+    from asoud_erp.services.hr_operations import can_review_report
+
+    if not frappe.db.exists("ASOUD Work Report", report):
+        frappe.throw("گزارش قابل دسترسی نیست.", frappe.PermissionError)
     doc = frappe.get_doc("ASOUD Work Report", report)
-    if _report_owner_is_me(doc, frappe.session.user):
-        frappe.throw(_("You cannot review your own report"), frappe.PermissionError)
-    owner = frappe.get_doc("Employee", doc.employee) if doc.employee else None
-    roles = set(frappe.get_roles(frappe.session.user))
     require_company(doc.company)
-    superior = _report_superior(owner, doc.company)
-    direct = bool(superior and superior.user_id == frappe.session.user)
-    if not direct and not roles.intersection({"System Manager", "HR Manager"}):
-        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    if (company and company != doc.company) or not can_review_report(doc):
+        frappe.throw("مجوز رسیدگی به این گزارش وجود ندارد.", frappe.PermissionError)
     states = {"approve": "Approved", "return": "Returned", "review": "Under Review"}
     if action not in states:
-        frappe.throw(_("Review action is invalid"))
+        frappe.throw("تصمیم معتبر نیست.")
+    if action == "return" and not str(comment or "").strip():
+        frappe.throw("دلیل بازگشت گزارش الزامی است.")
     scoped_company = doc.company
-    if direct and owner:
-        # Organization changes lock the Employee before changing reports_to.
-        owner = frappe.get_doc("Employee", owner.name, for_update=True)
-        superior = _report_superior(owner, scoped_company)
-        if not (superior and superior.user_id == frappe.session.user) and not roles.intersection({"System Manager", "HR Manager"}):
-            frappe.throw(_("Not permitted"), frappe.PermissionError)
+    if doc.employee:
+        frappe.get_doc("Employee", doc.employee, for_update=True)
     doc = frappe.get_doc("ASOUD Work Report", report, for_update=True)
-    if doc.company != scoped_company:
-        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    if doc.company != scoped_company or not can_review_report(doc):
+        frappe.throw("مجوز رسیدگی به این گزارش وجود ندارد.", frappe.PermissionError)
     if doc.status not in ("Submitted", "Under Review"):
         frappe.throw(_("فقط گزارش ارسال‌شده یا در حال بررسی قابل رسیدگی است."))
     doc.status = states[action]
