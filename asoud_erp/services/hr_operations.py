@@ -322,8 +322,9 @@ def exit_state(company, employee):
 
 
 def save_exit(company, employee, last_day, reason, finish=False):
-    from frappe.utils import cint
     from html import escape
+
+    from frappe.utils import cint
 
     person = employee_record(company, employee, "write")
     require(company, "Exit Interview", "create")
