@@ -226,6 +226,11 @@ def save(company, secretariat_id, register_id, year, revision, shared, register_
         changes = {key: (row.get(key), after) for key, after in values.items() if row and row.get(key) != after}
         if row and not changes:
             return _context(parent, register, clock, row)
+        from asoud_erp.services.secretariat_letter_access import COMMUNICATION, ready
+
+        if row and changes and ready() and frappe.db.exists(COMMUNICATION, {
+                'letter_register': register.name, 'registration_year': year, 'official_number': ['is', 'set']}):
+            frappe.throw('الگوی این دوره پس از نخستین ثبت رسمی قابل تغییر نیست.')
         if _revision(parent, register, row, clock) != revision:
             frappe.throw("تنظیمات یا مشخصات دفتر تغییر کرده است. آخرین نسخه را دریافت و بازبینی کنید.",
                          title="SECRETARIAT_NUMBERING_CONFLICT")

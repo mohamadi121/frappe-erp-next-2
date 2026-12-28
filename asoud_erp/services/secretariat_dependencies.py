@@ -6,6 +6,13 @@ from asoud_erp.services.secretariat_workflow_guard import KEY
 
 
 def require_unused(secretariat, register=None):
+    from asoud_erp.services.secretariat_letter_access import COMMUNICATION, ready
+
+    filters = {'secretariat': secretariat, 'letter_state': ['in', ['Draft', 'Review', 'Approved', 'Registered']]}
+    if register:
+        filters['letter_register'] = register
+    if ready() and frappe.db.exists(COMMUNICATION, filters):
+        frappe.throw('این مورد دارای مکاتبه باز است؛ ابتدا مکاتبات را تعیین تکلیف کنید.')
     path = '$.' + KEY
     # Configuration writers lock the same secretariat before changing a link.
     rows = frappe.db.sql(

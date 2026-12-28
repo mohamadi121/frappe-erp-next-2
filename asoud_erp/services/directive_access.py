@@ -144,6 +144,7 @@ def reject_generic(doc):
 
 def communication_query(user=None):
     from asoud_erp.services.communication_access import query
+    from asoud_erp.services.secretariat_letter_access import query as letter_query
     from asoud_erp.services.system_admin import is_system_admin
 
     raw_user = user or frappe.session.user
@@ -151,7 +152,7 @@ def communication_query(user=None):
     table = "`tabASOUD Internal Communication`"
     employee_clause = ("1=1" if is_system_admin(raw_user) else
         f"EXISTS (SELECT 1 FROM `tabEmployee` de WHERE de.user_id={user} AND de.status='Active' AND de.company={table}.company)")
-    return (f"({query(raw_user)} OR ({table}.communication_type='Directive' AND "
+    return (f"({query(raw_user)} OR ({letter_query(raw_user)}) OR ({table}.communication_type='Directive' AND "
         f"EXISTS (SELECT 1 FROM `tabUser` du WHERE du.name={user} AND du.enabled=1) AND "
         f"{employee_clause} AND "
         f"({table}.sender={user} OR ({table}.status!='Draft' AND EXISTS (SELECT 1 FROM "

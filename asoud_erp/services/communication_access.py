@@ -28,6 +28,10 @@ def office(user, *, confidential=False):
 
 
 def participant(doc, user, action='read'):
+    from asoud_erp.services.secretariat_letter_access import formal, readable
+
+    if formal(doc):
+        return action == 'read' and readable(doc, user)
     if (doc.communication_type not in KINDS or office(user, confidential=bool(doc.confidential)) != doc.company
             or not doc.company or not has_grant(user, doc.company, COMMUNICATION, action)):
         return False
@@ -36,6 +40,17 @@ def participant(doc, user, action='read'):
 
 
 def permission(doc, user=None, permission_type=None, ptype=None, **kwargs):
+    from asoud_erp.services import secretariat_letter_access as letters
+
+    if letters.formal(doc):
+        user = user or frappe.session.user
+        action = ptype or permission_type or 'read'
+        allowed = letters.readable(doc, user)
+        if action in ('write', 'create'):
+            allowed = allowed and letters.allowed(doc.company, 'registration.' + doc.letter_direction.lower(), user)
+        elif action not in ('read', 'select', 'print', 'report', 'export'):
+            allowed = False
+        return None if allowed else False
     if doc.communication_type == 'Directive':
         from asoud_erp.services.directive_access import communication_permission
 
@@ -55,7 +70,8 @@ def query(user):
     safe_user, safe_company = frappe.db.escape(user), frappe.db.escape(company)
     ordinary = ','.join(frappe.db.escape(kind) for kind in sorted(KINDS))
     confidential = '' if office(user, confidential=True) == company else f' AND COALESCE({TABLE}.confidential,0)=0'
-    return (f"({TABLE}.company={safe_company} AND {TABLE}.communication_type IN ({ordinary}){confidential} AND "
+    internal = f" AND COALESCE({TABLE}.letter_direction,'')=''" if frappe.db.has_column(COMMUNICATION, 'letter_direction') else ''
+    return (f"({TABLE}.company={safe_company} AND {TABLE}.communication_type IN ({ordinary}){confidential}{internal} AND "
             f"({TABLE}.sender={safe_user} OR ({TABLE}.status IN ('Sent','Closed','Archived') AND EXISTS "
             f"(SELECT 1 FROM `tabASOUD Communication Recipient` cr WHERE cr.parent={TABLE}.name "
             f"AND cr.parenttype='{COMMUNICATION}' AND cr.parentfield='recipients' AND cr.user={safe_user}))))")
@@ -75,6 +91,10 @@ def file_access(file, user=None, action=None):
     if doc is None or doc is False:
         return doc
     user = user or frappe.session.user
+    from asoud_erp.services import secretariat_letter_access as letters
+
+    if letters.formal(doc):
+        return action in (None, 'read', 'select') and file.is_private and letters.file_access(file, doc, user)
     if action not in (None, 'read', 'select') or not file.is_private or not participant(doc, user):
         return False
     # A safe parent grants no implicit attachment right. Use the existing
@@ -87,15 +107,28 @@ def file_access(file, user=None, action=None):
 def file_query(user):
     file = '`tabFile`'
     uid = frappe.db.escape(user)
+    from asoud_erp.services import secretariat_letter_access as letters
+
+    company = office(user, confidential=True)
+    scope = query(user)
+    if letters.ready() and letters.allowed(company, 'attachments.read', user):
+        scope = f'({scope}) OR ({letters.query(user)})'
     return (f"(COALESCE({file}.attached_to_doctype,'')!='{COMMUNICATION}' OR "
             f"{file}.attached_to_name IN (SELECT name FROM {TABLE} WHERE communication_type='Directive') OR "
-            f"({file}.is_private=1 AND {file}.attached_to_name IN (SELECT name FROM {TABLE} WHERE {query(user)}) AND "
+            f"({file}.is_private=1 AND {file}.attached_to_name IN (SELECT name FROM {TABLE} WHERE {scope}) AND "
             f"({file}.owner={uid} OR EXISTS (SELECT 1 FROM `tabDocShare` sh WHERE "
             f"sh.share_doctype='File' AND sh.share_name={file}.name AND sh.user={uid} AND sh.read=1 AND sh.everyone=0))))")
 
 
 def guard_communication(doc, *, action='write'):
     previous = doc.get_doc_before_save()
+    from asoud_erp.services import secretariat_letter_access as letters
+
+    if letters.formal(doc) or letters.formal(previous):
+        letters.guard(doc, previous, action)
+        return
+    if any(doc.get(field) for field in ('official_number', 'registered_on', 'letter_state', 'secretariat', 'letter_register')):
+        frappe.throw(DENIED, frappe.PermissionError)
     if doc.communication_type == 'Directive' or (previous and previous.communication_type == 'Directive'):
         return  # Existing directive controller hooks own this path.
     user = frappe.session.user
@@ -133,6 +166,16 @@ def guard_file(doc, method=None):
     previous = doc.get_doc_before_save()
     old = related_file(previous) if previous else None
     target = related_file(doc)
+    from asoud_erp.services import secretariat_letter_access as letters
+
+    if letters.formal(target):
+        letters.operation(target, 'registration.' + target.letter_direction.lower())
+        if target.letter_state != 'Draft' or not doc.is_private or method == 'on_trash':
+            frappe.throw(DENIED, frappe.PermissionError)
+        if old and any(previous.get(field) != doc.get(field) for field in
+                       ('attached_to_doctype', 'attached_to_name', 'file_url', 'is_private', 'owner')):
+            frappe.throw(DENIED, frappe.PermissionError)
+        return
     if old:
         fields = ('attached_to_doctype', 'attached_to_name', 'file_url', 'is_private', 'owner')
         if method != 'on_trash' and any(previous.get(field) != doc.get(field) for field in fields):
@@ -142,6 +185,11 @@ def guard_file(doc, method=None):
 
 
 def guard_share(doc, method=None):
+    if doc.share_doctype in ('ASOUD Workflow Instance', 'ASOUD Workflow Task', 'ASOUD Workflow Activity'):
+        from asoud_erp.services.secretariat_letter_access import workflow_source
+
+        if doc.share_name and workflow_source(frappe.get_doc(doc.share_doctype, doc.share_name))[0]:
+            frappe.throw(DENIED, frappe.PermissionError)
     if doc.share_doctype == "Notification Log":
         frappe.throw(DENIED, frappe.PermissionError)
     if doc.share_doctype == "Note":

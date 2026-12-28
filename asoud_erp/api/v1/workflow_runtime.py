@@ -16,6 +16,7 @@ from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.request_execution import activity_change
 from asoud_erp.services.request_link_values import validate_link_values, workflow_company
 from asoud_erp.services.request_templates.base import validate_form_stage_response
+from asoud_erp.services.secretariat_letter_workflow import runtime as letter_runtime
 from asoud_erp.services.stage_supplementary_form import (
     RESERVED_KEY,
     merge_supplementary,
@@ -74,6 +75,9 @@ def _assert_cancelled_own_task(doc) -> None:
 
 
 def _assert_task_owner(doc, *, check_cancelled=True) -> None:
+    from asoud_erp.services.secretariat_letter_access import check_task_actor
+
+    check_task_actor(doc)
     if check_cancelled:
         _assert_cancelled_own_task(doc)
     _assert_generic_access(doc)
@@ -538,6 +542,7 @@ def _guard_auto_chain(instance) -> None:
         frappe.throw(AUTO_LOOP)
 
 
+@letter_runtime
 def _activate_stage(instance, stage, source_task=None, automatic_trigger=None) -> None:
     if getattr(instance, 'graph_snapshot_json', None) not in (None, ''):
         stage = require_stage(instance, stage.name)
@@ -878,6 +883,7 @@ def _validate_request_id(request_id: str | None) -> None:
 
 
 @frappe.whitelist(methods=["POST"])
+@letter_runtime
 def start_workflow_instance(
     definition: str,
     subject: str,
@@ -2035,6 +2041,7 @@ def _locked_editable_task(task):
 
 
 @frappe.whitelist(methods=["POST"])
+@letter_runtime
 def save_workflow_task_draft(task: str, response: str | dict, supplementary_values: str | dict | None = None) -> dict:
     doc, instance = _locked_editable_task(task)
     values = json.loads(response) if isinstance(response, str) else response
@@ -2167,6 +2174,7 @@ def _validate_supplementary_values(binding, company, values, enforce_required):
 
 
 @frappe.whitelist(methods=["POST"])
+@letter_runtime
 def complete_workflow_task(
     task: str,
     action: str,
@@ -2491,6 +2499,7 @@ def _deadline_task_names(filters):
             return
 
 
+@letter_runtime
 def process_workflow_deadlines() -> None:
     """Send one reminder/escalation per open task; invoked by the minute scheduler."""
     from frappe.utils import get_datetime
