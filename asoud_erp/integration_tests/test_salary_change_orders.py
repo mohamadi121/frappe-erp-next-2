@@ -45,6 +45,25 @@ class TestSalaryChangeOrders(APITestCase):
         saved = api.save_salary_change_order_template(company(), template=default_template())['data']
         api.publish_salary_change_order_template(company(), saved['revision'])
 
+    def _grant_native_payroll(self, user, *, apply=False):
+        """Grant only the native records needed by this test, inside its rollback."""
+        from frappe.permissions import add_permission, update_permission_property
+
+        frappe.set_user("Administrator")
+        role = "Test salary grants " + uuid4().hex[:8]
+        frappe.get_doc({"doctype": "Role", "role_name": role}).insert()
+        assignment_actions = ("read", "create", "write", "submit") if apply else ("read",)
+        for doctype, actions in (
+            ("Employee", ("read",)),
+            ("Salary Structure", ("read",)),
+            ("Salary Structure Assignment", assignment_actions),
+        ):
+            add_permission(doctype, role, 0)
+            for action in actions:
+                update_permission_property(doctype, role, 0, action, 1)
+        frappe.get_doc("User", user).add_roles(role)
+        frappe.clear_cache(user=user)
+
     def test_designer_reads_saved_draft_without_replacing_published_template(self):
         comp = company()
         published = api.get_salary_change_order_template(comp)['data']['template']
@@ -154,8 +173,14 @@ class TestSalaryChangeOrders(APITestCase):
         self.assertTrue(print_res["data"]["draft_banner"])
         self.assertIn("پیش‌نویس ـ فاقد اعتبار نهایی", print_res["data"]["html"])
 
-        # Attempt to apply to payroll while still draft MUST FAIL
+        # A legacy accounting role alone does not grant native payroll application.
         frappe.set_user(MANAGER_USER)
+        with self.assertRaises(frappe.PermissionError):
+            api.apply_salary_change_order_to_payroll(name=order_name, operation_id=uuid4().hex)
+        self._grant_native_payroll(MANAGER_USER, apply=True)
+        # Even with native payroll grants, a draft MUST NOT be applied.
+        frappe.set_user(MANAGER_USER)
+        self.assertTrue(api._permissions(comp)["apply_financial"])
         with self.assertRaises(frappe.ValidationError):
             api.apply_salary_change_order_to_payroll(
                 name=order_name, operation_id=f"op-{uuid4().hex[:8]}"
@@ -391,6 +416,8 @@ class TestSalaryChangeOrders(APITestCase):
         frappe.set_user(task.assigned_to or "Administrator")
         complete_workflow_task(task.name, "Approve", comment="تأیید شد")
 
+        # Workflow approval authority is not permission to read an employee's salary order.
+        frappe.set_user(HR_MANAGER_USER)
         finalized = api.get_salary_change_order(order_name)["data"]
         self.assertEqual(finalized["status"], "final")
         self.assertTrue(finalized["number"].startswith("SAL-"))
@@ -410,7 +437,7 @@ class TestSalaryChangeOrders(APITestCase):
 
     def test_tampered_client_amounts_are_ignored_and_recomputed_server_side(self):
         comp = company()
-        frappe.set_user(HR_MANAGER_USER)
+        self._grant_native_payroll(HR_MANAGER_USER)
         emp = employee_a()
 
         # Seed an active salary assignment
@@ -441,7 +468,8 @@ class TestSalaryChangeOrders(APITestCase):
         assign.flags.ignore_permissions = True
         assign.insert()
 
-        # Client sends maliciously tampered previous_amount, difference, percent, and totals
+        frappe.set_user(HR_MANAGER_USER)
+        # Client sends tampered previous_amount, difference, percent, and totals
         tampered_rows = [
             {
                 "id": "base_salary",
@@ -468,6 +496,8 @@ class TestSalaryChangeOrders(APITestCase):
 
         order_name = saved["data"]["name"]
         frappe.set_user(MANAGER_USER)
+        self.assertEqual(api.get_salary_change_order(order_name)["data"]["comparison_table"], {})
+        frappe.set_user(HR_MANAGER_USER)
         order_data = api.get_salary_change_order(order_name)["data"]
         table = order_data["comparison_table"]
         base_row = next(r for r in table["rows"] if r["id"] == "base_salary")
@@ -534,11 +564,25 @@ class TestSalaryChangeOrders(APITestCase):
     def test_action_permissions_follow_existing_roles_and_workflow_authority(self):
         from unittest.mock import patch
 
-        for roles, issue, apply in [({'HR Manager'}, True, False),
-                                   ({'Payroll Manager'}, False, True),
-                                   ({'Accounts Manager'}, False, True),
-                                   ({'Employee'}, False, False)]:
-            with patch.object(api.erp_documents, 'has_roles', side_effect=lambda allowed, company: bool(roles.intersection(allowed))):
+        # Workflow roles authorize issuance, while actual native grants independently
+        # authorize payroll. Neither Accounts Manager nor Payroll Manager alone suffices.
+        full = {'read', 'create', 'submit'}
+        for roles, grants, issue, apply in [
+            ({'HR Manager'}, {'read'}, True, False),
+            ({'Payroll Manager'}, full, False, True),
+            ({'Accounts Manager'}, set(), False, False),
+            ({'Accounts Manager'}, full, False, True),
+            ({'Employee'}, set(), False, False),
+            ({'Custom payroll role'}, {'read', 'create'}, False, False),
+            ({'Custom payroll role'}, full, False, True),
+        ]:
+            with (
+                self.subTest(roles=roles, grants=grants),
+                patch.object(api.erp_documents, 'has_roles',
+                             side_effect=lambda allowed, company: bool(roles.intersection(allowed))),
+                patch('asoud_erp.services.salary_setup_templates.permitted',
+                      side_effect=lambda company, doctype, action: action in grants),
+            ):
                 permissions = api._permissions(self.company)
                 self.assertEqual(permissions['issue'], issue)
                 self.assertEqual(permissions['edit'], issue)

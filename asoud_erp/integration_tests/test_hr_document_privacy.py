@@ -63,6 +63,10 @@ class TestHRDocumentPrivacy(FrappeTestCase):
 
     def _entry(self, kind, data):
         frappe.set_user("Administrator")
+        if kind == "ASOUD Salary Change Order":
+            employee = frappe.db.get_value("Employee", {"company": company(), "status": "Active"}, "name")
+            self.assertTrue(employee)
+            data = {**data, "employee": employee}
         entry = frappe.get_doc({"doctype": "ASOUD Form Entry", "company": company(),
                                "reference_doctype": kind, "reference_name": uuid4().hex,
                                "request_key": uuid4().hex, "values_json": json.dumps(data)})

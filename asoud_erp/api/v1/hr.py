@@ -99,6 +99,9 @@ def get_dashboard(company: str | None = None):
         'references': _manager(selected_company, 'write'),
         'leave_requests': bool(roles.intersection({'System Manager', 'HR Manager', 'HR User'})),
     }
+    from asoud_erp.api.v1.salary_change_orders import office_salary_permission_keys
+
+    access.update(dict.fromkeys(office_salary_permission_keys(selected_company), True))
     manager_access = can_manage or access['organization']
     if len(rows) != 1 and not manager_access:
         frappe.throw('رابطهٔ استخدامی فعال و یکتایی در این دفتر یافت نشد؛ انتخاب دفتر یا پرونده را بررسی کنید.')

@@ -330,6 +330,8 @@ class TestHrManagerAccess(APITestCase):
         self.assertIsNone(res_admin["data"]["today_report"])
         self.assertEqual(res_admin["data"]["employment_state"], "unlinked")
         self.assertEqual(res_admin["data"]["company"], self.first)
+        self.assertTrue(res_admin["data"]["access"]["salary.orders.view"])
+        self.assertTrue(res_admin["data"]["access"]["salary.orders.design"])
 
         # Employee-only user without linked Employee record keeps current error
         token = frappe.generate_hash(length=8)

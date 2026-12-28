@@ -99,8 +99,9 @@ class TestPersonnelRepresentation(APITestCase):
             representation.authenticate()
         self._request("asoud_erp.api.v1.sync.execute_mutation", token)
         representation.authenticate()
-        with self.assertRaises(frappe.PermissionError):
-            sync.execute_mutation("forbidden", "asoud_erp.api.v1.access_profiles.save_account_access")
+        denied = sync.execute_mutation("forbidden", "asoud_erp.api.v1.access_profiles.save_account_access")
+        self.assertFalse(denied["ok"])
+        self.assertEqual(denied["error"]["code"], "METHOD_NOT_ALLOWED")
         self._request("asoud_erp.api.v1.auth.current_user", token, cmd="frappe.desk.form.save.savedocs")
         with self.assertRaises(frappe.PermissionError):
             representation.authenticate()

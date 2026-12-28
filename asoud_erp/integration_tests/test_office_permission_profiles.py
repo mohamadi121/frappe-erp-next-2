@@ -113,7 +113,10 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         linked = access.link_account(self.company, employee.name, user.name)
         self.assertEqual(linked['user'], user.name)
         self.assertTrue(linked['legacy'])  # Linking identity is not silent grant migration.
-        self.assertEqual(set(frappe.get_roles(user.name)), before_roles)
+        # Frappe automatically supplies Employee after identity linking. No
+        # other role or office permission may change.
+        self.assertEqual(set(frappe.get_roles(user.name)) - {'Employee'}, before_roles - {'Employee'})
+        self.assertIn('Employee', frappe.get_roles(user.name))
         self.assertEqual(frappe.get_all('User Permission', filters={'user': user.name}, pluck='name'), before_permissions)
         with self.assertRaises(frappe.ValidationError):
             access.link_account(self.company, self.employee(self.company).name, user.name)
@@ -406,8 +409,11 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         self.assertTrue(scope.has_action_permission(account['user'], self.company, read))
         user = frappe.get_doc('User', account['user'])
         native = access.account_role(user.name, self.company)
-        user.set('roles', [row for row in user.roles if row.role != native])
-        user.save(ignore_permissions=True)
+        # Simulate the missing native membership itself; a normal User save
+        # can restore the managed role from the linked role profile.
+        frappe.db.delete('Has Role', {'parent': user.name, 'parenttype': 'User', 'role': native})
+        frappe.clear_cache(user=user.name)
+        self.assertFalse(frappe.db.exists('Has Role', {'parent': user.name, 'parenttype': 'User', 'role': native}))
         self.assertFalse(scope.has_action_permission(account['user'], self.company, read))
 
     def test_action_template_and_assignment_copy_revoke_and_preserve(self):

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- HR dashboard returns existing office-scoped salary capability flags; the document privacy integration fixtures now link salary snapshots to genuine employees instead of bypassing employee guards.
+
 - Repair CI regressions after explicit access rollout: keep historical form
   fixtures on their original schema ACL while testing the new read/submit grants
   through real office assignments and the submission API. Require explicit

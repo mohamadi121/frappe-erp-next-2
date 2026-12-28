@@ -305,8 +305,13 @@ class TestHiringOrders(APITestCase):
         _, employee, _ = payroll_employee(comp)
         first = get_first_day(nowdate())
         changed = str(add_days(first, 14))
-        create_salary_structure_assignment(employee, STRUCTURE, str(first), 30_000_000)
-        create_salary_structure_assignment(employee, STRUCTURE, changed, 50_000_000)
+        initial = create_salary_structure_assignment(employee, STRUCTURE, str(first), 30_000_000)["data"]
+        # Seed an existing historical approved allocation, not a bypass of the
+        # public endpoint that now requires a finalized salary change order.
+        allocation = frappe.copy_doc(frappe.get_doc("Salary Structure Assignment", initial["name"]))
+        allocation.update({"name": None, "docstatus": 0, "from_date": changed, "base": 50_000_000})
+        allocation.insert()
+        allocation.submit()
         absent_component = frappe.get_doc({
             "doctype": "Salary Component", "salary_component": f"ASOUD Missing {uuid4().hex[:8]}",
             "salary_component_abbr": f"M{uuid4().hex[:5]}", "type": "Earning",

@@ -87,7 +87,9 @@ class TestSubmittedFormOverHttp(APITestCase):
         frappe.db.set_value("ASOUD Workflow Definition", definition, "status", "Inactive")
         workflow.save_start_settings(definition, "Document Event", [], "Referenced Document")
         stage = next(row for row in stages.values() if row.stage_type == "User Task")
-        saved = forms.save_form(self.company, {"kind": "Request", "title": "فرم آزمون HTTP", "sections": [
+        from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
+
+        saved = save_legacy_form(self.company, {"kind": "Request", "title": "فرم آزمون HTTP", "sections": [
             {"id": "main", "title": "اطلاعات", "fields": [
                 {"key": "note", "label": "توضیح", "type": "Text"},
                 {"key": "secret", "label": "خصوصی", "type": "Text", "sensitive": True}]}]},

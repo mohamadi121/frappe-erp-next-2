@@ -119,8 +119,17 @@ class TestPayroll(APITestCase):
         with self.assertRaises(frappe.PermissionError):
             payroll.create_payroll_entry(self.company, str(get_first_day(nowdate())),
                                          str(get_last_day(nowdate())))
-        with self.assertRaises(frappe.PermissionError):
-            payroll.payroll_options(self.company)
+        # Native read-only access to shared components is not payroll authority.
+        from asoud_erp.services.salary_setup_templates import permitted
+
+        if permitted(self.company, "Salary Component", "read"):
+            options = payroll.payroll_options(self.company)["data"]
+            self.assertFalse(options["can_manage_structures"])
+            self.assertFalse(options["can_create_salary_preset"])
+            self.assertNotIn("assignment_draft", options)
+        else:
+            with self.assertRaises(frappe.PermissionError):
+                payroll.payroll_options(self.company)
 
 
     def test_settings_drafts_survive_reload_and_native_lifecycle(self):
