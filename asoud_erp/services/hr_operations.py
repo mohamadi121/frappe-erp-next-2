@@ -243,7 +243,8 @@ def can_review_report(doc):
     user = frappe.session.user
     if not can(doc.company, "ASOUD Work Report") or not can(doc.company, "ASOUD Work Report", "write"):
         return False
-    if _report_owner_is_me(doc, user):
+    if _report_owner_is_me(doc, user) or (doc.employee and frappe.db.get_value(
+            'Employee', doc.employee, 'user_id') == user):
         return False
     if reviewer_pool(doc.company):
         return True
