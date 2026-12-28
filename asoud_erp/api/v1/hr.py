@@ -44,10 +44,10 @@ def _employee_row(doc) -> dict:
 
 
 def _unread_dashboard(user, company=None):
+    from asoud_erp.services import open_tasks
     from asoud_erp.services.communication_access import office, query
     from asoud_erp.services.directive_access import communication_query
     from asoud_erp.services.request_access import company_access
-    from asoud_erp.services import open_tasks
 
     selected = office(user, confidential=True)
     correspondence_company = selected or office(user)
