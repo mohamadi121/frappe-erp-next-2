@@ -60,6 +60,40 @@ continues to require the existing file/parent authorization.
 
 ## Remaining scope
 
+## Completion contract
+
+- `report.payload` accepts optional `percentage` (integer 0–100), `obstacles` and
+  `next_steps` (strings up to 4000 characters each). They are stored in the existing
+  immutable report task response, alongside body/date/version. Missing values on
+  legacy reports stay unknown. Progress never closes the executor task or approves
+  a report. A correction is a new final report version.
+- Detail/report responses include these fields. Executor progress is the latest
+  recorded percentage; Approved is 100, a never-started Pending assignment is 0,
+  and legacy in-progress work without a percentage is unknown. Overall progress
+  is the unweighted mean of active executors only when every value is known;
+  otherwise it is null. Only the issuer receives the all-executor aggregate.
+- `save_draft.payload.confidential` is an optional strict boolean. Omission retains
+  the previous value. It is editable only before issue. Confidential notices are
+  generic and never contain the subject. Normal participant/file/report restrictions
+  remain mandatory, including for office managers.
+- POST `mark_directive_read(company,directive,request_key)` records the current
+  recipient's first `read_at` using server time. It requires read access, does not
+  start work, and does not change notification read state.
+- POST `archive_directive(company,directive,version,request_key)` permits only the
+  issuer with write access to archive a Closed directive with no open tasks.
+- POST `discard_directive_draft(company,directive,version,request_key)` removes an
+  issuer-owned unissued Draft from active lists by setting `directive_discarded=1`
+  and status Archived. This is a logical deletion: audit, receipts and private
+  attachments remain retained, inaccessible to recipients. No retention period or
+  physical file deletion is invented. Existing records default to not discarded.
+- Both terminal actions require the displayed revision, retain idempotency, append
+  history, and increment the revision. No action may restore or edit a discarded
+  draft. Details remain readable by its issuer for audit purposes.
+
+Deployment: `bench migrate` adds the optional read-only Check field
+`ASOUD Internal Communication.directive_discarded`; the patch only reloads that
+DocType and does not modify existing letter states or numbers.
+
 This revision does not claim completion of the comprehensive directives/tasks
 audit. Percentage progress, structured obstacles/next steps, full UI lifecycle
 invalidation, independent tab errors, paged candidate selection and server-side
