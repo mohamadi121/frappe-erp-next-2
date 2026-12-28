@@ -7,7 +7,7 @@ from frappe import client
 
 from asoud_erp.api.v1 import dashboard
 from asoud_erp.integration_tests.fixtures import APITestCase
-from asoud_erp.services import security_audit
+from asoud_erp.services import security_audit, system_admin
 from asoud_erp.services.security_record_access import AUDIT, RECEIPT
 
 
@@ -67,6 +67,11 @@ class TestSecurityRecordAccess(APITestCase):
         frappe.db.set_value(RECEIPT, receipt, 'modified', sentinel, update_modified=False)
         self.assertTrue(dashboard.get_system_summary()['data']['sync']['last_completed_on'].startswith(sentinel))
         try:
+            frappe.set_user(self.manager)
+            with self.assertRaises(frappe.PermissionError):
+                dashboard.get_system_summary()
+            frappe.set_user('Administrator')
+            system_admin.set_designation(self.manager, True, 'Synthetic dashboard security fixture')
             frappe.set_user(self.manager)
             response = dashboard.get_system_summary()['data']['sync']['last_completed_on']
             self.assertFalse((response or '').startswith(sentinel))

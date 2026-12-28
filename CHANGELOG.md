@@ -22,6 +22,7 @@
   Local execution was intentionally omitted; GitHub CI is required.
 
 - Cartable record authorization before paging/counting, shared legacy mutation locks, scoped lightweight directive pages, bounded authorized history cursors and paged notifications. No migration or core changes. Local execution intentionally omitted; GitHub CI required.
+- Correct existing accounting report period validation, native/office permissions, full ledger totals and truncation metadata; scope dashboard figures and use the shared actionable-task count in HR. No schema migration or new reports.
 
 - Use current office and workflow access for notification lists, unread totals and replay.
 - Isolate calendar reminder failures so other due reminders can still be dispatched.

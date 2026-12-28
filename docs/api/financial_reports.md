@@ -20,3 +20,7 @@ Auditor; Stock Balance: Stock User, Accounts Manager).
 Response: `{"report", "report_name", "filters", "columns": [{"fieldname", "label", "fieldtype", "options"}], "rows": [...], "truncated"}`.
 Rows are ERPNext's own dicts (statements carry `account`, `indent` and one key
 per period); at most 2000 rows are returned.
+
+The list is a static catalog, not authorization. Execution also requires read/report
+permission on the native reference DocType and, for managed users, the corresponding
+office grants. A warehouse filter must be visible and belong to the requested company.

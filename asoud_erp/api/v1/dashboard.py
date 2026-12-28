@@ -8,35 +8,37 @@ import frappe
 from frappe.utils import add_to_date, flt, now_datetime, nowdate
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services import erp_documents, open_tasks
+from asoud_erp.services import open_tasks
+from asoud_erp.services.office_permission_scope import has_grant, managed
 from asoud_erp.services.request_access import require_company
+from asoud_erp.services.system_admin import is_system_admin
 
 ONLINE_MINUTES = 15
 STUCK_SYNC_MINUTES = 10
 
 
-def _can_read(doctype: str) -> bool:
-    return bool(frappe.has_permission(doctype, "read"))
+def _can_read(doctype: str, company: str) -> bool:
+    user = frappe.session.user
+    return bool(frappe.has_permission(doctype, "read") and
+                (not managed(user) or has_grant(user, company, doctype, "read")))
 
 
 def _sum(doctype: str, field: str, filters: dict) -> float | None:
-    if not _can_read(doctype):
+    if not _can_read(doctype, filters['company']):
         return None
     rows = frappe.get_list(doctype, filters=filters, fields=[f"sum({field}) as total"])
     return flt(rows[0].total if rows else 0)
 
 
 def _count(doctype: str, filters: dict) -> int | None:
-    if not _can_read(doctype):
+    if not _can_read(doctype, filters['company']):
         return None
     rows = frappe.get_list(doctype, filters=filters, fields=["count(name) as total"])
     return int(rows[0].total or 0) if rows else 0
 
 
 def _bank_and_cash(company: str) -> dict | None:
-    from erpnext.accounts.utils import get_balance_on
-
-    if not _can_read("Account") or not _can_read("GL Entry"):
+    if not _can_read("Account", company) or not _can_read("GL Entry", company):
         return None
     accounts = frappe.get_list(
         "Account",
@@ -44,14 +46,22 @@ def _bank_and_cash(company: str) -> dict | None:
                  "account_type": ["in", ["Bank", "Cash"]]},
         fields=["name", "account_name", "account_type"],
         order_by="account_type asc, account_name asc",
+        limit_page_length=0,
     )
+    balances = {}
+    if accounts:
+        totals = frappe.get_list("GL Entry", filters={
+            "company": company, "is_cancelled": 0, "posting_date": ["<=", nowdate()],
+            "account": ["in", [row.name for row in accounts]],
+        }, fields=["account", "sum(debit) as debit", "sum(credit) as credit"],
+            group_by="account", order_by="account asc", limit_page_length=0)
+        balances = {row.account: flt(row.debit) - flt(row.credit) for row in totals}
     rows = [
         {
             "account": row.name,
             "account_name": row.account_name,
             "account_type": row.account_type,
-            "balance": flt(get_balance_on(account=row.name, date=nowdate(), company=company,
-                                          in_account_currency=False)),
+            "balance": balances.get(row.name, 0.0),
         }
         for row in accounts
     ]
@@ -115,8 +125,9 @@ def _storage() -> dict:
 
 @frappe.whitelist()
 def get_system_summary() -> dict:
-    """Site health for the settings dashboard. System Manager only."""
-    erp_documents.require_roles("System Manager")
+    """Site health for the settings dashboard. Designated site administrator only."""
+    if not is_system_admin():
+        frappe.throw("مشاهده وضعیت کل سامانه نیازمند مجوز مدیر کل است.", frappe.PermissionError)
     from frappe.utils.scheduler import is_scheduler_disabled
 
     from asoud_erp.services.security_record_access import receipt_visibility

@@ -6,7 +6,7 @@ A figure the user may not read is `null`, never `0`: show it as "—".
 ## `get_home_summary(company)` — GET
 
 Any user with access to `company`. Each figure is filtered by the user's own
-ERPNext permissions.
+ERPNext permissions and, for managed accounts, grants in that company.
 
 ```json
 {
@@ -30,14 +30,14 @@ ERPNext permissions.
 | --- | --- |
 | `today_receipts` / `today_payments` | submitted Payment Entry (`Receive` / `Pay`) posted today, company currency |
 | `today_sales` | submitted Sales Invoice posted today; credit notes are negative, so this is net |
-| `bank_and_cash` | ERPNext `get_balance_on` for every non-group Bank and Cash account of the company |
+| `bank_and_cash` | Sum of permitted, uncancelled GL Entries through today for every visible non-group Bank and Cash account of the company |
 | `open_documents.*` | counts the user can see; `my_open_tasks` = the user's open, actionable workflow tasks in `company` (the shared open-task rule, see [workflow-runtime-v1.md](../workflow-runtime-v1.md#shared-open-task-rule)) |
 
 Home card mapping: "دریافتی امروز" → `today_receipts`, "فروش امروز" →
-`today_sales`, "موجودی بانک" → `bank_and_cash.total`, "اسناد باز" →
+`today_sales`, "موجودی بانک و صندوق" → `bank_and_cash.total`, "اسناد باز" →
 `open_documents.total`.
 
-## `get_system_summary()` — GET, System Manager
+## `get_system_summary()` — GET, designated site administrator
 
 ```json
 {
