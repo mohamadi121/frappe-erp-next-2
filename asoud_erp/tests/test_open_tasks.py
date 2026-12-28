@@ -103,8 +103,10 @@ def test_actionable_rows_drops_a_task_the_user_lost_permission_for(monkeypatch):
     site, open_tasks, users_for_map = _install(monkeypatch)
     site.add("ASOUD Workflow Stage", "STAGE-OK", config_json=json.dumps({"assignment_rule": {"basis": "Role"}}))
     site.add("ASOUD Workflow Stage", "STAGE-LOST", config_json=json.dumps({"assignment_rule": {"basis": "Role"}}))
-    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1", status="Running", current_stage="STAGE-OK")
-    site.add("ASOUD Workflow Instance", "WFI-2", workflow_definition="DEF-1", status="Running", current_stage="STAGE-LOST")
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1",
+             status="Running", current_stage="STAGE-OK")
+    site.add("ASOUD Workflow Instance", "WFI-2", workflow_definition="DEF-1",
+             status="Running", current_stage="STAGE-LOST")
     users_for_map["STAGE-OK"] = ["u@example.com"]
     users_for_map["STAGE-LOST"] = ["someone-else@example.com"]
     rows = [
@@ -119,7 +121,8 @@ def test_actionable_rows_keeps_a_task_reassigned_outside_the_stage_rule(monkeypa
     # A-1: the stage rule does not include the user, but the task was reassigned to them.
     site, open_tasks, users_for_map = _install(monkeypatch)
     site.add("ASOUD Workflow Stage", "STAGE-1", config_json=json.dumps({"assignment_rule": {"basis": "Subject"}}))
-    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1", status="Running", current_stage="STAGE-1")
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1",
+             status="Running", current_stage="STAGE-1")
     for name in ("T-1", "T-2"):
         site.add("ASOUD Workflow Task", name, workflow_instance="WFI-1", workflow_stage="STAGE-1")
     users_for_map["STAGE-1"] = ["initiator@example.com"]
@@ -145,7 +148,8 @@ def test_actionable_rows_keeps_a_stage_without_an_assignment_rule(monkeypatch):
     site, open_tasks, users_for_map = _install(monkeypatch)
     # A directive/legacy stage has no assignment_rule: the current rules apply.
     site.add("ASOUD Workflow Stage", "STAGE-DIR", config_json="{}")
-    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1", status="Running", current_stage="STAGE-DIR")
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1",
+             status="Running", current_stage="STAGE-DIR")
     rows = [fake.Dict(name="T-1", workflow_instance="WFI-1", workflow_stage="STAGE-DIR")]
     kept = open_tasks.actionable_rows(rows, "u@example.com")
     assert [row.name for row in kept] == ["T-1"]
@@ -155,7 +159,8 @@ def test_actionable_rows_keeps_a_stage_without_an_assignment_rule(monkeypatch):
 def test_actionable_rows_treats_a_broken_stage_as_not_actionable(monkeypatch):
     site, open_tasks, users_for_map = _install(monkeypatch)
     site.add("ASOUD Workflow Stage", "STAGE-BAD", config_json=json.dumps({"assignment_rule": {"basis": "Role"}}))
-    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1", status="Running", current_stage="STAGE-BAD")
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1",
+             status="Running", current_stage="STAGE-BAD")
     users_for_map["STAGE-BAD"] = RuntimeError("no valid assignees")
     rows = [fake.Dict(name="T-1", workflow_instance="WFI-1", workflow_stage="STAGE-BAD")]
     kept = open_tasks.actionable_rows(rows, "u@example.com")
@@ -166,8 +171,10 @@ def test_count_counts_only_actionable_rows(monkeypatch):
     site, open_tasks, users_for_map = _install(monkeypatch)
     site.add("ASOUD Workflow Stage", "STAGE-OK", config_json=json.dumps({"assignment_rule": {"basis": "Role"}}))
     site.add("ASOUD Workflow Stage", "STAGE-LOST", config_json=json.dumps({"assignment_rule": {"basis": "Role"}}))
-    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1", status="Running", current_stage="STAGE-OK")
-    site.add("ASOUD Workflow Instance", "WFI-2", workflow_definition="DEF-1", status="Running", current_stage="STAGE-LOST")
+    site.add("ASOUD Workflow Instance", "WFI-1", workflow_definition="DEF-1",
+             status="Running", current_stage="STAGE-OK")
+    site.add("ASOUD Workflow Instance", "WFI-2", workflow_definition="DEF-1",
+             status="Running", current_stage="STAGE-LOST")
     users_for_map["STAGE-OK"] = ["u@example.com"]
     users_for_map["STAGE-LOST"] = ["other@example.com"]
     rows = [

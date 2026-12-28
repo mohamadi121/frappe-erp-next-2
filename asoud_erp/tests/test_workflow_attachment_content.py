@@ -18,8 +18,9 @@ def _b64(data: bytes) -> str:
 
 
 def _open_task(site, task="T1", user="sara@example.com"):
-    site.add("ASOUD Workflow Instance", "WFI-1", status="Running", current_stage="STAGE-1", started_by="other@example.com",
-             reference_doctype=None, workflow_definition=office_members(site, user))
+    site.add("ASOUD Workflow Instance", "WFI-1", status="Running", started_by="other@example.com",
+             reference_doctype=None, current_stage="STAGE-1",
+             workflow_definition=office_members(site, user))
     site.add("ASOUD Workflow Stage", "STAGE-1", stage_type="User Task", config_json="{}")
     site.add("ASOUD Workflow Task", task, workflow_instance="WFI-1", workflow_stage="STAGE-1",
              status="Open", assigned_to=user)
