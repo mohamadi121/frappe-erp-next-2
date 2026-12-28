@@ -50,6 +50,19 @@ test('a confidential form field is readable by the requester, the approver and H
   expect(JSON.stringify(tasks)).not.toContain(SECRET);
   const notices = await outsider.read<unknown>(runtime + 'list_my_workflow_notifications', {});
   expect(JSON.stringify(notices)).not.toContain(SECRET);
+  const inbox = await approver.read<{ items: Array<{ name: string; document_name: string }> }>(
+    runtime + 'list_my_workflow_notifications', { company: request.company, paged: 1 });
+  const notice = inbox.items.find(item => item.document_name === request.workflow_instance);
+  expect(notice).toBeTruthy();
+  const deniedRead = await outsider.post(runtime + 'mark_workflow_notification_read', {
+    notification: notice!.name, company: request.company,
+  });
+  expect(deniedRead.status).toBe(403);
+  expect(JSON.stringify(deniedRead)).not.toContain(SECRET);
+  await approver.mutate(runtime + 'mark_workflow_notification_read', {
+    notification: notice!.name, company: request.company,
+  });
+
 
   // The approver's task preview shows the value; the search index never holds it.
   const open = await approver.read<Array<{ name: string; workflow_instance: string }>>(runtime + 'list_my_workflow_tasks', {});

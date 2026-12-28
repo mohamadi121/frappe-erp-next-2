@@ -232,7 +232,9 @@ def _notify_user(
     """Create an in-app Frappe notification without sending external push."""
     if not user or user in {"Guest", frappe.session.user}:
         return
-    frappe.get_doc(
+    from asoud_erp.services.daily_work import insert_notification
+
+    insert_notification(
         {
             "doctype": "Notification Log",
             "subject": subject,
@@ -244,7 +246,7 @@ def _notify_user(
             "email_content": message,
             "read": 0,
         }
-    ).insert(ignore_permissions=True)
+    )
 
 
 def _users_for_stage(stage, instance) -> list[str]:
@@ -1632,7 +1634,7 @@ def get_workflow_instance_summaries(names) -> dict:
 def list_my_workflow_notifications(unread_only: int | str = 0, company: str | None = None,
                                    paged=False, cursor=None) -> dict:
     _require_signed_in()
-    from asoud_erp.services.daily_work import notifications, workflow_notification_instance
+    from asoud_erp.services.daily_work import notifications, notification_target
     from asoud_erp.services.request_access import require_company
 
     if company:
@@ -1642,13 +1644,14 @@ def list_my_workflow_notifications(unread_only: int | str = 0, company: str | No
         if not isinstance(cursor, str) or len(cursor) > 140:
             frappe.throw("نشانگر اعلان معتبر نیست.")
         anchor = frappe.get_doc("Notification Log", cursor)
-        if not workflow_notification_instance(anchor, frappe.session.user, company):
+        if not notification_target(anchor, frappe.session.user, company):
             frappe.throw("اعلان در دسترس نیست.", frappe.PermissionError)
         before = (str(anchor.creation), anchor.name)
     result = notifications(company, frappe.session.user, limit=200, before=before,
                            unread_only=str(unread_only).lower() in {"1", "true"})
     rows = [{"name": row["id"], "subject": row["title"], "email_content": row["message"],
-             "document_name": row["instance"], "read": int(row["read"]), "creation": row["creation"]}
+             "document_name": row["instance"], "document_type": row["document_type"],
+             "target": row["target"], "read": int(row["read"]), "creation": row["creation"]}
             for row in result["items"]]
     if _is_paged(paged):
         return success({"items": rows, "unread": result["unread"],
@@ -1657,16 +1660,31 @@ def list_my_workflow_notifications(unread_only: int | str = 0, company: str | No
 
 
 @frappe.whitelist(methods=["POST"])
-def mark_workflow_notification_read(notification: str) -> dict:
-    from asoud_erp.services.daily_work import workflow_notification_instance
+def mark_workflow_notification_read(notification: str, company: str | None = None) -> dict:
+    from asoud_erp.services.daily_work import notification_target
 
     _require_signed_in()
-    doc = frappe.get_doc("Notification Log", notification)
-    if not workflow_notification_instance(doc, frappe.session.user):
+    if company:
+        from asoud_erp.services.request_access import require_company
+
+        require_company(company)
+    if not frappe.db.exists("Notification Log", notification):
+        frappe.throw(_("اعلان در دسترس نیست."), frappe.PermissionError)
+    doc = frappe.get_doc("Notification Log", notification, for_update=True)
+    if not notification_target(doc, frappe.session.user, company):
         frappe.throw(_("اعلان در دسترس نیست."), frappe.PermissionError)
     doc.read = 1
     doc.save(ignore_permissions=True)
     return success({"name": doc.name, "read": True})
+
+
+
+@frappe.whitelist(methods=["POST"])
+def mark_all_workflow_notifications_read(company: str | None = None, cutoff=None, cursor=None) -> dict:
+    _require_signed_in()
+    from asoud_erp.services.daily_work import mark_notifications_read
+
+    return success(mark_notifications_read(company, cutoff=cutoff, cursor=cursor))
 
 
 def _followup_task(doc, followup: dict, activity_type: str) -> dict:

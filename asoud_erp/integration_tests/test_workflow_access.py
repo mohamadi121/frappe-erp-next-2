@@ -56,6 +56,55 @@ class TestWorkflowAccess(APITestCase):
         task = frappe.db.get_value('ASOUD Workflow Task', {'workflow_instance': instance, 'assigned_to': user}, 'name')
         return instance, task
 
+    def test_notification_cursor_and_unread_total_are_independent(self):
+        definition, _ = self.make_action()
+        instance, _ = self.start(definition)
+        notices = []
+        for index in range(3):
+            notice = frappe.get_doc({
+                'doctype': 'Notification Log', 'type': 'Alert',
+                'subject': f'Notification cursor {index}', 'for_user': EMPLOYEE_USER,
+                'document_type': 'ASOUD Workflow Instance', 'document_name': instance,
+            }).insert(ignore_permissions=True)
+            frappe.db.set_value('Notification Log', notice.name,
+                                'creation', f'2099-01-01 00:00:0{index}', update_modified=False)
+            notices.append(notice.name)
+        from asoud_erp.services.daily_work import notifications
+
+        first = notifications(self.company, EMPLOYEE_USER, limit=1)
+        self.assertEqual(first['items'][0]['id'], notices[2])
+        second = notifications(self.company, EMPLOYEE_USER, limit=1,
+                               before=('2099-01-01 00:00:02', notices[2]))
+        self.assertEqual(second['items'][0]['id'], notices[1])
+        self.assertEqual(second['unread'], first['unread'])
+        self.assertGreaterEqual(first['unread'], 3)
+
+    def test_bulk_notification_read_keeps_newer_and_other_recipient_rows(self):
+        definition, _ = self.make_action()
+        instance, _ = self.start(definition)
+
+        def notice(user, creation, target_instance=None):
+            doc = frappe.get_doc({
+                'doctype': 'Notification Log', 'type': 'Alert', 'subject': 'Bulk notification',
+                'for_user': user, 'document_type': 'ASOUD Workflow Instance',
+                'document_name': target_instance or instance,
+            }).insert(ignore_permissions=True)
+            frappe.db.set_value('Notification Log', doc.name, 'creation', creation, update_modified=False)
+            return doc.name
+
+        older = notice(EMPLOYEE_USER, '2000-01-01 00:00:00')
+        newer = notice(EMPLOYEE_USER, '2099-01-01 00:00:00')
+        other_instance, _ = self.start(definition, user=APPROVER_USER)
+        foreign = notice(APPROVER_USER, '2000-01-01 00:00:00', other_instance)
+        frappe.set_user(EMPLOYEE_USER)
+        result = workflow_runtime.mark_all_workflow_notifications_read(self.company)['data']
+        self.assertTrue(result['cutoff'])
+        self.assertEqual(frappe.db.get_value('Notification Log', older, 'read'), 1)
+        self.assertEqual(frappe.db.get_value('Notification Log', newer, 'read'), 0)
+        self.assertEqual(frappe.db.get_value('Notification Log', foreign, 'read'), 0)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_runtime.mark_workflow_notification_read(foreign, self.company)
+
     # ------------------------------------------------------------------ PA-025
     def test_complete_is_idempotent_on_request_id_retry(self):
         definition, _ = self.make_action()

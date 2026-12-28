@@ -450,9 +450,13 @@ def _dispatch_reminder(name, current):
     if (event.owner != scope.user or not company_access(scope.company, scope.user)
             or not frappe.db.get_value("User", scope.user, "enabled")):
         return False
-    frappe.get_doc(dict(doctype="Notification Log", for_user=scope.user, type="Alert",
+    from asoud_erp.services.daily_work import insert_notification
+
+    notice = insert_notification(dict(doctype="Notification Log", for_user=scope.user, type="Alert",
         subject=escape(event.subject), document_type="Event", document_name=event.name,
-        from_user=scope.user)).insert(ignore_permissions=True)
+        from_user=scope.user))
+    if notice is None:
+        return False
     scope.notified_version = event.modified
     store(scope)
     return True

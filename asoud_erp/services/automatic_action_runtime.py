@@ -237,6 +237,8 @@ def _notification_recipients(op, instance, stage):
 
 def _notify(op, context, instance, stage):
     from asoud_erp.services.request_access import company_access
+    from asoud_erp.services.communication_access import office
+    from asoud_erp.services.daily_work import insert_notification
 
     def replacement(match):
         value = context["current"].get(match.group(1))
@@ -255,10 +257,12 @@ def _notify(op, context, instance, stage):
                     user=user, company=_company(instance)
                 ):
                     raise frappe.PermissionError("Recipient cannot access the workflow company")
+                if office(user) != _company(instance):
+                    raise frappe.PermissionError("Recipient office is not active")
                 if not frappe.has_permission(context["record"].doctype, "read", context["record"], user=user):
                     raise frappe.PermissionError("Recipient cannot access the source record")
                 if channel == "in_app":
-                    doc = frappe.get_doc(
+                    doc = insert_notification(
                         {
                             "doctype": "Notification Log",
                             "type": "Alert",
@@ -270,9 +274,8 @@ def _notify(op, context, instance, stage):
                             "email_content": escape(message),
                         }
                     )
-                    doc.insert(
-                        ignore_permissions=True
-                    )  # Native delivery, not business-document permission bypass.
+                    if doc is None:
+                        raise frappe.PermissionError("Recipient cannot access the notification target")
                     results.append(
                         {"recipient": user, "channel": channel, "status": "created", "reference": doc.name}
                     )
@@ -307,7 +310,7 @@ def _notify(op, context, instance, stage):
                         "channel": channel,
                         "status": "failed",
                         "error": type(error).__name__,
-                        "message": str(error)[:300],
+                        "message": "ارسال این کانال انجام نشد؛ دسترسی و تنظیمات ارسال را بررسی کنید.",
                     }
                 )
     return {"notifications": results}

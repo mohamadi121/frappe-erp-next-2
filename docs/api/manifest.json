@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 469,
+  "method_count": 470,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -16129,6 +16129,36 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.workflow_runtime.mark_all_workflow_notifications_read": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.workflow_runtime.mark_all_workflow_notifications_read",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
+        "cursor": {
+          "default": null,
+          "name": "cursor",
+          "required": false,
+          "type": null
+        },
+        "cutoff": {
+          "default": null,
+          "name": "cutoff",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.workflow_runtime.mark_workflow_notification_read": {
       "description": null,
       "effectful": false,
@@ -16138,6 +16168,12 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.workflow_runtime.mark_workflow_notification_read",
       "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
         "notification": {
           "default": null,
           "name": "notification",

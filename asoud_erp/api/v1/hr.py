@@ -321,22 +321,26 @@ def create_communication(payload):
 
 @frappe.whitelist()
 def list_notifications(limit_start: int = 0, limit_page_length: int = 30):
+    if frappe.session.user == "Guest":
+        frappe.throw("برای مشاهده اعلان‌ها وارد حساب شوید.", frappe.PermissionError)
     return success(_notifications(frappe.session.user, offset=limit_start, size=limit_page_length))
 
 
 def _notifications(user, *, count=False, offset=0, size=30):
-    from asoud_erp.services.communication_access import query
+    from asoud_erp.services.daily_work import notifications
 
-    where = (" FROM `tabNotification Log` n LEFT JOIN `tabASOUD Internal Communication` c "
-             "ON n.document_type='ASOUD Internal Communication' AND c.name=n.document_name WHERE n.for_user=%(user)s AND "
-             "(COALESCE(n.document_type,'')!='ASOUD Internal Communication' OR c.communication_type='Directive' OR "
-             + query(user).replace("`tabASOUD Internal Communication`.", "c.") + ")")
+    result = notifications(None, user, limit=0 if count else min(100, max(1, int(size))), offset=offset)
     if count:
-        return frappe.db.sql("SELECT COUNT(*)" + where + " AND n.`read`=0", {'user': user})[0][0]
-    safe = "c.name IS NOT NULL AND c.communication_type!='Directive'"
-    fields = (f"SELECT n.name,n.`read`,n.creation,IF({safe},%(notice)s,n.subject) subject,"
-              f"IF({safe},NULL,n.email_content) email_content,IF({safe},NULL,n.document_type) document_type,"
-              f"IF({safe},NULL,n.document_name) document_name")
-    return frappe.db.sql(fields + where + " ORDER BY n.creation DESC,n.name DESC LIMIT %(offset)s,%(size)s",
-        {'user': user, 'notice': 'یک مکاتبه برای شما در دسترس است.',
-         'offset': max(0, int(offset)), 'size': max(1, min(100, int(size)))}, as_dict=True)
+        return result["unread"]
+    rows = []
+    for row in result["items"]:
+        ordinary = row["document_type"] == "ASOUD Internal Communication" and not row["target"]["full"]
+        rows.append(frappe._dict(
+            name=row["id"], read=int(row["read"]), creation=row["creation"],
+            subject="یک مکاتبه برای شما در دسترس است." if ordinary else row["title"],
+            email_content=None if ordinary else row["message"],
+            document_type=None if ordinary else row["document_type"],
+            document_name=None if ordinary else row["instance"],
+            target=row["target"],
+        ))
+    return rows

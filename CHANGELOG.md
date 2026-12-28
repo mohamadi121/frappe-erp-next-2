@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Unify existing native notification reads and counts across HR and daily work,
+  recheck target access on read/replay, and add bounded snapshot-based read-all.
+  Scope native-result recipients to their request company, validate notification
+  producers, and emit generic notices for sent internal correspondence.
+  Existing APIs remain; the new bulk endpoint is online-only. No schema migration.
+  Local execution was intentionally omitted; GitHub CI is required.
+
 - Cartable record authorization before paging/counting, shared legacy mutation locks, scoped lightweight directive pages, bounded authorized history cursors and paged notifications. No migration or core changes. Local execution intentionally omitted; GitHub CI required.
 
 - Use current office and workflow access for notification lists, unread totals and replay.

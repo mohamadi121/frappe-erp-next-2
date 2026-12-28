@@ -80,10 +80,12 @@ def _activity(task, action: str, comment: str = "") -> None:
 def _notify(user: str, subject: str, instance: str, message: str = "") -> None:
     if not user or user in ("Guest", "Administrator"):
         return
-    frappe.get_doc({"doctype": "Notification Log", "for_user": user, "from_user": frappe.session.user,
+    from asoud_erp.services.daily_work import insert_notification
+
+    insert_notification({"doctype": "Notification Log", "for_user": user, "from_user": frappe.session.user,
                     "type": "Alert", "subject": subject[:140], "document_type": "ASOUD Workflow Instance",
                     "document_name": instance, "email_content": message[:500], "read": 0}
-                   ).insert(ignore_permissions=True)
+                   )
 
 
 # ------------------------------------------------------------------ HR review (B-05)

@@ -1533,6 +1533,12 @@ def _change_chart_assignment(employee, effective, destination, mode, manager, re
 
 # ---------------------------------------------------------------- employee panel
 
+def _unread_notifications(user):
+    from asoud_erp.services.daily_work import notifications
+
+    return notifications(None, user, limit=0)["unread"]
+
+
 def _announcements(limit=ANNOUNCEMENT_LIMIT):
     today = getdate()
     rows = frappe.get_all("Note", filters={"public": 1},
@@ -1590,7 +1596,7 @@ def get_my_home(company: str | None = None) -> dict:
             "counts": {
                 "open_requests": frappe.db.count("ASOUD Workflow Instance", {"started_by": user, "status": "Running"}),
                 "open_tasks": frappe.db.count("ASOUD Workflow Task", {"assigned_to": user, "status": "Open"}),
-                "unread_notifications": frappe.db.count("Notification Log", {"for_user": user, "read": 0}),
+                "unread_notifications": _unread_notifications(user),
             },
             "announcements": _announcements(),
         })
@@ -1606,7 +1612,7 @@ def get_my_home(company: str | None = None) -> dict:
     counts = {
         "open_requests": frappe.db.count("ASOUD Workflow Instance", {"started_by": user, "status": "Running"}),
         "open_tasks": frappe.db.count("ASOUD Workflow Task", {"assigned_to": user, "status": "Open"}),
-        "unread_notifications": frappe.db.count("Notification Log", {"for_user": user, "read": 0}),
+        "unread_notifications": _unread_notifications(user),
         "pending_leave_applications": frappe.db.count("Leave Application", {"employee": employee.name,
                                                                              "status": "Open", "docstatus": 0})
         if _has("Leave Application") else 0,

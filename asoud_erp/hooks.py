@@ -8,6 +8,7 @@ app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
 doc_events = {
+    "ASOUD Internal Communication": {"on_update": "asoud_erp.services.communication_access.notify_communication"},
     "File": {"validate": "asoud_erp.services.communication_access.guard_file",
              "on_trash": "asoud_erp.services.communication_access.guard_file"},
     "DocShare": {"validate": ["asoud_erp.services.communication_access.guard_share",

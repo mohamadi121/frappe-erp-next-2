@@ -287,9 +287,11 @@ def _audit(doc, action, comment="", task=None):
 
 
 def _notify(doc, user, title):
-    frappe.get_doc(dict(doctype="Notification Log", for_user=user, from_user=frappe.session.user,
+    from asoud_erp.services.daily_work import insert_notification
+
+    insert_notification(dict(doctype="Notification Log", for_user=user, from_user=frappe.session.user,
         subject=title[:140], document_type="ASOUD Workflow Instance", document_name=doc.workflow_instance,
-        type="Alert")).insert(ignore_permissions=True)
+        type="Alert"))
 
 
 def _stage(doc, kind):
