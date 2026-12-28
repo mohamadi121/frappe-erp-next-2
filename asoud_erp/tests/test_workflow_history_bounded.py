@@ -7,7 +7,7 @@ rows are read, returned oldest-first for the timeline.
 
 import pytest
 
-from asoud_erp.tests._workflow_access_world import make_world
+from asoud_erp.tests._workflow_access_world import make_world, office_members
 
 
 @pytest.fixture
@@ -19,6 +19,8 @@ def world(monkeypatch):
 
 def test_workflow_history_is_bounded_and_chronological(world):
     site = world.site
+    site.add("ASOUD Workflow Instance", "WFI-1", status="Running", started_by=site.user,
+             reference_doctype=None, workflow_definition=office_members(site, site.user))
     for i in range(250):
         site.add("ASOUD Workflow Activity", f"ACT-{i:03d}", workflow_instance="WFI-1",
                  actor="u@example.com", action="Approve",

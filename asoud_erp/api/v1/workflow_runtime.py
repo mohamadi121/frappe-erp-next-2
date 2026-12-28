@@ -1476,10 +1476,10 @@ def get_workflow_instance_summaries(names) -> dict:
 @frappe.whitelist()
 def list_my_workflow_notifications(unread_only: int | str = 0, company: str | None = None,
                                    paged=False, cursor=None) -> dict:
+    _require_signed_in()
     from asoud_erp.services.daily_work import notifications, workflow_notification_instance
     from asoud_erp.services.request_access import require_company
 
-    _require_signed_in()
     if company:
         require_company(company)
     before = None
