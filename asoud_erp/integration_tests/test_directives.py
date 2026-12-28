@@ -179,6 +179,15 @@ class TestDirectivesLifecycle(APITestCase):
         # 12. Verify final closed state
         closed_view = directives.get_directive(company=self.company, directive=directive_id)["data"]
         self.assertEqual(closed_view["status"], "Closed")
+        self.assertIn('archive', closed_view['allowed_actions'])
+        with self.assertRaises(frappe.ValidationError):
+            directives.archive_directive(self.company, directive_id, closed_view['version'] + 1, _key('stale-archive'))
+        key = _key('archive')
+        directives.archive_directive(self.company, directive_id, closed_view['version'], key)
+        directives.archive_directive(self.company, directive_id, closed_view['version'], key)
+        archived = directives.get_directive(self.company, directive_id)['data']
+        self.assertEqual(archived['status'], 'Archived')
+        self.assertTrue(archived['archived'])
 
     def test_directive_access_control_and_tenant_isolation(self):
         frappe.set_user(APPROVER_USER)
@@ -362,6 +371,82 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
 
     def _instance(self, directive):
         return frappe.db.get_value(COMMUNICATION, directive, "workflow_instance")
+
+    def test_candidate_pages_preserve_eligibility_and_native_scope(self):
+        frappe.set_user(APPROVER_USER)
+        first = directives.list_directive_people(self.company, page_length=1)['data']
+        self.assertEqual(len(first['items']), 1)
+        seen = {first['items'][0]['id']}
+        cursor = first['next_cursor']
+        while cursor is not None:
+            page = directives.list_directive_people(self.company, start=cursor, page_length=1)['data']
+            for row in page['items']:
+                self.assertNotIn(row['id'], seen)
+                seen.add(row['id'])
+            cursor = page['next_cursor']
+        self.assertIn(EMPLOYEE_USER, seen)
+        self.assertIn(EXECUTOR2_USER, seen)
+        self.assertNotIn(UNRELATED_USER, seen)
+        frappe.db.set_value('User', EXECUTOR2_USER, 'enabled', 0)
+        rows = directives.list_directive_people(self.company, query='Executor Two')['data']['items']
+        self.assertEqual(rows, [])
+        with self.assertRaises(frappe.PermissionError):
+            directives.list_directive_people(self.second)
+
+    def test_read_receipt_is_idempotent_and_does_not_start_work(self):
+        directive = self._issue([EMPLOYEE_USER], EMPLOYEE_USER)
+        frappe.set_user(EMPLOYEE_USER)
+        key = _key('read')
+        directives.mark_directive_read(self.company, directive, key)
+        first = directives.get_directive(self.company, directive)['data']
+        directives.mark_directive_read(self.company, directive, key)
+        second = directives.get_directive(self.company, directive)['data']
+        self.assertEqual(first['executors'][0]['read_at'], second['executors'][0]['read_at'])
+        self.assertTrue(first['executors'][0]['read_at'])
+        self.assertEqual(first['executors'][0]['status'], 'Pending')
+        self.assertIsNotNone(self._report_task(directive, EMPLOYEE_USER))
+        frappe.set_user(UNRELATED_USER)
+        with self.assertRaises(frappe.PermissionError):
+            directives.mark_directive_read(self.company, directive, _key('denied-read'))
+
+    def test_structured_progress_keeps_task_open_and_aggregate_scoped(self):
+        directive = self._issue([EMPLOYEE_USER, EXECUTOR2_USER], EMPLOYEE_USER)
+        frappe.set_user(EMPLOYEE_USER)
+        directives.report(self.company, directive, {
+            'report_type': 'progress', 'body': PROGRESS_BODY, 'done_date': nowdate(),
+            'percentage': 100, 'obstacles': 'dependency', 'next_steps': 'review',
+        }, _key('percent'))
+        view = directives.get_directive(self.company, directive)['data']
+        self.assertIsNone(view['progress'])
+        self.assertEqual(view['executors'][0]['progress'], 100)
+        self.assertEqual(view['executors'][0]['status'], 'In Progress')
+        self.assertIsNotNone(self._report_task(directive, EMPLOYEE_USER))
+        frappe.set_user(APPROVER_USER)
+        self.assertEqual(directives.get_directive(self.company, directive)['data']['progress'], 50)
+        row = directives.reports(self.company, directive)['data']['items'][0]
+        self.assertEqual((row['percentage'], row['obstacles'], row['next_steps']), (100, 'dependency', 'review'))
+        with self.assertRaises(frappe.PermissionError):
+            directives.close(self.company, directive, _key('premature-close'))
+
+    def test_discard_preserves_draft_and_rejects_stale_revision(self):
+        frappe.set_user(APPROVER_USER)
+        draft = directives.save_draft(self.company, {
+            **self._payload([EMPLOYEE_USER], EMPLOYEE_USER), 'confidential': True,
+        }, _key('discard-draft'))['data']
+        with self.assertRaises(frappe.ValidationError):
+            directives.discard_directive_draft(self.company, draft['id'], draft['version'] + 1, _key('stale'))
+        key = _key('discard')
+        for _ in range(2):
+            directives.discard_directive_draft(self.company, draft['id'], draft['version'], key)
+        view = directives.get_directive(self.company, draft['id'])['data']
+        self.assertTrue(view['discarded'])
+        self.assertTrue(view['confidential'])
+        self.assertEqual(view['allowed_actions'], [])
+        self.assertEqual(view['version'], draft['version'] + 1)
+        self.assertNotIn(draft['id'], [r['id'] for r in directives.list_directives(self.company)['data']['items']])
+        frappe.set_user(EMPLOYEE_USER)
+        with self.assertRaises(frappe.PermissionError):
+            directives.get_directive(self.company, draft['id'])
 
     def _report_task(self, directive, user):
         return frappe.db.get_value("ASOUD Workflow Task", {

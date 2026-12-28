@@ -46,7 +46,7 @@ def can_read(doc, user=None):
         'user_id': user, 'company': doc.company, 'status': 'Active'}, pluck='name'))
     if not (employees - ended_employees(doc.company, employees) or _admin_in_company(user, doc.company)):
         return False
-    return doc.sender == user or (doc.status != "Draft" and any(
+    return doc.sender == user or (not doc.get('directive_discarded') and doc.status != "Draft" and any(
         row.user == user for row in doc.recipients))
 
 
@@ -190,7 +190,7 @@ def communication_query(user=None):
     clause = (f"({query(raw_user)} OR ({table}.communication_type='Directive' AND "
         f"EXISTS (SELECT 1 FROM `tabUser` du WHERE du.name={user} AND du.enabled=1) AND "
         f"{employee_clause} AND "
-        f"({table}.sender={user} OR ({table}.status!='Draft' AND EXISTS (SELECT 1 FROM "
+        f"({table}.sender={user} OR (COALESCE({table}.directive_discarded,0)=0 AND {table}.status!='Draft' AND EXISTS (SELECT 1 FROM "
         f"`tabASOUD Communication Recipient` dr WHERE dr.parent={table}.name AND dr.parenttype='{COMMUNICATION}' AND dr.user={user})))))")
     from asoud_erp.services.request_access import _deny_shared_protected_list
 

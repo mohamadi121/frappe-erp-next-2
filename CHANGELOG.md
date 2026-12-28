@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Directives: add structured progress/obstacles/next steps, separate read receipts,
+  controlled draft discard and explicit archive, confidential draft editing and
+  paged eligible recipient lookup. Native Task/ToDo lists and status changes now
+  keep assignees inside their company and enforce active employment/scoped grants.
+  Deploy with `bench migrate` for Internal Communication.directive_discarded,
+  then deploy the paired Flutter client. Local tests, lint, analysis, builds and
+  E2E were not run by explicit user instruction. No CI configuration was changed.
+
 - Directives: require the exact saved revision before issue; retain it in retry receipts.
   Separate executor deadlines from new review/close tasks, create authorized notices
   independently of office selection, and mark reminders only after insertion.

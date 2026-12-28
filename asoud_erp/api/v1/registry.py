@@ -69,6 +69,9 @@ QUEUED_EXACT: frozenset[str] = frozenset(
 
 
 DOSSIER_ONLINE_ONLY = frozenset({
+    "asoud_erp.api.v1.directives.mark_directive_read",
+    "asoud_erp.api.v1.directives.archive_directive",
+    "asoud_erp.api.v1.directives.discard_directive_draft",
     "asoud_erp.api.v1.personnel_file.update_announcement",
     "asoud_erp.api.v1.personnel_file.mark_announcement_read",
     "asoud_erp.api.v1.workflow_runtime.mark_all_workflow_notifications_read",
@@ -188,6 +191,7 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.directives.review": "write",
     "asoud_erp.api.v1.directives.transfer": "write",
     "asoud_erp.api.v1.directives.close": "write",
+    "asoud_erp.api.v1.directives.discard_directive_draft": "write",
     "asoud_erp.api.v1.setup.set_default_office": "write",
     "asoud_erp.api.v1.workflow_request.void_native_document": "write",
     "asoud_erp.api.v1.workflow_request.reissue_native_document": "write",

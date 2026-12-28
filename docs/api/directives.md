@@ -39,7 +39,7 @@ a Persian validation message before creating a File.
 
 No local tests, analyzer, lint, build or E2E are run for this change, at the user's
 request. Regression cases are authored for the existing GitHub jobs; no passing
-CI result is asserted here. No schema migration is required for these fixes.
+CI result is asserted here. The lifecycle additions below require `bench migrate`.
 
 ## Record, file and history boundaries
 
@@ -57,8 +57,6 @@ are denied; Desk docinfo removes those payloads. Participants use the existing
 filtered `history` and `reports` endpoints instead. Native document sharing cannot
 add participants or override the directive's record policy. Private File sharing
 continues to require the existing file/parent authorization.
-
-## Remaining scope
 
 ## Completion contract
 
@@ -105,12 +103,23 @@ Deployment: `bench migrate` adds the optional read-only Check field
 `ASOUD Internal Communication.directive_discarded`; the patch only reloads that
 DocType and does not modify existing letter states or numbers.
 
-This revision does not claim completion of the comprehensive directives/tasks
-audit. Percentage progress, structured obstacles/next steps, full UI lifecycle
-invalidation, independent tab errors, paged candidate selection and server-side
-cartable filtering still need completion. Confidentiality editing, controlled
-draft deletion, a formal archive action and independent Task/ToDo integration are
-not introduced. Cancellation, extension and substitute approval remain disabled
-without an approved business policy. No staged-file cleanup policy is invented.
+The three lifecycle POSTs use direct online requests, retain their own request
+receipts, and are excluded from the generic offline outbox. `mark_directive_read`
+requires read plus recipient eligibility; archive/discard require write plus
+issuer eligibility. All return `{id}`. Stale revisions fail with 417 and lack of
+scope/actor eligibility with 403. The central capability catalogue names these
+gates; it does not replace native office grants or record authorization.
+
+## Remaining scope and verification
+
+The shared mixed-workflow cartable still assembles its eligible lightweight
+records before its final merged pagination. Counts remain server-derived, but
+full SQL pagination of that mixed source is not claimed. Report attachment
+permission checks still run per file. Immediate remote revocation is enforced on
+server requests; a live revocation push channel is not introduced. Native Task
+and ToDo remain the independent task source; the existing Projects API now checks
+company scope for assignees as well as managers (see [projects.md](projects.md)).
+Cancellation, extension and substitute approval remain disabled without an
+approved business policy. No staged-file cleanup policy is invented.
 The exact D01–D26 mapping requires the original audit file, which was not accessible
 through the supplied account-private Library link during this revision.

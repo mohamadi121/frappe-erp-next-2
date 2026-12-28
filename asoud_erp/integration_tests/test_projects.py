@@ -59,12 +59,12 @@ class TestProjects(APITestCase):
 
 
 class TestProjectTaskCompanyScope(APITestCase):
-    """A Task has no company column; its project's company is the tenant guard.
+    """Task.company and Project.company must both stay within the actor's scope.
 
     `update_task_status` let any Projects Manager/User save any task with
     `ignore_permissions=True` and never tied it to a company (F-P5). A manager
-    may only move tasks of projects in a company they can access; an assignee
-    keeps moving their own task regardless of the project company.
+    may only move tasks of projects in a company they can access. An assignment
+    no longer bypasses that boundary.
     """
 
     @classmethod
@@ -108,7 +108,9 @@ class TestProjectTaskCompanyScope(APITestCase):
         moved = projects.update_task_status(self.task_a, "Working", progress=40)["data"]
         self.assertEqual((moved["status"], moved["progress"]), ("Working", 40))
 
-    def test_an_assignee_still_moves_their_task_regardless_of_the_project_company(self):
+    def test_an_assignee_cannot_move_a_task_of_a_foreign_company(self):
         frappe.set_user(EMPLOYEE_USER)
-        moved = projects.update_task_status(self.assigned_b, "Working", progress=40)["data"]
-        self.assertEqual((moved["status"], moved["progress"]), ("Working", 40))
+        with self.assertRaises(frappe.PermissionError):
+            projects.update_task_status(self.assigned_b, 'Working', progress=40)
+        self.assertEqual(frappe.db.get_value('Task', self.assigned_b, 'status'), 'Open')
+        self.assertNotIn(self.assigned_b, [row.name for row in projects.list_my_tasks(company=self.company)['data']])

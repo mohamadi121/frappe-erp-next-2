@@ -12,6 +12,15 @@ test('issue checks the saved revision and keeps record and office boundaries', a
   const outsider = await api.login('outsider');
   const accountOnly = await api.login('admin');
   await issuer.mutate('asoud_erp.api.v1.session.select_office', { company: state.company });
+  expect((await issuer.get(prefix + 'list_directive_people', {
+    company: state.company, page_length: 1,
+  })).status).toBe(200);
+  expect((await issuer.get(prefix + 'list_directive_people', {
+    company: state.second_company, page_length: 1,
+  })).status).toBe(403);
+  expect((await accountOnly.get(prefix + 'list_directive_people', {
+    company: state.company, page_length: 1,
+  })).status).toBe(403);
   const payload = {
     subject: 'E2E revision ' + randomUUID(), body: 'Synthetic directive',
     executor_ids: [executor.email], primary_id: executor.email,
@@ -42,4 +51,33 @@ test('issue checks the saved revision and keeps record and office boundaries', a
   const args = { company: state.company, directive: draft.id, version: edited.version, request_key: issueKey };
   expect((await issuer.mutate<{ id: string }>(prefix + 'issue', args)).id).toBe(draft.id);
   expect((await issuer.mutate<{ id: string }>(prefix + 'issue', args)).id).toBe(draft.id);
+  await executor.mutate('asoud_erp.api.v1.session.select_office', { company: state.company });
+  const receipt = { company: state.company, directive: draft.id, request_key: key() };
+  expect((await executor.mutate<{ id: string }>(prefix + 'mark_directive_read', receipt)).id).toBe(draft.id);
+  expect((await executor.mutate<{ id: string }>(prefix + 'mark_directive_read', receipt)).id).toBe(draft.id);
+  for (const actor of [outsider, accountOnly]) {
+    expect((await actor.post(prefix + 'mark_directive_read', { ...receipt, request_key: key() })).status).toBe(403);
+  }
+  expect((await executor.post(prefix + 'mark_directive_read', {
+    ...receipt, company: state.second_company, request_key: key(),
+  })).status).toBe(403);
+  const fresh = await issuer.mutate<{ id: string; version: number }>(prefix + 'save_draft', {
+    company: state.company, payload: { ...payload, confidential: true }, request_key: key(),
+  });
+  for (const actor of [executor, outsider, accountOnly]) {
+    for (const method of ['archive_directive', 'discard_directive_draft']) {
+      expect((await actor.post(prefix + method, {
+        company: state.company, directive: fresh.id, version: fresh.version, request_key: key(),
+      })).status).toBe(403);
+    }
+  }
+  expect((await issuer.post(prefix + 'discard_directive_draft', {
+    company: state.second_company, directive: fresh.id, version: fresh.version, request_key: key(),
+  })).status).toBe(403);
+  expect((await issuer.post(prefix + 'discard_directive_draft', {
+    company: state.company, directive: fresh.id, version: fresh.version + 1, request_key: key(),
+  })).status).toBe(417);
+  const discard = { company: state.company, directive: fresh.id, version: fresh.version, request_key: key() };
+  expect((await issuer.mutate<{ id: string }>(prefix + 'discard_directive_draft', discard)).id).toBe(fresh.id);
+  expect((await issuer.mutate<{ id: string }>(prefix + 'discard_directive_draft', discard)).id).toBe(fresh.id);
 });
