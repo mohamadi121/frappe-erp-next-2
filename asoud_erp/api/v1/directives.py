@@ -180,6 +180,8 @@ def _file_docs(doctype, name, field=None):
     filters = {"attached_to_doctype": doctype, "attached_to_name": name, "is_private": 1}
     if field:
         filters["attached_to_field"] = field
+    if field == "directive_pending":
+        filters["owner"] = frappe.session.user
     return (frappe.get_doc("File", n) for n in frappe.get_all(
         "File", filters=filters, pluck="name", limit_page_length=0))
 
@@ -241,6 +243,8 @@ def _view(doc, *, summary=False, paged_choices=False):
             overdue=bool(doc.status == "Sent" and doc.due_date and getdate(doc.due_date) < getdate(nowdate())
                 and r.directive_state not in ("Approved", "Transferred")))
             for r in doc.recipients if issuer or r.user == frappe.session.user],
+        pending_attachments=(_files(COMMUNICATION, doc.name, "directive_pending")
+                             if not summary and {"save_draft", "report"}.intersection(actions) else []),
         attachments=[] if summary else _files(COMMUNICATION, doc.name, "directive"), file_policy=None if summary else _policy(),
         workflow_instance=doc.workflow_instance or "", incoming=doc.status!='Draft' and any(r.user==frappe.session.user for r in doc.recipients),
         sent=issuer or any(r.user==frappe.session.user and r.directive_state=='Transferred' for r in doc.recipients), archived=doc.status == "Archived", open=doc.status == "Sent",
@@ -402,6 +406,8 @@ def _open_task(doc, user, kind):
 def _bind(doc, ids, task=None):
     from asoud_erp.services.attachment_retention import authorized_binding
 
+    from asoud_erp.services import security_audit
+    from asoud_erp.services.directive_access import file_permission
     ids = list(dict.fromkeys(ids or []))
     policy = _policy()
     if policy['max_count'] and len(ids) > policy['max_count']:
@@ -410,15 +416,24 @@ def _bind(doc, ids, task=None):
         f = frappe.get_doc("File", name, for_update=True)
         if not f.is_private or f.attached_to_doctype != COMMUNICATION or f.attached_to_name != doc.name:
             frappe.throw("پیوست متعلق به این دستور نیست.", frappe.PermissionError)
+        if (f.attached_to_field not in {"directive", "directive_pending"}
+                or file_permission(f, permission_type="read") is not True
+                or not str(f.file_url).startswith("/private/files/")
+                or not 0 < int(f.file_size or 0) <= policy["max_bytes"]):
+            frappe.throw("این پیوست قابل استفاده نیست.", frappe.PermissionError)
         if f.attached_to_field != "directive" and f.owner != frappe.session.user:
             frappe.throw("پیوست متعلق به شما نیست.", frappe.PermissionError)
         if task and f.attached_to_field == "directive":
             frappe.throw("پیوست اصلی دستور قابل انتقال به گزارش نیست.")
+        if f.attached_to_field == "directive":
+            continue
         f.attached_to_doctype = "ASOUD Workflow Task" if task else COMMUNICATION
         f.attached_to_name = task.name if task else doc.name
         f.attached_to_field = "directive_report" if task else "directive"
         with authorized_binding(f):
             f.save(ignore_permissions=True)
+        security_audit.record("file.attach", target_type="File", target=f.name, company=doc.company,
+                              details={"parent": f.attached_to_name})
     if not task:
         # Remove from the form, not from storage: pending files remain owner-only.
         for f in _file_docs(COMMUNICATION, doc.name, "directive"):
@@ -426,6 +441,8 @@ def _bind(doc, ids, task=None):
                 f.attached_to_field = "directive_pending"
                 with authorized_binding(f):
                     f.save(ignore_permissions=True)
+                security_audit.record("file.detach", target_type="File", target=f.name, company=doc.company,
+                                      details={"parent": doc.name, "reason": "draft_edit"})
 
 
 @frappe.whitelist()
@@ -897,28 +914,46 @@ def discard_directive_draft(company, directive, version, request_key):
 def upload_attachment(company,directive,filename,content_base64,request_key):
     if not isinstance(filename, str) or not filename.strip() or not isinstance(content_base64, str):
         frappe.throw('نام یا محتوای فایل معتبر نیست.')
+    from asoud_erp.services.workflow_attachment_content import valid_filename
+
+    policy = _policy()
+    if len(content_base64) > 4 * ((policy['max_bytes'] + 2) // 3):
+        frappe.throw('حجم فایل بیش از حد مجاز است.')
+
     def run():
         doc=_get(directive,company,True)
         if not set(_actions(doc)).intersection({'save_draft','report'}):
             frappe.throw('بارگذاری در این وضعیت مجاز نیست.',frappe.PermissionError)
         safe=Path(str(filename).replace('\\','/')).name
-        policy=_policy()
-        if Path(safe).suffix.lower() not in policy['extensions']:
+        if not valid_filename(safe) or Path(safe).suffix.lower() not in policy['extensions']:
             frappe.throw('نوع فایل مجاز نیست.')
-        if len(content_base64)>policy['max_bytes']*4//3+4:
-            frappe.throw('حجم فایل بیش از حد مجاز است.')
+        if policy['max_count'] and frappe.db.count('File', {
+                'attached_to_doctype': COMMUNICATION, 'attached_to_name': doc.name,
+        }) >= int(policy['max_count']):
+            frappe.throw('تعداد پیوست‌ها بیش از حد مجاز است.')
         try:
             content=base64.b64decode(content_base64,validate=True)
         except (ValueError,TypeError):
             frappe.throw('محتوای فایل معتبر نیست.')
         if not content or len(content)>policy['max_bytes']:
             frappe.throw('حجم فایل معتبر نیست.')
+        from asoud_erp.services.request_attachments import MAX_TOTAL_BYTES
+
+        total = sum(int(row.file_size or 0) for row in frappe.get_all('File', filters={
+            'attached_to_doctype': COMMUNICATION, 'attached_to_name': doc.name,
+            'attached_to_field': ['in', ['directive', 'directive_pending']], 'is_private': 1,
+        }, fields=['file_size'], limit_page_length=0))
+        if total + len(content) > MAX_TOTAL_BYTES:
+            frappe.throw('مجموع حجم پیوست‌های دستور بیش از حد مجاز است.')
         from asoud_erp.services.workflow_attachment_content import content_matches_extension
 
         if not content_matches_extension(content, Path(safe).suffix):
             frappe.throw('محتوای فایل با نوع انتخاب‌شده مطابقت ندارد.')
         f=frappe.get_doc(dict(doctype='File',file_name=safe,content=content,is_private=1,
             attached_to_doctype=COMMUNICATION,attached_to_name=doc.name,attached_to_field='directive_pending')).insert(ignore_permissions=True)
+        from asoud_erp.services import security_audit
+
+        security_audit.record("file.upload", target_type="File", target=f.name, company=doc.company)
         return _file_row(f),doc
     return _mutation('upload',dict(company=company,directive=directive,filename=filename,
         content_hash=hashlib.sha256(content_base64.encode()).hexdigest()),request_key,run)
@@ -933,11 +968,9 @@ def download_attachment(company,attachment):
     doc = directive_for(f) if f else None
     if not doc or (company and doc.company != company) or not file_permission(f, permission_type='read'):
         frappe.throw('اجازه دریافت فایل را ندارید.', frappe.PermissionError)
-    from asoud_erp.services.attachment_retention import aliases_denied, read_content
+    from asoud_erp.services.request_attachments import private_content
 
-    if aliases_denied(f):
-        frappe.throw("اجازه دریافت فایل را ندارید.", frappe.PermissionError)
-    content=read_content(f)
+    content = private_content(f, _policy()['max_bytes'])
     return success(dict(filename=f.file_name,content_base64=base64.b64encode(content).decode()))
 
 

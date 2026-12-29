@@ -968,6 +968,11 @@ def validate_values(schema, raw, company, _file_budget=None):
                         or origin.get('owner') != frappe.session.user):
                     fail(f'{label}: منشأ فایل با این دفتر و نسخهٔ فرم یکسان نیست؛ فایل را دوباره بارگذاری کنید.')
 
+            scope = file_budget.get('upload_scope')
+            if scope and (file.attached_to_doctype or file.attached_to_name
+                          or (file.attached_to_field and file.attached_to_field != scope)
+                          or not str(file.file_url).startswith('/private/files/')):
+                fail(f"{label}: فایل متعلق به این نسخه فرم نیست.")
             if not file.is_private or (file.owner != frappe.session.user and file.name not in file_budget.get('trusted_names', set())):
                 fail(f"{label}: فایل خصوصی خود را انتخاب کنید.")
             if int(file.file_size or 0) > min(int(field.get('max_mb', 10)), 10) * 1024 * 1024:

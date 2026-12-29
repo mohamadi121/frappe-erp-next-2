@@ -401,6 +401,11 @@ def file_query(user=None):
         " OR COALESCE(`tabFile`.`attached_to_field`, '') != '" + certificate_access.FIELD + "'"
         " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE `owner` = "
         + frappe.db.escape(user) + "))")
+    form_offices = ",".join(frappe.db.escape(company) for company in frappe.get_all(
+        "Company", pluck="name") if company_access(company, user)) or "''"
+    form_entries = ("(COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Form Entry'"
+                    " OR `tabFile`.`attached_to_name` IN (SELECT name FROM `tabASOUD Form Entry`"
+                    " WHERE owner = " + frappe.db.escape(user) + " AND company IN (" + form_offices + ")))")
     retained = ""
     if frappe.get_meta("File").has_field("asoud_attachment_deleted"):
         retained = ("COALESCE(`tabFile`.`asoud_attachment_deleted`, 0) = 0 AND "
@@ -411,7 +416,8 @@ def file_query(user=None):
     return (retained + "(COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Workflow Request'"
             " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
             + request_query(user) + ")) AND (" + file_clause(user) + ")" + certificate
-            + " AND " + ordinary_file_query(user)
+            + " AND " + ordinary_file_query(user) + " AND " + form_entries
+            + " AND COALESCE(`tabFile`.`attached_to_field`, '') != 'asoud_request_detached'"
             + " AND NOT " + protected + (" AND NOT " + hr_denied if hr_denied else "")
             + (" AND NOT " + financial if financial else ""))
 

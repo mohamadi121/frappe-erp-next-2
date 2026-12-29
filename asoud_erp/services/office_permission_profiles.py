@@ -170,7 +170,8 @@ def list_profiles(company):
     return {'profiles': [{**profile_row(row), 'user_count': counts.get(row.name, 0)} for row in rows], 'catalog': available,
         'secretariat_permissions': [*profile_groups(actions.office_authority(company),
             runtime=actions.operational(company, 'secretariat.registration.read')),
-            *actions.form_groups(company, actions.office_authority(company))],
+            *actions.form_groups(company, actions.office_authority(company)),
+            *actions.attachment_groups(company, actions.office_authority(company))],
         'catalog_layout': access_catalog_layout.read(available),
         'examples': [item for item in presets if item['grants'] and not any(row.title == item['title'] for row in rows)]}
 
@@ -393,7 +394,7 @@ def get_account(company, employee, profile_operation=None, profile=None, history
         'action_permissions': specialized, 'action_permissions_invalid': action_invalid,
         'secretariat_permissions': [*profile_groups(can_edit,
             runtime=actions.operational(company, 'secretariat.registration.read')),
-            *actions.form_groups(company, can_edit)], 'permission_sources': sources}
+            *actions.form_groups(company, can_edit), *actions.attachment_groups(company, can_edit)], 'permission_sources': sources}
     try:
         history_start = int(history_start)
         if history_start < 0:

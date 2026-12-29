@@ -72,7 +72,8 @@ def capture(request, fields, values, entries):
     for entry in entries:
         file = files.get(entry["name"])
         if file is None:
-            frappe.throw(DENIED, frappe.PermissionError)
+            # Missing blobs/rows may be unlinked by the authorized request editor.
+            continue
         if file.attached_to_doctype != REQUEST or file.attached_to_name != request.name:
             frappe.throw(DENIED, frappe.PermissionError)
         original = policy(file)
@@ -91,7 +92,7 @@ def denied(file, user=None, *, include_deleted=True):
     from asoud_erp.services import request_access, request_access_policy
 
     original = policy(file)
-    if original.get("invalid") or (include_deleted and file.get(DELETED)):
+    if original.get("invalid") or file.attached_to_field == "asoud_request_detached" or (include_deleted and file.get(DELETED)):
         return True
     if original.get("company") and not request_access.company_access(original["company"], user):
         return True
@@ -130,13 +131,20 @@ def aliases_denied(file, user=None, *, api=False):
             "File", filters={"file_url": file.file_url, "name": ["!=", file.name]},
             fields=["name", "file_url", "is_private", "owner", "attached_to_doctype", "attached_to_name",
                     "attached_to_field", POLICY, DELETED], limit_page_length=0)
+    from asoud_erp.services import certificate_access
+    from asoud_erp.services.request_access import certificate_permission
+
     for row in rows:
         row.doctype = "File"
+        same_request_api = (api and row.attached_to_doctype == file.attached_to_doctype == REQUEST
+                            and row.attached_to_name == file.attached_to_name)
+        if same_request_api and row.attached_to_field == certificate_access.FIELD:
+            same_request_api = certificate_permission(frappe.get_doc(REQUEST, row.attached_to_name), user)
         if (denied(row, user) or guarded_file_denied(row, user) or hr_file_denied(row, user)
                 or bank_report_file_denied(row, user)
                 or (not (bound_correspondence and row.name != file.name
                          and row.attached_to_doctype == "ASOUD Internal Communication")
-                    and not (api and row.attached_to_doctype == REQUEST)
+                    and not same_request_api
                     and file_permission(row, user, "read") is False)):
             return True
     return False
@@ -150,7 +158,7 @@ def guard(file):
         if file.file_url and frappe.db.exists("File", {"file_url": file.file_url, "is_private": 1}):
             frappe.throw("برای اتصال به سند دیگر، فایل را دوباره بارگذاری کنید.", frappe.PermissionError)
     elif previous and (previous.is_private or previous.get(POLICY)):
-        protected = ("owner", "is_private", "file_url", "content_hash", POLICY, DELETED)
+        protected = ("owner", "is_private", "file_url", "file_name", "file_size", "content_hash", POLICY, DELETED)
         if _binding.get() is not file:
             protected += ("attached_to_doctype", "attached_to_name", "attached_to_field")
         if any(previous.get(key) != file.get(key) for key in protected):

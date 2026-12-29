@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 526,
+  "method_count": 527,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -17637,6 +17637,73 @@
           "name": "thumbnail",
           "required": false,
           "type": "int | str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.workflow_request.get_attachment_inventory": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.workflow_request.get_attachment_inventory",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "date_from": {
+          "default": "",
+          "name": "date_from",
+          "required": false,
+          "type": "str"
+        },
+        "date_to": {
+          "default": "",
+          "name": "date_to",
+          "required": false,
+          "type": "str"
+        },
+        "file_type": {
+          "default": "",
+          "name": "file_type",
+          "required": false,
+          "type": "str"
+        },
+        "module": {
+          "default": "request",
+          "name": "module",
+          "required": false,
+          "type": "str"
+        },
+        "offset": {
+          "default": 0,
+          "name": "offset",
+          "required": false,
+          "type": "int"
+        },
+        "owner": {
+          "default": "",
+          "name": "owner",
+          "required": false,
+          "type": "str"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
+        },
+        "status": {
+          "default": "all",
+          "name": "status",
+          "required": false,
+          "type": "str"
         }
       },
       "pilot": false

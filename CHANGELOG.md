@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+- Attachment follow-up: reconcile the existing branch and 19-file patches; preserve original confidentiality on restore, centralize office inventory authorization, include owned form files, and retain bounded form-upload retries in memory. No tests/build/analyzer/CI execution. See docs/attachments-review-20261229.md for remaining axes.
 - Harden private attachment format checks, native File alias access and upload origin; retain request files on removal and restore without lowering confidentiality. Exact upload retries use byte equality before capacity checks. Install dependencies and run `bench migrate` for two native File custom fields. See `docs/attachments-review-20261229.md` for incomplete scope; checks intentionally not run.
 
 

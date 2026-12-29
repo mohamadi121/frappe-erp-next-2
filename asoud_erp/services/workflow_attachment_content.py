@@ -19,9 +19,18 @@ def safe_filename(value):
     name = value.replace("\\", "/").rsplit("/", 1)[-1]
     if (not name or len(name) > 140 or name in (".", "..")
             or any(ord(char) < 32 or ord(char) == 127 for char in name)
+            or name != name.strip()
+            or any(0x202A <= ord(char) <= 0x202E or 0x2066 <= ord(char) <= 0x2069 for char in name)
             or any(char in name for char in ':<>|?*')):
         raise ValueError("نام فایل معتبر نیست.")
     return name
+
+
+def valid_filename(name):
+    try:
+        return safe_filename(name) == name and "/" not in name and chr(92) not in name
+    except (ValueError, TypeError):
+        return False
 
 
 def _xml(content):
@@ -34,6 +43,8 @@ def _xml(content):
 def _office(content, extension):
     root = "word/document.xml" if extension == ".docx" else "xl/workbook.xml"
     expected = "document" if extension == ".docx" else "workbook"
+    if content.count(b"PK\x01\x02") > MAX_MEMBERS:
+        return False
     with ZipFile(BytesIO(content)) as archive:
         members = archive.infolist()
         names = [item.filename for item in members]
@@ -115,7 +126,8 @@ def content_matches_extension(content: bytes, extension: str) -> bool:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
                 with Image.open(BytesIO(content)) as image:
-                    if image.width * image.height > MAX_PIXELS or image.format != (
+                    if (image.width * image.height > MAX_PIXELS or max(image.size) > 16384
+                            or getattr(image, "is_animated", False)) or image.format != (
                             "PNG" if extension == ".png" else "JPEG"):
                         return False
                     image.verify()
@@ -157,6 +169,8 @@ def content_matches_extension(content: bytes, extension: str) -> bool:
         if extension in {".doc", ".xls"}:
             return _legacy_office(content, extension)
         if extension == ".csv":
+            if content.startswith((b"MZ", b"%PDF-", b"PK\x03\x04")):
+                return False
             encoding = "utf-16" if content.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
             text = content.decode(encoding)
             if "\x00" in text or any(ord(c) < 32 and c not in "\r\n\t" for c in text):

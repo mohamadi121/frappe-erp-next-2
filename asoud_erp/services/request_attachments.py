@@ -94,6 +94,9 @@ def parse_uploads(raw, *, extensions=DEFAULT_EXTENSIONS, max_files=MAX_FILES, ma
         ref = item.get("ref")
         if ref is not None and (not isinstance(ref, str) or not REF_PATTERN.fullmatch(ref)):
             raise AttachmentError("شناسهٔ پیوست معتبر نیست.")
+        remaining = min(max_bytes, MAX_TOTAL_BYTES - total)
+        if len(encoded) > 4 * ((remaining + 2) // 3):
+            raise AttachmentError("حجم پیوست یا مجموع پیوست‌ها بیش از حد مجاز است.")
         try:
             content = base64.b64decode(encoded, validate=True)
         except (ValueError, binascii.Error) as error:
@@ -137,17 +140,16 @@ def complete_entry(stored: dict, scope: str = "general") -> dict:
 
 
 def thumbnail(content: bytes, filename: str, max_side: int = THUMBNAIL_SIDE) -> bytes:
-    """The image scaled so its longest side is at most `max_side`; other files are returned as is."""
+    """The image scaled so its longest side is at most `max_side`."""
     if not is_image(filename):
-        return content
+        raise AttachmentError("این فایل تصویر نیست.")
     from PIL import Image, UnidentifiedImageError
 
     try:
         with Image.open(BytesIO(content)) as image:
-            from asoud_erp.services.workflow_attachment_content import MAX_PIXELS
-
-            if image.width * image.height > MAX_PIXELS:
-                raise AttachmentError("ابعاد تصویر بیش از حد مجاز است.")
+            if (image.format not in {"PNG", "JPEG"} or image.width * image.height > 25_000_000
+                    or max(image.size) > 16384):
+                raise AttachmentError()
             image.thumbnail((max_side, max_side))
             output = BytesIO()
             if extension(filename) == "png":
@@ -155,8 +157,27 @@ def thumbnail(content: bytes, filename: str, max_side: int = THUMBNAIL_SIDE) -> 
             else:
                 image.convert("RGB").save(output, format="JPEG", quality=80, optimize=True)
             return output.getvalue()
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
-        raise AttachmentError("تصویر خراب است یا ابعاد آن بیش از حد مجاز است.") from error
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError, ValueError) as error:
+        raise AttachmentError("تصویر بندانگشتی قابل تولید نیست.") from error
+
+
+def private_content(file, limit=MAX_FILE_BYTES, *, thumbnail=False):
+    """Call only after the parent-specific access check."""
+    import frappe
+
+    from asoud_erp.services import security_audit
+    from asoud_erp.services.attachment_retention import aliases_denied, read_content
+
+    if (not file.is_private or not str(file.file_url).startswith("/private/files/")
+            or aliases_denied(file, api=True)):
+        frappe.throw("دریافت این فایل مجاز نیست.", frappe.PermissionError)
+    if int(file.file_size or 0) > limit:
+        frappe.throw("حجم فایل بیش از حد مجاز است.")
+    content = read_content(file, limit)
+    if not content or len(content) > limit:
+        frappe.throw("فایل خالی یا بیش از حد مجاز است.")
+    security_audit.record("file.preview" if thumbnail else "file.download", target_type="File", target=file.name)
+    return content
 
 
 def store_uploads(request_name: str, uploads: list[Upload]) -> list[dict]:
@@ -187,3 +208,35 @@ def delete_files(names: list[str]) -> None:
     from asoud_erp.services.attachment_retention import remove
 
     remove(names)
+
+
+def storage_dry_run(min_free_bytes=None):
+    """Local administrator report only. An unbound File is not proof of an orphan."""
+    import shutil
+
+    import frappe
+
+    if frappe.session.user != "Administrator":
+        frappe.throw("دسترسی مجاز نیست.", frappe.PermissionError)
+    report = frappe.db.sql("""
+        SELECT COUNT(*) AS private_files,
+               COUNT(*) - COUNT(file_size) AS missing_sizes,
+               SUM(file_size) AS known_logical_bytes,
+               SUM(CASE WHEN COALESCE(attached_to_name, '') = '' THEN 1 ELSE 0 END) AS unbound,
+               SUM(CASE WHEN attached_to_field = 'directive_pending' THEN 1 ELSE 0 END) AS pending_directives,
+               COUNT(NULLIF(file_url, '')) - COUNT(DISTINCT NULLIF(file_url, '')) AS shared_path_rows,
+               COUNT(NULLIF(content_hash, '')) - COUNT(DISTINCT NULLIF(content_hash, '')) AS duplicate_hash_rows
+        FROM `tabFile` WHERE is_private = 1 AND is_folder = 0
+    """, as_dict=True)[0]
+    report["dry_run"] = True
+    report["physical_file_bytes"] = None
+    try:
+        volume = shutil.disk_usage(frappe.get_site_path("private", "files"))
+    except OSError:
+        report["local_volume"] = None
+    else:
+        report["local_volume"] = {
+            "total_bytes": volume.total, "free_bytes": volume.free,
+            "below_threshold": None if min_free_bytes is None else volume.free < int(min_free_bytes),
+        }
+    return report

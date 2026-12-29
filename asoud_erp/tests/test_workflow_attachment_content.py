@@ -49,6 +49,16 @@ def test_upload_rejects_non_zip_content_named_xlsx(world):
         world.runtime.upload_workflow_attachment("T1", "sheet.xlsx", _b64(b"not a zip file at all"))
 
 
+@pytest.mark.parametrize("name,data", [
+    ("invoice.pdf", b"%PDF-1.7 body"),
+    ("invoice.docx", b"PK\x03\x04broken"),
+])
+def test_truncated_upload_is_rejected(world, name, data):
+    _open_task(world.site)
+    with pytest.raises(fake.ValidationError):
+        world.runtime.upload_workflow_attachment("T1", name, _b64(data))
+
+
 def test_upload_accepts_content_matching_the_extension(world):
     site = world.site
     _open_task(site)

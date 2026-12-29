@@ -2078,7 +2078,7 @@ def save_workflow_task_draft(task: str, response: str | dict, supplementary_valu
     allowed_keys = {field.get("key") for field in fields if isinstance(field, dict)}
     if set(values) - allowed_keys - {RESERVED_KEY}:
         frappe.throw(_("پیش‌نویس گردش‌کار فیلدهای ناشناخته دارد."))
-    _validate_response_attachments(fields, values, doc)
+    _validate_response_attachments(fields, values, doc, instance)
     doc.draft_json = json.dumps(values, ensure_ascii=False)
     doc.save(ignore_permissions=True)
     _record_draft_saved(doc)
@@ -2100,7 +2100,7 @@ def upload_workflow_attachment(task: str, filename: str, content_base64: str) ->
         frappe.throw(_("فقط وظیفهٔ گردش‌کاری که باز است می‌تواند پیوست دریافت کند."))
     if not isinstance(filename, str) or not isinstance(content_base64, str) or len(content_base64) > 14 * 1024 * 1024:
         frappe.throw('فایل معتبر نیست یا حجم آن بیش از حد مجاز است.')
-    safe_name = Path(filename or "").name
+    safe_name = Path(filename.replace("\\", "/")).name
     extensions = ALLOWED_ATTACHMENT_EXTENSIONS
     if Path(safe_name).suffix.lower() not in extensions:
         frappe.throw(_("نوع پیوست گردش‌کار پشتیبانی نمی‌شود."))
@@ -2110,9 +2110,23 @@ def upload_workflow_attachment(task: str, filename: str, content_base64: str) ->
         frappe.throw(_("دادهٔ پیوست نامعتبر است."))
     if not content or len(content) > MAX_ATTACHMENT_BYTES:
         frappe.throw(_("حجم پیوست باید بین ۱ بایت و ۱۰ مگابایت باشد."))
-    from asoud_erp.services.workflow_attachment_content import content_matches_extension
+    from asoud_erp.services.workflow_attachment_content import content_matches_extension, valid_filename
 
-    if not content_matches_extension(content, Path(safe_name).suffix):
+    from asoud_erp.services.request_attachments import MAX_FILES, MAX_TOTAL_BYTES
+
+    attached = frappe.get_all("File", filters={
+        "attached_to_doctype": "ASOUD Workflow Task", "attached_to_name": doc.name,
+    }, fields=["name", "file_name", "owner", "file_size", "content_hash", "is_private"], limit_page_length=0)
+    digest = hashlib.md5(content, usedforsecurity=False).hexdigest()
+    for row in attached:
+        if (row.is_private and row.owner == frappe.session.user and row.file_name == safe_name
+                and row.content_hash == digest):
+            existing = frappe.get_doc("File", row.name)
+            if existing.is_downloadable() and existing.get_content() == content:
+                return success({"file_url": existing.file_url, "file_name": existing.file_name, "name": existing.name})
+    if len(attached) >= MAX_FILES or sum(int(row.file_size or 0) for row in attached) + len(content) > MAX_TOTAL_BYTES:
+        frappe.throw("حجم یا تعداد پیوست‌های وظیفه بیش از حد مجاز است.")
+    if not valid_filename(safe_name) or not content_matches_extension(content, Path(safe_name).suffix):
         frappe.throw("نوع واقعی فایل با پسوند آن یکسان نیست؛ فایل معتبر نیست.")
     try:
         file_doc = frappe.get_doc(
@@ -2130,29 +2144,27 @@ def upload_workflow_attachment(task: str, filename: str, content_base64: str) ->
         if type(error).__module__.startswith("pypdf"):
             frappe.throw("فایل پی‌دی‌اف آسیب‌دیده است و خوانده نمی‌شود؛ فایل سالم را دوباره بارگذاری کنید.")
         raise
+    from asoud_erp.services import security_audit
+
+    security_audit.record("file.upload", target_type="File", target=file_doc.name, details={"parent": doc.name})
     return success({"file_url": file_doc.file_url, "file_name": file_doc.file_name, 'name': file_doc.name})
 
 
-def _validate_response_attachments(fields, values, task):
+def _validate_response_attachments(fields, values, task=None, instance=None):
     for field in fields:
         value = values.get(field.get("key"))
         if field.get("type") == "Table" and isinstance(value, list):
             for row in value:
-                _validate_response_attachments(field.get("columns") or [], row, task)
+                _validate_response_attachments(field.get("columns") or [], row, task, instance)
         if field.get("type") != "Attachment" or not value:
             continue
-        files = frappe.get_all("File", filters={"file_url": value}, pluck="name")
-        instance = frappe.get_doc("ASOUD Workflow Instance", task.workflow_instance)
-        allowed_parents = {("ASOUD Workflow Task", task.name),
-                           (instance.reference_doctype, instance.reference_name)}
-        from asoud_erp.services.attachment_retention import aliases_denied
-
-        def usable(name):
-            file = frappe.get_doc("File", name)
-            return ((file.attached_to_doctype, file.attached_to_name) in allowed_parents
-                    and not aliases_denied(file) and frappe.has_permission("File", "read", name))
-
-        if not any(usable(name) for name in files):
+        parents = {("ASOUD Workflow Task", task.name)} if task else set()
+        if instance and instance.reference_doctype in {"ASOUD Workflow Request", "ASOUD Form Entry"}:
+            parents.add((instance.reference_doctype, instance.reference_name))
+        files = frappe.get_all("File", filters={"file_url": value, "is_private": 1},
+                               fields=["name", "attached_to_doctype", "attached_to_name"], limit_page_length=0)
+        if not any((file.attached_to_doctype, file.attached_to_name) in parents
+                   and frappe.has_permission("File", "read", file.name) for file in files):
             frappe.throw(_("استفاده از این پیوست برای شما مجاز نیست."), frappe.PermissionError)
 
 
@@ -2294,7 +2306,7 @@ def complete_workflow_task(
         if stage.stage_type == "User Task" and not versioned_action:
             normalized_response = validate_form_stage_response(instance, stage, normalized_response)
     if not versioned_action:
-        _validate_response_attachments(config.get("form_fields", []), normalized_response, doc)
+        _validate_response_attachments(config.get("form_fields", []), normalized_response, doc, instance)
     binding = read_binding(config)
     if binding:
         if supplementary_values is None:

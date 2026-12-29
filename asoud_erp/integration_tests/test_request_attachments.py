@@ -93,6 +93,8 @@ class TestRequestAttachments(APITestCase):
         for uploads in ([pdf(index) for index in range(11)],
                         [pdf(0, 10 * 1024 * 1024 + 1)],
                         [pdf(index, 9 * 1024 * 1024) for index in range(3)],
+                        [{"filename": "forged.pdf", "content_base64": b64(b"MZ")}],
+                        [{"filename": "wrong.xlsx", "content_base64": b64(attachment_bytes("a.docx"))}],
                         [{"filename": "run.exe", "content_base64": b64(b"x")}],
                         [{"filename": "a.pdf", "content_base64": "###"}]):
             with self.assertRaises(frappe.ValidationError):
@@ -140,15 +142,17 @@ class TestRequestAttachments(APITestCase):
         with self.assertRaises(frappe.ValidationError):  # a file of another document
             workflow_request.update_request(created["name"], "", {}, remove_attachments=[foreign.name])
         self.assertTrue(frappe.db.exists("File", foreign.name))
+        # Absent and inaccessible IDs expose the same response.
         with self.assertRaises(frappe.PermissionError):
             workflow_request.get_attachment(row_file["name"])
 
-    def test_thumbnails_are_at_most_256_px_and_non_images_ignore_the_flag(self):
+    def test_thumbnails_are_at_most_256_px_and_non_images_require_full_download(self):
         from PIL import Image
 
+        workbook = attachment_bytes("sheet.xlsx")
         created = self._create(
             [{"filename": "big.png", "content_base64": b64(png(1024, 512)), "ref": "big"},
-             {"filename": "sheet.xlsx", "content_base64": b64(valid_office_bytes(".xlsx")), "ref": "sheet"}])
+             {"filename": "sheet.xlsx", "content_base64": b64(workbook), "ref": "sheet"}])
         image = next(e for e in created["attachments"] if e["filename"] == "big.png")
         sheet = next(e for e in created["attachments"] if e["filename"] == "sheet.xlsx")
         frappe.set_user(EMPLOYEE_USER)
@@ -160,10 +164,24 @@ class TestRequestAttachments(APITestCase):
         with Image.open(BytesIO(base64.b64decode(full["content_base64"]))) as picture:
             self.assertEqual(picture.size, (1024, 512))
         self.assertEqual(full["size"], image["size"])
-        plain = workflow_request.get_attachment(sheet["name"], thumbnail=1)["data"]
-        self.assertTrue(base64.b64decode(plain["content_base64"]).startswith(b"PK"))
-        self.assertEqual(plain["size"], sheet["size"])
+        with self.assertRaises(frappe.ValidationError):
+            workflow_request.get_attachment(sheet["name"], thumbnail=1)
+        plain = workflow_request.get_attachment(sheet["name"])["data"]
+        self.assertEqual(base64.b64decode(plain["content_base64"]), workbook)
         self.assertEqual(plain["filename"], "sheet.xlsx")
+
+    def test_inventory_scopes_search_before_count_and_hides_storage_identifiers(self):
+        created = self._create([{"filename": "inventory.pdf", "content_base64": b64(valid_pdf_bytes())}])
+        frappe.set_user(EMPLOYEE_USER)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_request.get_attachment_inventory(self.company)
+        frappe.set_user("Administrator")
+        page = workflow_request.get_attachment_inventory(self.company, search=created["name"])["data"]
+        self.assertEqual(page["total"], 1)
+        self.assertEqual(page["logical_bytes"], created["attachments"][0]["size"])
+        self.assertEqual(page["items"][0]["parent"], created["name"])
+        for key in ("file_url", "content_hash", "content_base64"):
+            self.assertNotIn(key, page["items"][0])
 
     def test_only_participants_download_attachments(self):
         created = self._create([{"filename": "a.pdf", "content_base64": b64(valid_pdf_bytes()), "ref": "a"}])

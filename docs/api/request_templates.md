@@ -22,7 +22,8 @@ are `frappe.throw` with a code in `_server_messages[].title` (see the table at t
 | `get_request(name)` | GET | read | detail (owner, System/HR Manager or a task assignee); `viewer = {is_requester, open_task: {name, stage_title, stage_type, approve_action, allow_reject, allow_return, comment_required, reject_comment_required, has_form} or null}` is computed from the caller's own Open task only |
 | `list_request_comments(name, limit_start?, limit_page_length≤100)` | GET | read | free comments, oldest first; a MASKED viewer gets only their own comments (their own page and total) |
 | `add_request_comment(name, content)` | POST | `add_` | add a comment (1–2000 characters, HTML stripped); FULL viewers only — a MASKED previous participant is refused with `COMMENT_ADD_DENIED` |
-| `get_attachment(name, thumbnail?, entry_name?)` | GET | read | one file; `thumbnail=1` scales an image to at most 256 px |
+| `get_attachment_inventory(company, module="request", search="", offset=0)` | GET | read | Settings metadata for authorized request, communication or owner-bound form files (`module=form`). Returns items, total, logical_bytes and nullable next_offset. Each row has filename, size, created, author, parent, duplicate and pending. No URL, hash or content. |
+| `get_attachment(name, thumbnail?, entry_name?)` | GET | read | one file; `thumbnail=1` scales a JPEG or PNG to at most 256 px. An invalid thumbnail returns a validation error. Omit the flag for full downloads |
 
 For `list_my_requests(workspace=1)`, pass the previous `meta.next_cursor` as `cursor` with
 the same filters and sort to continue after the last `(creation, name)` pair. A null cursor
@@ -308,3 +309,35 @@ Deployment: install the declared `olefile` dependency and run `bench --site <sit
 before using these changes. The idempotent patch creates `File.asoud_attachment_policy`
 and `File.asoud_attachment_deleted`. No legacy files are bulk converted or deleted.
 No tests, build, analyzer or CI were executed for this change at the user's request.
+
+### Private file operations
+
+The inventory is read-only and requires the explicit `attachments.inventory.read` action
+in the selected company. The designated site administrator uses the existing central
+admin policy; ordinary accounts require an explicit assignment. No role-name fallback is used.
+It applies File list restrictions before search, counts and pagination. Duplicates
+indicate matching content hashes in the filtered result. No rows are merged.
+Logical bytes can be null when a size is unavailable. They include repeated files.
+
+The non-whitelisted administrator helper `asoud_erp.services.request_attachments.storage_dry_run(min_free_bytes=None)`
+reports site-wide private File metadata and the free space on the local private
+files volume. Supply an approved byte threshold to evaluate the warning. This
+does not measure remote quotas, inode allocation or the physical size of blobs.
+An unbound file may still be referenced in form values, drafts, historical
+versions or personnel records. No orphan classification or purge is performed.
+
+Inventory accepts optional `file_type`, `owner` (display-name search), `date_from`,
+`date_to` (ISO dates, inclusive) and `status` (`all`, `pending`, `attached`). Filters
+apply before counts and pagination. Each row retains `parent` for compatibility and
+adds `parent_title`; `author` is the display name. `physical_bytes` and `quota_bytes`
+are null because this metadata query cannot establish them. A matching hash is a
+candidate duplicate, not proof of byte equality. The central account-permission UI
+exposes the action through the existing specialized-actions list; current_user
+returns the action only when the current office authorizes it.
+
+Form inventory includes bound Form Entry files and submitted unbound files whose
+server-maintained origin names that entry, always restricted to the entry owner.
+Rows expose `name`, display-name aliases `author_label` / `parent_label`, content type,
+image flag and `allowed_actions`. Request/form download actions reuse get_attachment
+and its entry_name guard; request navigation opens the existing detail. No storage
+URL, content hash or bytes are included in inventory responses.

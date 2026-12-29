@@ -137,8 +137,9 @@ def test_thumbnail_is_scaled_to_256_px(fmt, name):
         assert image.size == (40, 30)
 
 
-def test_thumbnail_ignores_non_images_and_unreadable_images():
-    assert att.thumbnail(b"%PDF-1.4", "a.pdf") == b"%PDF-1.4"
+def test_invalid_thumbnail_never_returns_original_bytes():
+    with pytest.raises(att.AttachmentError):
+        att.thumbnail(b"%PDF-1.4", "a.pdf")
     pytest.importorskip("PIL")  # not installed in the lightweight contract CI job
     with pytest.raises(att.AttachmentError):
         att.thumbnail(b"not an image", "a.png")
