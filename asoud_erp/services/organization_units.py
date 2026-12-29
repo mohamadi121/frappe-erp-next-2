@@ -8,6 +8,15 @@ def lock_company(company):
     frappe.db.sql("select name from tabCompany where name=%s for update", company)
 
 
+def lock_company_for_department_guard(company):
+    # Native save/delete may already hold Department, whereas letter
+    # routing locks Company first. Do not wait in the reverse order.
+    try:
+        frappe.db.sql("select name from tabCompany where name=%s for update nowait", company)
+    except (frappe.QueryTimeoutError, frappe.QueryDeadlockError):
+        frappe.throw("عملیات هم‌زمان در این شرکت در حال انجام است؛ لطفاً مجدداً تلاش کنید.")
+
+
 def unit(name, company, permission="read"):
     doc = frappe.get_doc("Department", name)
     doc.check_permission(permission)
@@ -59,7 +68,7 @@ def guard_department(doc, method=None):
     # Plain saves that keep the protected fields take no company lock.
     if method != "on_trash" and not (moved_or_disabled or renamed):
         return
-    lock_company(company)
+    lock_company_for_department_guard(company)
     linked = references(doc.name, company)
     if method == "on_trash" and linked:
         frappe.throw("واحد دارای جایگاه سازمانی است؛ حذف مجاز نیست.")
@@ -72,6 +81,6 @@ def guard_department(doc, method=None):
 
 def guard_rename(doc, method=None, *args, **kwargs):
     if doc.company:
-        lock_company(doc.company)
+        lock_company_for_department_guard(doc.company)
     if doc.company and references(doc.name, doc.company):
         frappe.throw("شناسه واحد دارای جایگاه ثابت است؛ عنوان واحد را از فرم ویرایش تغییر دهید.")

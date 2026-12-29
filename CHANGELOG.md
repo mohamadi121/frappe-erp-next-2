@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Secretariat: isolate private correspondence-file storage from identical ordinary uploads, scope privacy moves and deletion to the actual storage URL, and fail fast on reverse Department/Company lock contention. Preserve the existing formal-letter API, native permissions and frontend; no schema or CI changes.
+
 - HR: align effective work-day display with native holiday-list precedence, expose scoped future holiday maintenance and existing-data management reports. No core or schema changes; local tests and CI were not run.
 
 - Secretariat formal letters reuse Internal Communication, native workflow snapshots,
