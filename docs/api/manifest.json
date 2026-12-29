@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 518,
+  "method_count": 519,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -5263,6 +5263,31 @@
       "name": "asoud_erp.api.v1.hr.get_my_profile",
       "parameters": {},
       "pilot": false
+    },
+    "asoud_erp.api.v1.hr.get_navigation_access": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr.get_navigation_access",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false,
+      "response_fields": {
+        "data": {
+          "allowed": "boolean; same office-scoped entry policy as hr.get_dashboard",
+          "company": "string"
+        }
+      }
     },
     "asoud_erp.api.v1.hr.list_communications": {
       "description": null,
