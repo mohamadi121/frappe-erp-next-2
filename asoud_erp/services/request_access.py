@@ -224,6 +224,10 @@ def guarded_file_denied(doc, user=None, permission_type='read'):
 def file_document_permission(doc, user=None, permission_type=None, ptype=None):
     # A Boolean denial alone lets native Frappe try DocShare again.
     action = permission_type or ptype
+    from asoud_erp.services.attachment_retention import aliases_denied
+
+    if action in (None, "read", "select") and aliases_denied(doc, user):
+        frappe.throw(DENIED, frappe.PermissionError)
     if action in (None, 'read', 'select') and (guarded_file_denied(doc, user, action) or hr_file_denied(doc, user)):
         frappe.throw(DENIED, frappe.PermissionError)
     return file_permission(doc, user, permission_type, ptype=ptype)
@@ -278,8 +282,12 @@ def hr_file_denied(doc, user=None):
 
 
 def file_permission(doc, user=None, permission_type=None, ptype=None):
+    from asoud_erp.services.attachment_retention import denied
     from asoud_erp.services.communication_access import file_access
     from asoud_erp.services.directive_access import file_permission as directive_file_permission
+
+    if denied(doc, user):
+        return False
     result = file_access(doc, user, permission_type)
     if result is not None:
         return result
@@ -393,7 +401,14 @@ def file_query(user=None):
         " OR COALESCE(`tabFile`.`attached_to_field`, '') != '" + certificate_access.FIELD + "'"
         " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE `owner` = "
         + frappe.db.escape(user) + "))")
-    return ("(COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Workflow Request'"
+    retained = ""
+    if frappe.get_meta("File").has_field("asoud_attachment_deleted"):
+        retained = ("COALESCE(`tabFile`.`asoud_attachment_deleted`, 0) = 0 AND "
+            "NOT EXISTS (SELECT 1 FROM `tabFile` alias WHERE alias.file_url = `tabFile`.file_url "
+            "AND alias.is_private=1 AND (alias.asoud_attachment_deleted=1 OR "
+            "(alias.attached_to_doctype='ASOUD Workflow Request' AND alias.attached_to_name NOT IN "
+            "(SELECT name FROM `tabASOUD Workflow Request` WHERE " + request_query(user) + ")))) AND ")
+    return (retained + "(COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Workflow Request'"
             " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
             + request_query(user) + ")) AND (" + file_clause(user) + ")" + certificate
             + " AND " + ordinary_file_query(user)

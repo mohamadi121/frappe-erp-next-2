@@ -400,6 +400,8 @@ def _open_task(doc, user, kind):
 
 
 def _bind(doc, ids, task=None):
+    from asoud_erp.services.attachment_retention import authorized_binding
+
     ids = list(dict.fromkeys(ids or []))
     policy = _policy()
     if policy['max_count'] and len(ids) > policy['max_count']:
@@ -415,13 +417,15 @@ def _bind(doc, ids, task=None):
         f.attached_to_doctype = "ASOUD Workflow Task" if task else COMMUNICATION
         f.attached_to_name = task.name if task else doc.name
         f.attached_to_field = "directive_report" if task else "directive"
-        f.save(ignore_permissions=True)
+        with authorized_binding(f):
+            f.save(ignore_permissions=True)
     if not task:
         # Remove from the form, not from storage: pending files remain owner-only.
         for f in _file_docs(COMMUNICATION, doc.name, "directive"):
             if f.name not in ids:
                 f.attached_to_field = "directive_pending"
-                f.save(ignore_permissions=True)
+                with authorized_binding(f):
+                    f.save(ignore_permissions=True)
 
 
 @frappe.whitelist()
@@ -929,9 +933,11 @@ def download_attachment(company,attachment):
     doc = directive_for(f) if f else None
     if not doc or (company and doc.company != company) or not file_permission(f, permission_type='read'):
         frappe.throw('اجازه دریافت فایل را ندارید.', frappe.PermissionError)
-    content=f.get_content()
-    if isinstance(content,str):
-        content=content.encode('utf-8')
+    from asoud_erp.services.attachment_retention import aliases_denied, read_content
+
+    if aliases_denied(f):
+        frappe.throw("اجازه دریافت فایل را ندارید.", frappe.PermissionError)
+    content=read_content(f)
     return success(dict(filename=f.file_name,content_base64=base64.b64encode(content).decode()))
 
 

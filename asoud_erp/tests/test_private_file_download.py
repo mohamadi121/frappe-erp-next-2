@@ -17,6 +17,7 @@ def private_file(monkeypatch):
             return self.native_result
 
     modules = {
+        "asoud_erp.services.attachment_retention": {"aliases_denied": lambda *a: False},
         "frappe": {"PermissionError": PermissionError, "local": SimpleNamespace()},
         "frappe.utils": {"cint": lambda value: int(value or 0)},
         "frappe.core.doctype.file.file": {"File": NativeFile},
@@ -58,3 +59,10 @@ def test_unexpected_native_error_is_not_swallowed(private_file):
     private_file.native_result = RuntimeError("storage failure")
     with pytest.raises(RuntimeError, match="storage failure"):
         private_file.is_downloadable()
+
+
+def test_alias_denial_precedes_native_allow(private_file, monkeypatch):
+    module = sys.modules["asoud_erp.services.attachment_retention"]
+    monkeypatch.setattr(module, "aliases_denied", lambda *a: True)
+    private_file.native_result = True
+    assert private_file.is_downloadable() is False

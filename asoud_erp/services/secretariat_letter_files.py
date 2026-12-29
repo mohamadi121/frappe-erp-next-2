@@ -77,9 +77,11 @@ def download(company, name, attachment):
     if (not file or file.attached_to_doctype != letters.DT or file.attached_to_name != name
             or not file.is_private or not access.file_access(file, doc, frappe.session.user)):
         frappe.throw(access.DENIED, frappe.PermissionError)
-    content = file.get_content()
-    if isinstance(content, str):
-        content = content.encode('utf-8')
+    from asoud_erp.services.attachment_retention import aliases_denied, read_content
+
+    if aliases_denied(file):
+        frappe.throw(access.DENIED, frappe.PermissionError)
+    content = read_content(file, MAX_BYTES)
     if len(content) > MAX_BYTES:
         frappe.throw('حجم فایل بیش از حد مجاز دریافت است.')
     return dict(company=company, filename=file.file_name, content_base64=base64.b64encode(content).decode())

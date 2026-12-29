@@ -9,6 +9,7 @@ from frappe.utils import get_fullname, getdate, now_datetime, nowdate
 from asoud_erp.api.v1.responses import success
 from asoud_erp.api.v1.workflow_runtime import _next_stage, start_workflow_instance
 from asoud_erp.services import (
+    attachment_retention,
     certificate_access,
     comment_visibility,
     request_access,
@@ -340,20 +341,16 @@ def _check_subject(subject: str) -> None:
 def _store_new_files(doc, uploads, existing_entries, removed_names):
     """Saves uploads and returns `(key -> file_url, new entries without scope)`.
 
-    A file already attached to the request with the same name, size and content hash is
+    A file already attached to the request with the same name, size and exact bytes is
     reused, so replaying an update never duplicates it.
     """
     urls: dict[str, str] = {}
     entries: list[dict] = []
-    existing = {}
-    if existing_entries:
-        hashes = dict(frappe.get_all("File", filters={"name": ["in", [e["name"] for e in existing_entries]]},
-                                     fields=["name", "content_hash"], as_list=True))
-        existing = {(e["filename"], int(e.get("size") or 0), hashes.get(e["name"])): e
-                    for e in existing_entries if e["name"] not in removed_names}
+    existing = [entry for entry in existing_entries if entry["name"] not in removed_names]
     for upload in uploads:
-        digest = hashlib.md5(upload.content, usedforsecurity=False).hexdigest()
-        match = existing.get((upload.filename, len(upload.content), digest))
+        match = next((entry for entry in existing if entry["filename"] == upload.filename
+            and int(entry.get("size") or 0) == len(upload.content)
+            and attachment_retention.read_content(frappe.get_doc("File", entry["name"])) == upload.content), None)
         if match:
             urls[upload.key] = match["file_url"]
             continue
@@ -367,7 +364,7 @@ def _store_new_files(doc, uploads, existing_entries, removed_names):
 def _entries_with_scopes(entries, fields, values) -> list[dict]:
     scopes = files.file_scopes(attachment_references(fields, values), {})
     return [files.entry(item["name"], item["filename"], item["file_url"], item.get("size") or 0,
-                        scopes.get(item["file_url"], "general")) for item in entries]
+                        scopes.get(item["file_url"], item.get("scope") or "general")) for item in entries]
 
 
 # ------------------------------------------------------------------ status and detail
@@ -476,7 +473,8 @@ def _detail(doc, *, include_related_files=True) -> dict:
     can_view = level == request_access_policy.FULL
     visible_values = request_serializer.mask_sensitive_values(values, fields, can_view)
     hidden = request_serializer.hidden_file_urls(values, fields, can_view)
-    entries = [entry for entry in entries if entry["file_url"] not in hidden]
+    entries = [entry for entry in entries if entry["file_url"] not in hidden
+               and not attachment_retention.aliases_denied(frappe.get_doc("File", entry["name"]), api=True)]
     by_url = {entry["file_url"]: entry for entry in entries}
     # Approved policy (PA-055 close-out): a MASKED previous assignee sees the stage names and
     # statuses but not another actor's comment on a stage. FULL viewers are unchanged.
@@ -531,6 +529,11 @@ def _detail(doc, *, include_related_files=True) -> dict:
         "workflow_instance": doc.workflow_instance or "", **status,
         "request_id": doc.request_id, "rejection_reason": rejection_reason,
         "return_reason": return_reason,
+        "deleted_attachments": [{**attachment_retention.policy(file).get("entry", {}), "allowed_actions": ["restore"]}
+            for file in (frappe.get_doc("File", row.name) for row in frappe.get_all("File",
+                filters={"attached_to_doctype": REQUEST_DOCTYPE, "attached_to_name": doc.name,
+                         attachment_retention.DELETED: 1}, fields=["name"]))
+            if not attachment_retention.denied(file, include_deleted=False)] if can_edit else [],
         "can_edit": bool(can_edit), "can_cancel": bool(owner and running),
         "viewer": build_viewer(owner, _own_open_tasks(doc.workflow_instance) if running else []),
         "item_count": request_serializer.item_count(visible_values), "attachment_count": len(entries),
@@ -805,6 +808,7 @@ def create_request(company: str, workflow_definition: str | None = None, subject
     doc.search_text = _search_text(doc.name, doc.subject, employee.employee_name if employee else
                                    get_fullname(frappe.session.user), doc.department, doc.project, final, fields)
     doc.save(ignore_permissions=True)
+    attachment_retention.capture(doc, confidential_fields(doc.name, fields), final, json.loads(doc.attachments_json))
     result = start_workflow_instance(definition=definition.name, subject=doc.subject,
                                      reference_doctype=doc.doctype, reference_name=doc.name)
     instance = result.get("data", {}).get("name", "")
@@ -820,6 +824,10 @@ def create_request(company: str, workflow_definition: str | None = None, subject
 
 
 def _own_running_request(name, not_editable_code: bool = False, *, lock_instance=False):
+    candidate = frappe.get_doc(REQUEST_DOCTYPE, name)
+    if candidate.owner != frappe.session.user:
+        frappe.throw("فقط درخواست‌کننده می‌تواند این درخواست را تغییر دهد.", frappe.PermissionError)
+    require_company(candidate.company)
     if lock_instance:
         from asoud_erp.services.workflow_wait import lock_for_cancellation
 
@@ -884,7 +892,7 @@ def _json_list(value, message, code=None):
 
 @frappe.whitelist(methods=["POST"])
 def update_request(name: str, subject: str = "", values: str | dict = "{}", attachments: str | list = "[]",
-                   remove_attachments: str | list = "[]"):
+                   remove_attachments: str | list = "[]", restore_attachments: str | list = "[]"):
     """The requester edits a request until someone else has acted on it.
 
     `attachments` adds inline files; `remove_attachments` lists File names of this request
@@ -912,22 +920,42 @@ def update_request(name: str, subject: str = "", values: str | dict = "{}", atta
     fields = json.loads(form_stage.config_json or "{}").get("form_fields", [])
     previous = effective_values(doc.name)
     stored = json.loads(doc.attachments_json or "[]")
+    if stored:
+        sizes = dict(frappe.get_all("File", filters={"name": ["in", [item["name"] for item in stored]]},
+                                    fields=["name", "file_size"], as_list=True))
+        stored = [{**item, "size": int(sizes.get(item["name"]) or item.get("size") or 0)} for item in stored]
+    attachment_retention.capture(doc, confidential_fields(doc.name, fields), previous, stored)
     by_name = {item["name"]: item for item in stored}
     remove = set(str(item) for item in _json_list(remove_attachments, "فهرست پیوست‌ها نامعتبر است.", "ATTACHMENT_INVALID"))
     for file_name in remove - set(by_name):
         # Already removed by an earlier attempt is fine; any other File is not this request's.
         if frappe.db.exists("File", file_name):
-            templates.throw_error("ATTACHMENT_INVALID")
+            previous_file = frappe.get_doc("File", file_name)
+            if (previous_file.attached_to_doctype != REQUEST_DOCTYPE or previous_file.attached_to_name != doc.name
+                    or not previous_file.get(attachment_retention.DELETED)):
+                templates.throw_error("ATTACHMENT_INVALID")
     removed_urls = {by_name[file_name]["file_url"] for file_name in remove if file_name in by_name}
     kept = [item for item in stored if item["name"] not in remove]
     limits = files.limits_from(spec.attachments if spec else None)
+    restore = set(str(item) for item in _json_list(restore_attachments, "فهرست بازیابی معتبر نیست.", "ATTACHMENT_INVALID"))
+    if remove & restore:
+        templates.throw_error("ATTACHMENT_INVALID")
+    kept += attachment_retention.restore(doc, sorted(restore), limits, kept)
     try:
         uploads = files.parse_uploads(
-            _json_list(attachments, "پیوست درخواست نامعتبر است.", "ATTACHMENT_INVALID"), **{**limits, "max_files": 10 ** 6},
-            existing_bytes=sum(int(item.get("size") or 0) for item in kept))
-        total_after = len(kept) + len(uploads)
-        if total_after > limits["max_files"]:
-            raise files.AttachmentError(f"حداکثر {limits['max_files']} پیوست مجاز است.")
+            _json_list(attachments, "پیوست درخواست نامعتبر است.", "ATTACHMENT_INVALID"), **limits)
+        # Exact retries are recognized before capacity checks, under the request lock.
+        novel = []
+        for upload in uploads:
+            duplicate = next((item for item in kept if item["filename"] == upload.filename
+                and int(item.get("size") or 0) == len(upload.content)
+                and attachment_retention.read_content(frappe.get_doc("File", item["name"])) == upload.content), None)
+            if duplicate is None:
+                novel.append(upload)
+        if len(kept) + len(novel) > limits["max_files"] or (
+                sum(int(item.get("size") or 0) for item in kept) + sum(len(item.content) for item in novel)
+                > files.MAX_TOTAL_BYTES):
+            raise files.AttachmentError("تعداد یا مجموع حجم پیوست‌ها بیش از حد مجاز است.")
     except files.AttachmentError as error:
         templates.throw_error("ATTACHMENT_INVALID", str(error))
     known = {upload.key for upload in uploads}
@@ -959,7 +987,7 @@ def update_request(name: str, subject: str = "", values: str | dict = "{}", atta
     subject = (subject or "").strip() or doc.subject
     header = _header(spec, normalized, subject, doc.priority, doc.required_by, doc.project, doc.department)
     _check_subject(header["subject"])
-    urls, added = _store_new_files(doc, uploads, stored, remove)
+    urls, added = _store_new_files(doc, uploads, kept, remove)
     final = map_attachment_values(
         fields, normalized, lambda value: urls[value[len(PENDING_PREFIX):]] if value.startswith(PENDING_PREFIX)
         else value)
@@ -973,6 +1001,7 @@ def update_request(name: str, subject: str = "", values: str | dict = "{}", atta
     flagged = confidential_fields(doc.name, fields)
     doc.search_text = _search_text(doc.name, doc.subject, _requester_name(doc.owner), doc.department,
                                    doc.project, final, flagged)
+    attachment_retention.capture(doc, flagged, final, json.loads(doc.attachments_json))
     doc.save(ignore_permissions=True)
     instance.subject = doc.subject
     instance.save(ignore_permissions=True)
@@ -1601,6 +1630,12 @@ def _downloadable_entry_attachment(file):
 @frappe.whitelist()
 def get_attachment(name, thumbnail: int | str = 0, entry_name: str | None = None):
     file = frappe.get_doc("File", name)
+    if attachment_retention.aliases_denied(file, api=True):
+        from asoud_erp.services import security_audit
+
+        security_audit.record("attachment.access_denied", result="denied", target_type="File", target=file.name,
+            company=attachment_retention.policy(file).get("company"), details={"record": file.attached_to_name}, commit=True)
+        frappe.throw(attachment_retention.DENIED, frappe.PermissionError)
     if file.attached_to_doctype != REQUEST_DOCTYPE:
         if not _downloadable_entry_attachment(file) and not _downloadable_unbound_entry_file(file, entry_name):
             frappe.throw(_("دانلود این پیوست برای شما مجاز نیست."), frappe.PermissionError)
@@ -1656,13 +1691,19 @@ def _downloadable_unbound_entry_file(file, entry_name):
 def _attachment_content(file, thumbnail):
     if not str(file.file_url).startswith("/private/files/"):
         frappe.throw(_("پیوست‌های از راه دور پشتیبانی نمی‌شوند."))
-    content = file.get_content()
-    if isinstance(content, str):
-        content = content.encode()
+    content = attachment_retention.read_content(file, MAX_ATTACHMENT_BYTES)
+    from asoud_erp.services import security_audit
+
+    security_audit.record("attachment.download", target_type="File", target=file.name,
+        company=attachment_retention.policy(file).get("company"),
+        details={"record": file.attached_to_name, "thumbnail": str(thumbnail).lower() in {"1", "true"}})
     if len(content) > MAX_ATTACHMENT_BYTES:
         frappe.throw(_("فایل از حد مجاز دانلود بزرگ‌تر است."))
     if str(thumbnail).lower() in {"1", "true"}:
-        content = files.thumbnail(content, file.file_name or "")
+        try:
+            content = files.thumbnail(content, file.file_name or "")
+        except files.AttachmentError as error:
+            frappe.throw(str(error))
     return success({"filename": file.file_name, "content_type": files.content_type(file.file_name or ""),
                     "size": len(content), "content_base64": base64.b64encode(content).decode()})
 

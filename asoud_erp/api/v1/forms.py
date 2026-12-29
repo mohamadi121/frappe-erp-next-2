@@ -916,11 +916,43 @@ def upload_file(form, filename, content):
     suffix = filename.rsplit('.', 1)[-1].lower()
     if suffix not in {'pdf', 'jpg', 'jpeg', 'png', 'xlsx', 'csv', 'docx'}:
         fail('نوع فایل مجاز نیست.')
-    filename = filename.replace('\\', '/').split('/')[-1]
+    from asoud_erp.services.workflow_attachment_content import content_matches_extension, safe_filename
+
+    try:
+        filename = safe_filename(filename)
+    except ValueError as error:
+        fail(str(error))
+    if not content_matches_extension(data, '.' + suffix):
+        fail('محتوای فایل خراب است یا با نوع آن مطابقت ندارد.')
+    # Serialize the per-form temporary budget after the submit authorization.
+    doc = load(form, lock=True)
+    if doc.disabled or not _register_allowed(doc, migrate_schema(json.loads(revision(doc).schema_json)), action='submit'):
+        frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
+    pending = frappe.db.sql("""SELECT name, file_name, file_size FROM `tabFile`
+        WHERE owner=%s AND is_private=1 AND COALESCE(attached_to_name,'')=''
+        AND JSON_VALID(asoud_attachment_policy)
+        AND JSON_UNQUOTE(JSON_EXTRACT(asoud_attachment_policy, '$.form'))=%s
+        AND JSON_UNQUOTE(JSON_EXTRACT(asoud_attachment_policy, '$.revision'))=%s
+        AND JSON_EXTRACT(asoud_attachment_policy, '$.temporary')=true""",
+        (frappe.session.user, doc.name, revision(doc).name), as_dict=True)
+    from asoud_erp.services.attachment_retention import read_content
+
+    for existing in pending:
+        if existing.file_name == filename and int(existing.file_size or 0) == len(data):
+            if read_content(frappe.get_doc('File', existing.name)) == data:
+                return success({'name': existing.name, 'label': existing.file_name})
+    if len(pending) >= 30 or sum(int(row.file_size or 0) for row in pending) + len(data) > 25 * 1024 * 1024:
+        fail('تعداد یا مجموع حجم فایل‌های موقت این فرم بیش از حد مجاز است.')
     # Preserve the caller's bytes for the File controller; the native helper
     # would preselect an existing private locator by global content hash.
     file = frappe.get_doc(dict(doctype='File', file_name=filename, content=data,
                                is_private=1)).insert(ignore_permissions=True)
+    from asoud_erp.services.attachment_retention import POLICY
+
+    frappe.db.set_value('File', file.name, POLICY, json.dumps({
+        'company': doc.company, 'form': doc.name, 'revision': revision(doc).name,
+        'owner': frappe.session.user, 'temporary': True,
+    }), update_modified=False)
     return success({'name': file.name, 'label': file.file_name})
 
 
@@ -942,7 +974,9 @@ def _validate_execution_submit(schema, values, company):
 
 
 def _check_submission_values(doc, schema, raw):
-    checked = validate_values(schema, raw, doc.company)
+    checked = validate_values(schema, raw, doc.company, {
+        "bytes": 0, "names": set(), "form": doc.name, "revision": revision(doc).name,
+    })
     _validate_shift_request(schema, checked, doc.company)
     _validate_execution_submit(schema, checked, doc.company)
     if doc.kind == 'Request':
@@ -1054,6 +1088,16 @@ def _submit_form(name, revision_name, subject, values, request_key):
     entry = store(frappe.get_doc({'doctype': 'ASOUD Form Entry', 'form': doc.name, 'revision': rev.name, 'company': doc.company,
         'subject': subject.strip(), 'values_json': json.dumps(checked, ensure_ascii=False) if schema['kind'] == 'Request' else '{}',
         'reference_doctype': reference_type, 'reference_name': reference_name, 'request_key': key, 'fingerprint': fingerprint}))
+    # Submitted files remain native File records. Mark them as referenced so the
+    # temporary upload budget never grows with completed submissions.
+    from asoud_erp.services.attachment_retention import POLICY, policy
+
+    for file_name in _entry_file_refs(schema, checked):
+        file = frappe.get_doc('File', file_name)
+        origin = policy(file)
+        origin['temporary'] = False
+        origin['entry_name'] = entry.name
+        frappe.db.set_value('File', file.name, POLICY, json.dumps(origin), update_modified=False)
     if schema['kind'] == 'Document':
         from asoud_erp.services.workflow_submission_source import values as source_values
 

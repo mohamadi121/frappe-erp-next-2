@@ -8,7 +8,7 @@ and callers pass identifiers, never credentials.
 import json
 import re
 
-SECRET_KEY = re.compile(r"pass(word|wd)?|pwd|token|secret|otp|code_hash|salt|authorization|api_key|sid|cookie|csrf",
+SECRET_KEY = re.compile(r"pass(word|wd)?|pwd|token|secret|otp|code_hash|salt|authorization|api_key|sid|cookie|csrf|base64|file_content",
                         re.IGNORECASE)
 MAX_VALUE = 500
 MAX_DEPTH = 4

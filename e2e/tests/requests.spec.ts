@@ -222,6 +222,15 @@ test.describe('request lifecycle over HTTP', () => {
       form: form.name, filename, content,
     });
     expect(file.label).toMatch(/^request-evidence-.*\.csv$/);
+    // Exact upload replay must not consume another temporary slot.
+    expect(await employee.mutate(forms + 'upload_file', { form: form.name, filename, content }))
+      .toMatchObject({ name: file.name, label: file.label });
+    const damaged = await employee.context.post(`/api/method/${forms}upload_file`, {
+      headers: { 'X-Frappe-CSRF-Token': await employee.csrf() },
+      data: { form: form.name, filename: 'invalid.pdf', content: Buffer.from('%PDF-1.7 broken').toString('base64') },
+    });
+    expect(damaged.status()).toBe(417);
+
     const entry = await employee.mutate<{ name: string }>(forms + 'submit_form', {
       name: form.name, revision_name: revision.active_revision, subject: subject('ثبت پیوست', 'record-only'),
       request_key: requestId('record-only', 'entry'), values: JSON.stringify({ proof: file.name }),

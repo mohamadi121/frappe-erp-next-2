@@ -1,6 +1,7 @@
 """Request attachments: refs, row files, scopes, limits, update add/remove and thumbnails."""
 
 import base64
+import json
 from io import BytesIO
 
 import frappe
@@ -8,7 +9,7 @@ import frappe
 from asoud_erp.api.v1 import workflow_request
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, ITEM, APITestCase
 from asoud_erp.integration_tests.request_fixtures import make_definition
-from asoud_erp.integration_tests.request_helpers import clear_request_records, create, valid_pdf_bytes
+from asoud_erp.integration_tests.request_helpers import clear_request_records, create, valid_office_bytes, valid_pdf_bytes
 
 
 def b64(data: bytes) -> str:
@@ -38,7 +39,7 @@ def attachment_bytes(filename: str) -> bytes:
         return png(2, 2)
     if filename.endswith((".jpg", ".jpeg")):
         return jpg(2, 2)
-    return filename.encode()
+    return valid_office_bytes("." + filename.rsplit(".", 1)[-1])
 
 
 class TestRequestAttachments(APITestCase):
@@ -54,7 +55,7 @@ class TestRequestAttachments(APITestCase):
         uploads = [{"filename": "price.pdf", "content_base64": b64(valid_pdf_bytes()), "ref": "att-1"},
                    {"filename": "price.pdf", "content_base64": b64(valid_pdf_bytes()), "ref": "att-2"},
                    {"filename": "photo.png", "content_base64": b64(png(8, 8)), "ref": "att-3"},
-                   {"filename": "free.docx", "content_base64": b64(b"word"), "ref": "att-4"}]
+                   {"filename": "free.docx", "content_base64": b64(valid_office_bytes(".docx")), "ref": "att-4"}]
         detail = self._create(uploads, {"proof": "attachment:att-1", "items": [
             {"item_code": ITEM, "qty": 2, "note": "فوری", "attachment": "attachment:att-3"},
             {"item_code": ITEM, "qty": 1}]})
@@ -123,7 +124,8 @@ class TestRequestAttachments(APITestCase):
         self.assertIn(proof["name"], names)
         self.assertNotIn(row_file["name"], names)
         self.assertEqual(len(updated["attachments"]), 2)
-        self.assertFalse(frappe.db.exists("File", row_file["name"]))
+        self.assertTrue(frappe.db.exists("File", row_file["name"]))
+        self.assertEqual(frappe.db.get_value("File", row_file["name"], "asoud_attachment_deleted"), 1)
         new = next(entry for entry in updated["attachments"] if entry["scope"] == "row:items:0")
         self.assertEqual((new["filename"], updated["values"]["items"][0]["attachment_ref"]["name"]),
                          ("c.pdf", new["name"]))
@@ -138,7 +140,7 @@ class TestRequestAttachments(APITestCase):
         with self.assertRaises(frappe.ValidationError):  # a file of another document
             workflow_request.update_request(created["name"], "", {}, remove_attachments=[foreign.name])
         self.assertTrue(frappe.db.exists("File", foreign.name))
-        with self.assertRaises(frappe.DoesNotExistError):
+        with self.assertRaises(frappe.PermissionError):
             workflow_request.get_attachment(row_file["name"])
 
     def test_thumbnails_are_at_most_256_px_and_non_images_ignore_the_flag(self):
@@ -146,7 +148,7 @@ class TestRequestAttachments(APITestCase):
 
         created = self._create(
             [{"filename": "big.png", "content_base64": b64(png(1024, 512)), "ref": "big"},
-             {"filename": "sheet.xlsx", "content_base64": b64(b"not really a sheet"), "ref": "sheet"}])
+             {"filename": "sheet.xlsx", "content_base64": b64(valid_office_bytes(".xlsx")), "ref": "sheet"}])
         image = next(e for e in created["attachments"] if e["filename"] == "big.png")
         sheet = next(e for e in created["attachments"] if e["filename"] == "sheet.xlsx")
         frappe.set_user(EMPLOYEE_USER)
@@ -159,7 +161,8 @@ class TestRequestAttachments(APITestCase):
             self.assertEqual(picture.size, (1024, 512))
         self.assertEqual(full["size"], image["size"])
         plain = workflow_request.get_attachment(sheet["name"], thumbnail=1)["data"]
-        self.assertEqual(base64.b64decode(plain["content_base64"]), b"not really a sheet")
+        self.assertTrue(base64.b64decode(plain["content_base64"]).startswith(b"PK"))
+        self.assertEqual(plain["size"], sheet["size"])
         self.assertEqual(plain["filename"], "sheet.xlsx")
 
     def test_only_participants_download_attachments(self):
@@ -167,3 +170,77 @@ class TestRequestAttachments(APITestCase):
         frappe.set_user("asoud.accountant@example.com")
         with self.assertRaises(frappe.PermissionError):
             workflow_request.get_attachment(created["attachments"][0]["name"])
+
+
+    def test_removed_attachment_restores_in_original_request_with_same_policy(self):
+        created = self._create([{'filename': 'proof.pdf', 'content_base64': b64(valid_pdf_bytes()), 'ref': 'proof'}],
+                               {'proof': 'attachment:proof'})
+        file = created['attachments'][0]
+        frappe.set_user(EMPLOYEE_USER)
+        workflow_request.update_request(created['name'], '', {}, remove_attachments=[file['name']])
+        before = json.loads(frappe.db.get_value('File', file['name'], 'asoud_attachment_policy'))
+        restored = workflow_request.update_request(created['name'], '', {}, restore_attachments=[file['name']])['data']
+        after = json.loads(frappe.db.get_value('File', file['name'], 'asoud_attachment_policy'))
+        self.assertEqual(before, after)
+        self.assertEqual(restored['attachments'][0]['name'], file['name'])
+        self.assertEqual(restored['attachments'][0]['scope'], 'field:proof')
+        self.assertEqual(frappe.db.get_value('File', file['name'], 'is_private'), 1)
+        self.assertEqual(base64.b64decode(workflow_request.get_attachment(file['name'])['data']['content_base64']),
+                         valid_pdf_bytes())
+
+    def test_exact_upload_retry_at_capacity_keeps_one_file_per_original(self):
+        uploads = [{'filename': f'{index}.pdf', 'content_base64': b64(valid_pdf_bytes()), 'ref': f'f{index}'}
+                   for index in range(10)]
+        created = self._create(uploads)
+        frappe.set_user(EMPLOYEE_USER)
+        replay = workflow_request.update_request(created['name'], '', {}, attachments=uploads)['data']
+        self.assertEqual({row['name'] for row in replay['attachments']},
+                         {row['name'] for row in created['attachments']})
+
+    def test_foreign_request_cannot_restore_an_attachment(self):
+        created = self._create([{'filename': 'proof.pdf', 'content_base64': b64(valid_pdf_bytes()), 'ref': 'proof'}])
+        other = self._create([])
+        name = created['attachments'][0]['name']
+        frappe.set_user(EMPLOYEE_USER)
+        workflow_request.update_request(created['name'], '', {}, remove_attachments=[name])
+        with self.assertRaises(frappe.PermissionError):
+            workflow_request.update_request(other['name'], '', {}, restore_attachments=[name])
+        self.assertEqual(frappe.db.get_value('File', name, 'asoud_attachment_deleted'), 1)
+
+
+    def test_confidential_restore_keeps_policy_after_field_reference_is_removed(self):
+        from asoud_erp.services import attachment_retention
+
+        definition, _ = make_definition(self.company, fields=[
+            {'key': 'proof', 'label': 'مدرک محرمانه', 'type': 'Attachment', 'sensitive': True},
+        ])
+        created = create(self.company, definition=definition, values={'proof': 'attachment:proof'},
+            attachments=[{'filename': 'proof.pdf', 'content_base64': b64(valid_pdf_bytes()), 'ref': 'proof'}])
+        name = created['attachments'][0]['name']
+        frappe.set_user(EMPLOYEE_USER)
+        workflow_request.update_request(created['name'], '', {}, remove_attachments=[name])
+        original = attachment_retention.policy(frappe.get_doc('File', name))
+        self.assertTrue(original['sensitive'])
+        restored = workflow_request.update_request(created['name'], '', {}, restore_attachments=[name])['data']
+        self.assertFalse(restored['values'].get('proof'))
+        current = attachment_retention.policy(frappe.get_doc('File', name))
+        self.assertEqual(original, current)
+        self.assertTrue(current['sensitive'])
+        self.assertEqual(current['scope'], 'field:proof')
+        from asoud_erp.integration_tests.fixtures import ACCOUNTANT_USER
+        from asoud_erp.services import request_access, request_access_policy
+
+        stage = frappe.db.get_value('ASOUD Workflow Task',
+            {'workflow_instance': created['workflow_instance'], 'status': 'Open'}, 'workflow_stage')
+        frappe.get_doc({'doctype': 'ASOUD Workflow Task', 'workflow_instance': created['workflow_instance'],
+            'workflow_stage': stage, 'task_title': 'بررسی قبلی', 'assigned_to': ACCOUNTANT_USER,
+            'status': 'Completed'}).insert(ignore_permissions=True)
+        frappe.set_user(ACCOUNTANT_USER)
+        request = frappe.get_doc('ASOUD Workflow Request', created['name'])
+        self.assertEqual(request_access.request_level(request), request_access_policy.MASKED)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_request.get_attachment(name)
+        self.assertFalse(frappe.get_doc('File', name).is_downloadable())
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_doc({'doctype': 'File', 'file_name': 'alias.pdf', 'is_private': 1,
+                'file_url': frappe.db.get_value('File', name, 'file_url')}).insert(ignore_permissions=True)

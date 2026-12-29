@@ -2078,7 +2078,7 @@ def save_workflow_task_draft(task: str, response: str | dict, supplementary_valu
     allowed_keys = {field.get("key") for field in fields if isinstance(field, dict)}
     if set(values) - allowed_keys - {RESERVED_KEY}:
         frappe.throw(_("پیش‌نویس گردش‌کار فیلدهای ناشناخته دارد."))
-    _validate_response_attachments(fields, values)
+    _validate_response_attachments(fields, values, doc)
     doc.draft_json = json.dumps(values, ensure_ascii=False)
     doc.save(ignore_permissions=True)
     _record_draft_saved(doc)
@@ -2133,16 +2133,26 @@ def upload_workflow_attachment(task: str, filename: str, content_base64: str) ->
     return success({"file_url": file_doc.file_url, "file_name": file_doc.file_name, 'name': file_doc.name})
 
 
-def _validate_response_attachments(fields, values):
+def _validate_response_attachments(fields, values, task):
     for field in fields:
         value = values.get(field.get("key"))
         if field.get("type") == "Table" and isinstance(value, list):
             for row in value:
-                _validate_response_attachments(field.get("columns") or [], row)
+                _validate_response_attachments(field.get("columns") or [], row, task)
         if field.get("type") != "Attachment" or not value:
             continue
         files = frappe.get_all("File", filters={"file_url": value}, pluck="name")
-        if not any(frappe.has_permission("File", "read", name) for name in files):
+        instance = frappe.get_doc("ASOUD Workflow Instance", task.workflow_instance)
+        allowed_parents = {("ASOUD Workflow Task", task.name),
+                           (instance.reference_doctype, instance.reference_name)}
+        from asoud_erp.services.attachment_retention import aliases_denied
+
+        def usable(name):
+            file = frappe.get_doc("File", name)
+            return ((file.attached_to_doctype, file.attached_to_name) in allowed_parents
+                    and not aliases_denied(file) and frappe.has_permission("File", "read", name))
+
+        if not any(usable(name) for name in files):
             frappe.throw(_("استفاده از این پیوست برای شما مجاز نیست."), frappe.PermissionError)
 
 
@@ -2284,7 +2294,7 @@ def complete_workflow_task(
         if stage.stage_type == "User Task" and not versioned_action:
             normalized_response = validate_form_stage_response(instance, stage, normalized_response)
     if not versioned_action:
-        _validate_response_attachments(config.get("form_fields", []), normalized_response)
+        _validate_response_attachments(config.get("form_fields", []), normalized_response, doc)
     binding = read_binding(config)
     if binding:
         if supplementary_values is None:

@@ -959,6 +959,15 @@ def validate_values(schema, raw, company, _file_budget=None):
                 fail(f"{label}: فایل معتبر نیست.")
             file = frappe.get_doc('File', value)
             file.check_permission('read')
+            if file_budget.get('form'):
+                from asoud_erp.services.attachment_retention import policy
+
+                origin = policy(file)
+                if (origin.get('company') != company or origin.get('form') != file_budget['form']
+                        or origin.get('revision') != file_budget['revision']
+                        or origin.get('owner') != frappe.session.user):
+                    fail(f'{label}: منشأ فایل با این دفتر و نسخهٔ فرم یکسان نیست؛ فایل را دوباره بارگذاری کنید.')
+
             if not file.is_private or (file.owner != frappe.session.user and file.name not in file_budget.get('trusted_names', set())):
                 fail(f"{label}: فایل خصوصی خود را انتخاب کنید.")
             if int(file.file_size or 0) > min(int(field.get('max_mb', 10)), 10) * 1024 * 1024:

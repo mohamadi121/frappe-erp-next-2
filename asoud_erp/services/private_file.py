@@ -42,6 +42,10 @@ class ASOUDPrivateFile(File):
 
     def has_permission(self, permtype="read", *, debug=False, user=None):
         if permtype in ("read", "select") and not self.flags.ignore_permissions:
+            from asoud_erp.services.attachment_retention import aliases_denied
+
+            if aliases_denied(self, user):
+                return False
             if (file_access(self, user, permtype) is False
                     or directive_file_permission(self, user, permtype) is False
                     or hr_file_denied(self, user) or bank_report_file_denied(self, user)):
@@ -49,6 +53,26 @@ class ASOUDPrivateFile(File):
         return super().has_permission(permtype, debug=debug, user=user)
 
     def before_insert(self):
+        from asoud_erp.services.attachment_retention import guard
+
+        guard(self)
+        content = self.get("content")
+        if content and self.is_private and self.attached_to_doctype in {
+                "ASOUD Workflow Request", "ASOUD Workflow Task", "ASOUD Internal Communication", "Employee", "Contract"}:
+            import base64
+
+            from asoud_erp.services.workflow_attachment_content import content_matches_extension, safe_filename
+
+            try:
+                self.file_name = safe_filename(self.file_name)
+                if isinstance(content, str):
+                    if len(content) > 14 * 1024 * 1024:
+                        raise ValueError()
+                    content = base64.b64decode(content, validate=True) if self.decode else content.encode()
+                if not content_matches_extension(content, Path(self.file_name).suffix):
+                    raise ValueError()
+            except (ValueError, TypeError):
+                frappe.throw("محتوای فایل خراب است یا با نوع و حجم مجاز مطابقت ندارد.")
         # Frappe's File.before_insert can write the blob before validate runs.
         guard_file(self, 'before_insert')
         target = related_file(self)
@@ -66,6 +90,9 @@ class ASOUDPrivateFile(File):
         return super().before_insert()
 
     def before_validate(self):
+        from asoud_erp.services.attachment_retention import guard
+
+        guard(self)
         # Native File.validate can move a private blob before doc_events validate.
         guard_file(self, "before_validate")
         self._guard_correspondence_locator()
@@ -107,6 +134,8 @@ class ASOUDPrivateFile(File):
                          frappe.PermissionError)
 
     def save_file(self, content=None, decode=False, ignore_existing_file_check=False, overwrite=False):
+        if not self.is_new() and self.is_private and (content is not None or overwrite):
+            frappe.throw("بازنویسی فایل خصوصی مجاز نیست؛ نسخهٔ جدید بارگذاری کنید.", frappe.PermissionError)
         # Native optimize_file calls save_file before Document.save/validate.
         guard_file(self, "save_file")
         self._guard_correspondence_locator()
@@ -126,6 +155,8 @@ class ASOUDPrivateFile(File):
                 r"[/\\%?#]", "_", self.file_name or "")
             if _correspondence_url(prospective):
                 return self._save_independent(content, decode)
+        if self._asoud_raw_upload:
+            return self._save_independent(content, decode)
         result = super().save_file(content=content, decode=decode,
                                    ignore_existing_file_check=ignore_existing_file_check, overwrite=overwrite)
         if self._asoud_raw_upload and result is None and _correspondence_url(self.file_url):
@@ -137,6 +168,8 @@ class ASOUDPrivateFile(File):
     def validate_duplicate_entry(self):
         # Frappe checks the hash again after save_file; keep the safe locator
         # if this second lookup selects a correspondence path instead.
+        if getattr(self, "_asoud_raw_upload", False):
+            return
         url = self.file_url
         result = super().validate_duplicate_entry()
         if (getattr(self, "_asoud_raw_upload", False) and self.file_url != url
@@ -211,12 +244,18 @@ class ASOUDPrivateFile(File):
         return super()._delete_file_on_disk()
 
     def on_trash(self):
+        if self.attached_to_doctype == "ASOUD Workflow Request" or self.get("asoud_attachment_policy"):
+            frappe.throw("حذف دائمی این پیوست مجاز نیست؛ از حذف اتصال در سند استفاده کنید.", frappe.PermissionError)
         # Run the existing correspondence authorization before native physical
         # deletion, not only in the later doc_events hook.
         guard_file(self, "on_trash")
         return super().on_trash()
 
     def is_downloadable(self):
+        from asoud_erp.services.attachment_retention import aliases_denied
+
+        if aliases_denied(self):
+            return False
         if guarded_file_denied(self) or hr_file_denied(self) or bank_report_file_denied(self):
             return False
         if self.is_private and self.file_url:

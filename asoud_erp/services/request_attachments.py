@@ -16,6 +16,7 @@ from io import BytesIO
 from pathlib import PurePosixPath
 
 from asoud_erp.services.request_templates.base import ERROR_MESSAGES
+from asoud_erp.services.workflow_attachment_content import safe_filename
 
 DEFAULT_EXTENSIONS = ("pdf", "png", "jpg", "jpeg", "xls", "xlsx", "doc", "docx")
 IMAGE_EXTENSIONS = ("png", "jpg", "jpeg")
@@ -81,9 +82,12 @@ def parse_uploads(raw, *, extensions=DEFAULT_EXTENSIONS, max_files=MAX_FILES, ma
     for item in raw:
         if not isinstance(item, dict):
             raise AttachmentError()
-        filename = PurePosixPath(str(item.get("filename") or "").replace(chr(92), "/")).name
+        try:
+            filename = safe_filename(item.get("filename"))
+        except ValueError as error:
+            raise AttachmentError(str(error)) from error
         encoded = item.get("content_base64")
-        if not filename or not isinstance(encoded, str) or len(encoded) > MAX_BASE64_LENGTH:
+        if not filename or not isinstance(encoded, str) or len(encoded) > min(MAX_BASE64_LENGTH, 4 * ((max_bytes + 2) // 3)):
             raise AttachmentError("حجم یا نام پیوست معتبر نیست.")
         if extension(filename) not in extensions:
             raise AttachmentError("نوع این پیوست مجاز نیست.")
@@ -140,6 +144,10 @@ def thumbnail(content: bytes, filename: str, max_side: int = THUMBNAIL_SIDE) -> 
 
     try:
         with Image.open(BytesIO(content)) as image:
+            from asoud_erp.services.workflow_attachment_content import MAX_PIXELS
+
+            if image.width * image.height > MAX_PIXELS:
+                raise AttachmentError("ابعاد تصویر بیش از حد مجاز است.")
             image.thumbnail((max_side, max_side))
             output = BytesIO()
             if extension(filename) == "png":
@@ -147,14 +155,17 @@ def thumbnail(content: bytes, filename: str, max_side: int = THUMBNAIL_SIDE) -> 
             else:
                 image.convert("RGB").save(output, format="JPEG", quality=80, optimize=True)
             return output.getvalue()
-    except (UnidentifiedImageError, OSError):
-        return content
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+        raise AttachmentError("تصویر خراب است یا ابعاد آن بیش از حد مجاز است.") from error
 
 
 def store_uploads(request_name: str, uploads: list[Upload]) -> list[dict]:
     """Saves uploads as private Files of the request; returns `[{upload, name, file_url, size}]`."""
     import frappe
 
+    from asoud_erp.services import security_audit
+
+    company = frappe.db.get_value("ASOUD Workflow Request", request_name, "company") if uploads else None
     stored = []
     for upload in uploads:
         # The request permission was checked by the caller; the File is private and request-bound.
@@ -163,14 +174,16 @@ def store_uploads(request_name: str, uploads: list[Upload]) -> list[dict]:
             "attached_to_doctype": "ASOUD Workflow Request", "attached_to_name": request_name,
             "is_private": 1,
         }).insert(ignore_permissions=True)
+        security_audit.record("attachment.upload", target_type="File", target=file_doc.name,
+            company=company,
+            details={"record": request_name}, strict=True)
         stored.append({"upload": upload, "name": file_doc.name, "file_url": file_doc.file_url,
                        "size": len(upload.content), "hash": file_doc.content_hash})
     return stored
 
 
 def delete_files(names: list[str]) -> None:
-    import frappe
+    # The caller matched these names against the authorized request. Retain bytes.
+    from asoud_erp.services.attachment_retention import remove
 
-    for name in names:
-        # The caller is the request owner and the names were matched against the request's own files.
-        frappe.delete_doc("File", name, ignore_permissions=True, force=True)
+    remove(names)
