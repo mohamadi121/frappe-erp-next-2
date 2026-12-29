@@ -36,38 +36,72 @@ def _document(company, directive, *, lock=False):
     _require(company)
     doc = frappe.get_doc(COMMUNICATION, directive, for_update=lock)
     if (doc.company != company or doc.communication_type != 'Directive' or doc.status != 'Sent'
-            or not doc.workflow_instance or not _orphan(doc)):
+            or not doc.workflow_instance or not (_orphan(doc) or missing_tasks(doc))):
         frappe.throw('این دستور برای تعیین جانشین در دسترس نیست.', frappe.PermissionError)
     return doc
 
 
+def missing_tasks(doc, tasks=None):
+    from asoud_erp.api.v1 import directives as api
+
+    tasks = api._tasks(doc) if tasks is None else tasks
+    reviewed = {row.directive_subject_task for row in tasks if row.directive_kind == 'Review'}
+    needed = [('Review', row.name) for row in tasks if row.directive_kind == 'Report'
+              and row.action == 'Report' and row.name not in reviewed]
+    active = api._active(doc)
+    if active and all(row.directive_state == 'Approved' for row in active) and not any(
+            row.directive_kind == 'Close' and row.status == 'Open' for row in tasks):
+        needed.append(('Close', None))
+    return needed
+
+
+def restore_tasks(doc):
+    from asoud_erp.api.v1 import directives as api
+
+    for kind, subject in missing_tasks(doc):
+        api._new_task(doc, doc.sender, kind, subject)
+
+
 def list_page(company, start=0):
+    from asoud_erp.services.directive_paging import next_cursor
+
     if not authority(company):
         return {'available': False, 'items': [], 'next_cursor': None}
-    offset = max(0, int(start))
+    try:
+        offset = max(0, int(start))
+    except (TypeError, ValueError):
+        frappe.throw('نشانگر صفحه معتبر نیست.')
+    # A bounded raw page can be empty after filtering and still have a next cursor.
+    rows = frappe.get_all(COMMUNICATION, filters={'company': company, 'communication_type': 'Directive',
+        'status': 'Sent'}, fields=['name', 'sender', 'directive_version', 'due_date', 'company',
+                                  'status', 'workflow_instance'],
+        order_by='creation desc, name desc', limit_start=offset, limit_page_length=50)
+    names = [row.name for row in rows]
+    members = frappe.get_all('ASOUD Communication Recipient', filters={
+        'parent': ['in', names], 'parenttype': COMMUNICATION, 'parentfield': 'recipients'},
+        fields=['parent', 'user', 'recipient_type', 'directive_state'], limit_page_length=0) if names else []
+    instances = [row.workflow_instance for row in rows if row.workflow_instance]
+    tasks = frappe.get_all('ASOUD Workflow Task', filters={'workflow_instance': ['in', instances],
+        'directive_kind': ['in', ['Report', 'Review', 'Close']]},
+        fields=['name', 'workflow_instance', 'directive_kind', 'directive_subject_task', 'status', 'action'],
+        limit_page_length=0) if instances else []
+    eligibility = {}
     result = []
-    # Administrative metadata only: no subject, body, reports, attachments or
-    # list of recipients (including for confidential directives).
-    while True:
-        rows = frappe.get_all(COMMUNICATION, filters={'company': company, 'communication_type': 'Directive',
-            'status': 'Sent'}, fields=['name', 'sender', 'directive_version', 'due_date'],
-            order_by='creation desc, name desc', limit_start=offset, limit_page_length=50)
-        for row in rows:
-            doc = frappe.get_doc(COMMUNICATION, row.name)
-            if doc.company == company and doc.communication_type == "Directive" and doc.status == "Sent" and _orphan(doc):
-                if len(result) == 25:
-                    return {'available': True, 'items': result, 'next_cursor': str(offset)}
-                result.append({'id': row.name, 'manager': row.sender, 'version': row.directive_version,
-                               'due_date': str(row.due_date or '')})
-            offset += 1
-        if len(rows) < 50:
-            return {'available': True, 'items': result, 'next_cursor': None}
+    for row in rows:
+        row.recipients = [member for member in members if member.parent == row.name]
+        if row.sender not in eligibility:
+            eligibility[row.sender] = not _orphan(row)
+        pending = missing_tasks(row, [task for task in tasks if task.workflow_instance == row.workflow_instance])
+        if row.workflow_instance and (not eligibility[row.sender] or pending):
+            result.append({'id': row.name, 'manager': row.sender, 'version': row.directive_version,
+                           'due_date': str(row.due_date or '')})
+    return {'available': True, 'items': result, 'next_cursor': next_cursor(offset, len(rows), 50)}
 
 
 def _candidate(doc, user):
     from asoud_erp.api.v1.directives import _employee
 
-    if user in {frappe.session.user, doc.sender} | {r.user for r in doc.recipients}:
+    if user in {frappe.session.user} | {r.user for r in doc.recipients}:
         return False
     try:
         employee = _employee(doc.company, user)
@@ -131,11 +165,12 @@ def recover(company, directive, substitute, version, reason, request_key):
             task = frappe.get_doc('ASOUD Workflow Task', task_id, for_update=True)
             task.assigned_to = substitute
             task.save(ignore_permissions=True)
+        restore_tasks(doc)
         api._audit(doc, 'تعیین مدیر جانشین', f'{previous} → {substitute}: {reason}')
         api._notify(doc, substitute, 'دستور برای تعیین تکلیف به شما واگذار شد')
         for row in api._active(doc):
             api._notify(doc, row.user, 'مدیر مسئول دستور تغییر کرد')
-        return {'id': doc.name}, doc
+        return {'completed': True}, doc
 
     return api._mutation('recover', dict(company=company, directive=directive, substitute=substitute,
         version=version, reason=reason), request_key, run)

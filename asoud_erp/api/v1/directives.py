@@ -159,6 +159,9 @@ def _actions(doc):
               if permits_action(frappe.session.user, doc.company, action, grants=grants, resolved=True)]
     if 'issue' in result and ('save_draft' not in result or not {'Review', 'Close'}.issubset(task_kinds(frappe.session.user, doc.company))):
         result.remove('issue')
+    if set(result).intersection({'save_draft', 'report'}):
+        result.extend(action for action in ('upload', 'discard_attachment')
+            if permits_action(frappe.session.user, doc.company, action, grants=grants, resolved=True))
     return result
 
 
@@ -307,6 +310,15 @@ def _view(doc, *, summary=False, paged_choices=False):
 
 def replay_completed(action, payload, data, *, receipt_directive=None):
     """Re-authorize the result with current access, never rerun the write."""
+    if action == "recover":
+        from asoud_erp.services.directive_recovery import authority
+
+        company, name = payload.get("company"), payload.get("directive")
+        if not authority(company) or not name or receipt_directive != name or not isinstance(data, dict):
+            return None
+        scope = frappe.db.get_value(COMMUNICATION, name, ["company", "communication_type"], as_dict=True)
+        return {"completed": True} if (scope and scope.company == company
+            and scope.communication_type == "Directive") else None
     acknowledgements = {"issue", "start", "report", "review", "transfer", "close", "archive", "discard_draft", "mark_read", "discard_attachment", "cancel", "extend"}
     if action not in acknowledgements | {"save_draft", "upload", "upload_attachment"} or not isinstance(data, dict):
         return None
@@ -380,7 +392,8 @@ def receipt_status(company, request_key):
     try:
         directive = _get(receipt.directive, company)
     except (frappe.DoesNotExistError, frappe.PermissionError):
-        return success({'state': 'unavailable'})
+        from asoud_erp.services.directive_recovery import authority
+        return success({'state': 'completed'} if authority(company) else {'state': 'unavailable'})
     return success({'state': 'completed', 'id': directive.name})
 
 
@@ -420,14 +433,7 @@ def _mutation(action, payload, request_key, fn):
             stored = json.loads(receipt.result_json)
         except (TypeError, ValueError, RecursionError):
             stored = None
-        if action == 'recover':
-            # Admin can acknowledge only their own exact request in this office,
-            # even though they are not allowed to read the reassigned document.
-            scope = frappe.db.get_value(COMMUNICATION, receipt.directive, ['company', 'communication_type'], as_dict=True)
-            result = {'id': name} if (scope and scope.company == company and scope.communication_type == 'Directive'
-                                    and receipt.directive == name) else None
-        else:
-            result = replay_completed(action, payload, stored, receipt_directive=receipt.directive)
+        result = replay_completed(action, payload, stored, receipt_directive=receipt.directive)
         if result is None:
             return failure("REPLAY_RESULT_UNAVAILABLE", "نتیجهٔ ثبت قبلی قابل بازیابی نیست؛ عملیات دوباره اجرا نشد.")
         return success(result)
@@ -461,7 +467,32 @@ def _stage(doc, kind):
         "stage_subtype": kind}, "name")
 
 
-def _new_task(doc, user, kind, subject_task=None):
+def _task_recipient(doc, user, kind):
+    try:
+        _employee(doc.company, user)
+    except frappe.PermissionError:
+        return False
+    return (can_read(doc, user) and has_execution_grant(user, doc.company)
+            and kind in task_kinds(user, doc.company)
+            and (user == doc.sender if kind in ('Review', 'Close') else
+                 any(row.user == user and row.directive_state in ('Pending', 'In Progress', 'Returned')
+                     for row in _active(doc))))
+
+
+def _new_task(doc, user, kind, subject_task=None, *, defer=False):
+    # The directive lock serializes lifecycle changes; lock the account before eligibility.
+    frappe.db.get_value('User', user, 'name', for_update=True)
+    if not _task_recipient(doc, user, kind):
+        if defer or kind in ('Review', 'Close'):
+            _audit(doc, 'انتظار تعیین مسئول مجاز', kind)
+            return None
+        frappe.throw('گیرنده وظیفه فعال یا مجاز نیست.', frappe.PermissionError)
+    existing = frappe.db.get_value('ASOUD Workflow Task', {
+        'workflow_instance': doc.workflow_instance, 'assigned_to': user, 'directive_kind': kind,
+        'directive_subject_task': subject_task or ['is', 'not set'], 'status': 'Open'}, 'name')
+    if existing:
+        return frappe.get_doc('ASOUD Workflow Task', existing)
+
     title = {'Report':'گزارش دستور','Review':'بررسی گزارش','Close':'تأیید نهایی دستور'}[kind]
     if kind == 'Report' and any(r.user==user and r.directive_state=='Returned' for r in doc.recipients):
         title = 'درخواست اصلاح گزارش دستور'
@@ -488,6 +519,8 @@ def _finish(task, action, response=None, comment=""):
 def _open_task(doc, user, kind):
     name = frappe.db.get_value("ASOUD Workflow Task", {"workflow_instance": doc.workflow_instance,
         "assigned_to": user, "directive_kind": kind, "status": "Open"}, "name")
+    if not name and kind in ('Report', 'Close') and _task_recipient(doc, user, kind):
+        return _new_task(doc, user, kind)
     if not name:
         frappe.throw("اقدام باز برای این کاربر وجود ندارد.")
     return frappe.get_doc("ASOUD Workflow Task", name, for_update=True)
@@ -531,8 +564,9 @@ def options(company, include_people=True):
         frappe.throw('مجوز مشاهده دستورات این دفتر را ندارید.', frappe.PermissionError)
     grants = action_grants(frappe.session.user, company)
     actions = [action for action in ('save_draft', 'issue') if permits_action(
-        frappe.session.user, company, action, grants=grants, resolved=True)] if all(has_grant(
-        frappe.session.user, company, COMMUNICATION, action) for action in ('create', 'write')) else []
+        frappe.session.user, company, action, grants=grants, resolved=True)
+        and has_grant(frappe.session.user, company, COMMUNICATION, 'create')
+        and (action == 'save_draft' or has_grant(frappe.session.user, company, COMMUNICATION, 'write'))]
     if 'issue' in actions and ('save_draft' not in actions or not {'Review', 'Close'}.issubset(
             task_kinds(frappe.session.user, company))):
         actions.remove('issue')
@@ -783,6 +817,8 @@ def review(company,directive,report_id,approve,reason,request_key):
         report_doc=frappe.get_doc('ASOUD Workflow Task',report_id)
         if doc.sender!=frappe.session.user or doc.status!='Sent' or report_doc.workflow_instance!=doc.workflow_instance or report_doc.action!='Report' or report_doc.assigned_to==doc.sender:
             frappe.throw('اجازه بررسی این گزارش را ندارید.',frappe.PermissionError)
+        from asoud_erp.services.directive_recovery import restore_tasks
+        restore_tasks(doc)
         name=frappe.db.get_value('ASOUD Workflow Task',dict(workflow_instance=doc.workflow_instance,
             directive_kind='Review',directive_subject_task=report_id,status='Open',assigned_to=doc.sender),'name')
         if not name or (not approved and not str(reason or '').strip()):
@@ -796,7 +832,7 @@ def review(company,directive,report_id,approve,reason,request_key):
         doc.directive_version += 1
         doc.save(ignore_permissions=True)
         if not approved:
-            _new_task(doc,row.user,'Report')
+            _new_task(doc,row.user,'Report', defer=True)
         elif all(r.directive_state=='Approved' for r in _active(doc)):
             _new_task(doc,doc.sender,'Close')
         if approved:
@@ -819,19 +855,22 @@ def transfer(company,directive,recipient_id,reason,request_key,executor_id=None)
             frappe.throw('ارجاع در این وضعیت مجاز نیست یا دلیل وارد نشده است.',frappe.PermissionError)
         if recipient_id not in available or recipient_id in {r.user for r in doc.recipients}|{doc.sender,frappe.session.user}:
             frappe.throw('گیرنده غیرمجاز یا تکراری است؛ چرخه ارجاع مجاز نیست.')
-        task=_open_task(doc,source,'Report')
-        _finish(task,'Transferred',comment=str(reason).strip())
+        task_id = frappe.db.get_value('ASOUD Workflow Task', {'workflow_instance': doc.workflow_instance,
+            'assigned_to': source, 'directive_kind': 'Report', 'status': 'Open'}, 'name')
+        task = frappe.get_doc('ASOUD Workflow Task', task_id, for_update=True) if task_id else None
+        if task:
+            _finish(task,'Transferred',comment=str(reason).strip())
         row.directive_state,row.transferred_to='Transferred',recipient_id
         doc.append('recipients',dict(user=recipient_id,recipient_type='To',directive_state='Pending',assigned_on=now_datetime()))
         if doc.primary_executor==source:
             doc.primary_executor=recipient_id
-            _audit(doc,'تغییر مسئول اصلی',f'{get_fullname(source)} → {get_fullname(recipient_id)}',task.name)
+            _audit(doc,'تغییر مسئول اصلی',f'{get_fullname(source)} → {get_fullname(recipient_id)}',task.name if task else None)
         doc.directive_version += 1
         doc.save(ignore_permissions=True)
         _new_task(doc,recipient_id,'Report')
         if source != frappe.session.user:
             _notify(doc,source,'مسئولیت دستور شما منتقل شد: '+doc.subject)
-        _audit(doc,'انتقال مسئولیت',f'{source} → {recipient_id}: {reason}',task.name)
+        _audit(doc,'انتقال مسئولیت',f'{source} → {recipient_id}: {reason}',task.name if task else None)
         return dict(id=doc.name),doc
     return _mutation('transfer',dict(company=company,directive=directive,recipient_id=recipient_id,reason=reason,executor_id=executor_id),request_key,run)
 
@@ -883,6 +922,9 @@ def reports(company,directive,start=0,author=None):
                 'directive_subject_task':['in',[task.name for task in page]]},
             fields=['directive_subject_task','status','action','comment','completed_on','assigned_to'],
             order_by='creation asc, name asc',limit_page_length=0))
+    from asoud_erp.services.directive_recovery import missing_tasks
+    pending_subjects = {subject for kind, subject in missing_tasks(doc) if kind == 'Review'} if (
+        can_review and doc.status == 'Sent' and doc.sender == frappe.session.user) else set()
     rows=[]
     for task in page:
         review_task=reviews.get(task.name)
@@ -892,11 +934,11 @@ def reports(company,directive,start=0,author=None):
             next_steps=data.get('next_steps', ''), report_type=data.get('report_type') or (
                 'progress' if task.action == 'Progress' else 'correction' if data.get('version', 1) > 1 else 'final'),
             done_date=data.get('done_date'),created_at=str(task.completed_on),version=data.get('version',1),
-            status='Progress' if task.action=='Progress' else ('Awaiting Review' if not review_task or review_task.status=='Open' else ('Cancelled' if review_task.status=='Cancelled' else 'Approved' if review_task.action=='Approve' else 'Returned')),
+            status='Cancelled' if doc.status == 'Cancelled' else 'Progress' if task.action=='Progress' else ('Awaiting Review' if not review_task or review_task.status=='Open' else ('Cancelled' if review_task.status=='Cancelled' else 'Approved' if review_task.action=='Approve' else 'Returned')),
             review_note=review_task.comment if review_task else '',
             reviewed_at=str(review_task.completed_on) if review_task and review_task.completed_on else None,
             reviewer=_person(review_task.assigned_to) if review_task and review_task.completed_on else None,
-            allowed_actions=['approve','request_changes'] if can_review and review_task and review_task.status=='Open' and doc.status=='Sent' and doc.sender==frappe.session.user and task.assigned_to!=doc.sender else [],
+            allowed_actions=['approve','request_changes'] if can_review and ((review_task and review_task.status=='Open') or task.name in pending_subjects) and doc.status=='Sent' and doc.sender==frappe.session.user and task.assigned_to!=doc.sender else [],
             attachments=_files('ASOUD Workflow Task',task.name)))
     return success(dict(items=rows,next_cursor=str(offset+50) if len(tasks)>50 else None))
 

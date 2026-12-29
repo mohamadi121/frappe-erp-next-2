@@ -237,6 +237,38 @@ def _reminder(days):
 
 
 class TestDirectiveStartProgressAndReminders(APITestCase):
+    def test_disabled_manager_defers_review_without_losing_report(self):
+        name = self._issue([EMPLOYEE_USER], EMPLOYEE_USER)
+        sender = frappe.db.get_value(COMMUNICATION, name, 'sender')
+        frappe.db.set_value('User', sender, 'enabled', 0)
+        try:
+            frappe.set_user(EMPLOYEE_USER)
+            directives.report(self.company, name, {'body': FINAL_BODY, 'done_date': nowdate()}, _key('deferred'))
+            doc = frappe.get_doc(COMMUNICATION, name)
+            self.assertEqual(next(row.directive_state for row in doc.recipients if row.user == EMPLOYEE_USER),
+                             'Awaiting Review')
+            self.assertFalse(frappe.db.exists('ASOUD Workflow Task', {
+                'workflow_instance': doc.workflow_instance, 'directive_kind': 'Review', 'status': 'Open'}))
+        finally:
+            frappe.db.set_value('User', sender, 'enabled', 1)
+        frappe.set_user(sender)
+        reports = directives.reports(self.company, name)['data']['items']
+        self.assertIn('approve', reports[0]['allowed_actions'])
+        directives.review(self.company, name, reports[0]['id'], True, '', _key('resumed-review'))
+        self.assertEqual(frappe.db.count('ASOUD Workflow Task', {
+            'workflow_instance': doc.workflow_instance, 'directive_kind': 'Close', 'status': 'Open'}), 1)
+
+    def test_recovery_list_scans_one_bounded_page_without_document_loads(self):
+        from asoud_erp.services import directive_recovery
+        with patch.object(directive_recovery, 'authority', return_value=True), \
+                patch.object(directive_recovery.frappe, 'get_all', return_value=[]) as rows, \
+                patch.object(directive_recovery.frappe, 'get_doc') as documents:
+            result = directive_recovery.list_page(self.company)
+        self.assertEqual(result['items'], [])
+        self.assertIsNone(result['next_cursor'])
+        self.assertEqual(rows.call_args.kwargs['limit_page_length'], 50)
+        documents.assert_not_called()
+
     def test_raw_history_and_shares_cannot_bypass_directive_projection(self):
         from frappe.share import add as share_document
 

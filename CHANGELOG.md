@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Directives: separate office reading from actions, align draft/file grants, validate task recipients and recover deferred manager tasks, acknowledge private recovery receipts, preserve cancelled history, and bound recovery pages. No migration; deploy API before frontend. Static review only; tests not executed.
+
 - Directives: add database-bounded authorized list/counts, actor/office receipt lookup, opt-in action grants using existing assignments, reasoned cancellation/deadline extension and system-admin manager recovery. Preserve original issuer and completed reports; migrate the custom communication DocType for Cancelled status. No ERPNext core or CI changes; local tests not run.
 
 - Directives: enforce active office execution grants and issuer-only native raw records, use server task-state deadlines/counts, keep writes online with legacy receipt-only replay, recover/retire private staged attachments, expose executor timestamps and return reasons, and separate mixed cartable results. No ERPNext core or schema changes; paired Flutter deployment required. Tests authored, not executed.
