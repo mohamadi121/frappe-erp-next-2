@@ -114,6 +114,8 @@ def test_read_rules_and_exact_entries_agree_with_the_flutter_client():
     # A write that carries no write verb and is not queued.
     assert registry.classify("asoud_erp.api.v1.calendar.read_alert") == "write"
     assert not registry.is_queued_mutation("asoud_erp.api.v1.calendar.read_alert")
+    for action in ('save_personal', 'save_holiday', 'import_official'):
+        assert not registry.is_queued_mutation('asoud_erp.api.v1.calendar.' + action)
 
 
 def test_unknown_method_is_rejected_by_the_outbox():

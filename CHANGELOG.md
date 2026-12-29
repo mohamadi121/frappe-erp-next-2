@@ -19,6 +19,8 @@
   clients cannot issue without a revision. No schema migration. Local tests were
   not run by user instruction; authored regressions await automatic CI.
 
+- Calendar: enforce selected-office scope and native Holiday List management grants, protect private Event bindings, isolate source failures, project approved leave, filter task deadlines before paging, persist mutation receipts, validate malformed input, and preview official imports with revision-checked removal and audit. New calendar API documentation and regression cases are included. No schema migration; restart workers/clear hook cache when deploying. Local tests/build/analyzers were not run by request. See `docs/reports/calendar-audit-followup-2026-12-29.md` for remaining policy and integration work.
+
 - HR review: align report-list ownership with detail/edit authorization, recheck report ownership after locking, and derive exit action eligibility from the complete office-local set without displaying restricted interviews.
 
 - HR: correct independent exit drafts with optimistic date checks and audited cancellation/restoration; exclude ended employment from shift assignment; scope and page own work reports, return all eligible review statuses, and include hourly leave history without duplicating native daily applications. No schema migration.

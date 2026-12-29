@@ -8,11 +8,15 @@ app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
 doc_events = {
+    "Event": {"validate": "asoud_erp.services.calendar_access.guard_event",
+              "on_trash": "asoud_erp.services.calendar_access.guard_event",
+              "before_rename": "asoud_erp.services.calendar_access.guard_event"},
     "Note": {"validate": "asoud_erp.services.announcement_access.validate"},
     "ASOUD Internal Communication": {"on_update": "asoud_erp.services.communication_access.notify_communication"},
     "File": {"validate": "asoud_erp.services.communication_access.guard_file",
              "on_trash": "asoud_erp.services.communication_access.guard_file"},
     "DocShare": {"validate": ["asoud_erp.services.communication_access.guard_share",
+                              "asoud_erp.services.calendar_access.guard_share",
                               "asoud_erp.services.security_record_access.guard_share",
                               "asoud_erp.services.office_permission_scope.guard_personnel_share"]},
     "Notification Log": {"before_insert": "asoud_erp.services.communication_access.notification_guard"},
@@ -99,6 +103,9 @@ scheduler_events = {
 }
 
 has_permission = {
+    "Event": "asoud_erp.services.calendar_access.event_permission",
+    "ASOUD Calendar Scope": "asoud_erp.services.calendar_access.technical_permission",
+    "ASOUD Calendar Holiday": "asoud_erp.services.calendar_access.technical_permission",
     "Note": "asoud_erp.services.announcement_access.permission",
     "*": "asoud_erp.services.office_permission_scope.permission",
     "ASOUD Access Assignment": "asoud_erp.services.office_permission_scope.access_record_permission",
@@ -122,6 +129,9 @@ has_permission = {
     "Comment": "asoud_erp.services.directive_history_access.comment_permission",
 }
 permission_query_conditions = {
+    "Event": "asoud_erp.services.calendar_access.event_query",
+    "ASOUD Calendar Scope": "asoud_erp.services.calendar_access.technical_query",
+    "ASOUD Calendar Holiday": "asoud_erp.services.calendar_access.technical_query",
     "Note": "asoud_erp.services.announcement_access.raw_query",
     "*": "asoud_erp.services.office_permission_scope.query",
     "ASOUD Access Assignment": "asoud_erp.services.office_permission_scope.assignment_query",
