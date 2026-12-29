@@ -26,6 +26,8 @@ _GROUPS = (
         ('تعیین تکلیف وظایف بلاتکلیف', ('secretariat.task.reassign',)),
         ('ابطال ثبت رسمی', ('secretariat.registration.void',)),
         ('مشاهده سوابق تغییرات', ('secretariat.correspondence.history.read',)),
+        ('بایگانی مکاتبات', ('secretariat.correspondence.archive',)),
+        ('گزارش مکاتبات', ('secretariat.correspondence.report',)),
     )),
 )
 
@@ -40,20 +42,25 @@ _STATUS = {
 GRANTABLE_ACTIONS = frozenset(f'secretariat.{key}' for key in (
     'registration.incoming', 'registration.outgoing', 'registration.void',
     'task.reassign', 'correspondence.route', 'delivery.receive', 'delivery.send',
+    'registration.read', 'correspondence.read', 'attachments.read',
+    'correspondence.confidential.read', 'correspondence.history.read',
+    'correspondence.archive', 'correspondence.report',
 ))
 
 
-def profile_groups(can_edit=False):
+def profile_groups(can_edit=False, runtime=False):
     groups = []
     for key, title, default_state, entries in _GROUPS:
         permissions = []
         for label, actions, *override in entries:
             state = override[0] if override else default_state
+            if runtime and all(action in GRANTABLE_ACTIONS and action != 'secretariat.task.reassign' for action in actions):
+                state = 'operational'
             grantable = state == 'operational' and all(action in GRANTABLE_ACTIONS for action in actions)
             permissions.append(dict(title=label, action_keys=list(actions),
                 revocable=can_edit,
-                grantable=grantable, editable=grantable and can_edit, operational=False,
-                state=state, status=('مجوز قابل تخصیص است؛ عملیات هنوز فعال نیست.'
+                grantable=grantable, editable=grantable and can_edit, operational=grantable,
+                state=state, status=('تابع محدوده دفتر، عضویت و مجوز رکورد است.'
                     if grantable else _STATUS[state])))
         groups.append(dict(key=key, title=title, status='فقط قابلیت عملیاتی قابل واگذاری است.',
             items=[entry['title'] for entry in permissions], permissions=permissions))

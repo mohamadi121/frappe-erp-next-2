@@ -324,7 +324,7 @@ class TestSnapshotBackfill(APITestCase):
             "subject": "دستور آزمایشی بک‌فیل", "body": "گزارش ثبت شود.", "priority": "Medium",
             "due_date": str(add_days(nowdate(), 7)), "executor_ids": [EMPLOYEE_USER],
             "primary_id": EMPLOYEE_USER}, request_key="req-backfill-draft-" + "1" * 10)["data"]
-        directives.issue(company=self.company, directive=draft["id"],
+        directives.issue(company=self.company, directive=draft["id"], version=draft["version"],
                          request_key="req-backfill-issue-" + "2" * 10)
         instance_name = frappe.db.get_value(COMMUNICATION, draft["id"], "workflow_instance")
         self.assertTrue(instance_name)

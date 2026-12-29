@@ -4,6 +4,7 @@
  * HR / System managers.
  */
 
+import { randomBytes } from 'node:crypto';
 import { expect, test } from '../support/fixtures';
 import { ASOUD, METHOD, errorText } from '../support/api';
 import { loadState } from '../support/state';
@@ -42,4 +43,33 @@ test.describe('employee schedule visibility', () => {
     });
     expect(otherCompany.status, 'another company must be 403').toBe(403);
   });
+});
+
+test('calendar uses private native events, current office and real write permissions', async ({ api }) => {
+  const employee = await api.login('employee');
+  await employee.mutate(`${ASOUD}.session.select_office`, { company: state.company });
+  const id = randomBytes(12).toString('hex');
+  const payload = { id, mutation_id: randomBytes(12).toString('hex'), kind: 'Reminder',
+    title: 'یادآور آزمون تقویم', date: '2026-10-23', time: '10:00' };
+  const saved = await employee.mutate<{ item: { version: string } }>(`${ASOUD}.calendar.save_personal`,
+    { company: state.company, payload });
+  try {
+    const own = await employee.read<{ items: { id: string }[] }>(`${ASOUD}.calendar.get_calendar`,
+      { company: state.company, start: payload.date, end: payload.date });
+    expect(own.items.some(row => row.id === id)).toBe(true);
+    const denied = await employee.post(`${ASOUD}.calendar.save_holiday`, { company: state.company,
+      payload: { id, title: 'تعطیلی غیرمجاز', date: payload.date, end_date: payload.date } });
+    expect(denied.status).toBe(403);
+    const foreign = await employee.get(`${ASOUD}.calendar.get_calendar`,
+      { company: state.second_company, start: payload.date, end: payload.date });
+    expect(foreign.status).toBe(403);
+    const other = await api.login('approver');
+    await other.mutate(`${ASOUD}.session.select_office`, { company: state.company });
+    const others = await other.read<{ items: { id: string }[] }>(`${ASOUD}.calendar.get_calendar`,
+      { company: state.company, start: payload.date, end: payload.date });
+    expect(others.items.some(row => row.id === id)).toBe(false);
+  } finally {
+    await employee.mutate(`${ASOUD}.calendar.save_personal`, { company: state.company,
+      payload: { ...payload, version: saved.item.version, deleted: true, mutation_id: randomBytes(12).toString('hex') } });
+  }
 });

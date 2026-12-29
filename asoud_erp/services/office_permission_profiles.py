@@ -168,7 +168,8 @@ def list_profiles(company):
     presets = examples(available, lambda dt: frappe.get_meta(dt).permissions)
     presets = [example, *[item for item in presets if item['title'] != example['title']]]
     return {'profiles': [{**profile_row(row), 'user_count': counts.get(row.name, 0)} for row in rows], 'catalog': available,
-        'secretariat_permissions': [*profile_groups(actions.office_authority(company)),
+        'secretariat_permissions': [*profile_groups(actions.office_authority(company),
+            runtime=actions.operational(company, 'secretariat.registration.read')),
             *actions.form_groups(company, actions.office_authority(company))],
         'catalog_layout': access_catalog_layout.read(available),
         'examples': [item for item in presets if item['grants'] and not any(row.title == item['title'] for row in rows)]}
@@ -390,7 +391,9 @@ def get_account(company, employee, profile_operation=None, profile=None, history
         'token': str(row.modified) if native_live else None,
         'grants': grants, 'catalog': available, 'catalog_layout': access_catalog_layout.read(available),
         'action_permissions': specialized, 'action_permissions_invalid': action_invalid,
-        'secretariat_permissions': [*profile_groups(can_edit), *actions.form_groups(company, can_edit)], 'permission_sources': sources}
+        'secretariat_permissions': [*profile_groups(can_edit,
+            runtime=actions.operational(company, 'secretariat.registration.read')),
+            *actions.form_groups(company, can_edit)], 'permission_sources': sources}
     try:
         history_start = int(history_start)
         if history_start < 0:

@@ -356,6 +356,34 @@ def main() -> None:
         result = ensure()
     elif action == "status":
         result = state()
+    elif action == 'native-task-scope-prepare':
+        from asoud_erp.api.v1 import projects
+
+        assert frappe.conf.allow_tests
+        assert options['company'] == company()
+        assert options['title'].startswith('E2E-native-task-')
+        frappe.set_user('Administrator')
+        result = {}
+        for key in ('company', 'second_company'):
+            project = projects.create_project(options[key], options['title'] + '-' + key)['data']
+            task = projects.create_task(project['name'], options['title'], assign_to=[options['employee']])['data']
+            result[key] = task['name']
+        frappe.db.commit()
+    elif action == 'native-task-scope-cleanup':
+        assert frappe.conf.allow_tests
+        title = options['title']
+        assert title.startswith('E2E-native-task-')
+        frappe.set_user('Administrator')
+        names = frappe.get_all('Task', filters={'subject': title}, pluck='name')
+        for name in names:
+            frappe.db.delete('ToDo', {'reference_type': 'Task', 'reference_name': name})
+            frappe.delete_doc('Task', name, ignore_permissions=True)
+        for suffix in ('company', 'second_company'):
+            name = frappe.db.get_value('Project', {'project_name': title + '-' + suffix}, 'name')
+            if name:
+                frappe.delete_doc('Project', name, ignore_permissions=True)
+        frappe.db.commit()
+        result = {'removed': len(names)}
     elif action in {"person-identity-http-prepare", "person-identity-http-cleanup"}:
         from asoud_erp.services.person_identity import IDENTITY, PARTY
 

@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from asoud_erp.services.employee_schedule import build_schedule, parse_range
+from asoud_erp.services.employee_schedule import build_schedule, holiday_for_day, parse_range
 
 
 def test_schedule_uses_assignment_then_default_then_holiday():
@@ -35,3 +35,17 @@ def test_open_ended_assignment_covers_every_later_day():
         "صبح", set(), {})
     assert {row["source"] for row in rows} == {"assignment"}
     assert rows[-1]["shift_type"] == "شب"
+
+
+def test_native_shift_holiday_takes_precedence_over_employee_and_company():
+    day = date(2026, 10, 23)
+    ranges = {name: {"from_date": day, "to_date": day} for name in ("SHIFT", "EMP", "CO")}
+    holidays = {("SHIFT", day), ("CO", day)}
+    rows = build_schedule(day, day, [{"shift_type": "A", "start_date": day}], "B", holidays,
+        {"A": {"holiday_list": "SHIFT", "start_time": "08:00:00", "end_time": "16:00:00"}},
+        ranges=ranges, employee_list="EMP", company_list="CO")
+    assert rows[0]["holiday"] is True
+    assert rows[0]["scheduled_minutes"] == 0
+    assert rows[0]["holiday_list"] == "SHIFT"
+    assert holiday_for_day(day, {"holiday_list": "MISSING"}, "EMP", "CO", ranges, holidays) == (
+        "MISSING", False, False)

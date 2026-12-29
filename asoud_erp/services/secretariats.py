@@ -151,6 +151,10 @@ def update_secretariat(company, secretariat_id, modified, title, primary_contact
             frappe.throw("اطلاعات این دبیرخانه توسط کاربر دیگری تغییر کرده است. لطفاً اطلاعات جدید را دریافت و تغییرات خود را بررسی کنید.",
                          title="SECRETARIAT_EDIT_CONFLICT")
         title = clean_title(title)
+        if doc.active and not active:
+            from asoud_erp.services.secretariat_dependencies import require_unused
+
+            require_unused(doc.name)
         if primary_contact and primary_contact != doc.primary_contact and not valid_contact(doc.company, primary_contact):
             frappe.throw("مسئول اصلی باید از پرسنل فعال همین دفتر باشد.")
         if (title, primary_contact or "", active) != (doc.title, doc.primary_contact or "", bool(doc.active)):

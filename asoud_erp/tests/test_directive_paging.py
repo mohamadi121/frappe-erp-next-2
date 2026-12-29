@@ -2,7 +2,30 @@ import re
 
 import pytest
 
-from asoud_erp.services.directive_paging import HISTORY_SQL, history_limits, next_cursor, review_index
+from asoud_erp.services.directive_paging import (
+    HISTORY_SQL,
+    history_limits,
+    matching_revision,
+    next_cursor,
+    review_index,
+    site_iso_datetime,
+    site_naive_datetime,
+)
+
+
+def test_issue_revision_is_explicit_and_exact():
+    assert matching_revision(3, 3)
+    assert matching_revision('3', 3)
+    for value in (None, '', True, False, 3.0, '3.0', '۳', {}, [], 0, 2, 4):
+        assert not matching_revision(value, 3)
+
+
+def test_reminder_roundtrip_preserves_the_server_instant():
+    value = '2026-12-29 09:30:00'
+    wire = site_iso_datetime(value, 'Asia/Tehran')
+    assert wire == '2026-12-29T09:30:00+03:30'
+    assert site_naive_datetime(wire, 'Asia/Tehran').isoformat() == '2026-12-29T09:30:00'
+    assert site_iso_datetime(None, 'Asia/Tehran') is None
 
 
 def test_cursor_follows_raw_page_even_when_access_filter_hides_every_row():

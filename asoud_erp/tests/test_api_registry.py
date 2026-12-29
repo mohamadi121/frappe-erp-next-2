@@ -17,6 +17,13 @@ from asoud_erp.api.v1 import registry
 _API_DIR = Path(__file__).resolve().parent.parent / "api" / "v1"
 
 
+def test_correspondence_writes_require_online_confirmation():
+    for action in ('save_correspondence', 'mark_correspondence_read', 'archive_correspondence'):
+        method = 'asoud_erp.api.v1.correspondence.' + action
+        assert registry.classify(method) == 'write'
+        assert not registry.is_queued_mutation(method)
+
+
 def _whitelisted_methods() -> list[str]:
     """Every ``@frappe.whitelist``-decorated function in ``api/v1`` as a full method name."""
     methods: list[str] = []
@@ -56,6 +63,13 @@ def test_access_mutations_are_online_only():
                    'user_access.update_user', 'role_management.save_role', 'role_access.assign_role',
                    'auth.sync_employee_access'):
         method = 'asoud_erp.api.v1.' + suffix
+        assert registry.classify(method) == 'write'
+        assert not registry.is_queued_mutation(method)
+
+
+def test_directive_terminal_actions_and_read_receipts_are_online_only():
+    for action in ('mark_directive_read', 'archive_directive', 'discard_directive_draft'):
+        method = 'asoud_erp.api.v1.directives.' + action
         assert registry.classify(method) == 'write'
         assert not registry.is_queued_mutation(method)
 
@@ -107,6 +121,8 @@ def test_read_rules_and_exact_entries_agree_with_the_flutter_client():
     # A write that carries no write verb and is not queued.
     assert registry.classify("asoud_erp.api.v1.calendar.read_alert") == "write"
     assert not registry.is_queued_mutation("asoud_erp.api.v1.calendar.read_alert")
+    for action in ('save_personal', 'save_holiday', 'import_official'):
+        assert not registry.is_queued_mutation('asoud_erp.api.v1.calendar.' + action)
 
 
 def test_unknown_method_is_rejected_by_the_outbox():

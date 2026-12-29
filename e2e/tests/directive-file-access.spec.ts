@@ -62,10 +62,16 @@ test(`private directive ${ext} is authorized for metadata, preview and download`
   expect(url).toMatch(/^\/private\/files\//);
   expect((await recipient.context.get(resource)).status()).toBe(403);
   expect((await issuer.context.get(url)).status()).toBe(200);
-  await issuer.mutate(prefix + 'save_draft', {
+  const updated = await issuer.mutate<{ id: string; version: number }>(prefix + 'save_draft', {
     company, payload: { ...payload, id, version, attachment_ids: [attachment.id] }, request_key: key(),
   });
-  await issuer.mutate(prefix + 'issue', { company, directive: id, request_key: key() });
+  const stale = await issuer.post(prefix + 'issue', {
+    company, directive: id, version, request_key: key(),
+  });
+  expect(stale.status).toBe(417);
+  await issuer.mutate(prefix + 'issue', {
+    company, directive: id, version: updated.version, request_key: key(),
+  });
   const pending = await recipient.mutate<{ id: string }>(prefix + 'upload_attachment', {
     company, directive: id, filename: label + '-draft.' + ext,
     content_base64: Buffer.concat([content, Buffer.from(label)]).toString('base64'), request_key: key(),

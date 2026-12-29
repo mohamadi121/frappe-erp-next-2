@@ -73,6 +73,18 @@ DOSSIER_ONLINE_ONLY = frozenset({
     "asoud_erp.api.v1.party.save_party_related",
     "asoud_erp.api.v1.party.set_party_status",
     "asoud_erp.api.v1.party.disable_party",
+    "asoud_erp.api.v1.correspondence.save_correspondence",
+    "asoud_erp.api.v1.correspondence.mark_correspondence_read",
+    "asoud_erp.api.v1.correspondence.archive_correspondence",
+    "asoud_erp.api.v1.correspondence.reply_correspondence",
+    "asoud_erp.api.v1.directives.mark_directive_read",
+    "asoud_erp.api.v1.directives.archive_directive",
+    "asoud_erp.api.v1.directives.discard_directive_draft",
+    # CalendarRepository owns personal retries; never send a second mutation queue.
+    "asoud_erp.api.v1.calendar.save_personal",
+    "asoud_erp.api.v1.calendar.save_holiday",
+    "asoud_erp.api.v1.calendar.save_work_holiday",
+    "asoud_erp.api.v1.calendar.import_official",
     "asoud_erp.api.v1.personnel_file.update_announcement",
     "asoud_erp.api.v1.personnel_file.mark_announcement_read",
     "asoud_erp.api.v1.workflow_runtime.mark_all_workflow_notifications_read",
@@ -98,7 +110,7 @@ def is_queued_mutation(method: str) -> bool:
     This is the exact behaviour of the previous ``sync._is_mutation``: a write-verb
     prefix, or one of the exact names in :data:`QUEUED_EXACT`.
     """
-    if method.startswith('asoud_erp.api.v1.hr_operations.'):
+    if method.startswith(('asoud_erp.api.v1.hr_operations.', 'asoud_erp.api.v1.secretariat_correspondence.')):
         return False
     if method.startswith(tuple('asoud_erp.api.v1.' + module + '.' for module in
                                ('access_profiles', 'role_management', 'role_access', 'user_access'))):
@@ -171,6 +183,10 @@ def _matches_read_rule(method: str) -> bool:
 # nor a read rule. Each entry is the *semantic* kind, with a one-line reason.
 # --------------------------------------------------------------------------- #
 EXACT: dict[str, str] = {
+    'asoud_erp.api.v1.correspondence.reply_correspondence': 'write',
+    'asoud_erp.api.v1.secretariat_correspondence.register_letter': 'write',
+    'asoud_erp.api.v1.secretariat_correspondence.record_delivery': 'write',
+    'asoud_erp.api.v1.secretariat_correspondence.void_letter': 'write',
     "asoud_erp.api.v1.payroll.change_salary_record_state": "write",
     "asoud_erp.api.v1.workflow_operations.get_receipt": "read",
     "asoud_erp.api.v1.workflow_versions.get_versions": "read",
@@ -194,6 +210,7 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.directives.review": "write",
     "asoud_erp.api.v1.directives.transfer": "write",
     "asoud_erp.api.v1.directives.close": "write",
+    "asoud_erp.api.v1.directives.discard_directive_draft": "write",
     "asoud_erp.api.v1.setup.set_default_office": "write",
     "asoud_erp.api.v1.workflow_request.void_native_document": "write",
     "asoud_erp.api.v1.workflow_request.reissue_native_document": "write",
@@ -301,6 +318,7 @@ def classify(method: str) -> str:
 _EFFECTFUL_PREFIXES: tuple[str, ...] = ("submit_", "cancel_", "void_", "approve_", "reject_", "delete_")
 _EFFECTFUL_EXACT: frozenset[str] = frozenset(
     {
+        "asoud_erp.api.v1.calendar.save_work_holiday",
         "asoud_erp.api.v1.payroll.change_salary_record_state",
         "asoud_erp.api.v1.hr_operations.save_exit",
         "asoud_erp.api.v1.hr_operations.create_shift_assignment",

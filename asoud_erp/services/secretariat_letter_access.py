@@ -1,0 +1,153 @@
+"""Formal-letter boundaries over the existing communication and action grants."""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+import frappe
+
+from asoud_erp.services.communication_access import COMMUNICATION, DENIED, active_user, office
+from asoud_erp.services.office_permission_scope import has_action_permission, has_grant
+from asoud_erp.services.request_access import company_access
+from asoud_erp.services.system_admin import is_system_admin
+
+TABLE = '`tabASOUD Internal Communication`'
+DIRECTIONS = ('Incoming', 'Outgoing')
+ACTIONS = frozenset('secretariat.' + key for key in (
+    'registration.read', 'correspondence.read', 'attachments.read',
+    'correspondence.confidential.read', 'registration.incoming', 'registration.outgoing',
+    'correspondence.route', 'delivery.receive', 'delivery.send', 'registration.void',
+    'correspondence.archive', 'correspondence.history.read', 'correspondence.report',
+))
+_writing = ContextVar('asoud_formal_letter_write', default=None)
+
+
+def ready():
+    return frappe.db.has_column(COMMUNICATION, 'letter_direction')
+
+
+def formal(doc):
+    return doc and doc.get('letter_direction') in DIRECTIONS
+
+
+def allowed(company, action, user=None):
+    user = user or frappe.session.user
+    return bool(ready() and active_user(user) and office(user, confidential=True) == company
+        and company_access(company, user) and has_grant(user, company, COMMUNICATION, 'read')
+        and has_action_permission(user, company, 'secretariat.' + action))
+
+
+def require(company, action, user=None):
+    if not allowed(company, action, user):
+        frappe.throw(DENIED, frappe.PermissionError)
+
+
+def readable(doc, user=None, content=True):
+    return bool(formal(doc) and allowed(doc.company, 'registration.read', user)
+        and (not content or allowed(doc.company, 'correspondence.read', user))
+        and (not doc.confidential or allowed(doc.company, 'correspondence.confidential.read', user)))
+
+
+def require_member(doc, user=None):
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    user = user or frappe.session.user
+    if is_system_admin(user):
+        return
+    employees = frappe.db.sql(
+        "SELECT e.name FROM `tabASOUD Secretariat Member` m JOIN `tabEmployee` e ON e.name=m.employee "
+        "WHERE m.secretariat=%s AND m.status='Active' AND e.company=%s AND e.user_id=%s AND e.status='Active'",
+        (doc.secretariat, doc.company, user), pluck=True)
+    if not set(employees) - ended_employees(doc.company, employees):
+        frappe.throw('عضویت فعال و صلاحیت اقدام در این دبیرخانه احراز نشد.', frappe.PermissionError)
+
+
+def operation(doc, action, user=None):
+    require(doc.company, action, user)
+    if not readable(doc, user):
+        frappe.throw(DENIED, frappe.PermissionError)
+    require_member(doc, user)
+    if not frappe.db.exists('ASOUD Secretariat', {'name': doc.secretariat, 'company': doc.company, 'active': 1}):
+        frappe.throw('دبیرخانه غیرفعال یا خارج از دفتر جاری است.')
+
+
+def query(user=None, content=True):
+    user = user or frappe.session.user
+    company = office(user, confidential=True)
+    if not company or not allowed(company, 'registration.read', user) or (
+            content and not allowed(company, 'correspondence.read', user)):
+        return '1=0'
+    confidential = '' if allowed(company, 'correspondence.confidential.read', user) else f' AND {TABLE}.confidential=0'
+    return (f"({TABLE}.company={frappe.db.escape(company)} AND {TABLE}.letter_direction IN ('Incoming','Outgoing')"
+            + confidential + ')')
+
+
+@contextmanager
+def writing(doc):
+    token = _writing.set(doc)
+    try:
+        yield
+    finally:
+        _writing.reset(token)
+
+
+def guard(doc, previous, action):
+    if action == 'delete' or _writing.get() is not doc:
+        frappe.throw('تغییر نامه رسمی فقط از عملیات مجاز دبیرخانه انجام می‌شود.', frappe.PermissionError)
+    if previous and (doc.company != previous.company or doc.sender != previous.sender
+                     or doc.letter_direction != previous.letter_direction):
+        frappe.throw(DENIED, frappe.PermissionError)
+    if previous and previous.get('official_number'):
+        immutable = ('official_number', 'registration_year', 'registered_on', 'registered_by',
+                     'letter_register', 'secretariat', 'letter_unit', 'subject', 'content', 'party_type',
+                     'party_name', 'reference_number', 'reference_date', 'confidential', 'priority')
+        if any(doc.get(field) != previous.get(field) for field in immutable):
+            frappe.throw('اطلاعات ثبت قطعی قابل بازنویسی نیست.')
+
+
+def workflow_source(doc):
+    instance = doc if doc.doctype == 'ASOUD Workflow Instance' else (
+        frappe.get_doc('ASOUD Workflow Instance', doc.workflow_instance) if doc.get('workflow_instance') else None)
+    if not instance or instance.reference_doctype != COMMUNICATION or not instance.reference_name:
+        return None, None
+    source = frappe.get_doc(COMMUNICATION, instance.reference_name)
+    return (source, instance) if formal(source) else (None, None)
+
+
+def workflow_permission(doc, user, raw=False):
+    source, instance = workflow_source(doc)
+    if source is None:
+        return None
+    from asoud_erp.services import request_access, request_access_policy
+
+    levels = (request_access_policy.FULL,) if raw else (request_access_policy.FULL, request_access_policy.MASKED)
+    return readable(source, user) and request_access.instance_level(instance, user, raw=raw) in levels
+
+
+def workflow_clause(user):
+    if not ready():
+        return '1=1'
+    from asoud_erp.services.request_access import unlinked_instance_query
+
+    instance = '`tabASOUD Workflow Instance`'
+    return (f"({instance}.reference_doctype!='{COMMUNICATION}' OR {instance}.reference_name NOT IN "
+        f"(SELECT name FROM {TABLE} WHERE letter_direction IN ('Incoming','Outgoing')) OR "
+        f"({instance}.reference_name IN (SELECT name FROM {TABLE} WHERE {query(user)}) "
+        f"AND ({unlinked_instance_query(user)})))")
+
+
+def check_task_actor(task):
+    source, instance = workflow_source(task)
+    if source:
+        operation(source, 'correspondence.route')
+        if source.letter_state in ('Voided', 'Archived'):
+            frappe.throw('این نامه دیگر قابل اقدام نیست.')
+        from asoud_erp.services.workflow_graph_snapshot import require_stage
+
+        if source.sender == frappe.session.user and require_stage(instance, task.workflow_stage).stage_type == 'Approval':
+            frappe.throw('تأیید نامه توسط ایجادکننده آن مجاز نیست.', frappe.PermissionError)
+
+
+def file_access(file, source, user):
+    return readable(source, user) and allowed(source.company, 'attachments.read', user) and (
+        file.owner == user or bool(frappe.db.exists('DocShare', {
+            'share_doctype': 'File', 'share_name': file.name, 'user': user, 'read': 1, 'everyone': 0})))

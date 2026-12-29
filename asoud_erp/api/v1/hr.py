@@ -66,8 +66,8 @@ def _unread_dashboard(user, company=None):
     return _notifications(user, count=True), pending, received
 
 
-@frappe.whitelist()
-def get_dashboard(company: str | None = None):
+def _dashboard_context(company):
+    """Resolve the same office-scoped entry policy for the HR hub and its navigation."""
     from asoud_erp.api.v1.personnel import _manager
     from asoud_erp.services.form_execution.exit import live_employee_links
     from asoud_erp.services.office_permission_scope import hr_subject_access, managed, native_roles
@@ -98,13 +98,34 @@ def get_dashboard(company: str | None = None):
     from asoud_erp.services.hr_operations import access as operations_access
 
     access.update(operations_access(selected_company))
+    from asoud_erp.services.hr_operations import can as native_can
+
+    represented = bool(getattr(frappe.local, "asoud_personnel_representation", None))
+    access["hr.work_calendar"] = not represented and native_can(selected_company, "Holiday List")
+    access["hr.management_reports"] = not represented and can_manage and native_can(selected_company, "Employee")
     manager_access = can_manage or access['organization'] or any(access.get(key) for key in (
-        'hr.shifts', 'hr.leave_balances', 'hr.checkin_reviews', 'hr.report_reviews'))
-    if len(rows) != 1 and not manager_access:
-        frappe.throw('رابطهٔ استخدامی فعال و یکتایی در این دفتر یافت نشد؛ انتخاب دفتر یا پرونده را بررسی کنید.')
+        'hr.shifts', 'hr.leave_balances', 'hr.checkin_reviews', 'hr.report_reviews', 'hr.work_calendar'))
     employee = frappe.get_doc('Employee', rows[0].name) if len(rows) == 1 else None
     if employee:
         employee.check_permission('read')
+    allowed = employee is not None or manager_access
+    return selected_company, rows, roles, access, manager_access, employee, allowed
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_navigation_access(company: str):
+    if not isinstance(company, str) or not company.strip():
+        frappe.throw('برای مشاهدهٔ منابع انسانی، دفتر معتبر را انتخاب کنید.')
+    selected_company, *_, allowed = _dashboard_context(company)
+    return success({'company': selected_company, 'allowed': allowed})
+
+
+@frappe.whitelist()
+def get_dashboard(company: str | None = None):
+    selected_company, rows, roles, access, manager_access, employee, allowed = _dashboard_context(company)
+    if not allowed:
+        frappe.throw('رابطهٔ استخدامی فعال و یکتایی در این دفتر یافت نشد؛ انتخاب دفتر یا پرونده را بررسی کنید.')
+    user = frappe.session.user
     today_report = frappe.db.get_value('ASOUD Work Report', {'company': selected_company, 'employee': employee.name,
         'report_date': nowdate()}, ['name', 'status'], as_dict=True) if employee else None
     unread, pending, received = _unread_dashboard(user, selected_company)
@@ -298,6 +319,8 @@ def list_communications(box: str = "inbox", limit_start: int = 0, limit_page_len
         mailbox = ("EXISTS (SELECT 1 FROM `tabASOUD Communication Recipient` r WHERE r.parent=m.name "
                    "AND r.parenttype='ASOUD Internal Communication' AND r.parentfield='recipients' AND r.user=%(actor)s)")
     where = communication_query(user).replace("`tabASOUD Internal Communication`.", "m.")
+    if frappe.db.has_column('ASOUD Internal Communication', 'letter_direction'):
+        where = f"({where}) AND COALESCE(m.letter_direction,'')=''"
     return success(frappe.db.sql(
         "SELECT m.name,m.subject,m.sender,m.communication_type,m.priority,m.confidential,m.due_date,m.status,m.modified "
         "FROM `tabASOUD Internal Communication` m WHERE " + mailbox + " AND " + where

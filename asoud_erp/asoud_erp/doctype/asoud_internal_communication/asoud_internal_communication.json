@@ -1,6 +1,6 @@
 {
   "doctype":"DocType","name":"ASOUD Internal Communication","module":"ASOUD ERP","autoname":"format:HR-COM-{YYYY}-{#####}","track_changes":1,
-  "field_order":["company","sender","communication_type","subject","content","priority","confidential","due_date","reminder_at","status","recipients","directive_version","primary_executor","allow_transfer","issued_on","closed_on","workflow_instance"],
+  "field_order":["company","sender","communication_type","subject","content","priority","confidential","due_date","reminder_at","status","recipients","directive_version","primary_executor","allow_transfer","issued_on","closed_on","workflow_instance","letter_direction","secretariat","letter_register","letter_unit","letter_state","party_type","party_name","reference_number","reference_date","received_on","official_number","registration_year","registered_on","registered_by","delivery_status","delivered_on","void_reason","reply_to","directive_discarded"],
   "fields":[
     {"fieldname":"company","label":"Company","fieldtype":"Link","options":"Company","reqd":1,"in_list_view":1},
     {"fieldname":"sender","label":"Sender","fieldtype":"Link","options":"User","reqd":1,"in_list_view":1},
@@ -18,7 +18,26 @@
     {"fieldname":"allow_transfer","label":"Allow Transfer","fieldtype":"Check","read_only":1},
     {"fieldname":"issued_on","label":"Issued On","fieldtype":"Datetime","read_only":1},
     {"fieldname":"closed_on","label":"Closed On","fieldtype":"Datetime","read_only":1},
-    {"fieldname":"workflow_instance","label":"Workflow Instance","fieldtype":"Link","options":"ASOUD Workflow Instance","read_only":1}
+    {"fieldname":"workflow_instance","label":"Workflow Instance","fieldtype":"Link","options":"ASOUD Workflow Instance","read_only":1},
+    {"fieldname":"letter_direction","label":"Letter Direction","fieldtype":"Select","options":"\nIncoming\nOutgoing","read_only":1},
+    {"fieldname":"secretariat","label":"Secretariat","fieldtype":"Link","options":"ASOUD Secretariat","read_only":1},
+    {"fieldname":"letter_register","label":"Register","fieldtype":"Link","options":"ASOUD Secretariat Register","read_only":1},
+    {"fieldname":"letter_unit","label":"Responsible Unit","fieldtype":"Link","options":"Department","read_only":1},
+    {"fieldname":"letter_state","label":"Registration State","fieldtype":"Select","options":"\nDraft\nReview\nApproved\nRegistered\nVoided\nArchived","read_only":1},
+    {"fieldname":"party_type","label":"Party Type","fieldtype":"Select","options":"\nCustomer\nSupplier\nContact","read_only":1},
+    {"fieldname":"party_name","label":"Party","fieldtype":"Dynamic Link","options":"party_type","read_only":1},
+    {"fieldname":"reference_number","label":"Reference Number","fieldtype":"Data","read_only":1},
+    {"fieldname":"reference_date","label":"Reference Date","fieldtype":"Date","read_only":1},
+    {"fieldname":"received_on","label":"Received On","fieldtype":"Datetime","read_only":1},
+    {"fieldname":"official_number","label":"Official Number","fieldtype":"Data","read_only":1,"no_copy":1},
+    {"fieldname":"registration_year","label":"Registration Year","fieldtype":"Int","read_only":1,"no_copy":1},
+    {"fieldname":"registered_on","label":"Registered On","fieldtype":"Datetime","read_only":1,"no_copy":1},
+    {"fieldname":"registered_by","label":"Registered By","fieldtype":"Link","options":"User","read_only":1,"no_copy":1},
+    {"fieldname":"delivery_status","label":"Delivery Status","fieldtype":"Select","options":"\nPending\nSent\nReceived\nFailed","read_only":1},
+    {"fieldname":"delivered_on","label":"Delivered On","fieldtype":"Datetime","read_only":1},
+    {"fieldname":"void_reason","label":"Void Reason","fieldtype":"Small Text","read_only":1},
+    {"fieldname":"reply_to","label":"Reply To","fieldtype":"Link","options":"ASOUD Internal Communication","read_only":1}
+    ,{"fieldname":"directive_discarded","label":"Discarded Directive Draft","fieldtype":"Check","read_only":1,"default":0}
   ],
   "permissions":[
     {"role":"Employee","read":1,"create":1,"write":1},

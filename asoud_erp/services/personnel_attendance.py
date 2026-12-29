@@ -192,7 +192,7 @@ def work_reports(company, employees, first, last):
         summarize,
         timestamp_work_date,
     )
-    from asoud_erp.services.employee_schedule import covers
+    from asoud_erp.services.employee_schedule import covers, holiday_for_day
     from asoud_erp.services.employment_periods import employee_periods
     from asoud_erp.services.form_execution.exit import ended_employees
     from asoud_erp.services.personnel_file import ATTENDANCE_LABELS, LOG_TYPE_LABELS
@@ -241,7 +241,9 @@ def work_reports(company, employees, first, last):
     default_holiday = frappe.db.get_value('Company', company, 'default_holiday_list')
     lists = {e.holiday_list for e in employees} | {s.holiday_list for s in shifts.values()} | {default_holiday}
     lists -= {None, ''}
-    calendar_ranges = {r.name: r for r in frappe.get_all('Holiday List',
+    calendar_ranges = {r.name: {"from_date": getdate(r.from_date) if r.from_date else None,
+                                "to_date": getdate(r.to_date) if r.to_date else None}
+                       for r in frappe.get_all('Holiday List',
         filters={'name': ['in', sorted(lists)]}, fields=['name', 'from_date', 'to_date'],
         limit_page_length=0)} if lists else {}
     holidays = {(r.parent, getdate(r.holiday_date)) for r in frappe.get_all('Holiday',
@@ -333,11 +335,8 @@ def work_reports(company, employees, first, last):
             if len(active) > 1 or len(native) > 1:
                 issues.append('تداخل شیفت یا چند رکورد حضور در یک روز نیازمند بررسی است.')
             required, window = None, None
-            holiday_list = (shift and shift.holiday_list) or employee.holiday_list or default_holiday
-            calendar = calendar_ranges.get(holiday_list)
-            calendar_known = bool(calendar and calendar.from_date and calendar.to_date
-                and getdate(calendar.from_date) <= current <= getdate(calendar.to_date))
-            holiday = calendar_known and (holiday_list, current) in holidays
+            _, calendar_known, holiday = holiday_for_day(
+                current, shift, employee.holiday_list, default_holiday, calendar_ranges, holidays)
             if shift and shift.start_time is not None and shift.end_time is not None and len(active) <= 1:
                 start, end = clock_minutes(shift.start_time), clock_minutes(shift.end_time)
                 if end < start:

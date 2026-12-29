@@ -25,6 +25,11 @@ def operational(company, action):
     """Resolve live form identity; syntax alone never authorizes an action."""
     import frappe
 
+    if action.startswith('secretariat.'):
+        from asoud_erp.services.secretariat_letter_access import ACTIONS, ready
+
+        return action in ACTIONS and ready() and bool(frappe.db.exists(
+            'ASOUD Company Setup', {'name': company, 'office_saved': 1}))
     match = FORM_ACTION.fullmatch(action)
     if not match or not frappe.db.has_column('ASOUD Form', 'explicit_access'):
         return False

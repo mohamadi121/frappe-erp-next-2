@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+- HR navigation: expose only the existing office-scoped HR dashboard entry decision, without personal data or dashboard counts. No new permission, migration or ERPNext core change; deploy with the paired Flutter change. Local tests and CI were not run.
+
+- HR: align effective work-day display with native holiday-list precedence, expose scoped future holiday maintenance and existing-data management reports. No core or schema changes; local tests and CI were not run.
+
+- Secretariat formal letters reuse Internal Communication, native workflow snapshots,
+  private File, Comment/Version and request receipts. Add atomic official numbering,
+  approval-gated outgoing registration, delivery evidence, void/archive, paged
+  search/reports, scoped metrics, inert print and formula-safe CSV. Internal letters
+  gain immutable replies/history. Deploy with `bench migrate` for additive letter
+  fields and numbering/list indexes, then the paired Flutter branch. No local
+  tests, lint, analysis or builds ran; regression cases are authored only. Existing
+  integration/HTTP suites contain the additions; CI configuration is unchanged.
+
+- Internal correspondence: add scoped paged mailboxes, revision-checked drafts,
+  idempotent confirmed sending, To/CC recipients, personal read state and archive
+  using existing native models. Prevent sent-content rewrites, forged read state
+  and deletion. Block secretariat/register deactivation while active/running links
+  depend on them, and parent deactivation while registers remain active. Batch
+  candidate eligibility before paging. No schema migration; tests authored for
+  CI, not run locally. Formal registration is covered by the entry above.
+- Directives: add structured progress/obstacles/next steps, separate read receipts,
+  controlled draft discard and explicit archive, confidential draft editing and
+  paged eligible recipient lookup. Native Task/ToDo lists and status changes now
+  keep assignees inside their company and enforce active employment/scoped grants.
+  Deploy with `bench migrate` for Internal Communication.directive_discarded,
+  then deploy the paired Flutter client. Local tests, lint, analysis, builds and
+  E2E were not run by explicit user instruction. No CI configuration was changed.
+
+- Directives: require the exact saved revision before issue; retain it in retry receipts.
+  Separate executor deadlines from new review/close tasks, create authorized notices
+  independently of office selection, and mark reminders only after insertion.
+  Enforce native office grants and ended-employment checks, protect raw audit/share
+  routes, validate attachment content, and return timezone-qualified reminder times.
+  `archived` now means Archived only. Deploy with the paired Flutter change; older
+  clients cannot issue without a revision. No schema migration. Local tests were
+  not run by user instruction; authored regressions await automatic CI.
+
+- Calendar: enforce selected-office scope and native Holiday List management grants, protect private Event bindings, isolate source failures, project approved leave, filter task deadlines before paging, persist mutation receipts, validate malformed input, and preview official imports with revision-checked removal and audit. New calendar API documentation and regression cases are included. No schema migration; restart workers/clear hook cache when deploying. Local tests/build/analyzers were not run by request. See `docs/reports/calendar-audit-followup-2026-12-29.md` for remaining policy and integration work.
+
 - HR review: align report-list ownership with detail/edit authorization, recheck report ownership after locking, and derive exit action eligibility from the complete office-local set without displaying restricted interviews.
 
 - HR: correct independent exit drafts with optimistic date checks and audited cancellation/restoration; exclude ended employment from shift assignment; scope and page own work reports, return all eligible review statuses, and include hourly leave history without duplicating native daily applications. No schema migration.

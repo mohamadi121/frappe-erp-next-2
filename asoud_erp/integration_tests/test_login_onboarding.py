@@ -737,6 +737,7 @@ class TestAdminCanDirectAndReport(LoginOnboardingBase):
     def test_admin_without_personnel_file_issues_a_directive(self):
         self.assertFalse(frappe.db.exists("Employee", {"user_id": ADMIN}))
         self.login(ADMIN)
+        frappe.defaults.set_user_default('company', self.company, user=ADMIN)
         options = directives.options(company=self.company)["data"]
         self.assertIn(EMPLOYEE_USER, [p["id"] for p in options["people"]])
         self.assertIn("issue", options["allowed_actions"])
@@ -744,7 +745,7 @@ class TestAdminCanDirectAndReport(LoginOnboardingBase):
             "subject": "دستور مدیر کل", "body": "انجام شود", "priority": "High",
             "due_date": str(add_days(nowdate(), 5)), "allow_transfer": True,
             "executor_ids": [EMPLOYEE_USER], "primary_id": EMPLOYEE_USER})["data"]
-        issued = directives.issue(company=self.company, directive=draft["id"], request_key="adm-issue-" + "2" * 20)["data"]
+        issued = directives.issue(company=self.company, directive=draft["id"], version=draft["version"], request_key="adm-issue-" + "2" * 20)["data"]
         self.assertEqual(issued["id"], draft["id"])
         view = directives.get_directive(company=self.company, directive=draft["id"])["data"]
         self.assertEqual(view["current_user_id"], ADMIN)

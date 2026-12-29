@@ -486,6 +486,7 @@ def _workflow_read_base(doc, user, permission_type, raw=False):
     request doc when the instance references one (else None).
     """
     from asoud_erp.services.directive_access import workflow_permission
+    from asoud_erp.services.secretariat_letter_access import workflow_permission as letter_permission
     from asoud_erp.services.workflow_secretariat_members import read_denied
 
     if doc.get('workflow_instance') or doc.doctype == 'ASOUD Workflow Instance':
@@ -493,6 +494,9 @@ def _workflow_read_base(doc, user, permission_type, raw=False):
             return False, None
 
     result = workflow_permission(doc, user, permission_type)
+    if result is not None:
+        return result, None
+    result = letter_permission(doc, user, raw=raw)
     if result is not None:
         return result, None
     instance = doc if doc.doctype == "ASOUD Workflow Instance" else frappe.get_doc(
@@ -650,6 +654,7 @@ def task_document_permission(doc, user=None, permission_type=None, ptype=None):
 def _instance_scope(user):
     """The raw instance scope, shared with the share guard so the guard cannot recurse."""
     from asoud_erp.services.directive_access import instance_clause
+    from asoud_erp.services.secretariat_letter_access import workflow_clause
     from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
     from asoud_erp.services.workflow_submission_source import instance_clause as submitted_clause
     reference = "COALESCE(`tabASOUD Workflow Instance`.`reference_doctype`, '')"
@@ -658,7 +663,7 @@ def _instance_scope(user):
         + request_query(user) + ")) OR " + reference + " IN ('ASOUD Form Entry', 'ASOUD Internal Communication')"
         " OR (" + reference + " NOT IN ('ASOUD Workflow Request', 'ASOUD Form Entry', 'ASOUD Internal Communication')"
         " AND " + unlinked_instance_query(user) + ")) AND (" + instance_clause(user) + ") AND ("
-        + submitted_clause(user) + ") AND (" + guarded_instance_clause() + ")")
+        + submitted_clause(user) + ") AND (" + guarded_instance_clause() + ") AND (" + workflow_clause(user) + ")")
 
 
 def _shared_form_entry_rows_outside_scope(user, doctype):

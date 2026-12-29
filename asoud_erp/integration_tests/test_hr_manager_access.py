@@ -324,6 +324,8 @@ class TestHrManagerAccess(APITestCase):
         # Administrator has System Manager and no linked Employee
         frappe.set_user("Administrator")
         self.assertIsNone(frappe.db.get_value("Employee", {"user_id": "Administrator", "status": "Active"}))
+        self.assertEqual(hr.get_navigation_access(company=self.first)["data"],
+                         {"company": self.first, "allowed": True})
         res_admin = hr.get_dashboard(company=self.first)
         self.assertTrue(res_admin["data"].get("manager_access"))
         self.assertIsNone(res_admin["data"]["employee"])
@@ -348,8 +350,19 @@ class TestHrManagerAccess(APITestCase):
                         "for_value": self.first, "apply_to_all_doctypes": 1}).insert()
         try:
             frappe.set_user(no_record_user)
+            self.assertEqual(hr.get_navigation_access(company=self.first)["data"],
+                             {"company": self.first, "allowed": False})
             with self.assertRaises(frappe.ValidationError):
                 hr.get_dashboard(company=self.first)
         finally:
             frappe.set_user("Administrator")
             frappe.delete_doc("User", no_record_user, ignore_permissions=True)
+
+    def test_hr_navigation_respects_office_scope(self):
+        frappe.set_user(HR_MANAGER_USER)
+        self.assertEqual(hr.get_navigation_access(company=self.first)["data"],
+                         {"company": self.first, "allowed": True})
+        with self.assertRaises(frappe.PermissionError):
+            hr.get_navigation_access(company=self.second)
+        with self.assertRaises(frappe.ValidationError):
+            hr.get_navigation_access(company="")

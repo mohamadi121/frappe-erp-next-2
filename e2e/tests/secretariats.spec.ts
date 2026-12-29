@@ -47,6 +47,28 @@ function fixture(action: string, ...args: string[]) {
   return JSON.parse(line.slice('@@E2E_JSON@@'.length));
 }
 
+test('formal letter reads and writes require explicit office actions over HTTP', async ({ api }) => {
+  test.skip(process.env.E2E_SITE !== 'form-final-20261120.localhost' ||
+    !process.env.E2E_BENCH_PATH?.endsWith('/asoud-routing-test-20261111'), 'Isolated site only.');
+  const { company } = fixture('secretariat-register-fixture', `suffix=-${randomUUID().slice(0, 13)}`);
+  const admin = await api.login('admin'); // Designated administrator needs no Employee.
+  const employee = await api.login('employee');
+  const outsider = await api.login('outsider');
+  await admin.mutate(selectOffice, { company });
+  await employee.mutate(selectOffice, { company });
+  const prefix = 'asoud_erp.api.v1.secretariat_correspondence.';
+  const page = await admin.get<{ items: unknown[]; total: number }>(prefix + 'list_letters', { company });
+  expect(page.status).toBe(200);
+  expect(Array.isArray(page.envelope.data.items)).toBe(true);
+  for (const actor of [employee, outsider]) {
+    expect((await actor.get(prefix + 'list_letters', { company })).status).toBe(403);
+    expect((await actor.get(prefix + 'get_report', { company })).status).toBe(403);
+    expect((await actor.post(prefix + 'register_letter', {
+      company, name: randomUUID(), revision: 'stale', request_key: randomUUID(),
+    })).status).toBe(403);
+  }
+});
+
 test('HTTP correspondence record and private download require independent access', async ({ api }) => {
   test.skip(process.env.E2E_SITE !== 'form-final-20261120.localhost' ||
     !process.env.E2E_BENCH_PATH?.endsWith('/asoud-routing-test-20261111'),

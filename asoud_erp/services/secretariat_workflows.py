@@ -156,10 +156,12 @@ def _register_rows(parent):
 def _stage_row(row, parent, registers):
     link = _link(row)
     own = link if link.get('secretariat') == parent.name else None
+    register_id = own.get('register') if own else None
+    register_id = register_id if isinstance(register_id, str) else None
     return dict(id=row.name, title=row.stage_title, selectable=_eligible(row) and (not link or bool(own)),
                 occupied=bool(link and not own), direction=own and own.get('direction'),
-                policy=own and own.get('policy'), register_id=own and own.get('register'),
-                register=own and registers.get(own.get('register')),
+                policy=own and own.get('policy'), register_id=register_id,
+                register=registers.get(register_id),
                 state='Draft' if own else None)
 
 
@@ -186,28 +188,21 @@ def linked_workflow_count(parent):
     if not frappe.has_permission(DEFINITION, "read") or not has_grant(
             frappe.session.user, parent.company, DEFINITION, "read"):
         return None
-    definitions = [doc.name for doc in _definitions(parent)]
-    if not definitions:
-        return 0
-    stages = frappe.get_list(STAGE, filters={"workflow_definition": ["in", definitions]},
-                            fields=["workflow_definition", "config_json", "stage_type", "configuration_status"],
-                            limit_page_length=0)
-    registers = _register_rows(parent)
-    linked = set()
-    for stage in stages:
-        link = _link(stage)
-        direction = link.get("direction")
-        if not _eligible(stage) or link.get("secretariat") != parent.name or direction not in DIRECTIONS:
-            continue
-        register_id = link.get("register")
-        if register_id and not isinstance(register_id, str):
-            continue
-        register = registers.get(register_id) if register_id else None
-        if register_id and (not register or register["direction"] != direction
-                            or not register["active"]):
-            continue
-        linked.add(stage.workflow_definition)
-    return len(linked)
+    return len({stage.workflow_definition for stage in _linked_stages(parent, list(_definitions(parent)))})
+
+
+def _linked_stages(parent, definitions):
+    # Keep invalid/disabled destinations visible for correction, just as listing
+    # does. A configured link is not a claim that its runtime is executable.
+    for offset in range(0, len(definitions), 200):
+        names = [doc.name for doc in definitions[offset:offset + 200]]
+        for stage in frappe.get_list(STAGE, filters={'workflow_definition': ['in', names]},
+                fields=['name', 'workflow_definition', 'stage_title', 'stage_type',
+                        'configuration_status', 'config_json', 'modified'],
+                order_by='sequence_no asc,name asc', limit_page_length=0):
+            link = _link(stage)
+            if link.get('secretariat') == parent.name and link.get('direction') in DIRECTIONS:
+                yield stage
 
 
 def listing(company, secretariat_id, search, direction, start):
@@ -218,9 +213,13 @@ def listing(company, secretariat_id, search, direction, start):
     counts = dict(all=0, Incoming=0, Outgoing=0)
     results = []
     registers = _register_rows(parent)
-    for doc in _definitions(parent):
+    definitions = list(_definitions(parent))
+    stages = {}
+    for stage in _linked_stages(parent, definitions):
+        stages.setdefault(stage.workflow_definition, []).append(stage)
+    for doc in definitions:
         workflow = _workflow_row(doc, '' if _may_edit(parent, doc) else 'مجوز ویرایش این فرآیند را ندارید.')
-        for stage in _stages(doc.name):
+        for stage in stages.get(doc.name, []):
             item = _stage_row(stage, parent, registers)
             if item['direction'] not in DIRECTIONS:
                 continue

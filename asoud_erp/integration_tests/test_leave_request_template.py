@@ -161,6 +161,11 @@ class TestLeaveRequestTemplate(TemplateTestCase):
         self.assertEqual(after["leaves_pending"], before["leaves_pending"])  # reservation became a deduction
         self.assertEqual(self.native_remaining(), native_before)  # HRMS does not see it
         self.assertFalse(leave_applications(name))
+        # A future work-holiday change must also recognize a posted hourly debit.
+        from asoud_erp.services.working_calendar import _assert_no_processed
+
+        with self.assertRaisesRegex(frappe.ValidationError, "مرخصی ساعتی"):
+            _assert_no_processed(self.company, frappe.utils.getdate(day))
         # And never twice.
         from asoud_erp.services import request_native_documents as native
 

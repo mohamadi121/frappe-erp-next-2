@@ -16,7 +16,7 @@ RECEIPT_METHODS = (
     'asoud_erp.api.v1.secretariat_registers.save_numbering',
     'secretariat_workflows.save_link', 'workflow.recover_secretariat_task',
 )
-RECEIPT_PREFIXES = ('action-permissions-', 'secretariat-')
+RECEIPT_PREFIXES = ('action-permissions-', 'secretariat-', 'calendar-')
 RECEIPT_METHOD_PREFIXES = ('workflow:', 'forms-xlsx-workflow:')
 DENIED = 'دسترسی به این سابقهٔ فنی مجاز نیست.'
 
