@@ -67,6 +67,9 @@ _RESPONSE_FIELDS = {
         'data': {'is_system_admin': 'boolean; explicit site designation or technical Administrator',
                  'permissions': 'string[]; includes access.scope_checked and authorized site.admin/access.manage/office.create'},
     },
+    'asoud_erp.api.v1.hr.get_navigation_access': {
+        'data': {'company': 'string', 'allowed': 'boolean; same office-scoped entry policy as hr.get_dashboard'},
+    },
     'asoud_erp.api.v1.forms.get_form': {
         'data': {'explicit_access': 'boolean in published schema response',
                  'can_submit': 'boolean in published schema response; additional runtime checks still apply'},

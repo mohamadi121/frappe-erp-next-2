@@ -66,8 +66,8 @@ def _unread_dashboard(user, company=None):
     return _notifications(user, count=True), pending, received
 
 
-@frappe.whitelist()
-def get_dashboard(company: str | None = None):
+def _dashboard_context(company):
+    """Resolve the same office-scoped entry policy for the HR hub and its navigation."""
     from asoud_erp.api.v1.personnel import _manager
     from asoud_erp.services.form_execution.exit import live_employee_links
     from asoud_erp.services.office_permission_scope import hr_subject_access, managed, native_roles
@@ -105,11 +105,27 @@ def get_dashboard(company: str | None = None):
     access["hr.management_reports"] = not represented and can_manage and native_can(selected_company, "Employee")
     manager_access = can_manage or access['organization'] or any(access.get(key) for key in (
         'hr.shifts', 'hr.leave_balances', 'hr.checkin_reviews', 'hr.report_reviews', 'hr.work_calendar'))
-    if len(rows) != 1 and not manager_access:
-        frappe.throw('رابطهٔ استخدامی فعال و یکتایی در این دفتر یافت نشد؛ انتخاب دفتر یا پرونده را بررسی کنید.')
     employee = frappe.get_doc('Employee', rows[0].name) if len(rows) == 1 else None
     if employee:
         employee.check_permission('read')
+    allowed = employee is not None or manager_access
+    return selected_company, rows, roles, access, manager_access, employee, allowed
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_navigation_access(company: str):
+    if not isinstance(company, str) or not company.strip():
+        frappe.throw('برای مشاهدهٔ منابع انسانی، دفتر معتبر را انتخاب کنید.')
+    selected_company, *_, allowed = _dashboard_context(company)
+    return success({'company': selected_company, 'allowed': allowed})
+
+
+@frappe.whitelist()
+def get_dashboard(company: str | None = None):
+    selected_company, rows, roles, access, manager_access, employee, allowed = _dashboard_context(company)
+    if not allowed:
+        frappe.throw('رابطهٔ استخدامی فعال و یکتایی در این دفتر یافت نشد؛ انتخاب دفتر یا پرونده را بررسی کنید.')
+    user = frappe.session.user
     today_report = frappe.db.get_value('ASOUD Work Report', {'company': selected_company, 'employee': employee.name,
         'report_date': nowdate()}, ['name', 'status'], as_dict=True) if employee else None
     unread, pending, received = _unread_dashboard(user, selected_company)

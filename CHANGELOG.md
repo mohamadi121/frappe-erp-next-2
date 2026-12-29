@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- HR navigation: expose only the existing office-scoped HR dashboard entry decision, without personal data or dashboard counts. No new permission, migration or ERPNext core change; deploy with the paired Flutter change. Local tests and CI were not run.
+
 - HR: align effective work-day display with native holiday-list precedence, expose scoped future holiday maintenance and existing-data management reports. No core or schema changes; local tests and CI were not run.
 
 - Secretariat formal letters reuse Internal Communication, native workflow snapshots,
