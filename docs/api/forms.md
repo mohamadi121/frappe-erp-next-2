@@ -320,11 +320,12 @@ The response `data` is a list with one row for every date in the requested page:
 }
 ```
 
-`source` is one of `assignment`, `default`, `holiday`, or `none`. The corresponding
-Persian labels are `تخصیص شیفت`, `شیفت پیش‌فرض`, `تعطیل`, and `بدون برنامه`.
+`source` is one of `assignment`, `attendance`, `default`, `holiday`, `ambiguous`, or `none`.
+The server also returns `calendar_known`, `holiday`, `scheduled_minutes`, `ambiguous`, and `within_employment`.
 `shift_type`, `start_time`, and `end_time` are `null` for a holiday or a day without a
-schedule. Shift Assignment wins over a Holiday List date, and a holiday wins over
-Employee `default_shift`. Time values
+schedule. The recorded native attendance shift (historical), assigned shift and default shift
+resolve the plan; holiday precedence is shift Holiday List, employee Holiday List, company default Holiday List.
+A covered holiday overrides the planned shift; unknown coverage and ambiguous shifts have null scheduled minutes. Time values
 remain raw `HH:MM:SS`; all display labels use the shared Jalali and Persian-digit
 services. `meta` contains `from_date`, `to_date`, `days`, and `max_days: 62`.
 

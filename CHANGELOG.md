@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- HR: align effective work-day display with native holiday-list precedence, expose scoped future holiday maintenance and existing-data management reports. No core or schema changes; local tests and CI were not run.
+
 - Secretariat formal letters reuse Internal Communication, native workflow snapshots,
   private File, Comment/Version and request receipts. Add atomic official numbering,
   approval-gated outgoing registration, delivery evidence, void/archive, paged
