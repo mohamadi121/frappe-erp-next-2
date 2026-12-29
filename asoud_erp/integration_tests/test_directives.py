@@ -255,7 +255,8 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
             frappe.get_doc('Comment', comment.name).check_permission('read')
         with self.assertRaises(frappe.PermissionError):
             frappe.get_doc('Version', version.name).check_permission('read')
-        self.assertNotIn(comment.name, frappe.get_list('Comment', pluck='name'))
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_list('Comment', filters={'name': comment.name}, pluck='name')
         self.assertNotIn(version.name, frappe.get_list('Version', pluck='name'))
         frappe.set_user('Administrator')
         with self.assertRaises(frappe.PermissionError):
