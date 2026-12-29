@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest.mock import patch
 
 import frappe
@@ -93,7 +94,13 @@ class TestPersonnelInsuranceCoverage(fixtures.PersonnelFixture):
         self.assertEqual(ended["coverage"]["coverage_end"], "2026-02-01")
         self.assertTrue(any(row["from_status"] == "Active" and row["to_status"] == "Ended"
                             for row in ended["coverage_history"]))
-        self.assertNotIn("0057", str(ended["coverage_history"]))
+        # A timestamp's microseconds can contain the insurance number by chance.
+        # Check the complete public shape and status values instead of substrings.
+        for row in ended["coverage_history"]:
+            self.assertEqual(set(row), {"date", "from_status", "to_status"})
+            datetime.fromisoformat(row["date"])
+            self.assertIn(row["from_status"], (None, "Active", "Suspended", "Ended"))
+            self.assertIn(row["to_status"], (None, "Active", "Suspended", "Ended"))
 
     def test_shared_workplace_precedence_never_copies_codes_to_employee(self):
         branch = frappe.get_doc({"doctype": "Branch", "branch": frappe.generate_hash(length=14),

@@ -23,6 +23,23 @@ class ASOUDFloatingDetail(Document):
         if self.linked_document and not self.linked_doctype:
             frappe.throw(_("Linked DocType is required when a linked document is selected"))
         before = self.get_doc_before_save()
+        if not before or before.detail_group != self.detail_group:
+            group = frappe.get_doc("ASOUD Detail Group", self.detail_group)
+            if group.disabled or frappe.db.exists("ASOUD Detail Group", {"parent_group": group.name, "disabled": 0}):
+                frappe.throw("برای تخصیص کد، گروه تفصیلی فعال بدون زیرگروه انتخاب کنید.")
+            if not self.flags.ignore_permissions:
+                group.check_permission("read")
+        if self.linked_doctype == person_identity.PARTY and (not before or (
+            before.linked_doctype, before.linked_document
+        ) != (self.linked_doctype, self.linked_document)):
+            target = frappe.get_doc(person_identity.PARTY, self.linked_document)
+            require_company(target.company)
+            if target.disabled:
+                frappe.throw("اتصال کد جدید به شخص غیرفعال مجاز نیست.")
+            if not self.flags.ignore_permissions:
+                from asoud_erp.services.party_directory import is_registration
+
+                target.check_permission("create" if is_registration(target) else "write")
         if before and _individual(before.linked_doctype, before.linked_document):
             require_company(frappe.db.get_value(person_identity.PARTY, before.linked_document, "company"))
             if any(before.get(field) != self.get(field)

@@ -19,6 +19,7 @@
     "alias_name",
     "manager_name",
     "national_id",
+    "foreign_identifier",
     "registration_number",
     "economic_code",
     "birth_date",
@@ -302,6 +303,7 @@
       "label": "Birth Certificate Issue Place",
       "fieldtype": "Data"
     },
+    {"fieldname": "foreign_identifier", "label": "Foreign Identifier", "fieldtype": "Data", "length": 50},
     {"fieldname": "nationality", "label": "Nationality", "fieldtype": "Link", "options": "Country"},
     {"fieldname": "marital_status", "label": "Marital Status", "fieldtype": "Data", "permlevel": 1},
     {"fieldname": "blood_group", "label": "Blood Group", "fieldtype": "Data", "permlevel": 1},

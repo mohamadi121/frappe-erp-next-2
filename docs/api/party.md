@@ -76,6 +76,14 @@ Company User Permission apply as well.
   `chart_jobs_unlinked`, `employment_type_labels`; its department list includes
   group units that have positions.
 
+## Current directory contract
+
+The paired completion release is specified in [parties-completion.md](parties-completion.md).
+That contract supersedes the older deferred-scope notes below where they conflict:
+current individual identity/code behavior follows `person_identity.md`, edits require
+`revision`, and status changes require `reason` and `revision`. Legacy response
+envelopes remain; the new directory uses the paged endpoint and explicit actions.
+
 ## Listing
 
 `company` is **required** on `list_parties` and is checked with

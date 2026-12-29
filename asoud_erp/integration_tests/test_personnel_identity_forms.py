@@ -71,6 +71,8 @@ class TestPersonnelIdentityForms(APITestCase):
         frappe.set_user(PERSONNEL_USER)
         payload = {"company": self.company, "party_type": "Individual", "roles": ["Employee"],
                    "display_name": self.display, **values}
+        if payload.get("name") and "revision" not in payload:
+            payload["revision"] = party.profile_revision(frappe.get_doc(PARTY, payload["name"]))
         return party.save_party(**payload)["data"]
 
     def listed(self, name: str) -> dict:

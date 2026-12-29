@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Parties: native record permissions now precede directory count/paging; exact detail reads, action grants, required edit revisions, organization create receipts, scoped status changes, native contacts/addresses/bank accounts/categories, and bounded workbook preview/import/export are available. Finance fields remain outside general caches and unauthorized responses. Deploy with the paired Flutter change and run `bench --site <site> migrate`: the additive `foreign_identifier` field, company/country/foreign-ID uniqueness, financial permlevels and directory/detail indexes are installed by `v0_22.party_finance_scope`. No historical identity/company backfill. Legacy edits without revisions and keyless disabling now fail explicitly. See [P01–P23 delivery record](docs/parties-delivery-2026-12-29.md) for limitations. No local tests, lint, analysis or build were run; CI configuration was not changed.
+
 - HR navigation: expose only the existing office-scoped HR dashboard entry decision, without personal data or dashboard counts. No new permission, migration or ERPNext core change; deploy with the paired Flutter change. Local tests and CI were not run.
 
 - HR: align effective work-day display with native holiday-list precedence, expose scoped future holiday maintenance and existing-data management reports. No core or schema changes; local tests and CI were not run.

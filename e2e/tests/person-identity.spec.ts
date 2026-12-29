@@ -7,6 +7,29 @@ const save = 'asoud_erp.api.v1.party.save_party';
 const review = 'asoud_erp.api.v1.party.review_person_identity';
 const reviewOptions = 'asoud_erp.api.v1.party.get_identity_review_options';
 
+test('party directory authorizes pages, exact records and workbook export', async ({ api }) => {
+  const { company, second_company } = loadState();
+  const admin = await api.login('admin'); // office administrator without an Employee
+  const employee = await api.login('employee');
+  const accounts = await api.login('accounts');
+  const page = 'asoud_erp.api.v1.party.get_party_page';
+  const detail = 'asoud_erp.api.v1.party.get_party';
+  const exportPage = 'asoud_erp.api.v1.party.export_party_page';
+  const payload = { company, page_length: 1, status: 'all' };
+  const result = await admin.read<{items: Array<{name: string}>; total: number}>(page, payload);
+  expect(result.items.length).toBeLessThanOrEqual(1);
+  expect(result.total).toBeGreaterThanOrEqual(result.items.length);
+  expect((await employee.post(page, payload)).status).toBe(403);
+  expect((await accounts.post(page, { ...payload, company: second_company })).status).toBe(403);
+  expect((await employee.post(exportPage, payload)).status).toBe(403);
+  expect((await accounts.post(exportPage, { ...payload, company: second_company })).status).toBe(403);
+  if (result.items.length) {
+    const row = await admin.read<{name: string}>(detail, {company, name: result.items[0].name});
+    expect(row.name).toBe(result.items[0].name);
+    expect((await accounts.post(detail, {company: second_company, name: row.name})).status).toBe(403);
+  }
+});
+
 test('keyed person registration and review honor the real HTTP office and role gates', async ({ api }) => {
   const { company, second_company } = loadState();
   const displayName = subject('person-identity', 'registration');
