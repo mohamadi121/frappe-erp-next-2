@@ -98,8 +98,13 @@ def get_dashboard(company: str | None = None):
     from asoud_erp.services.hr_operations import access as operations_access
 
     access.update(operations_access(selected_company))
+    from asoud_erp.services.hr_operations import can as native_can
+
+    represented = bool(getattr(frappe.local, "asoud_personnel_representation", None))
+    access["hr.work_calendar"] = not represented and native_can(selected_company, "Holiday List")
+    access["hr.management_reports"] = not represented and can_manage and native_can(selected_company, "Employee")
     manager_access = can_manage or access['organization'] or any(access.get(key) for key in (
-        'hr.shifts', 'hr.leave_balances', 'hr.checkin_reviews', 'hr.report_reviews'))
+        'hr.shifts', 'hr.leave_balances', 'hr.checkin_reviews', 'hr.report_reviews', 'hr.work_calendar'))
     if len(rows) != 1 and not manager_access:
         frappe.throw('رابطهٔ استخدامی فعال و یکتایی در این دفتر یافت نشد؛ انتخاب دفتر یا پرونده را بررسی کنید.')
     employee = frappe.get_doc('Employee', rows[0].name) if len(rows) == 1 else None

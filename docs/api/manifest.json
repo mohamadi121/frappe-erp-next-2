@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 515,
+  "method_count": 518,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -1556,6 +1556,43 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.calendar.get_work_holidays": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.calendar.get_work_holidays",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "end": {
+          "default": null,
+          "name": "end",
+          "required": true,
+          "type": null
+        },
+        "holiday_list": {
+          "default": null,
+          "name": "holiday_list",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": null,
+          "name": "start",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.calendar.import_official": {
       "description": "Explicit reviewed batch import; never scrape or guess lunar holidays.",
       "effectful": false,
@@ -1641,6 +1678,54 @@
           "default": null,
           "name": "payload",
           "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.calendar.save_work_holiday": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.calendar.save_work_holiday",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "date": {
+          "default": null,
+          "name": "date",
+          "required": true,
+          "type": null
+        },
+        "description": {
+          "default": null,
+          "name": "description",
+          "required": false,
+          "type": null
+        },
+        "expected_version": {
+          "default": null,
+          "name": "expected_version",
+          "required": true,
+          "type": null
+        },
+        "holiday_list": {
+          "default": null,
+          "name": "holiday_list",
+          "required": true,
+          "type": null
+        },
+        "remove": {
+          "default": 0,
+          "name": "remove",
+          "required": false,
           "type": null
         }
       },
@@ -5877,6 +5962,61 @@
         "status": {
           "default": null,
           "name": "status",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.hr_operations.get_management_reports": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.hr_operations.get_management_reports",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "from_date": {
+          "default": null,
+          "name": "from_date",
+          "required": false,
+          "type": null
+        },
+        "group_by": {
+          "default": "department",
+          "name": "group_by",
+          "required": false,
+          "type": null
+        },
+        "length": {
+          "default": 20,
+          "name": "length",
+          "required": false,
+          "type": null
+        },
+        "report": {
+          "default": null,
+          "name": "report",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        },
+        "to_date": {
+          "default": null,
+          "name": "to_date",
           "required": false,
           "type": null
         }

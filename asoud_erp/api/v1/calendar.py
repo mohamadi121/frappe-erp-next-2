@@ -198,6 +198,73 @@ def _native_items(company, start, end, *, source=None):
     return items
 
 
+def _working_items(company, start, end, source):
+    from asoud_erp.services.employee_schedule import native_schedule
+    from asoud_erp.services.form_execution.exit import live_employee_links
+    from asoud_erp.services.personnel_attendance import _hourly_leaves
+
+    links = live_employee_links(frappe.session.user, company)
+    if not links:
+        return []
+    if len(links) != 1:
+        fail("پروندهٔ فعال یکتایی برای برنامه کاری در این دفتر مشخص نیست.")
+    employee = frappe.db.get_value("Employee", links[0].name,
+        ["name", "status", "default_shift", "holiday_list", "date_of_joining", "relieving_date"], as_dict=True)
+    if not employee:
+        return []
+    if source == "Hourly Leave":
+        items = []
+        seen = set()
+        for (_, value), records in _hourly_leaves(company, [employee.name], start, end).items():
+            for row in records:
+                if row["name"] in seen:
+                    continue
+                seen.add(row["name"])
+                interval = row["interval"]
+                items.append(dict(id="hourly-leave:" + row["name"], source_type=source,
+                    kind="HourlyLeave", title="مرخصی ساعتی تأییدشده", date=str(value), end_date=str(value),
+                    time=f"{interval[0] // 60:02d}:{interval[0] % 60:02d}" if interval else "",
+                    end_time=f"{interval[1] // 60:02d}:{interval[1] % 60:02d}" if interval else "",
+                    record_status="تأییدشده" if interval else "بازه ساعتی نیازمند بررسی",
+                    all_day=False, done=False))
+        return items
+    items = []
+    for row in native_schedule(company, employee, start, end):
+        if not row["within_employment"]:
+            continue
+        kind = "WorkHoliday" if row["holiday"] and not row["ambiguous"] else "WorkShift"
+        status = ("نیازمند بررسی" if row["ambiguous"] else
+                  "پوشش تقویم کاری مشخص نیست" if not row["calendar_known"] else
+                  "روز غیرکاری" if row["holiday"] else
+                  "برنامه شیفت مشخص نیست" if row["scheduled_minutes"] is None else row["source_label"])
+        items.append(dict(id="working-day:" + row["date"], source_type=source, kind=kind,
+            title="تعطیل کاری" if kind == "WorkHoliday" else (row["shift_type"] or "برنامه کاری"),
+            date=row["date"], end_date=row["date"], time=row["start_time"] or "",
+            end_time=row["end_time"] or "", all_day=kind == "WorkHoliday", done=False,
+            record_status=status, scheduled_minutes=row["scheduled_minutes"]))
+    return items
+
+
+@frappe.whitelist()
+def get_work_holidays(company, start, end, holiday_list=None):
+    from asoud_erp.services.working_calendar import details
+
+    return success(details(company, day(start), day(end), holiday_list))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_work_holiday(company, holiday_list, date, expected_version, description=None, remove=0):
+    from asoud_erp.services.working_calendar import change
+
+    if str(remove) not in ("0", "1"):
+        fail("نوع تغییر تعطیلی معتبر نیست.")
+    removing = str(remove) == "1"
+    if not isinstance(expected_version, str) or not expected_version:
+        fail("نسخه تقویم مشخص نیست؛ دوباره دریافت کنید.")
+    return success(change(company, holiday_list, day(date), None if removing else title(description),
+                          expected_version, removing))
+
+
 def _action_items(company, start, end, *, only_range=False):
     """Read the existing personal inbox; never create calendar copies of tasks."""
     from asoud_erp.api.v1.workflow_runtime import (
@@ -265,7 +332,7 @@ def get_calendar(company, start, end, summary_only=0):
         fail('بازه تقویم حداکثر ۶۳ روز است.')
     source_warnings = []
     source_status = {'Task': 'ok', 'Event': 'ok', 'Attendance Request': 'ok', 'Travel Request': 'ok',
-                     'Leave Application': 'ok'}
+                     'Leave Application': 'ok', 'Work Schedule': 'ok', 'Hourly Leave': 'ok'}
     if str(summary_only) == "1":
         counts, _ = _action_items(company, start, end)
         return success(dict(action_counts=counts, timezone=get_system_timezone()))
@@ -280,9 +347,10 @@ def get_calendar(company, start, end, summary_only=0):
         frappe.log_error(title="Calendar inbox adapter")
         source_warnings.append("برنامه‌های کارتابل دریافت نشد؛ دوباره تلاش کنید.")
     native_items = []
-    for source in ('Event', 'Attendance Request', 'Travel Request', 'Leave Application'):
+    for source in ('Event', 'Attendance Request', 'Travel Request', 'Leave Application', 'Work Schedule', 'Hourly Leave'):
         try:
-            native_items.extend(_native_items(company, start, end, source=source))
+            native_items.extend(_working_items(company, start, end, source) if source in ('Work Schedule', 'Hourly Leave')
+                                else _native_items(company, start, end, source=source))
         except frappe.PermissionError:
             source_status[source] = 'denied'
             source_warnings.append('دسترسی به یکی از منابع برنامه تأیید نشد.')

@@ -830,7 +830,7 @@ def _may_read_schedule(company, form, field):
 @frappe.whitelist()
 def employee_schedule(company, from_date, to_date, employee=None, form=None, field=None):
     """Effective HRMS schedule for the caller, an in-scope colleague or any employee for HR managers."""
-    from asoud_erp.services.employee_schedule import MAX_DAYS, build_schedule, parse_range
+    from asoud_erp.services.employee_schedule import MAX_DAYS, native_schedule, parse_range
 
     require_company(company)
     own_employee = current_employee(company)
@@ -839,7 +839,7 @@ def employee_schedule(company, from_date, to_date, employee=None, form=None, fie
         fail('پرونده پرسنلی شما ثبت نشده است.')
     if target != own_employee and not _may_read_schedule(company, form, field):
         frappe.throw('دسترسی به برنامه شیفت این همکار مجاز نیست.', frappe.PermissionError)
-    employee_doc = frappe.db.get_value('Employee', target, ['company', 'status', 'default_shift', 'holiday_list'],
+    employee_doc = frappe.db.get_value('Employee', target, ['name', 'company', 'status', 'default_shift', 'holiday_list', 'date_of_joining', 'relieving_date'],
                                        as_dict=True)
     if not employee_doc or employee_doc.company != company or employee_doc.status != 'Active':
         fail('پرسنل انتخاب‌شده در این دفتر فعال نیست.')
@@ -847,27 +847,9 @@ def employee_schedule(company, from_date, to_date, employee=None, form=None, fie
         start, end, days = parse_range(from_date, to_date)
     except ValueError as error:
         fail(str(error))
-    rows = frappe.get_all(
-        'Shift Assignment',
-        filters={'employee': target, 'docstatus': 1, 'status': 'Active', 'start_date': ['<=', end]},
-        or_filters=[['end_date', '>=', start], ['end_date', 'is', 'not set']],
-        fields=['name', 'shift_type', 'start_date', 'end_date'],
-        order_by='start_date asc, creation asc',
-        limit_page_length=200,
-    )
-    shift_names = {row.shift_type for row in rows if row.shift_type}
-    if employee_doc.default_shift:
-        shift_names.add(employee_doc.default_shift)
-    shift_rows = frappe.get_all('Shift Type', filters={'name': ['in', list(shift_names)]},
-                                fields=['name', 'start_time', 'end_time'], limit_page_length=200) if shift_names else []
-    shifts = {row.name: {'start_time': fetch_value(row.start_time), 'end_time': fetch_value(row.end_time)}
-              for row in shift_rows}
-    holiday_list = employee_doc.holiday_list or frappe.db.get_value('Company', company, 'default_holiday_list')
-    holiday_rows = frappe.get_all('Holiday', filters={'parent': holiday_list, 'holiday_date': ['between', [start, end]]},
-                                  pluck='holiday_date', limit_page_length=MAX_DAYS) if holiday_list else []
-    assignments = [{'shift_type': row.shift_type, 'start_date': row.start_date, 'end_date': row.end_date}
-                   for row in rows]
-    data = build_schedule(start, end, assignments, employee_doc.default_shift, set(holiday_rows), shifts)
+    data = native_schedule(company, employee_doc, start, end)
+    for row in data:
+        row.pop("holiday_list", None)
     return success(data, {'from_date': start.isoformat(), 'to_date': end.isoformat(), 'days': days, 'max_days': MAX_DAYS})
 
 
