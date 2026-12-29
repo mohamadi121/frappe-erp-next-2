@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Harden private attachment format checks, native File alias access and upload origin; retain request files on removal and restore without lowering confidentiality. Exact upload retries use byte equality before capacity checks. Install dependencies and run `bench migrate` for two native File custom fields. See `docs/attachments-review-20261229.md` for incomplete scope; checks intentionally not run.
+
 
 - CI: complete the isolated private-file download fixture with the storage controller's `cint` and `related_file` imports. Existing download assertions are unchanged; no deployment migration or local test run.
 

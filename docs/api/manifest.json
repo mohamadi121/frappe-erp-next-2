@@ -17955,6 +17955,12 @@
           "name": "values",
           "required": false,
           "type": "str | dict"
+        },
+        "restore_attachments": {
+          "default": "[]",
+          "name": "restore_attachments",
+          "required": false,
+          "type": "str | list"
         }
       },
       "pilot": false

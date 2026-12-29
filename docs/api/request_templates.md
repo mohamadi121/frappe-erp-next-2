@@ -269,3 +269,42 @@ Approved form results with native status `Needs Review` appear as execution stat
 `needs_review` («نیازمند بررسی»). The Persian reason is visible only to privileged
 viewers. The requester and enabled HR/System Managers receive an in-app alert;
 repeated dispatch does not repeat execution or alerts. Requires `bench migrate`.
+
+## Attachment retention and upload validation (2026-12-29)
+
+`workflow_request.update_request` accepts optional `restore_attachments: str | list = "[]"`
+containing native File names. This uses the existing request-edit permission contract:
+the requester, an authorized company, and an editable running request. A file cannot be
+removed and restored in the same call. Restoration checks the original request/company,
+physical content, structural type validation and the current count/byte limits. Retries
+of an already restored active file are idempotent.
+
+`remove_attachments` now removes the relationship from the active request payload and
+soft-deletes the native File. It does not erase the blob. Original parent, field/scope,
+company and monotonically increasing sensitivity are retained in a hidden native File
+custom field. Clearing a value or restoring a file does not clear confidentiality.
+`get_request.data.deleted_attachments` contains only restorable entries for the authorized
+editor, each with `allowed_actions: ["restore"]`. Other readers receive an empty list.
+No purge operation is introduced. Existing personnel versioning is unchanged.
+
+`get_attachment(name, thumbnail=0, entry_name=None)` retains its response shape. A deleted
+file or an inaccessible alias is denied. MASKED viewers retain the existing API access
+to ordinary attachments, while confidential attachments stay denied even if the original
+field reference was removed. Native REST/Desk access remains subject to its stricter raw
+record permission. Physical reads are limited before allocation and remain within the
+site's private/files directory. Malformed images produce a validation error, not their
+original bytes as a purported thumbnail.
+
+Exact retries of existing request uploads are recognized using byte equality before
+capacity checks under the request lock. New private uploads use independent native
+Frappe locators; global content-hash reuse cannot silently join two security scopes.
+
+Uploads validate images with a 25-million-pixel ceiling, PDF structure and active script /
+launch / embedded-file actions, OOXML XML/container structure, and legacy DOC/XLS compound
+streams. ZIP expansion is bounded to 50 MiB and 2048 members. This is format validation,
+not an antivirus service. Existing extension allowlists and module byte limits remain.
+
+Deployment: install the declared `olefile` dependency and run `bench --site <site> migrate`
+before using these changes. The idempotent patch creates `File.asoud_attachment_policy`
+and `File.asoud_attachment_deleted`. No legacy files are bulk converted or deleted.
+No tests, build, analyzer or CI were executed for this change at the user's request.

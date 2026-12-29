@@ -703,3 +703,18 @@ An explicit site administrator may use a ready form without a fake Employee, whi
 business flows that require a real applicant still enforce that requirement.
 Disabled/unpublished forms cannot receive new operational grants. Stored rights
 are preserved for audit and become ineffective while the form is unavailable.
+
+### Private upload origin (2026-12-29)
+
+`upload_file(form, filename, content)` keeps its arguments and `{name, label}` response.
+It now validates actual content and saves the authorized company, form, active revision
+and owner in the existing File's hidden origin metadata. A per-form lock serializes the
+30-file / 25-MiB temporary budget, with exact-byte retries returned before the limit check.
+A submitted file is retained and marked as referenced, so completed submissions do not
+consume the temporary budget. Cancelled or abandoned uploads are not automatically purged.
+
+Submission checks upload origin against the current company, form, revision and owner.
+Legacy unscoped files remain downloadable through a proven existing entry, but cannot be
+reused for a new submission; the Persian validation message asks for a fresh upload.
+The existing `entry_name` parameter remains required for unbound RecordOnly downloads,
+including thumbnails. No new request-to-document or form-to-workflow integration is added.
