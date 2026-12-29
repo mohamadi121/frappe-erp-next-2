@@ -74,6 +74,9 @@ def capture(log_type, latitude, longitude, device_id, request_id, occurred_at, o
     import frappe
 
     me = active_employee()
+    from asoud_erp.services.hr_operations import require
+
+    require(me.company, "Employee Checkin", "create")
     if (company and company != me.company) or (employee_id and employee_id != me.name):
         frappe.throw("درخواست حضور متعلق به رابطهٔ استخدامی یا دفتر جاری نیست.", frappe.PermissionError)
     if log_type not in LOG_TYPES:

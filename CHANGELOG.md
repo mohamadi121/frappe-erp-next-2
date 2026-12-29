@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- My work: resolve personal shortcuts by the selected office and native Employee, preserve legacy/admin dossiers and portraits, count the existing personal request workspace, expose check-in review states, and use shared Persian designation labels. Reuse central native HR grants for report and check-in operations. Paired Flutter change required; no schema migration. Validation was limited to static source and diff review; tests, builds and analyze were not run.
+
 - CI: complete the isolated private-file download fixture with the storage controller's `cint` and `related_file` imports. Existing download assertions are unchanged; no deployment migration or local test run.
 
 - Secretariat: distinguish directive attachments from correspondence storage when binding execution-report files to workflow tasks; retain protection for reserved paths and correspondence aliases. Correct CI import ordering. No local tests were run.

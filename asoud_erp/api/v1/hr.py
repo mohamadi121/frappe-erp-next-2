@@ -223,10 +223,12 @@ def _review_route(employee, company) -> dict:
 @frappe.whitelist()
 def list_reports(status: str | None = None, limit_start: int = 0, limit_page_length: int = 30,
                  company: str | None = None):
+    from asoud_erp.services.hr_operations import require
     from asoud_erp.services.transaction_lines import paging
 
     employee, company = _report_actor(company)
     require_company(company)
+    require(company, "ASOUD Work Report")
     start, length = paging(limit_start, limit_page_length, maximum=100)
     # Match _report_owner_is_me: the explicit reporter owns the report;
     # only older rows without a reporter fall back to the Employee link.
@@ -246,10 +248,13 @@ def list_reports(status: str | None = None, limit_start: int = 0, limit_page_len
 
 @frappe.whitelist(methods=["POST"])
 def save_report(payload):
+    from asoud_erp.services.hr_operations import require
+
     data = normalize_report_payload(_payload(payload))
     employee, company = _report_actor(data.get("company"))
     require_company(company)
     name = data.get("name")
+    require(company, "ASOUD Work Report", "write" if name else "create")
     doc = frappe.get_doc("ASOUD Work Report", name) if name else frappe.new_doc("ASOUD Work Report")
     if name and (doc.company != company or not _report_owner_is_me(doc, frappe.session.user)):
         frappe.throw(_("Not permitted"), frappe.PermissionError)

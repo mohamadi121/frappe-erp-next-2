@@ -2137,3 +2137,10 @@ Updated AST for party directory, native contacts, bank permissions, workbook tra
 Changed source files: 19. Current graph: 12570 nodes, 37409 edges.
 
 - Updated party registration, native relationships, pagination, authorization and client scope handling; regressions are authored but not executed.
+
+## My work: targeted static update
+
+Updated AST only for the changed personal-work, attendance, personnel and notification paths. Unrelated graph sources are preserved. No application tests, build or analyzer were run.
+Changed source files: 5. Current graph: 12577 nodes, 37057 edges.
+
+- Existing central permission, personnel, request workspace and check-in queue contracts are reused. Token cost: 0 input / 0 output; local AST extraction only.

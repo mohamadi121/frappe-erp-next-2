@@ -1,11 +1,10 @@
 """Office-scoped view of the existing personal work records."""
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import frappe
 
 from asoud_erp.services.request_access import require_company
-from asoud_erp.services.request_status import group_keys
 
 
 def _optional(subject, load, errors):
@@ -25,14 +24,72 @@ def _employee(company, user):
 
 
 def _pending_requests(company, user, employee=None):
-    from pypika.functions import Count
+    from asoud_erp.api.v1.workflow_request import list_my_requests
 
-    request = frappe.qb.DocType("ASOUD Workflow Request")
-    criterion = (request.company == company) & (request.owner == user) & request.status_key.isin(group_keys("pending"))
+    return list_my_requests(company=company, workspace=1, status_group="processing",
+                            limit_page_length=1)["meta"]["total"]
+
+
+def _daily_links(company, employee, admin, user):
+    from asoud_erp.api.v1 import personnel
+    from asoud_erp.api.v1.hr_self_service import _attendance_reader
+    from asoud_erp.services.correspondence import office
+    from asoud_erp.services.hr_operations import can
+    from asoud_erp.services.system_admin import is_system_admin
+
+    def permitted(check):
+        messages = list(frappe.local.message_log or [])
+        try:
+            check()
+            return True
+        except frappe.PermissionError:
+            return False
+        finally:
+            frappe.local.message_log = messages
+
+    selected = frappe.defaults.get_user_default("company", user=user) == company
+    profile = employee.name if employee else admin.name if admin and admin.company == company else None
+    return {
+        "profile": bool(selected and profile and permitted(lambda: personnel._person(profile))),
+        "attendance": bool(selected and employee and permitted(lambda: _attendance_reader("Employee Checkin"))),
+        "attendance_create": bool(selected and employee and can(company, "Employee Checkin", "create")),
+        "report": bool(selected and (employee or is_system_admin(user))
+                       and can(company, "ASOUD Work Report")),
+        "report_create": bool(selected and (employee or is_system_admin(user))
+                              and can(company, "ASOUD Work Report", "create")),
+        "report_write": bool(selected and (employee or is_system_admin(user))
+                             and can(company, "ASOUD Work Report", "write")),
+        "requests": True,  # Personal workspace enforces office and each source's ACL.
+        "communications": permitted(lambda: office(company)),
+    }
+
+
+def _attendance_reviews(company, employee, now, site_zone):
+    from asoud_erp.api.v1.hr_self_service import _attendance_reader
+    from asoud_erp.services.attendance_capture import list_reviews
+
+    if not employee:
+        return []
+    _attendance_reader("Employee Checkin")
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = list_reviews({"company": company, "employee": employee.name,
+                         "occurred_at": ["between", [start.astimezone(timezone.utc).isoformat(timespec="microseconds"),
+                            (start + timedelta(days=1, microseconds=-1)).astimezone(timezone.utc).isoformat(timespec="microseconds")]],
+                         "status": ["in", ["pending_review", "approved", "rejected"]]}, 0, 50)
+    return [row for row in rows if row["time"] and
+            datetime.fromisoformat(row["time"]).replace(tzinfo=site_zone).astimezone(now.tzinfo).date() == now.date()]
+
+
+def _photo(employee, profile):
+    from asoud_erp.api.v1.personnel import native_photo, photo_record
+    from asoud_erp.services.personnel_directory import employee_profile
+
     if employee:
-        criterion &= request.requester_employee == employee
-    return (frappe.qb.from_(request).select(Count(request.name))
-            .where(criterion).run()[0][0])
+        native = native_photo(employee.name)
+        if native:
+            return native
+        profile, _ = employee_profile(frappe.get_doc("Employee", employee.name))
+    return photo_record(profile, employee.name if employee else None) if profile else None
 
 
 def _report(company, user, employee, today):
@@ -42,6 +99,9 @@ def _report(company, user, employee, today):
 
     if not employee and not is_system_admin(user):
         return "unavailable"
+    from asoud_erp.services.hr_operations import require
+
+    require(company, "ASOUD Work Report")
     report = frappe.qb.DocType("ASOUD Work Report")
     owner = report.reporter == user
     if employee:
@@ -67,6 +127,9 @@ def _attendance(company, employee, current_time, site_zone):
 
     if not employee:
         return {"status": "unavailable"}
+    from asoud_erp.api.v1.hr_self_service import _attendance_reader
+
+    _attendance_reader("Employee Checkin")
     now = current_time.replace(tzinfo=None)
     today = now.date()
     yesterday = today - timedelta(days=1)
@@ -411,14 +474,17 @@ def notifications(company, user, *, limit=3, unread_only=False, before=None, off
 def overview(company):
     from frappe.utils import get_system_timezone
 
-    from asoud_erp.api.v1.personnel import native_photo, photo_record
     from asoud_erp.services.onboarding import own_admin_person
-    from asoud_erp.services.system_admin import is_system_admin
+    from asoud_erp.services.organization_labels import organization_label
 
     require_company(company)
     if not frappe.db.exists("Company", company):
         frappe.throw("دفتر کاری معتبر نیست.", frappe.PermissionError)
     user = frappe.session.user
+    from asoud_erp.services.communication_access import office
+
+    if office(user) != company:
+        frappe.throw("دفتر انتخاب‌شده تغییر کرده است؛ صفحه را دوباره بارگذاری کنید.", frappe.PermissionError)
     site_zone = ZoneInfo(get_system_timezone())
     company_zone = (frappe.db.get_value("Company", company, "time_zone")
                     if frappe.get_meta("Company").has_field("time_zone") else None)
@@ -431,31 +497,22 @@ def overview(company):
     now = datetime.now(office_zone)
     employee, link = _employee(company, user)
     admin = own_admin_person(user)
-    legacy_route_safe = bool(employee and frappe.db.count(
-        "Employee", {"user_id": user, "status": "Active"}
-    ) == 1)
-    admin_route_safe = bool(admin and not frappe.db.exists(
-        "Employee", {"user_id": user, "status": "Active"}
-    ))
-    profile = (frappe.db.get_value("ASOUD Party Profile", {"employee": employee.name, "company": company}, "name")
-               if employee else admin.name if admin else None)
+    profile = employee.name if employee else admin.name if admin else None
+    links = _optional("permissions", lambda: _daily_links(company, employee, admin, user), errors) or {}
     alerts = _optional("notifications", lambda: notifications(company, user), errors)
     count = _optional("requests", lambda: _pending_requests(company, user), errors)
-    photo = _optional("photo", lambda: (
-        photo_record(profile, employee.name if employee else None) if profile else native_photo(employee.name)
-    ), errors) if profile or employee else None
+    photo = _optional("photo", lambda: _photo(employee, profile), errors) if profile or employee else None
     return {
         "company": company, "name": employee.employee_name if employee else admin.display_name if admin else
         frappe.db.get_value("User", user, "full_name") or "",
         "employee": employee.name if employee else "", "employment_link": link,
-        "daily_links": {"profile": (bool(profile) and legacy_route_safe) or admin_route_safe,
-                        "attendance": legacy_route_safe,
-                        "report": legacy_route_safe or (admin_route_safe and is_system_admin(user)
-                            and frappe.defaults.get_user_default("company", user=user) == company)},
+        "daily_links": links,
         "profile_id": profile, "photo_record": photo, "admin_identity": bool(admin),
-        "designation": employee.designation if employee else "مدیر کل سیستم" if admin else "",
+        "designation": organization_label(employee.designation) if employee else "مدیر کل سیستم" if admin else "",
         "date": now.date().isoformat(), "timezone": office_zone.key, "updated_at": now.isoformat(),
         "attendance_today": _optional("attendance", lambda: _attendance(company, employee, now, site_zone), errors),
+        "attendance_reviews": _optional("attendance_reviews",
+            lambda: _attendance_reviews(company, employee, now, site_zone), errors),
         "work_report_today": _optional("report", lambda: _report(company, user, employee, now.date()), errors),
         "pending_requests": count, "notifications": alerts, "section_errors": errors,
     }
