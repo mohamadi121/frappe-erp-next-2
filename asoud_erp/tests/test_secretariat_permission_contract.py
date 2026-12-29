@@ -7,7 +7,7 @@ from asoud_erp.services.secretariat_permission_contract import profile_groups
 def test_catalog_describes_all_titles_and_independent_actions():
     groups = profile_groups()
     assert [group['key'] for group in groups] == ['management', 'access', 'operations', 'oversight']
-    assert [len(group['permissions']) for group in groups] == [7, 4, 4, 3]
+    assert [len(group['permissions']) for group in groups] == [7, 4, 4, 5]
     actions = []
     for group in groups:
         assert group['items'] == [row['title'] for row in group['permissions']]
@@ -16,11 +16,12 @@ def test_catalog_describes_all_titles_and_independent_actions():
             assert row['grantable'] is False
             assert row['status']
             actions.extend(row['action_keys'])
-    assert len(actions) == len(set(actions)) == 20
+    assert len(actions) == len(set(actions)) == 22
     assert {
         'secretariat.registration.incoming', 'secretariat.registration.outgoing',
         'secretariat.registration.void', 'secretariat.delivery.receive',
         'secretariat.delivery.send', 'secretariat.task.reassign',
+        'secretariat.correspondence.archive', 'secretariat.correspondence.report',
     } <= set(actions)
 
 

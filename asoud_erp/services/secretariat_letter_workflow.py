@@ -8,7 +8,6 @@ from functools import wraps
 import frappe
 
 from asoud_erp.services import secretariat_letter_access as access
-from asoud_erp.services import secretariat_letters as letters
 from asoud_erp.services import workflow_graph_snapshot
 
 _runtime = ContextVar('formal_letter_runtime', default=False)
@@ -52,6 +51,8 @@ def guard(doc, method=None):
 
 
 def submit(company, name, revision, definition, request_key):
+    from asoud_erp.services import secretariat_letters as letters
+
     def perform():
         # Native runtime locks the definition before creating instance/task rows.
         workflow = frappe.get_doc('ASOUD Workflow Definition', definition, for_update=True)
@@ -94,7 +95,7 @@ def submit(company, name, revision, definition, request_key):
 def require_approved(doc):
     instance = frappe.get_doc('ASOUD Workflow Instance', doc.workflow_instance) if doc.workflow_instance else None
     snapshot = workflow_graph_snapshot.load(instance) if instance else None
-    if (not instance or not snapshot or instance.status != 'Completed' or instance.reference_doctype != letters.DT
+    if (not instance or not snapshot or instance.status != 'Completed' or instance.reference_doctype != access.COMMUNICATION
             or instance.reference_name != doc.name):
         frappe.throw('تأیید معتبر و تکمیل‌شده برای این نسخه نامه وجود ندارد.')
     approvals = {row['name'] for row in snapshot['stages'] if row['stage_type'] == 'Approval'}
@@ -117,6 +118,8 @@ def on_update(instance, method=None):
         return
     if instance.status not in ('Completed', 'Rejected', 'Cancelled', 'Failed'):
         return
+    from asoud_erp.services import secretariat_letters as letters
+
     doc = frappe.get_doc(letters.DT, source.name, for_update=True)
     if instance.status == 'Completed':
         # workflow_end.finish inserts its terminal evidence before instance.save.
