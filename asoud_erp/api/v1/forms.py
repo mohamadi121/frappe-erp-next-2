@@ -1283,6 +1283,11 @@ def _describe_request_entry(entry, result, request, owner):
         result.update(requests._request_presentation(request, instance, end))
         if not instance and request.workflow_instance:
             result['tracking_state'] = 'unavailable'
+        if owner and request.owner == frappe.session.user:
+            result.update(can_cancel=bool(instance and instance.status == 'Running'),
+                          rejection_reason=requests._rejection_reason(request.workflow_instance),
+                          return_reason=requests._return_reason(request.workflow_instance)
+                          if result['workspace_status'] == 'returned' else '')
     else:
         only_recorded = not instance and requests._recorded_only(
             schema.get('workflow_mode'), schema.get('workflow'), entry.reference_name,
@@ -1309,6 +1314,13 @@ def _describe_request_entry(entry, result, request, owner):
                   stage_title=stage.stage_title if stage else result.get('stage_title', ''),
                   end_outcome=end or '')
     if instance and instance.current_stage and owner:
+        if result.get('workspace_status') == 'returned' and instance.status == 'Running':
+            # Reuse the open user task; do not create another request or workflow.
+            tasks = requests._own_open_tasks(instance.name)
+            candidates = [task for task in tasks if task['stage_type'] == 'User Task'
+                          and frappe.get_doc('ASOUD Workflow Task', task['name']).has_permission('read')]
+            if len(candidates) == 1:
+                result['correction_task'] = candidates[0]['name']
         users = set()
         for task in frappe.get_all('ASOUD Workflow Task', filters={'workflow_instance': instance.name,
                 'workflow_stage': instance.current_stage, 'status': 'Open'}, fields=['name', 'assigned_to']):

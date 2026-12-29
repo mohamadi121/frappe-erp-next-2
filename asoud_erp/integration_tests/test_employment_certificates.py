@@ -78,6 +78,33 @@ class TestEmploymentCertificates(APITestCase):
         self.assertEqual(api.finalize_certificate(draft["name"], revision=draft["revision"],
                                                    request_key=key)["data"]["number"], final["number"])
 
+    def test_personal_workspace_direct_certificate_is_final_and_subject_scoped(self):
+        from uuid import uuid4
+
+        from asoud_erp.api.v1 import workflow_request
+        from asoud_erp.integration_tests.tenancy import EMPLOYEE_B_USER
+
+        draft = self._workflow_certificate()
+        company_name = company()
+        entry = frappe.db.get_value("ASOUD Form Entry",
+            {"company": company_name, "reference_doctype": api.CERT_DOCTYPE,
+             "reference_name": draft["name"]}, "name")
+        self.assertTrue(entry)
+        document_id = f"certificate_direct:{entry}"
+        frappe.set_user(EMPLOYEE_A_USER)
+        self.assertNotIn(document_id, {r["name"] for r in
+            workflow_request.list_my_requests(company=company_name, workspace=2)["data"]})
+        frappe.set_user(HR_MANAGER_USER)
+        final = api.finalize_certificate(draft["name"], revision=draft["revision"], request_key=uuid4().hex)["data"]
+        frappe.set_user(EMPLOYEE_A_USER)
+        rows = workflow_request.list_my_requests(company=company_name, workspace=2, document_id=document_id)["data"]
+        self.assertEqual(rows[0]["display_number"], final["number"])
+        self.assertEqual(rows[0]["filename"], "")
+        self.assertTrue(rows[0]["print_html"])
+        frappe.set_user(EMPLOYEE_B_USER)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_request.list_my_requests(company=company_name, workspace=2, document_id=document_id)
+
     def test_certificate_immediate_workflow_and_unavailable_workflow(self):
         from uuid import uuid4
 

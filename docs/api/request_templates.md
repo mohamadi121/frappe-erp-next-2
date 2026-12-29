@@ -24,6 +24,26 @@ are `frappe.throw` with a code in `_server_messages[].title` (see the table at t
 | `add_request_comment(name, content)` | POST | `add_` | add a comment (1–2000 characters, HTML stripped); FULL viewers only — a MASKED previous participant is refused with `COMMENT_ADD_DENIED` |
 | `get_attachment(name, thumbnail?, entry_name?)` | GET | read | one file; `thumbnail=1` scales an image to at most 256 px |
 
+Personal workspaces: `workspace=1` accepts ISO `date_from` and `date_to` on
+the canonical request creation date; counts reflect search, date, module, type
+and exact status, independently of the selected tab. Changing filters invalidates
+the previous cursor. A linked versioned entry still represents the same request.
+`forms.get_entry` provides `can_cancel`, `return_reason`, `rejection_reason` for
+a readable own workflow request and `correction_task` only for a unique readable
+open user task after return. Use the existing cancel and task completion APIs.
+
+`workspace=2` remains distinct from personnel-file attachments. In addition
+to contracts and request-issued certificates, it lists finalized specialist
+certificate, introduction, hiring and authorized salary snapshots by actual
+employee and office, not entry author. The employee must have the personal-file
+read grant. Drafts are excluded; canceled/rejected snapshots are shown only
+when they retain an issued number. The detail uses `document_id` and may include
+`has_print` and `print_html` for a current authorized server-rendered print;
+`filename` still means an existing private original, not a generated PDF.
+Hiring print requires payroll access; salary documents require existing salary
+view and assignment-read permissions. No new file or document is written by
+this read path. Printed certificate salary content uses existing masking rules.
+
 For `list_my_requests(workspace=1)`, pass the previous `meta.next_cursor` as `cursor` with
 the same filters and sort to continue after the last `(creation, name)` pair. A null cursor
 means the end of the list. Older clients may still use `limit_start`. `meta.total` is the

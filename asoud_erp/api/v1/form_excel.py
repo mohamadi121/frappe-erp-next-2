@@ -129,7 +129,7 @@ def get_template(company, include_hr=0, mode=None):
     payload = []
     if str(include_hr) == '1':
         require_roles(('System Manager', 'HR Manager'), company)
-        from asoud_erp.services import employment_certificates, personnel_introduction_letters
+        from asoud_erp.services import employment_certificates, hiring_orders, personnel_introduction_letters
         from asoud_erp.services.employment_contract import (
             DEFAULT_CLAUSES,
             DEFAULT_SALARY_ROWS,
@@ -139,7 +139,8 @@ def get_template(company, include_hr=0, mode=None):
         templates = [('contract', validate_contract_template(DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS), 'قالب قرارداد، تمدید و الحاقیه'),
                      ('salary', default_template(), 'قالب تغییر حقوق و مزایا'),
                      ('certificate', employment_certificates.validate_template(employment_certificates.DEFAULT_TEMPLATE), 'قالب گواهی اشتغال'),
-                     ('introduction', personnel_introduction_letters.validate_template(personnel_introduction_letters.DEFAULT_TEMPLATE), 'قالب معرفی‌نامه')]
+                     ('introduction', personnel_introduction_letters.validate_template(personnel_introduction_letters.DEFAULT_TEMPLATE), 'قالب معرفی‌نامه'),
+                     ('hiring', hiring_orders.default_template(), 'قالب حکم استخدام')]
         payload = [{'ref': family, 'schema': codec.encode_hr_template(family, template, title,
                     _hr_version(company, family))} for family, template, title in templates]
     return _download("ASOUD-Form-Template.xlsx", forms=payload, kind="template", ticket=ticket)
@@ -401,8 +402,10 @@ def _hr_allowed(company):
 
 
 def _hr_name(company, family):
-    from asoud_erp.api.v1 import salary_change_orders
+    from asoud_erp.api.v1 import hiring_orders, salary_change_orders
     from asoud_erp.services.hr_template_identity import template_name
+    if family == 'hiring':
+        return hiring_orders._template_form_name(company)
     return (template_name(family, company) if family != 'salary'
             else salary_change_orders._template_form_name(company))
 
@@ -415,6 +418,8 @@ def _hr_version(company, family):
 def _hr_validate(company, schema, *, check_version=True):
     require_roles(('System Manager', 'HR Manager'), company)
     family, template, version = codec.decode_hr_template(schema)
+    if family in forms._ambiguous_hr_templates(company):
+        forms.fail('بیش از یک قالب تخصصی هم‌نوع وجود دارد؛ ابتدا تعیین تکلیف کنید.')
     if check_version and _hr_version(company, family) != version:
         forms.fail('نسخهٔ قالب تخصصی تغییر کرده است؛ اکسل را دوباره از همین دفتر دریافت کنید.')
     if family == 'contract':
@@ -430,6 +435,15 @@ def _hr_validate(company, schema, *, check_version=True):
         from asoud_erp.services.personnel_introduction_letter_workflow import validate_workflow
         from asoud_erp.services.personnel_introduction_letters import validate_template
         normalized = validate_template(template)
+    elif family == 'hiring':
+        from asoud_erp.services.hiring_order_workflow import validate_workflow
+        from asoud_erp.services.hiring_orders import validate_template
+        normalized = validate_template(template)
+        allowed_refs = {'base', 'variable'} | {
+            f'component.{name}' for name in frappe.get_all('Salary Component', filters={'disabled': 0}, pluck='name')
+        }
+        if any(row['field_ref'] not in allowed_refs for row in normalized['payroll_rows']):
+            forms.fail('قلم حقوق از فهرست معتبر انتخاب نشده است.')
     else:
         from asoud_erp.services.salary_change_order_workflow import validate_workflow
         from asoud_erp.services.salary_change_orders import validate_template
@@ -443,6 +457,8 @@ def _hr_validate(company, schema, *, check_version=True):
 
 def _hr_save(company, schema):
     from asoud_erp.api.v1 import employment_contracts, salary_change_orders
+    if schema.get("hr_template", {}).get("family") == "hiring":
+        frappe.db.get_value("Company", company, "name", for_update=True)
     family, template, version = _hr_validate(company, schema)
     if family == 'contract':
         result = employment_contracts.save_contract_template(company, template['clauses'], template['salary_rows'],
@@ -453,5 +469,9 @@ def _hr_save(company, schema):
         service = employment_certificates if family == 'certificate' else personnel_introduction_letters
         result = service.save_template_draft(company, revision=version, **template)['data']
         return {'name': result['name']}
-    salary_change_orders.save_salary_change_order_template(company, revision=version, template=template)
+    if family == 'hiring':
+        from asoud_erp.api.v1 import hiring_orders
+        hiring_orders.save_hiring_order_template(company, revision=version, template=template)
+    else:
+        salary_change_orders.save_salary_change_order_template(company, revision=version, template=template)
     return {'name': _hr_name(company, family)}

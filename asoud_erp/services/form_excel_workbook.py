@@ -14,7 +14,7 @@ MAX_XML_BYTES = 30 * 1024 * 1024
 MAX_ROWS = 20_000
 PROFILES = {"0.2": "request_draft_only", "0.3": "general_draft_only", "0.4": "hr_and_general_draft_only"}
 GENERAL_KINDS = ("Request", "Document")
-HR_FAMILIES = ("contract", "salary", "certificate", "introduction")
+HR_FAMILIES = ("contract", "salary", "certificate", "introduction", "hiring")
 TABS = {
     "راهنما": "topic note",
     "Manifest": "schema_id revision profile source_kind source_sha256 origin_ticket",
@@ -639,7 +639,8 @@ def encode_hr_template(family, template, title, version=0):
     """Use the same Sections/Fields sheets; preserve specialist settings losslessly."""
     if family not in HR_FAMILIES:
         raise WorkbookError('این نوع قالب تخصصی هنوز در اکسل پشتیبانی نمی‌شود.')
-    articles, money = ('articles', 'comparison_rows') if family == 'salary' else ('clauses', 'salary_rows')
+    articles, money = {'salary': ('articles', 'comparison_rows'),
+                       'hiring': ('articles', 'payroll_rows')}.get(family, ('clauses', 'salary_rows'))
     sections = []
     for i, article in enumerate(template[articles], 1):
         sections.append({'id': f'article_{i}', 'title': article['title'],
@@ -669,7 +670,8 @@ def decode_hr_template(schema):
             or schema['kind'] != 'Document' or schema['module'] != 'HR' or schema['schema_version'] != 2):
         raise ValueError('تنظیمات تخصصی یا نسخهٔ قالب معتبر نیست.')
     contract = meta['family'] == 'contract'
-    articles, money = ('articles', 'comparison_rows') if meta['family'] == 'salary' else ('clauses', 'salary_rows')
+    articles, money = {'salary': ('articles', 'comparison_rows'),
+                       'hiring': ('articles', 'payroll_rows')}.get(meta['family'], ('clauses', 'salary_rows'))
     result = dict(meta['settings'])
     result[articles], result[money] = [], []
     if contract:

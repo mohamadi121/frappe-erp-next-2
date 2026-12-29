@@ -95,6 +95,10 @@ def _letterhead(company: str) -> str | None:
 def get_hiring_order_template(company: str) -> dict:
     _require_hr_issuer(company)
     require_company(company)
+    frappe.db.get_value("Company", company, "name", for_update=True)
+    from asoud_erp.api.v1.forms import _ambiguous_hr_templates
+    if "hiring" in _ambiguous_hr_templates(company):
+        frappe.throw(_("قالب حکم استخدام تکراری است؛ ابتدا قالب‌ها را تعیین تکلیف کنید."))
     name = _template_form_name(company)
     if not name or not frappe.db.exists("ASOUD Form", name):
         return success({"template": None})
@@ -132,11 +136,16 @@ def save_hiring_order_template(company: str, revision: int = 0, template: Any = 
     )
     if any(row["field_ref"] not in allowed_refs for row in validated["payroll_rows"]):
         frappe.throw(_("قلم حقوق را از فهرست معتبر حقوق و دستمزد انتخاب کنید."))
+    # Serialize creation and edits of the one logical template per office.
+    frappe.db.get_value("Company", company, "name", for_update=True)
+    from asoud_erp.api.v1.forms import _ambiguous_hr_templates
+    if "hiring" in _ambiguous_hr_templates(company):
+        frappe.throw(_("قالب حکم استخدام تکراری است؛ ابتدا قالب‌ها را تعیین تکلیف کنید."))
     name = _template_form_name(company)
     encoded = json.dumps(validated, ensure_ascii=False)
 
     if name and frappe.db.exists("ASOUD Form", name):
-        doc = frappe.get_doc("ASOUD Form", name)
+        doc = frappe.get_doc("ASOUD Form", name, for_update=True)
         if int(revision) != 0 and int(revision) != doc.draft_version:
             frappe.throw(_("این حکم توسط کاربر دیگری تغییر کرده است؛ اطلاعات را تازه کنید."))
         doc.draft_json = encoded
@@ -168,7 +177,7 @@ def publish_hiring_order_template(company: str, revision: int = 0) -> dict:
     if not name or not frappe.db.exists("ASOUD Form", name):
         save_hiring_order_template(company, 0, default_template())
         name = _template_form_name(company)
-    doc = frappe.get_doc("ASOUD Form", name)
+    doc = frappe.get_doc("ASOUD Form", name, for_update=True)
     if int(revision) != 0 and int(revision) != doc.draft_version:
         frappe.throw(_("این حکم توسط کاربر دیگری تغییر کرده است؛ اطلاعات را تازه کنید."))
     schema_json = doc.draft_json or json.dumps(default_template(), ensure_ascii=False)

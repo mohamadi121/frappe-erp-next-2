@@ -1057,7 +1057,7 @@ def list_my_requests(company: str | None = None, template_key: str | None = None
                                       date_from, date_to, valid_on, document_id)
     if workspace == 1:
         return _my_request_workspace(company, status_group, search, module_key, type_key,
-                                     exact_status, sort_order, limit_start, limit_page_length, cursor)
+                                     exact_status, sort_order, limit_start, limit_page_length, cursor, date_from, date_to)
     if status_group not in ("all", *GROUP_NAMES):
         frappe.throw(_("گروه وضعیت نامعتبر است."))
     if priority and priority not in PRIORITY_LABELS:
@@ -1150,6 +1150,111 @@ def _document_workflow_stages(request_name, company):
     return []
 
 
+def _specialist_document_date(value):
+    """Specialist snapshots contain either ISO dates or their Jalali print date."""
+    if not value or value == "—":
+        return ""
+    from asoud_erp.services.jalali import jalali_to_gregorian
+
+    value = str(value).strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+    try:
+        parts = value.split("/")
+        if len(parts) == 3 and int(parts[0]) < 1700:
+            return jalali_to_gregorian(*map(int, parts)).isoformat()
+        return getdate(value[:10]).isoformat()
+    except (ValueError, TypeError, frappe.ValidationError):
+        return ""
+
+
+def _personal_specialist_documents(company, employee, detail_id, common, today):
+    """Read issued specialist snapshots through the existing personal-file grant.
+
+    Never use entry owner as the beneficiary. Drafts created by HR are not
+    personal documents. Financial documents retain the original payroll policy.
+    """
+    from asoud_erp.api.v1 import employment_certificates, hiring_orders, personnel
+    from asoud_erp.api.v1 import personnel_introduction_letters, salary_change_orders
+    from asoud_erp.services import erp_documents
+    from asoud_erp.services.hr_document_print import final_letterhead
+    from asoud_erp.services.salary_setup_templates import permitted
+
+    try:
+        personnel._employee_subject(employee.name)
+    except (frappe.PermissionError, frappe.DoesNotExistError):
+        return
+
+    families = {
+        "certificate_direct": (employment_certificates.CERT_DOCTYPE, "employment_certificate", "گواهی اشتغال به کار"),
+        "introduction": (personnel_introduction_letters.INTRO_DOCTYPE, "introduction", "معرفی‌نامه پرسنل"),
+        "hiring": ("ASOUD Hiring Order", "hiring", "حکم استخدام"),
+        "salary": ("ASOUD Salary Change Order", "salary", "حکم تغییر حقوق و مزایا"),
+    }
+    selected = detail_id.split(":", 1)[0] if detail_id else None
+    if selected and selected not in families:
+        return
+    can_salary = salary_change_orders._permissions(company)["view"] and permitted(company, "Salary Structure Assignment", "read")
+    if can_salary:
+        try:
+            salary_change_orders._require_order_employee(company, employee.name)
+        except frappe.PermissionError:
+            can_salary = False
+    can_hiring_payroll = erp_documents.has_roles(hiring_orders.PAYROLL_ROLES, company)
+    for source, (doctype, type_key, title) in families.items():
+        if (selected and selected != source) or (source == "salary" and not can_salary):
+            continue
+        name = detail_id.split(":", 1)[1] if detail_id else ""
+        entries = frappe.db.sql("""
+            select name, creation, values_json
+            from `tabASOUD Form Entry`
+            where company=%s and reference_doctype=%s
+              and json_value(values_json, '$.employee')=%s
+              and lower(json_value(values_json, '$.status')) in ('final', 'voided', 'cancelled', 'rejected')
+              and (%s='' or name=%s)
+            order by creation desc, name desc
+        """, (company, doctype, employee.name, name, name), as_dict=True)
+        for entry in entries:
+            try:
+                data = json.loads(entry.values_json or "{}")
+            except (TypeError, ValueError):
+                continue
+            if (not isinstance(data, dict) or data.get("employee") != employee.name
+                    or not data.get("number") or data["number"] == "—"):
+                continue
+            issued = _specialist_document_date(data.get("issue_date"))
+            valid_from = _specialist_document_date(data.get("effective_date"))
+            valid_to = _specialist_document_date(data.get("validity_date"))
+            state = ("voided" if str(data.get("status", "")).lower() in {"voided", "cancelled"}
+                     else "rejected" if str(data.get("status", "")).lower() == "rejected"
+                     else "expired" if valid_to and getdate(valid_to) < today else "issued")
+            # An original hiring order includes payroll; without the payroll
+            # grant, expose its non-financial metadata but not a misleading PDF.
+            has_print = state in {"issued", "expired"} and (source != "hiring" or can_hiring_payroll)
+            detail = {}
+            if detail_id:
+                detail["stages"] = _document_workflow_stages(data.get("workflow_request"), company)
+                if has_print:
+                    if source == "certificate_direct":
+                        detail["print_html"] = employment_certificates._certificate_response(data, company)["data"].get("print_html", "")
+                    elif source == "introduction":
+                        head, _ = final_letterhead(data, "letterhead_snapshot")
+                        detail["print_html"] = personnel_introduction_letters._build_print_html(data, head, True)
+                    elif source == "hiring":
+                        data["company"] = company
+                        data["company_name"] = frappe.db.get_value("Company", company, "company_name") or company
+                        head, _ = final_letterhead(data, "letterhead_snapshot")
+                        detail["print_html"] = hiring_orders.format_hiring_order_print(data, letterhead_html=head)
+                    else:
+                        detail["print_html"] = salary_change_orders.print_salary_change_order(entry.name)["data"].get("html", "")
+            yield {**common, "name": f"{source}:{entry.name}", "subject": title,
+                   "request_type": title, "type_key": type_key, "status_key": state,
+                   "status_label": _DOCUMENT_STATUSES[state], "display_number": str(data["number"]),
+                   "creation": str(entry.creation), "issued_on": issued,
+                   "valid_from": valid_from, "valid_to": valid_to,
+                   "native_name": entry.name, "source": source, "filename": "",
+                   "has_print": has_print, **detail}
+
+
+
 def _personal_document_rows(company, document_id=None):
     """Project existing self-service sources; authorship alone is never a grant."""
     from asoud_erp.api.v1 import personnel, personnel_file
@@ -1229,6 +1334,7 @@ def _personal_document_rows(company, document_id=None):
                    "creation": str(row.creation), "issued_on": str(file.creation),
                    "native_name": row.name, "source": "certificate", "filename": file.file_name,
                    **({"stages": _document_workflow_stages(row.name, company)} if document_id else {})}
+    yield from _personal_specialist_documents(company, employee, document_id, common, today)
 
 
 def _my_document_workspace(company, group, search, module, type_key, exact, order, offset, length,
@@ -1243,6 +1349,8 @@ def _my_document_workspace(company, group, search, module, type_key, exact, orde
         return success(rows, meta={"workspace": 2})
     offset, length = max(0, int(offset)), max(1, min(int(length), LIST_MAX_PAGE_LENGTH))
     start, end, valid = [getdate(day) if day else None for day in (date_from, date_to, valid_on)]
+    if start and end and start > end:
+        frappe.throw(_("بازهٔ تاریخ سند نامعتبر است."))
     terms = _workspace_search(search).split()
     counts = dict.fromkeys(("all", "processing", "correction", "resolved"), 0)
     options, visible = {}, []
@@ -1251,15 +1359,13 @@ def _my_document_workspace(company, group, search, module, type_key, exact, orde
         groups = {"all"}
         if status in {"draft", "issuing"}:
             groups.add("processing")
-        if status == "issued":
+        if status in {"issued", "expired", "rejected", "voided"}:
             groups.add("resolved")
         if row["needs_action"]:
             groups.add("correction")
-        for key in groups:
-            counts[key] += 1
         options[(row["module_key"], row["type_key"])] = {
             key: row[key] for key in ("module_key", "module_label", "type_key", "request_type")}
-        if (group not in groups or (module and row["module_key"] != module)
+        if ((module and row["module_key"] != module)
                 or (type_key and row["type_key"] != type_key) or (exact and status != exact)):
             continue
         issued = getdate(row["issued_on"][:10]) if row.get("issued_on") else None
@@ -1272,7 +1378,10 @@ def _my_document_workspace(company, group, search, module, type_key, exact, orde
         haystack = _workspace_search(" ".join(row[k] or "" for k in (
             "subject", "request_type", "display_number", "module_key", "module_label")))
         if all(term in haystack for term in terms):
-            visible.append(row)
+            for key in groups:
+                counts[key] += 1
+            if group in groups:
+                visible.append(row)
     visible.sort(key=lambda row: (row.get("issued_on") or row["creation"], row["name"]), reverse=order == "newest")
     return success(visible[offset:offset + length], meta={
         "total": len(visible), "counts": counts, "filter_options": list(options.values()),
@@ -1359,7 +1468,8 @@ def _recorded_only(workflow_mode, configured_workflow, reference_name, instance_
     )
 
 
-def _my_request_workspace(company, group, search, module, type_key, exact, order, offset, length, cursor=None):
+def _my_request_workspace(company, group, search, module, type_key, exact, order, offset, length, cursor=None,
+                          date_from=None, date_to=None):
     """Same personal endpoint; merge only authorized metadata, never entry values."""
     from asoud_erp.services.hr_form_catalog import builtin_key
     from asoud_erp.services.workflow_graph_snapshot import load as snapshot_graph
@@ -1373,7 +1483,13 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
     length = max(1, min(int(length), LIST_MAX_PAGE_LENGTH))
     owner = frappe.session.user
     terms = _workspace_search(search).split()
-    scope = hashlib.sha256(json.dumps([owner, company, group, terms, module, type_key, exact, order]).encode()).hexdigest()
+    start, end = [getdate(day) if day else None for day in (date_from, date_to)]
+    if start and end and start > end:
+        frappe.throw(_("بازهٔ تاریخ درخواست نامعتبر است."))
+    scope_parts = [owner, company, group, terms, module, type_key, exact, order]
+    if start or end:
+        scope_parts.extend([str(start or ''), str(end or '')])
+    scope = hashlib.sha256(json.dumps(scope_parts).encode()).hexdigest()
     after = None
     if cursor:
         try:
@@ -1414,6 +1530,14 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
                     continue
                 orphan_references.add(entry.reference_name)
             standalone.append(entry)
+    def in_dates(row):
+        created = getdate(row.creation) if row.creation else None
+        return not ((start and (not created or created < start)) or (end and (not created or created > end)))
+
+    # Canonical deduplication happens before applying the date range. Only
+    # resolve expensive workflow snapshots/assignees for matching records.
+    requests = [row for row in requests if in_dates(row)]
+    standalone = [row for row in standalone if in_dates(row)]
     stored = frappe.get_all("ASOUD Workflow Instance", filters={"reference_doctype": "ASOUD Form Entry",
         "reference_name": ["in", [r.name for r in standalone] or [""]]},
         fields=["name", "reference_name", "started_by"], order_by="creation desc, name desc",
@@ -1442,8 +1566,16 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
             owned_tasks = {(task.workflow_instance, task.workflow_stage) for task in frappe.get_all("ASOUD Workflow Task",
                 filters={"workflow_instance": ["in", returns], "assigned_to": owner, "status": "Open"},
                 fields=["workflow_instance", "workflow_stage"], limit_page_length=0)}
+    builtin_cache = {}
+    def entry_builtin(entry):
+        if not entry:
+            return None
+        if entry.form not in builtin_cache:
+            builtin_cache[entry.form] = builtin_key(company, entry.form)
+        return builtin_cache[entry.form]
+
     def applicant_key(row, entry=None):
-        explicit = entry.applicant_employee if entry and builtin_key(company, entry.form) else None
+        explicit = entry.applicant_employee if entry_builtin(entry) else None
         return owner, explicit or row.get("requester_employee") or ""
 
     applicants = _applicant_names(company, {applicant_key(row, linked.get(row.name)) for row in requests}
@@ -1476,7 +1608,7 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
         title = row.get("request_type") or (entry.title if entry else "") or row.subject
         number = "" if name == (entry.name if entry else None) else name
         display_number = _display_tracking_number(number)
-        builtin = builtin_key(company, entry.form) if entry else None
+        builtin = entry_builtin(entry)
         source = "entry" if entry and (name == entry.name or builtin) else "request"
         rows.append({
             "name": name, "number": number, "display_number": display_number, "subject": row.subject, "request_type": title,
@@ -1501,24 +1633,27 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
         inst = instances.get(entry_instances.get(entry.name))
         add(entry, inst, entry)
     counts = dict.fromkeys(("all", "processing", "correction", "resolved"), 0)
-    counts["all"] = len(rows)
     options = {}
     for row in rows:
-        if row["workspace_group"]:
-            counts[row["workspace_group"]] += 1
         if row["type_key"]:
             options[(row["module_key"], row["type_key"])] = {
                 key: row[key] for key in ("module_key", "module_label", "type_key", "request_type")}
     visible = []
     for row in rows:
+        created = getdate(row['creation'][:10]) if row.get('creation') else None
+        if (start and (not created or created < start)) or (end and (not created or created > end)):
+            continue
         if ((module and row["module_key"] != module) or (type_key and row["type_key"] != type_key)
-                or (exact and row["workspace_status"] != exact)
-                or (group != "all" and row["workspace_group"] != group)):
+                or (exact and row["workspace_status"] != exact)):
             continue
         haystack = _workspace_search(" ".join(row[k] or "" for k in (
             "subject", "request_type", "number", "display_number", "module_key", "module_label", "stage_title")))
         if all(term in haystack for term in terms):
-            visible.append(row)
+            counts["all"] += 1
+            if row["workspace_group"]:
+                counts[row["workspace_group"]] += 1
+            if group == "all" or row["workspace_group"] == group:
+                visible.append(row)
     def key(row):
         return row["creation"], row["name"]
 

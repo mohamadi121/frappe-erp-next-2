@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Personal forms/documents follow-up: project own issued specialist snapshots through the existing personal-file and payroll policies; expose original correction task and withdrawal grants; align filtered counts and avoid resolving out-of-range workflow snapshots; serialize hiring-template Excel and editor updates. Tests authored, not executed; no CI changes. Full migration of every specialist designer to generic schema remains unverified/not performed.
+
+- Forms/personal workspace (partial): enforce record-link checks for source-backed text and selection/explicit numeric precision limits; add hiring-order Excel codec/validation using existing specialist services and request workspace creation date bounds. Full legacy template unification and additional self-service document sources/lifecycle remain open. No tests or CI executed.
+
 - CI: complete the isolated private-file download fixture with the storage controller's `cint` and `related_file` imports. Existing download assertions are unchanged; no deployment migration or local test run.
 
 - Secretariat: distinguish directive attachments from correspondence storage when binding execution-report files to workflow tasks; retain protection for reserved paths and correspondence aliases. Correct CI import ordering. No local tests were run.

@@ -136,7 +136,7 @@ def test_codec_can_carry_every_field_type_without_changing_keys_or_settings():
     assert reopened[0]["schema"] == schema
 
 
-@pytest.mark.parametrize('family', ['contract', 'salary', 'certificate', 'introduction'])
+@pytest.mark.parametrize('family', ['contract', 'salary', 'certificate', 'introduction', 'hiring'])
 def test_specialist_templates_roundtrip_without_losing_native_settings(family):
     from asoud_erp.services.employment_contract import (
         DEFAULT_CLAUSES,
@@ -148,6 +148,9 @@ def test_specialist_templates_roundtrip_without_losing_native_settings(family):
 
     template = (validate_contract_template(DEFAULT_CLAUSES, DEFAULT_SALARY_ROWS)
                 if family == 'contract' else default_template())
+    if family == 'hiring':
+        from asoud_erp.services.hiring_orders import default_template as hiring_template
+        template = hiring_template()
     if family in ('certificate', 'introduction'):
         from asoud_erp.services import employment_certificates, personnel_introduction_letters
         service = employment_certificates if family == 'certificate' else personnel_introduction_letters
@@ -157,7 +160,7 @@ def test_specialist_templates_roundtrip_without_losing_native_settings(family):
     _, rows = read_workbook(payload)
     assert decode_hr_template(rows[0]['schema']) == (family, template, 7)
     rows[0]['schema']['sections'][0]['fields'][0]['template_body'] = 'متن اصلاح شده'
-    assert decode_hr_template(rows[0]['schema'])[1]['articles' if family == 'salary' else 'clauses'][0]['body'] == 'متن اصلاح شده'
+    assert decode_hr_template(rows[0]['schema'])[1]['articles' if family in ('salary', 'hiring') else 'clauses'][0]['body'] == 'متن اصلاح شده'
     rows[0]['schema']['sections'][0]['fields'][0]['required'] = True
     with pytest.raises(ValueError):
         decode_hr_template(rows[0]['schema'])

@@ -58,6 +58,17 @@ class TestRequestList(APITestCase):
     def _names(self, **kwargs):
         return {row["name"] for row in self._list(**kwargs)["data"]}
 
+    def test_personal_workspace_date_range_and_filtered_counts(self):
+        empty = self._list(workspace=1, date_from="2999-01-01")
+        self.assertEqual(empty["data"], [])
+        self.assertEqual(empty["meta"]["counts"],
+                         {"all": 0, "processing": 0, "correction": 0, "resolved": 0})
+        filtered = self._list(workspace=1, exact_status="returned")
+        self.assertEqual(filtered["meta"]["counts"]["all"], 1)
+        self.assertEqual(filtered["meta"]["counts"]["correction"], 1)
+        with self.assertRaises(frappe.ValidationError):
+            self._list(workspace=1, date_from="2027-01-02", date_to="2027-01-01")
+
     def test_tabs_and_counts(self):
         everything = self._list()
         self.assertEqual(everything["meta"]["counts"], {"all": 5, "pending": 2, "approved": 1, "rejected": 1})

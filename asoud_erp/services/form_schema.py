@@ -77,6 +77,10 @@ def fetch_value(value, field_type=None):
     return value if isinstance(value, (int, float)) else str(value)
 
 
+def is_record_link(field):
+    return field.get('type') == 'Link' or (field.get('type') == 'Text' and field.get('source_mode') == 'asoud')
+
+
 def default_value(field, company):
     source = field.get('default_source')
     if source == 'user':
@@ -116,7 +120,10 @@ def default_value(field, company):
             employee_field,
         )
         return value.isoformat() if source == 'joining_date' and value else value
-    return field.get('default')
+    value = field.get('default')
+    if is_record_link(field) and isinstance(value, dict):
+        return value.get('name')
+    return value
 
 
 def fail(message):
@@ -229,7 +236,7 @@ def validate_schema(raw):
                            and f.get("visible") is not False and not f.get("fetch_from")}
                 if "{{" in remainder or "}}" in remainder or refs - allowed:
                     fail("متن قالبی شامل فیلد ناشناخته، پنهان یا غیرمجاز است.")
-            if kind == "Link" and field.get("source") not in SOURCES:
+            if is_record_link(field) and field.get("source") not in SOURCES:
                 fail("منبع اطلاعات سیستم معتبر نیست.")
             if kind == "Schedule" and nested:
                 fail("برنامه شیفت داخل جدول مجاز نیست.")
@@ -241,7 +248,7 @@ def validate_schema(raw):
             if 'sensitive' in field and not isinstance(field['sensitive'], bool):
                 fail('تنظیم اطلاعات حساس باید درست یا نادرست باشد.')
             if 'exclude_self' in field and (field['exclude_self'] is not True and field['exclude_self'] is not False
-                                            or (field['exclude_self'] and (kind != 'Link' or field.get('source') != 'Employee'))):
+                                            or (field['exclude_self'] and (not is_record_link(field) or field.get('source') != 'Employee'))):
                 fail('گزینه حذف خود فقط برای فیلد پیوند به کارمند مجاز است.')
             if field.get('fetch_from') is not None:
                 fetch = field['fetch_from']
@@ -289,6 +296,12 @@ def validate_schema(raw):
                                for v in choices)
                         or len({v["id"] for v in choices}) != len(choices)):
                     fail("گزینه‌های انتخابی معتبر نیستند.")
+                if kind == 'MultiSelect':
+                    minimum = field.get('min_selected') if field.get('min_selected') is not None else 0
+                    maximum = field.get('max_selected') if field.get('max_selected') is not None else len(choices)
+                    if (type(minimum) is not int or type(maximum) is not int
+                            or not 0 <= minimum <= maximum <= len(choices)):
+                        fail('تعداد انتخاب‌ها مجاز نیست.')
             if 'style' in field and (kind != 'Select' or field['style'] not in {'dropdown', 'radio'}):
                 fail('شیوه نمایش فهرست انتخابی معتبر نیست.')
             if 'after_or_equal' in field and (kind != 'Date' or not isinstance(field['after_or_equal'], str)
@@ -315,6 +328,19 @@ def validate_schema(raw):
             for low, high in (("min", "max"), ("min_length", "max_length"), ("min_rows", "max_rows")):
                 if field.get(low) is not None and field.get(high) is not None and number(field[low]) > number(field[high]):
                     fail("حداقل نباید از حداکثر بیشتر باشد.")
+            if kind in {'Integer', 'Decimal', 'Money'} and field.get('precision') is not None:
+                precision = field['precision']
+                if type(precision) not in (int, float) or not 0 <= precision <= 4 or precision != int(precision):
+                    fail('تعداد اعشار باید عدد صحیح بین صفر تا چهار باشد.')
+            if kind in {'Integer', 'Decimal', 'Money'} and field.get('default') not in (None, ''):
+                default = number(field['default'])
+                if kind == 'Integer' and default != default.to_integral():
+                    fail('مقدار پیش‌فرض باید عدد صحیح باشد.')
+                if field.get('precision') is not None and default.normalize().as_tuple().exponent < -int(field['precision']):
+                    fail('تعداد اعشار مقدار پیش‌فرض مجاز نیست.')
+                if (field.get('min') is not None and default < number(field['min'])
+                        or field.get('max') is not None and default > number(field['max'])):
+                    fail('مقدار پیش‌فرض از بازه مجاز خارج است.')
             for setting in ('min_length', 'max_length', 'min_rows', 'max_rows'):
                 if setting in field and (number(field[setting]) < 0 or number(field[setting]) != number(field[setting]).to_integral()):
                     fail('محدودیت طول و تعداد باید عدد صحیح غیرمنفی باشد.')
@@ -893,6 +919,8 @@ def validate_values(schema, raw, company, _file_budget=None):
         label, kind = field['label'], field['type']
         if kind == 'Table' and value is None:
             value = []
+        if kind == 'MultiSelect' and value in (None, '', []) and (field.get('min_selected') or 0) > 0:
+            fail(f'{label}: تعداد انتخاب‌ها مجاز نیست.')
         if kind != 'Table' and (value is None or value == '' or value == []):
             if required:
                 fail(f"{label}: تکمیل این فیلد الزامی است.")
@@ -901,6 +929,9 @@ def validate_values(schema, raw, company, _file_budget=None):
             n = number(value)
             if kind == 'Integer' and n != n.to_integral():
                 fail(f"{label}: عدد صحیح وارد کنید.")
+            if kind in {'Decimal', 'Money'} and field.get('precision') is not None:
+                if n.normalize().as_tuple().exponent < -int(field['precision']):
+                    fail(f"{label}: تعداد اعشار مجاز نیست.")
             if field.get('min') is not None and n < number(field['min']):
                 fail(f"{label}: کمتر از حداقل است.")
             if field.get('max') is not None and n > number(field['max']):
@@ -913,8 +944,12 @@ def validate_values(schema, raw, company, _file_budget=None):
         if kind in {'Select', 'MultiSelect'}:
             chosen = value if kind == 'MultiSelect' else [value]
             option_ids = {option['id'] for option in field['options']}
-            if not isinstance(chosen, list) or any(v not in option_ids for v in chosen):
+            if not isinstance(chosen, list) or any(not isinstance(v, str) or v not in option_ids for v in chosen):
                 fail(f"{label}: انتخاب معتبر نیست.")
+            if kind == 'MultiSelect' and (len(set(chosen)) != len(chosen) or not
+                    (field.get('min_selected') or 0) <= len(chosen) <= (
+                        field['max_selected'] if field.get('max_selected') is not None else len(option_ids))):
+                fail(f'{label}: تعداد انتخاب‌ها مجاز نیست.')
         if kind in {'Date', 'Time', 'DateTime'}:
             try:
                 {'Date': date, 'Time': time, 'DateTime': datetime}[kind].fromisoformat(value)
@@ -924,7 +959,7 @@ def validate_values(schema, raw, company, _file_budget=None):
                 fail(f"{label}: پیش از بازه مجاز است.")
             if field.get('max_date') and value[:10] > field['max_date'][:10]:
                 fail(f"{label}: پس از بازه مجاز است.")
-        if kind == 'Link' and field['source'] in SCOPED_SOURCES:
+        if is_record_link(field) and field.get('source') in SCOPED_SOURCES:
             source = field['source']
             mine = employee()
             if not mine and source in {'Attendance', 'Asset'}:
@@ -935,15 +970,24 @@ def validate_values(schema, raw, company, _file_budget=None):
                 rule = field['link_filter']
                 if str(frappe.db.get_value(source, value, rule['field'])) != str(values.get(rule['value_field'])):
                     fail(f"{label}: رکورد با فیلتر وابسته سازگار نیست.")
-        elif kind == 'Link':
-            source = field['source']
+        elif is_record_link(field):
+            source = field.get('source')
+            if source not in SOURCES:
+                fail('منبع اطلاعات سیستم معتبر نیست.')
             # A value the server filled from the user's own record needs no read access to its doctype.
-            own = field.get('default_source') and value == default_value(field, company)
+            own_source = {
+                'Employee': 'employee', 'Department': 'department', 'Designation': 'designation',
+                'Shift Type': 'default_shift', 'User': 'user',
+            }.get(source)
+            own = own_source and field.get('default_source') == own_source and value == default_value(field, company)
             if not isinstance(value, str) or not (own or frappe.has_permission(source, 'read', value)):
                 fail(f"{label}: رکورد انتخاب‌شده در دسترس نیست.")
             if field.get('exclude_self') and value == employee():
                 fail('نمی‌توانید خودتان را انتخاب کنید.')
             record = frappe.get_doc(source, value)
+            if ((record.meta.has_field('disabled') and record.get('disabled'))
+                    or (record.meta.has_field('is_group') and record.get('is_group'))):
+                fail(f"{label}: رکورد انتخاب‌شده قابل استفاده نیست.")
             if record.meta.has_field('company') and record.get('company') != company:
                 fail(f"{label}: رکورد متعلق به این دفتر نیست.")
             if field.get('link_filter'):
