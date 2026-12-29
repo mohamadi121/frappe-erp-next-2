@@ -37,6 +37,8 @@ the backend, the app does not call it yet · **Planned** — not implemented.
 | **Projects & timesheets** | my tasks, time logging; project management | [`projects`](api/projects.md) | Project, Task, Timesheet, ToDo | Ready |
 | **POS** | till: sessions, quick sale, closing | [`pos`](api/pos.md) | POS Profile, POS Opening/Closing Entry, POS Invoice | Ready |
 
+| **Organizational communications — PTT (واکی‌تاکی)** | optional live voice channels | TBD; reuse ASOUD auth, organization, permission catalog and notifications | Existing User, Employee, Company and Department; media transport to be evaluated | Planned |
+
 ## Request cards → native documents
 
 The request list in the app ("درخواست خرید", "مرخصی", ...) should open the native
@@ -68,6 +70,35 @@ approver, Support team). Builder request types use the ASOUD workflow runtime.
 5. ~~Request type builder: enable the `Multi Choice`, `User`, `Department` and
    `Item Table` field types, and render them in the request form.~~ Done in app
    0.20.0 (`workflow_request.request_field_options` backs the pickers).
+
+## Future roadmap — organizational push-to-talk (PTT)
+
+**Priority: low; deferred, optional, infrastructure-gated.** Approved for gradual
+development as ASOUD's infrastructure and actual operational needs mature.
+Do not delay the core ERP/HR/secretariat work or implement a second
+communication, identity, permission or organization model.
+
+- **Foundation:** reuse existing authentication, company/office/branch/unit
+  scope, central permissions and notification infrastructure; evaluate
+  connectivity, mobile foreground/background limitations, privacy and cost.
+  Do not add PTT-specific infrastructure until a real dependency is justified.
+- **Pilot:** opt-in, limited to a real operational team (e.g. warehouse,
+  production or site operations). Start with live group voice, one speaker at
+  a time, clear channel membership and push-to-talk; assess a suitable media
+  transport rather than routing audio through ERP transactions.
+- **Production gate:** verify company isolation, server-enforced channel
+  permissions, membership revocation, secure voice transport, reconnection,
+  microphone consent, reliable mobile behavior, latency and resource usage.
+  Keep voice unrecorded by default; any recording or retention requires a
+  separate explicit policy and approval.
+- **Expansion:** only after a successful pilot and demonstrated need, consider
+  private/group channels, organization-managed membership and relevant
+  integrations. Reuse ASOUD UI conventions and keep the module disabled
+  unless enabled and authorized.
+
+No implementation, new dependency, DocType or API contract is authorized by
+this roadmap entry alone. Keep media services decoupled from ERPNext core;
+reassess each stage when the prerequisites are ready.
 
 ## Development bench
 
