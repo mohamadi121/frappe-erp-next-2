@@ -2,7 +2,7 @@
 import hashlib
 import json
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from html import escape
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
@@ -11,8 +11,9 @@ import frappe
 from frappe.utils import get_datetime, get_system_timezone, now_datetime
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services.erp_documents import require_roles
-from asoud_erp.services.request_access import company_access, require_company
+from asoud_erp.services import calendar_payload
+from asoud_erp.services.calendar_access import require_office
+from asoud_erp.services.request_access import company_access
 
 SCOPE = 'ASOUD Calendar Scope'
 HOLIDAY = 'ASOUD Calendar Holiday'
@@ -23,34 +24,32 @@ def fail(message):
 
 
 def parse_payload(value):
-    if isinstance(value, str):
-        if len(value) > 100000:
-            fail('حجم داده بیش از حد است.')
-        value = json.loads(value)
-    if not isinstance(value, dict):
-        fail('ساختار داده معتبر نیست.')
-    return value
+    try:
+        return calendar_payload.payload(value)
+    except ValueError as error:
+        fail(str(error))
 
 
 def day(value):
     try:
-        result = date.fromisoformat(str(value))
-        if not 1900 <= result.year <= 2100:
-            raise ValueError()
-        return result
-    except (TypeError, ValueError):
-        fail('تاریخ معتبر نیست.')
+        return calendar_payload.day(value)
+    except ValueError as error:
+        fail(str(error))
 
 
 def title(value):
-    text = str(value or '').strip()
-    if not text or len(text) > 140:
-        fail('عنوان باید بین ۱ تا ۱۴۰ نویسه باشد.')
-    return text
+    try:
+        return calendar_payload.title(value)
+    except ValueError as error:
+        fail(str(error))
 
 
-def manager():
-    return frappe.session.user == 'Administrator' or bool({'System Manager', 'HR Manager'} & set(frappe.get_roles()))
+def manager(company):
+    from asoud_erp.services.office_permission_scope import has_grant
+    from asoud_erp.services.system_admin import is_system_admin
+
+    return bool(not getattr(frappe.local, 'asoud_personnel_representation', None)
+                and (is_system_admin() or has_grant(frappe.session.user, company, 'Holiday List', 'write')))
 
 
 def store(doc):
@@ -62,6 +61,23 @@ def store(doc):
 def guard(doc):
     if not doc.flags.calendar_service:
         frappe.throw('از API تقویم استفاده کنید.', frappe.PermissionError)
+
+
+def _receipt(company, operation, mutation, payload):
+    # Caller holds the user/company lock and has rechecked current authority.
+    fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    key = 'calendar-' + hashlib.sha256(json.dumps(
+        [frappe.session.user, company, operation, mutation or fingerprint]).encode()).hexdigest()
+    saved = frappe.db.get_value('ASOUD API Request', key, ['payload_hash', 'status'], as_dict=True)
+    if saved and (saved.payload_hash != fingerprint or saved.status != 'Completed'):
+        fail('شناسه ارسال تکراری با محتوای متفاوت است.')
+    return key, fingerprint, bool(saved)
+
+
+def _remember_receipt(key, fingerprint, operation):
+    frappe.get_doc(dict(doctype='ASOUD API Request', request_key=key,
+        method='asoud_erp.api.v1.calendar.' + operation, payload_hash=fingerprint,
+        status='Completed', response_json='{"saved":true}')).insert(ignore_permissions=True)
 
 
 def personal_row(scope, event):
@@ -83,13 +99,13 @@ def _instant(value):
     return clock.astimezone(timezone.utc).isoformat()
 
 
-def _native_items(company, start, end):
+def _native_items(company, start, end, *, source=None):
     """Native calendar expansion + existing HR sources, strictly office/personal scoped."""
     from frappe.desk.doctype.event.event import get_events
 
     items = []
     # No office may be guessed for a global Event. Native reference binds it to Company.
-    if frappe.has_permission("Event", "read") and frappe.get_meta("Event").has_field("reference_doctype"):
+    if source in (None, 'Event') and frappe.has_permission("Event", "read") and frappe.get_meta("Event").has_field("reference_doctype"):
         events = get_events(str(start), str(end), filters={
             "reference_doctype": "Company", "reference_docname": company})
         completed = frappe.get_list("Event", filters={
@@ -121,12 +137,28 @@ def _native_items(company, start, end):
                 all_day=bool(event.all_day), starts_at=None if event.all_day else _instant(began),
                 ends_at=None if event.all_day else _instant(ended), done=original.status == "Completed",
                 detail=original.location or ""))
+    if source == 'Event':
+        return items
     employees = frappe.get_all("Employee", filters={
         "company": company, "user_id": frappe.session.user, "status": "Active"}, pluck="name")
     if not employees:
         return items
+    if source == 'Leave Application' and frappe.db.exists('DocType', 'Leave Application'):
+        leaves = frappe.get_all('Leave Application', filters={
+            'company': company, 'employee': ['in', employees], 'docstatus': 1, 'status': 'Approved',
+            'from_date': ['<=', end], 'to_date': ['>=', start]},
+            fields=['name', 'from_date', 'to_date', 'half_day', 'half_day_date'], limit_page_length=2001)
+        if len(leaves) > 2000:
+            fail('تعداد مرخصی‌ها زیاد است؛ بازه کوچک‌تری انتخاب کنید.')
+        for leave in leaves:
+            items.append(dict(id='leave:' + leave.name, source_type='Leave Application', source_id=leave.name,
+                kind='Leave', title='مرخصی تأییدشده', date=str(leave.from_date), end_date=str(leave.to_date),
+                all_day=True, done=False, half_day=bool(leave.half_day),
+                half_day_date=str(leave.half_day_date) if leave.half_day_date else None,
+                record_status='تأییدشده', detail=''))
+        return items
     # Same self-service boundary as hr_self_service._mine, additionally office-filtered.
-    if frappe.db.exists("DocType", "Attendance Request"):
+    if source in (None, 'Attendance Request') and frappe.db.exists("DocType", "Attendance Request"):
         missions = frappe.get_all("Attendance Request", filters={
             "company": company, "employee": ["in", employees], "reason": "On Duty",
             "docstatus": ["!=", 2], "from_date": ["<=", end], "to_date": [">=", start]},
@@ -140,7 +172,7 @@ def _native_items(company, start, end):
                 date=str(mission.from_date), end_date=str(mission.to_date),
                 all_day=True, done=False, detail=mission.explanation or "",
                 record_status="ثبت‌شده" if mission.docstatus == 1 else "پیش‌نویس"))
-    if frappe.db.exists("DocType", "Travel Request"):
+    if source in (None, 'Travel Request') and frappe.db.exists("DocType", "Travel Request"):
         # Filter the native itinerary in SQL before reading documents, never fetch years of records.
         names = frappe.db.sql_list("""select distinct t.name from `tabTravel Request` t
             inner join `tabTravel Itinerary` i on i.parent=t.name and i.parenttype='Travel Request'
@@ -168,7 +200,12 @@ def _native_items(company, start, end):
 
 def _action_items(company, start, end, *, only_range=False):
     """Read the existing personal inbox; never create calendar copies of tasks."""
-    from asoud_erp.api.v1.workflow_runtime import _assert_generic_access, list_my_workflow_tasks
+    from asoud_erp.api.v1.workflow_runtime import (
+        _assert_generic_access,
+        _instance_level_of,
+        list_my_workflow_tasks,
+    )
+    from asoud_erp.services.request_access_policy import FULL
     from asoud_erp.services.request_link_values import workflow_company
 
     counts = dict(waiting=0, overdue=0, high_priority=0)
@@ -176,7 +213,8 @@ def _action_items(company, start, end, *, only_range=False):
     cursor = 0
     clock = now_datetime()
     while True:
-        page = list_my_workflow_tasks(status="Open", start=cursor, paged=1, company=company)["data"]
+        page = list_my_workflow_tasks(status="Open", start=cursor, paged=1, company=company,
+            filters={'due_from': str(start), 'due_to': str(end)} if only_range else None)["data"]
         for task in page["items"]:
             due = get_datetime(task["due_on"]) if task.get("due_on") else None
             if only_range and (not due or not start <= due.date() <= end):
@@ -193,16 +231,10 @@ def _action_items(company, start, end, *, only_range=False):
             if scopes[instance_id] != company:
                 continue
             if instance_id not in references:
-                instance = frappe.db.get_value("ASOUD Workflow Instance", instance_id,
-                    ["reference_doctype", "reference_name", "status"], as_dict=True)
-                priority = ""
-                if instance and instance.reference_doctype and instance.reference_name:
-                    meta = frappe.get_meta(instance.reference_doctype)
-                    if meta.has_field("priority"):
-                        priority = frappe.db.get_value(instance.reference_doctype,
-                            instance.reference_name, "priority") or ""
-                references[instance_id] = (instance, priority)
-            instance, priority = references[instance_id]
+                instance = frappe.get_doc('ASOUD Workflow Instance', instance_id)
+                references[instance_id] = (instance, _instance_level_of(instance) == FULL)
+            instance, full = references[instance_id]
+            priority = task.get('priority', '') if full else ''
             if not instance or instance.status != "Running":
                 continue
             overdue = bool(due and due < clock)
@@ -211,7 +243,7 @@ def _action_items(company, start, end, *, only_range=False):
             counts["high_priority"] += int(priority in ("High", "Urgent"))
             if due and start <= due.date() <= end:
                 items.append(dict(id="task:" + task["name"], source_type="Task",
-                    source_id=task["name"], kind="Deadline", title=task["task_title"],
+                    source_id=task["name"], kind="Deadline", title=task["task_title"] if full else 'وظیفه مجاز',
                     date=str(due.date()), end_date=str(due.date()), time=due.strftime("%H:%M"),
                     deadline=True, overdue=overdue, done=False))
         next_cursor = page.get("next_cursor")
@@ -225,11 +257,15 @@ def _action_items(company, start, end, *, only_range=False):
 
 @frappe.whitelist()
 def get_calendar(company, start, end, summary_only=0):
-    require_company(company)
+    require_office(company)
+    if str(summary_only) not in ('0', '1'):
+        fail('گزینه خلاصه تقویم معتبر نیست.')
     start, end = day(start), day(end)
     if end < start or (end - start).days > 62:
         fail('بازه تقویم حداکثر ۶۳ روز است.')
     source_warnings = []
+    source_status = {'Task': 'ok', 'Event': 'ok', 'Attendance Request': 'ok', 'Travel Request': 'ok',
+                     'Leave Application': 'ok'}
     if str(summary_only) == "1":
         counts, _ = _action_items(company, start, end)
         return success(dict(action_counts=counts, timezone=get_system_timezone()))
@@ -237,16 +273,23 @@ def get_calendar(company, start, end, summary_only=0):
     try:
         _, action_items = _action_items(company, start, end, only_range=True)
     except frappe.PermissionError:
+        source_status['Task'] = 'denied'
         source_warnings.append("دسترسی به برنامه‌های کارتابل تأیید نشد.")
     except Exception:
+        source_status['Task'] = 'error'
         frappe.log_error(title="Calendar inbox adapter")
         source_warnings.append("برنامه‌های کارتابل دریافت نشد؛ دوباره تلاش کنید.")
     native_items = []
-    try:
-        native_items = _native_items(company, start, end)
-    except Exception:
-        frappe.log_error(title="Calendar native sources")
-        source_warnings.append("جلسه‌ها و مأموریت‌ها کامل دریافت نشدند؛ دوباره تلاش کنید.")
+    for source in ('Event', 'Attendance Request', 'Travel Request', 'Leave Application'):
+        try:
+            native_items.extend(_native_items(company, start, end, source=source))
+        except frappe.PermissionError:
+            source_status[source] = 'denied'
+            source_warnings.append('دسترسی به یکی از منابع برنامه تأیید نشد.')
+        except Exception:
+            source_status[source] = 'error'
+            frappe.log_error(title='Calendar source: ' + source)
+            source_warnings.append('یکی از منابع برنامه دریافت نشد؛ اطلاعات قبلی ممکن است قدیمی باشد.')
     # Scope is a private binding to native Event, not a duplicate task ledger.
     records = frappe.db.sql('''select s.client_id, s.kind, e.subject, e.starts_on, e.ends_on,
         e.all_day, e.status, e.modified from `tabASOUD Calendar Scope` s
@@ -260,11 +303,20 @@ def get_calendar(company, start, end, summary_only=0):
     items = [*action_items, *native_items]
     for record in records:
         items.append(personal_row(record, record))
+    official_metadata = dict(status='missing', dates=0, source_urls=[], last_reviewed=None,
+                             requested_start=str(start), requested_end=str(end))
     for kind, filters in [('Organization', {'company': company}), ('Official', {'kind': 'Official'})]:
         filters.update(kind=kind, start_date=['<=', end], end_date=['>=', start], active=1)
-        holidays = frappe.get_all(HOLIDAY, filters=filters, fields=['name', 'title', 'start_date', 'end_date', 'modified'], limit_page_length=2001)
+        holidays = frappe.get_all(HOLIDAY, filters=filters,
+            fields=['name', 'title', 'start_date', 'end_date', 'modified', 'source_url', 'reviewed_on'],
+            limit_page_length=2001)
         if len(holidays) > 2000:
             fail('تعداد تعطیلات بیش از حد مجاز است.')
+        if kind == 'Official' and holidays:
+            reviews = [str(row.reviewed_on) for row in holidays if row.reviewed_on]
+            official_metadata.update(status='coverage_unknown', dates=len(holidays),
+                source_urls=sorted({row.source_url for row in holidays if row.source_url}),
+                last_reviewed=max(reviews) if reviews else None)
         for h in holidays:
             items.append(dict(id=h.name, title=h.title, date=str(h.start_date), end_date=str(h.end_date),
                               kind=kind, version=str(h.modified)))
@@ -275,15 +327,21 @@ def get_calendar(company, start, end, summary_only=0):
         and s.user=%s and s.company=%s and s.active=1 and e.owner=%s and e.status!='Cancelled'
         order by n.creation desc,n.name desc limit 20''',
         (frappe.session.user, frappe.session.user, company, frappe.session.user), as_dict=True)
-    return success(dict(items=items, alerts=alerts, action_counts=counts, source_warnings=source_warnings, can_manage=manager(), timezone=get_system_timezone(),
-        official_status='تعطیلات رسمی از آخرین داده تأییدشده نمایش داده می‌شوند.' if frappe.conf.get('asoud_calendar_provider') else
-        'فقط تعطیلات رسمی واردشده و تأییدشده نمایش داده می‌شوند؛ اتصال خودکار منبع هنوز فعال نیست.'))
+    from asoud_erp.services.daily_work import notification_target
+
+    alerts = [row for row in alerts if notification_target(frappe.get_doc('Notification Log', row.id),
+                                                         frappe.session.user, company)]
+    return success(dict(items=items, alerts=alerts, action_counts=counts, source_warnings=source_warnings,
+        source_status=source_status, official_metadata=official_metadata,
+        can_manage=manager(company), timezone=get_system_timezone(),
+        official_status='فقط تعطیلات رسمی واردشده نمایش داده می‌شوند؛ کامل بودن پوشش سال تأیید نشده است.'))
 
 
 @frappe.whitelist(methods=['POST'])
 def read_alert(company, name):
     from asoud_erp.api.v1.workflow_runtime import mark_workflow_notification_read
 
+    require_office(company)
     if not isinstance(name, str) or frappe.db.get_value('Notification Log', name, 'document_type') != 'Event':
         frappe.throw('اعلان در دسترس نیست.', frappe.PermissionError)
     mark_workflow_notification_read(name, company)
@@ -292,7 +350,7 @@ def read_alert(company, name):
 
 @frappe.whitelist(methods=['POST'])
 def save_personal(company, payload):
-    require_company(company)
+    require_office(company)
     data = parse_payload(payload)
     client_id = str(data.get('id', ''))
     mutation = str(data.get('mutation_id', ''))
@@ -306,18 +364,21 @@ def save_personal(company, payload):
     scope = frappe.get_doc(SCOPE, name, for_update=True) if exists else frappe.get_doc(dict(
         doctype=SCOPE, name=name, user=user, company=company, client_id=client_id, active=1))
     fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    if exists and scope.last_mutation == mutation:
-        if scope.fingerprint != fingerprint:
-            fail('شناسه ارسال تکراری با محتوای متفاوت است.')
-        return success(dict(saved=True))
+    receipt_key, receipt_hash, received = _receipt(company, 'save_personal', mutation, data)
     event = frappe.get_doc('Event', scope.event, for_update=True) if exists and scope.event else None
     if event and (event.owner != user or scope.user != user or scope.company != company):
         frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
-    if exists and (not scope.active or str(event.modified) != str(data.get('version', ''))):
+    if received or (exists and scope.last_mutation == mutation):
+        if not received and scope.fingerprint != fingerprint:
+            fail('شناسه ارسال تکراری با محتوای متفاوت است.')
+        return success(dict(saved=True, id=client_id, deleted=not bool(scope.active),
+                            item=personal_row(scope, event) if scope.active and event else None))
+    if exists and (not scope.active or not event or str(event.modified) != str(data.get('version', ''))):
         frappe.throw('تقویم در دستگاه دیگری تغییر کرده؛ تغییر محلی محفوظ است.', frappe.TimestampMismatchError)
     if data.get('deleted') is True:
         if event:
             event.status = 'Cancelled'
+            event.flags.calendar_service = True
             event.save(ignore_permissions=True)
         scope.active = 0
     else:
@@ -327,6 +388,8 @@ def save_personal(company, payload):
         start, end = day(data.get('date')), day(data.get('end_date', data.get('date')))
         if end < start or (end - start).days > 366:
             fail('بازه تاریخ معتبر نیست.')
+        if kind == 'Reminder' and end != start:
+            fail('یادآور باید در یک روز باشد؛ برای بازه چندروزه روز شخصی را انتخاب کنید.')
         clock = str(data.get('time', '09:00'))
         if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', clock):
             fail('ساعت معتبر نیست.')
@@ -338,18 +401,21 @@ def save_personal(company, payload):
         event.all_day = int(kind == 'PersonalDay')
         event.starts_on = datetime.combine(start, time.fromisoformat(clock) if kind == 'Reminder' else time())
         event.ends_on = datetime.combine(end + timedelta(days=1), time()) if kind == 'PersonalDay' else event.starts_on + timedelta(minutes=1)
+        event.flags.calendar_service = True
         event.save(ignore_permissions=True)
         scope.event, scope.kind = event.name, kind
         scope.notified_version = None
     scope.last_mutation, scope.fingerprint = mutation, fingerprint
     store(scope)
-    return success(dict(saved=True))
+    _remember_receipt(receipt_key, receipt_hash, 'save_personal')
+    return success(dict(saved=True, id=client_id, deleted=not bool(scope.active),
+                        item=personal_row(scope, event) if scope.active and event else None))
 
 
 @frappe.whitelist(methods=['POST'])
 def save_holiday(company, payload):
-    require_company(company)
-    if not manager():
+    require_office(company)
+    if not manager(company):
         frappe.throw('مجوز مدیریت تعطیلی لازم است.', frappe.PermissionError)
     data = parse_payload(payload)
     ident = str(data.get('id', ''))
@@ -361,6 +427,9 @@ def save_holiday(company, payload):
         doctype=HOLIDAY, name=ident, company=company, kind='Organization', active=1))
     if doc.company != company or doc.kind != 'Organization':
         frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
+    receipt_key, receipt_hash, received = _receipt(company, 'save_holiday', None, data)
+    if received:
+        return success(dict(saved=True))
     if exists and str(doc.modified) != str(data.get('version', '')):
         frappe.throw('تعطیلی تغییر کرده؛ تقویم را تازه کنید.', frappe.TimestampMismatchError)
     doc.title = title(data.get('title'))
@@ -368,43 +437,88 @@ def save_holiday(company, payload):
     if doc.end_date < doc.start_date or (doc.end_date - doc.start_date).days > 366:
         fail('بازه تعطیلی معتبر نیست.')
     doc.active = 0 if data.get('deleted') is True else 1
+    if doc.active and frappe.db.exists(HOLIDAY, {'name': ['!=', ident], 'company': company,
+            'kind': 'Organization', 'active': 1, 'title': doc.title,
+            'start_date': doc.start_date, 'end_date': doc.end_date}):
+        fail('این تعطیلی با همین عنوان و بازه قبلاً ثبت شده است.')
     store(doc)
+    _remember_receipt(receipt_key, receipt_hash, 'save_holiday')
     return success(dict(saved=True))
 
 
 @frappe.whitelist(methods=['POST'])
 def import_official(payload):
     """Explicit reviewed batch import; never scrape or guess lunar holidays."""
-    require_roles(('System Manager',))
-    if 'System Manager' not in frappe.get_roles():
-        frappe.throw('مجوز مدیر سیستم لازم است.', frappe.PermissionError)
+    from asoud_erp.services.action_permissions import atomic
+    from asoud_erp.services.security_audit import record
+    from asoud_erp.services.system_admin import is_system_admin
+
+    if not is_system_admin() or getattr(frappe.local, 'asoud_personnel_representation', None):
+        frappe.throw('مجوز مدیر کل تعیین‌شده لازم است.', frappe.PermissionError)
     data = parse_payload(payload)
     source = str(data.get('source_url', ''))
-    if urlparse(source).hostname != 'calendar.ut.ac.ir' or urlparse(source).scheme != 'https':
+    try:
+        parsed = urlparse(source)
+        valid_source = parsed.hostname == 'calendar.ut.ac.ir' and parsed.scheme == 'https' and not parsed.username
+    except ValueError:
+        valid_source = False
+    if not valid_source:
         fail('مرجع تطبیق باید نشانی HTTPS مرکز تقویم دانشگاه تهران باشد.')
     if data.get('reviewed') is not True:
         fail('تأیید تطبیق انسانی با تقویم رسمی لازم است.')
     start, end = day(data.get('start')), day(data.get('end'))
     rows = data.get('days')
-    if end < start or (end - start).days > 366 or not isinstance(rows, list) or len(rows) > 366:
+    if end < start or (end - start).days > 366 or not isinstance(rows, list) or not 1 <= len(rows) <= 366:
         fail('بازه واردسازی معتبر نیست.')
     prepared = {}
     for row in rows:
+        if not isinstance(row, dict):
+            fail('هر ردیف تعطیلی باید شامل تاریخ و عنوان معتبر باشد.')
         date_value = day(row.get('date'))
         if not start <= date_value <= end:
             fail('تاریخ خارج از بازه است.')
-        prepared.setdefault(date_value, []).append(title(row.get('title')))
+        label = title(row.get('title'))
+        labels = prepared.setdefault(date_value, [])
+        if label not in labels:
+            labels.append(label)
+        if len('، '.join(labels)) > 140:
+            fail('مجموع عنوان‌های یک روز نباید بیش از ۱۴۰ نویسه باشد.')
     frappe.get_doc('User', 'Administrator', for_update=True)
-    for name in frappe.get_all(HOLIDAY, filters={'kind': 'Official', 'start_date': ['between', [start, end]]}, pluck='name'):
-        doc = frappe.get_doc(HOLIDAY, name)
-        doc.active = 0
-        store(doc)
-    for date_value, titles in prepared.items():
-        name = hashlib.sha256(f'official:{date_value}'.encode()).hexdigest()[:24]
-        doc = frappe.get_doc(HOLIDAY, name) if frappe.db.exists(HOLIDAY, name) else frappe.get_doc(dict(doctype=HOLIDAY, name=name))
-        doc.update(dict(kind='Official', title='، '.join(titles)[:140], start_date=date_value, end_date=date_value,
-                        active=1, source_url=source, reviewed_by=frappe.session.user, reviewed_on=now_datetime()))
-        store(doc)
+    existing = frappe.get_all(HOLIDAY, filters={'kind': 'Official', 'start_date': ['between', [start, end]]},
+                              fields=['name', 'start_date', 'title', 'active', 'modified'], order_by='name')
+    revision = hashlib.sha256(json.dumps([existing, source, str(start), str(end),
+        {str(key): value for key, value in prepared.items()}], sort_keys=True, default=str).encode()).hexdigest()
+    removed = [row for row in existing if row.active and day(str(row.start_date)) not in prepared]
+    current = {day(str(row.start_date)): row.title for row in existing if row.active}
+    changes = [dict(date=str(value), before=current.get(value), after='، '.join(labels))
+               for value, labels in sorted(prepared.items()) if current.get(value) != '، '.join(labels)]
+    changes.extend(dict(date=str(row.start_date), before=row.title, after=None) for row in removed)
+    preview = dict(count=len(prepared), removed=len(removed), revision=revision,
+                   added=sum(value not in current for value in prepared),
+                   updated=sum(value in current and current[value] != '، '.join(labels)
+                               for value, labels in prepared.items()),
+                   changes=changes, start=str(start), end=str(end), source_url=source)
+    if data.get('preview') is True:
+        return success(preview)
+    if data.get('revision') and data['revision'] != revision:
+        frappe.throw('تعطیلات پس از پیش‌نمایش تغییر کرده‌اند؛ دوباره بررسی کنید.', frappe.TimestampMismatchError)
+    if removed and (data.get('confirm_removals') is not True or data.get('revision') != revision):
+        fail('حذف تعطیلات قبلی نیازمند پیش‌نمایش و تأیید صریح است.')
+    with atomic('calendar_official_import'):
+        for row in existing:
+            if day(str(row.start_date)) not in prepared and row.active:
+                doc = frappe.get_doc(HOLIDAY, row.name)
+                doc.active = 0
+                store(doc)
+        for date_value, titles in prepared.items():
+            name = hashlib.sha256(f'official:{date_value}'.encode()).hexdigest()[:24]
+            doc = frappe.get_doc(HOLIDAY, name) if frappe.db.exists(HOLIDAY, name) else frappe.get_doc(dict(doctype=HOLIDAY, name=name))
+            doc.update(dict(kind='Official', title='، '.join(titles), start_date=date_value, end_date=date_value,
+                            active=1, source_url=source, reviewed_by=frappe.session.user, reviewed_on=now_datetime()))
+            store(doc)
+        record('calendar.import_official', target_type=HOLIDAY, strict=True,
+               details={key: value for key, value in {**preview, 'previous_count': len(existing)}.items()
+                        if key != 'changes'})
     return success(dict(count=len(prepared)))
 
 

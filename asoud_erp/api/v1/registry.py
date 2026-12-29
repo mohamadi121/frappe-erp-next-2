@@ -69,6 +69,10 @@ QUEUED_EXACT: frozenset[str] = frozenset(
 
 
 DOSSIER_ONLINE_ONLY = frozenset({
+    # CalendarRepository owns personal retries; never send a second mutation queue.
+    "asoud_erp.api.v1.calendar.save_personal",
+    "asoud_erp.api.v1.calendar.save_holiday",
+    "asoud_erp.api.v1.calendar.import_official",
     "asoud_erp.api.v1.personnel_file.update_announcement",
     "asoud_erp.api.v1.personnel_file.mark_announcement_read",
     "asoud_erp.api.v1.workflow_runtime.mark_all_workflow_notifications_read",
