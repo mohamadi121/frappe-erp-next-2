@@ -79,16 +79,15 @@ class TestPartyCompanyScope(APITestCase):
         keys came back to an `Accounts User` even though `list_parties` hides them.
         """
         frappe.set_user(ACCOUNTS_A_USER)
-        data = party.save_party(
-            name=self.party_a,
-            party_type="Individual",
-            display_name="ASOUD Scope Party A",
-            roles=json.dumps(["Other"]),
-            company=self.company,
-            iban=IBAN_B,
-        )["data"]
-        for field in ("bank_name", "iban", "account_number", "card_number", "account_holder"):
-            self.assertNotIn(field, data)
+        # The revised contract explicitly rejects unauthorized bank payloads;
+        # it no longer reports success while silently dropping those fields.
+        current = party.get_party(self.company, self.party_a)["data"]
+        with self.assertRaises(frappe.PermissionError):
+            party.save_party(
+                name=self.party_a, party_type="Individual", display_name="ASOUD Scope Party A",
+                roles=["Other"], company=self.company, iban=IBAN_B,
+                revision=current["profile_revision"],
+            )
         # The same role must not silently overwrite the stored bank data either.
         self.assertEqual(frappe.db.get_value("ASOUD Party Profile", self.party_a, "iban"), IBAN_A)
 
@@ -96,6 +95,7 @@ class TestPartyCompanyScope(APITestCase):
         frappe.set_user(MANAGER_USER)
         data = party.save_party(
             name=self.party_a,
+            revision=party.get_party(self.company, self.party_a)["data"]["profile_revision"],
             party_type="Individual",
             display_name="ASOUD Scope Party A",
             roles=json.dumps(["Other"]),
@@ -103,6 +103,87 @@ class TestPartyCompanyScope(APITestCase):
         )["data"]
         for field in ("bank_name", "iban", "account_number", "card_number", "account_holder"):
             self.assertIn(field, data)
+
+    def test_scoped_page_count_and_direct_detail(self):
+        frappe.set_user(ACCOUNTS_A_USER)
+        page = party.get_party_page(self.company, search="ASOUD Scope Party", page_length=1)["data"]
+        self.assertLessEqual(len(page["items"]), 1)
+        expected = frappe.get_list("ASOUD Party Profile", filters={"company": self.company, "disabled": 0},
+            or_filters=[["display_name", "like", "%ASOUD Scope Party%"]], pluck="name", limit_page_length=0)
+        self.assertEqual(page["total"], len(expected))
+        self.assertNotIn(self.party_b, [row["name"] for row in page["items"]])
+        own = party.get_party(self.company, self.party_a)["data"]
+        self.assertEqual(own["name"], self.party_a)
+        for field in (*party.BANK_FIELDS, "credit_limit", "opening_balance", "balance_type"):
+            self.assertNotIn(field, own)
+        with self.assertRaises(frappe.PermissionError):
+            party.get_party(self.company, self.party_b)
+
+    def test_required_revision_and_stale_revision_do_not_write(self):
+        frappe.set_user(MANAGER_USER)
+        original = frappe.db.get_value("ASOUD Party Profile", self.party_a, "display_name")
+        payload = dict(name=self.party_a, company=self.company, party_type="Individual",
+                       display_name="Changed Without Revision", roles=["Other"])
+        for revision in (None, "stale"):
+            with self.assertRaises(frappe.TimestampMismatchError):
+                party.save_party(**payload, revision=revision)
+        self.assertEqual(frappe.db.get_value("ASOUD Party Profile", self.party_a, "display_name"), original)
+
+    def test_organization_registration_replays_same_profile(self):
+        from uuid import uuid4
+
+        frappe.set_user("Administrator")
+        payload = dict(company=self.company, party_type="Organization", roles=["Other"],
+                       display_name="Directory Organization " + uuid4().hex, identity_request_id=str(uuid4()))
+        first = party.save_party(**payload)["data"]
+        replay = party.save_party(**payload)["data"]
+        self.assertEqual(first["name"], replay["name"])
+        self.assertFalse(frappe.db.get_value("ASOUD Party Profile", first["name"], "person_identity"))
+
+    def test_import_preview_never_inserts_and_rejects_finance(self):
+        from uuid import uuid4
+
+        frappe.set_user("Administrator")
+        title = "Preview Only " + uuid4().hex
+        row = dict(party_type="Organization", display_name=title, role="Other", identity_request_id=str(uuid4()))
+        result = party.import_party_rows(self.company, [row], preview=1)["data"]
+        self.assertEqual(result["saved"], 0)
+        self.assertEqual(result["rows"][0]["status"], "valid")
+        self.assertFalse(frappe.db.exists("ASOUD Party Profile", {"display_name": title}))
+        denied = party.import_party_rows(self.company, [{**row, "iban": IBAN_A}], preview=0)["data"]
+        self.assertEqual(denied["failed"], 1)
+        self.assertEqual(denied["saved"], 0)
+
+    def test_related_contact_revision_and_foreign_record_are_enforced(self):
+        from uuid import uuid4
+
+        frappe.set_user("Administrator")
+        title = "Directory Contact " + uuid4().hex
+        created = party.save_party_related(self.company, self.party_a, "contacts",
+            {"first_name": title, "phone": "02112345678", "mobile_no": "09121234567"})["data"]
+        current = frappe.get_doc("Contact", created["name"])
+        with self.assertRaises(frappe.TimestampMismatchError):
+            party.save_party_related(self.company, self.party_a, "contacts", {"first_name": "Stale"},
+                record=current.name, revision="stale")
+        party.save_party_related(self.company, self.party_a, "contacts", {"phone": "02187654321"},
+            record=current.name, revision=str(current.modified))
+        current.reload()
+        self.assertEqual(current.mobile_no, "09121234567")
+        self.assertEqual(current.phone, "02187654321")
+        with self.assertRaises(frappe.PermissionError):
+            party.save_party_related(self.second, self.party_b, "contacts", {"first_name": "Foreign"},
+                record=current.name, revision=str(current.modified))
+
+    def test_foreign_identifier_is_not_reported_as_missing_identity(self):
+        from uuid import uuid4
+
+        frappe.set_user("Administrator")
+        created = party.save_party(company=self.company, party_type="Organization", roles=["Other"],
+            display_name="Foreign Directory " + uuid4().hex, nationality="Germany",
+            foreign_identifier="DE-" + uuid4().hex, identity_request_id=str(uuid4()))["data"]
+        page = party.get_party_page(self.company, search=created["display_name"], review="incomplete")["data"]
+        self.assertEqual(page["total"], 0)
+        self.assertEqual(page["items"], [])
 
 
 class TestPartyWriteCompanyScope(APITestCase):
@@ -117,7 +198,8 @@ class TestPartyWriteCompanyScope(APITestCase):
         cls.party_b = cls.scope["party_b"]
 
     def _payload(self, name: str, **extra) -> dict:
-        return {"name": name, "party_type": "Individual", "roles": json.dumps(["Other"]), **extra}
+        return {"name": name, "party_type": "Individual", "roles": json.dumps(["Other"]),
+                "revision": party.profile_revision(frappe.get_doc("ASOUD Party Profile", name)), **extra}
 
     def test_writing_a_foreign_party_is_refused(self):
         frappe.set_user(ACCOUNTS_A_USER)

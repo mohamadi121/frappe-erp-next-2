@@ -12,7 +12,8 @@ PERSONNEL_FIELDS = {
     "Employee": ("bank_name", "bank_ac_no", "iban", "asoud_card_number", "asoud_account_holder",
                  "ifsc_code", "micr_code"),
     "Salary Slip": ("bank_name", "bank_account_no"),
-    "ASOUD Party Profile": ("bank_name", "iban", "account_number", "card_number", "account_holder"),
+    "ASOUD Party Profile": ("bank_name", "iban", "account_number", "card_number", "account_holder",
+                            "credit_limit", "opening_balance", "balance_type"),
 }
 PAYMENT_FIELDS = {
     "Bank Account": ("bank_account_no", "iban"),

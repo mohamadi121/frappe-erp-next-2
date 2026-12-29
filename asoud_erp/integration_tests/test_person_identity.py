@@ -11,6 +11,7 @@ from asoud_erp.integration_tests.tenancy import (
     setup_tenancy,
 )
 from asoud_erp.services import person_identity
+from asoud_erp.services.personnel_employee import profile_revision
 
 
 class TestPersonIdentity(APITestCase):
@@ -49,7 +50,7 @@ class TestPersonIdentity(APITestCase):
             party.save_party(**{**self.payload, "display_name": "نام تغییر کرده"})
         updated_payload = {key: value for key, value in self.payload.items() if key != "identity_request_id"}
         completed = party.save_party(
-            **updated_payload, name=first["name"], employee_gender="Male",
+            **updated_payload, name=first["name"], revision=profile_revision(frappe.get_doc(person_identity.PARTY, first["name"])), employee_gender="Male",
             birth_date="1990-01-01", date_of_joining="2025-01-01",
         )["data"]
         self.assertTrue(completed["employee"])
@@ -111,7 +112,7 @@ class TestPersonIdentity(APITestCase):
         personnel.update_personnel(name, personal, detail["revision"], "pending-to-employee-01")
         payload = {key: value for key, value in self.payload.items() if key != "identity_request_id"}
         completed = party.save_party(
-            **payload, name=name, employee_gender="Male", birth_date="1990-01-01",
+            **payload, name=name, revision=profile_revision(frappe.get_doc(person_identity.PARTY, name)), employee_gender="Male", birth_date="1990-01-01",
             date_of_joining="2025-01-01",
         )["data"]
         self.assertTrue(completed["employee"])
@@ -133,7 +134,7 @@ class TestPersonIdentity(APITestCase):
                    if item["name"] == created["name"])
         self.assertEqual((row["first_name"], row["last_name"]), ("محمد رضا", "نوری زاده"))
         edited = party.save_party(
-            name=created["name"], company=self.company, party_type="Individual", roles=["Employee"],
+            name=created["name"], revision=profile_revision(frappe.get_doc(person_identity.PARTY, created["name"])), company=self.company, party_type="Individual", roles=["Employee"],
             display_name="محمد امین نوری زاده", first_name="محمد امین", last_name="نوری زاده",
             employee_gender="Male", birth_date="1990-01-01", date_of_joining="2025-01-01",
         )["data"]
@@ -182,7 +183,7 @@ class TestPersonIdentity(APITestCase):
         self.assertTrue(row["can_review_identity"])
         self.assertIsNone(row["shared_person_code"])
         key = {"linked_doctype": person_identity.PARTY, "linked_document": legacy.name}
-        saved = party.save_party(company=self.company, name=legacy.name, display_name=legacy.display_name,
+        saved = party.save_party(company=self.company, name=legacy.name, revision=profile_revision(frappe.get_doc(person_identity.PARTY, legacy.name)), display_name=legacy.display_name,
             party_type="Individual", roles=["Employee"], national_id=legacy.national_id)["data"]
         self.assertIsNone(saved["shared_person_code"])
         self.assertEqual(frappe.db.count("ASOUD Floating Detail", key), 0)
@@ -214,11 +215,11 @@ class TestPersonIdentity(APITestCase):
         key = {"linked_doctype": person_identity.PARTY, "linked_document": legacy.name}
         self.assertEqual(frappe.db.count("ASOUD Floating Detail", key), 0)
         with self.assertRaises(frappe.ValidationError):
-            party.save_party(company=self.company, name=legacy.name, display_name=legacy.display_name,
+            party.save_party(company=self.company, name=legacy.name, revision=profile_revision(frappe.get_doc(person_identity.PARTY, legacy.name)), display_name=legacy.display_name,
                              party_type="Individual", roles=["Other"], primary_role="Other",
                              detail_group=self.group)
         self.assertEqual(frappe.db.count("ASOUD Floating Detail", key), 0)
-        saved = party.save_party(company=self.company, name=legacy.name, display_name=legacy.display_name,
+        saved = party.save_party(company=self.company, name=legacy.name, revision=profile_revision(frappe.get_doc(person_identity.PARTY, legacy.name)), display_name=legacy.display_name,
                                  party_type="Individual", roles=["Other"])["data"]
         self.assertEqual(saved["name"], legacy.name)
         self.assertIsNone(saved["shared_person_code"])
@@ -229,7 +230,7 @@ class TestPersonIdentity(APITestCase):
         second = party.save_party(**{**self.payload, "identity_request_id": str(uuid4())})["data"]
         self.assertTrue(second["identity_review_required"])
         values = {key: value for key, value in self.payload.items() if key != "identity_request_id"}
-        party.save_party(**values, name=second["name"], national_id="1234567891")
+        party.save_party(**values, name=second["name"], revision=profile_revision(frappe.get_doc(person_identity.PARTY, second["name"])), national_id="1234567891")
         approved = party.review_person_identity(second["name"])["data"]
         self.assertEqual(approved["verification_status"], "Verified")
         self.assertNotEqual(first["shared_person_code"], approved["shared_person_code"])
@@ -255,7 +256,7 @@ class TestPersonIdentity(APITestCase):
         frappe.db.set_single_value("Selling Settings", "customer_group", customer_group)
         first = party.save_party(**self.payload)["data"]
         values = {key: value for key, value in self.payload.items() if key not in {"identity_request_id", "roles"}}
-        second = party.save_party(**values, name=first["name"], roles=["Employee", "Supplier", "Customer"])["data"]
+        second = party.save_party(**values, name=first["name"], revision=profile_revision(frappe.get_doc(person_identity.PARTY, first["name"])), roles=["Employee", "Supplier", "Customer"])["data"]
         self.assertEqual(first["shared_person_code"], second["shared_person_code"])
         self.assertEqual(second["roles"], ["Employee", "Supplier", "Customer"])
         self.assertEqual(frappe.db.count("ASOUD Floating Detail", {

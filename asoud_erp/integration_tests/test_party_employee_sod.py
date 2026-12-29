@@ -12,6 +12,7 @@ import json
 import frappe
 
 from asoud_erp.api.v1 import party
+from asoud_erp.services.personnel_employee import profile_revision
 from asoud_erp.integration_tests.fixtures import APITestCase
 from asoud_erp.integration_tests.tenancy import (
     DESIGNATION_A,
@@ -33,6 +34,7 @@ class TestPartyEmployeeSoD(APITestCase):
     def _payload(self, **extra) -> dict:
         return {
             "name": self.personnel,
+            "revision": profile_revision(frappe.get_doc("ASOUD Party Profile", self.personnel)),
             "party_type": "Individual",
             "display_name": "ASOUD Scope Personnel A",
             "roles": json.dumps(["Employee"]),
@@ -76,7 +78,7 @@ class TestPartyEmployeeSoD(APITestCase):
                    "company": self.company, "display_name": "ASOUD New Personnel"}
         draft = party.save_party(**payload)["data"]
         self.assertFalse(draft.get("employee"))
-        completed = party.save_party(**payload, name=draft["name"], employee_gender="Male",
+        completed = party.save_party(**payload, name=draft["name"], revision=draft["profile_revision"], employee_gender="Male",
                                      birth_date="1990-01-01", date_of_joining="2020-01-01")["data"]
         self.assertEqual(completed["name"], draft["name"])
         self.assertTrue(completed["employee"])

@@ -8,6 +8,8 @@ app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
 doc_events = {
+    "Contact": {"before_validate": "asoud_erp.services.party_related.guard_primary"},
+    "Address": {"before_validate": "asoud_erp.services.party_related.guard_primary"},
     "Note": {"validate": "asoud_erp.services.announcement_access.validate"},
     "ASOUD Internal Communication": {"on_update": "asoud_erp.services.communication_access.notify_communication"},
     "File": {"validate": "asoud_erp.services.communication_access.guard_file",
@@ -33,7 +35,8 @@ doc_events = {
                  "before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
     "ASOUD Party Profile": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
     "Salary Slip": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
-    "Bank Account": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
+    "Bank Account": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print",
+                     "before_validate": "asoud_erp.services.party_related.guard_primary"},
     "Bank Transaction": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
     "Payment Entry": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
     "Payment Request": {"before_print": "asoud_erp.services.native_bank_access.redact_bank_print"},
