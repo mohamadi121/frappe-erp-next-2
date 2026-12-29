@@ -92,8 +92,11 @@ def _letterhead(company: str) -> str | None:
 
 
 @frappe.whitelist()
-def get_hiring_order_template(company: str) -> dict:
-    _require_hr_issuer(company)
+def get_hiring_order_template(company: str, draft: int = 0) -> dict:
+    if int(draft):
+        _require_template_designer(company)
+    else:
+        _require_hr_issuer(company)
     require_company(company)
     frappe.db.get_value("Company", company, "name", for_update=True)
     from asoud_erp.api.v1.forms import _ambiguous_hr_templates
@@ -103,6 +106,11 @@ def get_hiring_order_template(company: str) -> dict:
     if not name or not frappe.db.exists("ASOUD Form", name):
         return success({"template": None})
     doc = frappe.get_doc("ASOUD Form", name)
+    if int(draft):
+        schema = json.loads(doc.draft_json) if doc.draft_json else None
+        if schema is not None:
+            schema["revision"] = doc.draft_version
+        return success({"template": schema})
     if not doc.active_revision:
         return success({"template": None})
     rev = frappe.get_doc("ASOUD Form Revision", doc.active_revision)
@@ -173,6 +181,7 @@ def save_hiring_order_template(company: str, revision: int = 0, template: Any = 
 def publish_hiring_order_template(company: str, revision: int = 0) -> dict:
     _require_template_designer(company)
     require_company(company)
+    frappe.db.get_value("Company", company, "name", for_update=True)
     name = _template_form_name(company)
     if not name or not frappe.db.exists("ASOUD Form", name):
         save_hiring_order_template(company, 0, default_template())

@@ -422,6 +422,13 @@ def _hr_validate(company, schema, *, check_version=True):
         forms.fail('بیش از یک قالب تخصصی هم‌نوع وجود دارد؛ ابتدا تعیین تکلیف کنید.')
     if check_version and _hr_version(company, family) != version:
         forms.fail('نسخهٔ قالب تخصصی تغییر کرده است؛ اکسل را دوباره از همین دفتر دریافت کنید.')
+    normalized = _hr_normalize(company, family, template)
+    if _canonical(template) != _canonical(normalized):
+        forms.fail('تعریف تخصصی بدون اتلاف قابل ورود نیست؛ تنظیمات و ترتیب مواد را بررسی کنید.')
+    return family, template, version
+
+
+def _hr_normalize(company, family, template):
     if family == 'contract':
         from asoud_erp.services.employment_contract import validate_contract_template
         from asoud_erp.services.employment_contract_workflow import validate_workflow
@@ -448,30 +455,89 @@ def _hr_validate(company, schema, *, check_version=True):
         from asoud_erp.services.salary_change_order_workflow import validate_workflow
         from asoud_erp.services.salary_change_orders import validate_template
         normalized = validate_template(template)
-    if _canonical(template) != _canonical(normalized):
-        forms.fail('تعریف تخصصی بدون اتلاف قابل ورود نیست؛ تنظیمات و ترتیب مواد را بررسی کنید.')
-    if template.get('workflow'):
-        validate_workflow(template['workflow'], company)
-    return family, template, version
+    if normalized.get('workflow'):
+        validate_workflow(normalized['workflow'], company)
+    return normalized
 
 
-def _hr_save(company, schema):
+def _hr_save(company, schema, *, editor=False):
     from asoud_erp.api.v1 import employment_contracts, salary_change_orders
-    if schema.get("hr_template", {}).get("family") == "hiring":
-        frappe.db.get_value("Company", company, "name", for_update=True)
+    frappe.db.get_value("Company", company, "name", for_update=True)
     family, template, version = _hr_validate(company, schema)
     if family == 'contract':
-        result = employment_contracts.save_contract_template(company, template['clauses'], template['salary_rows'],
-            template['title'], expected_version=version, workflow=template.get('workflow'))['data']
-        return {'name': result['template_id']}
-    if family in ('certificate', 'introduction'):
+        response = employment_contracts.save_contract_template(company, template['clauses'], template['salary_rows'],
+            template['title'], expected_version=version, workflow=template.get('workflow'))
+        name = response['data']['template_id']
+    elif family in ('certificate', 'introduction'):
         from asoud_erp.api.v1 import employment_certificates, personnel_introduction_letters
         service = employment_certificates if family == 'certificate' else personnel_introduction_letters
-        result = service.save_template_draft(company, revision=version, **template)['data']
-        return {'name': result['name']}
-    if family == 'hiring':
-        from asoud_erp.api.v1 import hiring_orders
-        hiring_orders.save_hiring_order_template(company, revision=version, template=template)
+        response = service.save_template_draft(company, revision=version, **template)
+        name = response['data']['name']
     else:
-        salary_change_orders.save_salary_change_order_template(company, revision=version, template=template)
-    return {'name': _hr_name(company, family)}
+        if family == 'hiring':
+            from asoud_erp.api.v1 import hiring_orders
+            response = hiring_orders.save_hiring_order_template(company, revision=version, template=template)
+        else:
+            response = salary_change_orders.save_salary_change_order_template(company, revision=version, template=template)
+        name = _hr_name(company, family)
+    return response if editor else {'name': name}
+
+
+def save_specialist_design(company, family, template, expected_version, name=None):
+    """Adapt the existing typed editor to the same lossless schema as Excel."""
+    require_company(company)
+    require_roles(('System Manager', 'HR Manager'), company)
+    if family not in codec.HR_FAMILIES or not isinstance(template, dict):
+        forms.fail('نوع قالب تخصصی معتبر نیست.')
+    frappe.db.get_value("Company", company, "name", for_update=True)
+    if family in forms._ambiguous_hr_templates(company):
+        forms.fail('قالب تخصصی تکراری است.')
+    current_name = _hr_name(company, family)
+    if name and name != current_name:
+        forms.fail('قالب متعلق به این دفتر نیست.')
+    version = _hr_version(company, family)
+    if int(expected_version) != version:
+        forms.fail('نسخهٔ قالب تغییر کرده است؛ پیش‌نویس را تازه‌سازی کنید.')
+    # The existing contract and certificate editors don't expose the workflow
+    # option; an omitted setting must not silently erase the saved binding.
+    if 'workflow' not in template and version:
+        stored = json.loads(frappe.db.get_value(_FORM, current_name, 'draft_json') or '{}')
+        template = {**template, 'workflow': stored.get('workflow', '')}
+    try:
+        normalized = _hr_normalize(company, family, template)
+        title = normalized.get('title') or (frappe.db.get_value(_FORM, current_name, 'title') if current_name else None)
+        schema = codec.encode_hr_template(family, normalized, title or 'قالب سند منابع انسانی', version)
+        return _hr_save(company, schema, editor=True)
+    except (ValueError, KeyError, TypeError) as error:
+        forms.fail(str(error))
+
+
+def publish_specialist_design(company, family, expected_version, name=None, note=''):
+    """Only specialist publishers may activate their own immutable revision."""
+    require_company(company)
+    require_roles(('System Manager', 'HR Manager'), company)
+    if family not in codec.HR_FAMILIES:
+        forms.fail('نوع قالب تخصصی معتبر نیست.')
+    frappe.db.get_value("Company", company, "name", for_update=True)
+    if family in forms._ambiguous_hr_templates(company):
+        forms.fail('قالب تخصصی تکراری است.')
+    current = _hr_name(company, family)
+    if not current or (name and name != current) or not frappe.db.exists(_FORM, {'name': current, 'company': company}):
+        forms.fail('ابتدا پیش‌نویس قالب را ذخیره کنید.')
+    doc = frappe.get_doc(_FORM, current, for_update=True)
+    version = int(doc.draft_version or 0)
+    if int(expected_version) != version:
+        forms.fail('نسخهٔ قالب تغییر کرده است؛ پیش‌نویس را تازه‌سازی کنید.')
+    # Validate exactly the saved schema before publication; no re-save or extra revision.
+    schema = codec.encode_hr_template(family, json.loads(doc.draft_json), doc.title, version)
+    _hr_validate(company, schema)
+    from asoud_erp.api.v1 import employment_contracts, employment_certificates, personnel_introduction_letters, hiring_orders, salary_change_orders
+    if family == 'contract':
+        return employment_contracts.publish_contract_template(company, current, version, note)
+    if family == 'certificate':
+        return employment_certificates.publish_template(company, version)
+    if family == 'introduction':
+        return personnel_introduction_letters.publish_template(company, version)
+    if family == 'hiring':
+        return hiring_orders.publish_hiring_order_template(company, version)
+    return salary_change_orders.publish_salary_change_order_template(company, version)

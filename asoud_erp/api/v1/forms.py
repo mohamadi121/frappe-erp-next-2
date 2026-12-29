@@ -368,7 +368,11 @@ def get_form(name, manage=0, revision_name=None):
 
 
 @frappe.whitelist(methods=['POST'])
-def save_form(company, schema, name=None, expected_version=0, client_id=None):
+def save_form(company, schema, name=None, expected_version=0, client_id=None, specialist_family=None):
+    if specialist_family is not None:
+        from asoud_erp.api.v1.form_excel import save_specialist_design
+
+        return save_specialist_design(company, specialist_family, parse(schema), expected_version, name)
     require_roles(DESIGNERS)
     require_company(company)
     schema = parse(schema)
@@ -521,7 +525,13 @@ def workflow_mapping(schema, company, form=None):
 
 
 @frappe.whitelist(methods=['POST'])
-def transition(name, action, expected_version, note=''):
+def transition(name=None, action=None, expected_version=0, note='', company=None, specialist_family=None):
+    if specialist_family is not None:
+        if action != 'publish' or not company:
+            fail('عملیات قالب تخصصی معتبر نیست.')
+        from asoud_erp.api.v1.form_excel import publish_specialist_design
+
+        return publish_specialist_design(company, specialist_family, expected_version, name, note)
     frappe.db.savepoint('form_revision_transition')
     try:
         return _transition(name, action, expected_version, note)
@@ -1267,6 +1277,41 @@ def get_entry(name):
     return success(result)
 
 
+def _legacy_edit_mapping(schema, request, instance):
+    """Only direct scalar mappings can be edited through the legacy request form.
+
+    Execution-bound forms, files, conditional layouts and tables keep their
+    existing correction-task path: a legacy editor must not bypass those rules.
+    """
+    from asoud_erp.api.v1 import workflow_request as requests
+    from asoud_erp.services.workflow_graph_snapshot import stage_for
+
+    if (not instance or schema.get('kind') != 'Request' or schema.get('execution')
+            or schema.get('workflow') != request.workflow_definition or schema.get('rules')):
+        return {}
+    stage = requests._form_stage_or_none(request.workflow_definition)
+    frozen = stage_for(instance, stage.name) if stage else None
+    if not frozen or json.loads(stage.config_json or '{}') != json.loads(frozen.config_json or '{}'):
+        return {}
+    targets = {field['key']: field for field in json.loads(frozen.config_json or '{}').get('form_fields', [])}
+    supported = {'Text', 'LongText', 'Integer', 'Decimal', 'Money', 'Date', 'DateTime', 'Time', 'Check'}
+    mapping = {}
+    for field in fields(schema):
+        if field['type'] == 'Display' and not field.get('workflow_key'):
+            continue
+        target = targets.get(field.get('workflow_key'))
+        if (not target or field['type'] not in supported or field['type'] != target.get('type')
+                or field.get('readonly') or field.get('fetch_from') or field.get('default_source')
+                or field.get('next_day_allowed') or field.get('compare')):
+            return {}
+        mapping[field['key']] = field['workflow_key']
+    return mapping
+
+
+def _mapped_request_values(schema, original, current, mapping):
+    return {**original, **{key: current.get(target) for key, target in mapping.items() if target in current}}
+
+
 def _describe_request_entry(entry, result, request, owner):
     from asoud_erp.api.v1 import workflow_request as requests
     from asoud_erp.services.workflow_graph_snapshot import stage_for
@@ -1283,11 +1328,20 @@ def _describe_request_entry(entry, result, request, owner):
         result.update(requests._request_presentation(request, instance, end))
         if not instance and request.workflow_instance:
             result['tracking_state'] = 'unavailable'
-        if owner and request.owner == frappe.session.user:
+        if owner and request.owner == frappe.session.user and request.company == entry.company:
             result.update(can_cancel=bool(instance and instance.status == 'Running'),
                           rejection_reason=requests._rejection_reason(request.workflow_instance),
                           return_reason=requests._return_reason(request.workflow_instance)
                           if result['workspace_status'] == 'returned' else '')
+            mapping = _legacy_edit_mapping(schema, request, instance)
+            if mapping:
+                result['values'] = _mapped_request_values(schema, result['values'], requests.effective_values(request.name), mapping)
+                result['current_request_values'] = True
+                result['subject'] = request.subject
+                form_stage = requests.form_stage_name(request.workflow_definition)
+                result['can_edit'] = bool(instance.status == 'Running' and form_stage
+                    and result['workspace_status'] != 'returned'
+                    and not requests._has_acted(instance.name, form_stage))
     else:
         only_recorded = not instance and requests._recorded_only(
             schema.get('workflow_mode'), schema.get('workflow'), entry.reference_name,

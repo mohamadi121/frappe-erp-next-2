@@ -892,7 +892,7 @@ def update_request(name: str, subject: str = "", values: str | dict = "{}", atta
     `values` keeps its stored file. The form stage's response is updated too, so later
     stages see the corrected values.
     """
-    doc, instance = _own_running_request(name, not_editable_code=True)
+    doc, instance = _own_running_request(name, not_editable_code=True, lock_instance=True)
     definition = frappe.get_doc("ASOUD Workflow Definition", doc.workflow_definition)
     form_stage = _form_stage(definition)
     resubmit = doc.status_key == "returned"
@@ -956,6 +956,21 @@ def update_request(name: str, subject: str = "", values: str | dict = "{}", atta
             company=doc.company, user=doc.owner, employee=employee.name if employee else None,
             values=normalized, fields=fields, is_update=True, previous=previous, request_name=doc.name,
             definition=definition.name))
+    linked_name = frappe.db.get_value("ASOUD Form Entry", {"company": doc.company, "owner": doc.owner,
+        "reference_doctype": REQUEST_DOCTYPE, "reference_name": doc.name}, "name",
+        order_by="creation desc, name desc")
+    if linked_name and not resubmit:
+        from asoud_erp.api.v1 import forms
+        from asoud_erp.services.workflow_submission_source import values as entry_values
+
+        entry = frappe.get_doc("ASOUD Form Entry", linked_name)
+        schema, original = entry_values(entry)
+        mapping = forms._legacy_edit_mapping(schema, doc, instance)
+        if mapping:
+            proposed = forms._mapped_request_values(schema, original, normalized, mapping)
+            checked = forms._check_submission_values(frappe.get_doc("ASOUD Form", entry.form), schema, proposed)
+            for key, target in mapping.items():
+                normalized[target] = checked.get(key)
     subject = (subject or "").strip() or doc.subject
     header = _header(spec, normalized, subject, doc.priority, doc.required_by, doc.project, doc.department)
     _check_subject(header["subject"])
@@ -991,7 +1006,10 @@ def update_request(name: str, subject: str = "", values: str | dict = "{}", atta
         # The flow restarts at the first stage after the form; earlier decisions stay in the history.
         _submit_form_task(definition, instance.name, final, doc.name)
     else:
-        _activity(instance, "Edited")
+        changes = request_resubmit.diff_values(previous, final, flagged)
+        _activity(instance, "Edited", before={row["key"]: row["before"] for row in changes},
+                  after={row["key"]: row["after"] for row in changes},
+                  labels={row["key"]: row["label"] for row in changes})
     doc.reload()
     return success(_detail(doc))
 
@@ -1137,17 +1155,24 @@ _DOCUMENT_STATUSES = {
 }
 
 
-def _document_workflow_stages(request_name, company):
+def _document_workflow_data(request_name, company):
     if not request_name:
-        return []
+        return {"stages": []}
     try:
         request = _readable_request(request_name)
         if request.company == company and request.workflow_instance:
-            return [{key: stage[key] for key in ("title", "status", "assignee_names", "completed_on")}
-                    for stage in _stage_rows(request.workflow_definition, request.workflow_instance)]
+            stages = [{key: stage[key] for key in ("title", "status", "assignee_names", "completed_on")}
+                      for stage in _stage_rows(request.workflow_definition, request.workflow_instance)]
+            result = {"stages": stages}
+            from asoud_erp.api.v1.workflow_runtime import _assert_instance_access
+
+            instance = frappe.get_doc("ASOUD Workflow Instance", request.workflow_instance)
+            _assert_instance_access(instance)
+            result["workflow_instance"] = instance.name
+            return result
     except (frappe.DoesNotExistError, frappe.PermissionError):
         pass
-    return []
+    return {"stages": []}
 
 
 def _specialist_document_date(value):
@@ -1164,6 +1189,43 @@ def _specialist_document_date(value):
         return getdate(value[:10]).isoformat()
     except (ValueError, TypeError, frappe.ValidationError):
         return ""
+
+
+def _workspace_name_batches(doctype, filters, fields):
+    """Stable database keyset across one permission-scoped source."""
+    last = None
+    while True:
+        query = dict(filters)
+        if last is not None:
+            query["name"] = [">", last]
+        batch = frappe.get_all(doctype, filters=query, fields=fields,
+            order_by="name asc", limit_page_length=_WORKSPACE_DB_BATCH)
+        if not batch:
+            break
+        yield batch
+        if len(batch) < _WORKSPACE_DB_BATCH or "name" in filters:
+            break
+        last = batch[-1].name
+
+
+def _specialist_entry_batches(company, doctype, employee, name):
+    last = ""
+    while True:
+        batch = frappe.db.sql("""
+            select name, creation, values_json
+            from `tabASOUD Form Entry`
+            where company=%s and reference_doctype=%s
+              and json_value(values_json, '$.employee')=%s
+              and lower(json_value(values_json, '$.status')) in ('final', 'voided', 'cancelled', 'rejected')
+              and (%s='' or name=%s) and name > %s
+            order by name asc limit %s
+        """, (company, doctype, employee, name, name, last, _WORKSPACE_DB_BATCH), as_dict=True)
+        if not batch:
+            break
+        yield from batch
+        if len(batch) < _WORKSPACE_DB_BATCH or name:
+            break
+        last = batch[-1].name
 
 
 def _personal_specialist_documents(company, employee, detail_id, common, today):
@@ -1203,15 +1265,7 @@ def _personal_specialist_documents(company, employee, detail_id, common, today):
         if (selected and selected != source) or (source == "salary" and not can_salary):
             continue
         name = detail_id.split(":", 1)[1] if detail_id else ""
-        entries = frappe.db.sql("""
-            select name, creation, values_json
-            from `tabASOUD Form Entry`
-            where company=%s and reference_doctype=%s
-              and json_value(values_json, '$.employee')=%s
-              and lower(json_value(values_json, '$.status')) in ('final', 'voided', 'cancelled', 'rejected')
-              and (%s='' or name=%s)
-            order by creation desc, name desc
-        """, (company, doctype, employee.name, name, name), as_dict=True)
+        entries = _specialist_entry_batches(company, doctype, employee.name, name)
         for entry in entries:
             try:
                 data = json.loads(entry.values_json or "{}")
@@ -1231,7 +1285,10 @@ def _personal_specialist_documents(company, employee, detail_id, common, today):
             has_print = state in {"issued", "expired"} and (source != "hiring" or can_hiring_payroll)
             detail = {}
             if detail_id:
-                detail["stages"] = _document_workflow_stages(data.get("workflow_request"), company)
+                detail.update(_document_workflow_data(data.get("workflow_request"), company))
+                template = data.get("template_snapshot") or {}
+                detail["template_version"] = data.get("template_version") or template.get("revision")
+                detail["document_revision"] = data.get("revision")
                 if has_print:
                     if source == "certificate_direct":
                         detail["print_html"] = employment_certificates._certificate_response(data, company)["data"].get("print_html", "")
@@ -1282,7 +1339,15 @@ def _personal_document_rows(company, document_id=None):
             pass
     if can_read_contracts:
         contract_id = document_id.removeprefix("contract:") if document_id else None
-        for item in personnel_file._contracts(employee, today, include_cancelled=True, detail_name=contract_id):
+        if contract_id:
+            contract_batches = (personnel_file._contracts(employee, today, include_cancelled=True,
+                                                          detail_name=contract_id),)
+        else:
+            contract_batches = (personnel_file._contracts(employee, today, include_cancelled=True,
+                workspace_names=[row.name for row in batch])
+                for batch in _workspace_name_batches("Contract", {"party_type": "Employee",
+                    "party_name": employee.name, "docstatus": ["<=", 2]}, ["name"]))
+        for item in (item for batch in contract_batches for item in batch):
             name = item["name"]
             key = f"contract:{name}"
             if document_id and document_id != key:
@@ -1310,7 +1375,9 @@ def _personal_document_rows(company, document_id=None):
                    "signed_on": item["signed_on"], "valid_from": item["start_date"], "valid_to": item["end_date"],
                    "native_name": name, "source": "contract", "contract_type": item["contract_type"],
                    "filename": item["file"]["filename"] if item["file"] else "",
-                   **({"terms": item["terms"], "stages": _document_workflow_stages(item["workflow_request"], company)}
+                   **({"terms": item["terms"], "template_version": item.get("template_version"),
+                       "last_modified": item.get("modified"),
+                       **_document_workflow_data(item["workflow_request"], company)}
                       if document_id else {})}
     if not document_id or document_id.startswith("certificate:"):
         # A versioned form may not have a classic template_key. The actual
@@ -1319,8 +1386,9 @@ def _personal_document_rows(company, document_id=None):
                    "native_doctype": "File", "native_status": "Created"}
         if document_id:
             filters["name"] = document_id.removeprefix("certificate:")
-        for row in frappe.get_all(REQUEST_DOCTYPE, filters=filters,
-                fields=["name", "owner", "company", "creation", "native_name"], limit_page_length=0):
+        batches = _workspace_name_batches(REQUEST_DOCTYPE, filters,
+            ["name", "owner", "company", "creation", "native_name"])
+        for row in (row for batch in batches for row in batch):
             if not certificate_permission(row):
                 continue
             file = _certificate_file(row.name)
@@ -1333,7 +1401,7 @@ def _personal_document_rows(company, document_id=None):
                    "status_label": _DOCUMENT_STATUSES["issued"], "display_number": number_of(file.file_name),
                    "creation": str(row.creation), "issued_on": str(file.creation),
                    "native_name": row.name, "source": "certificate", "filename": file.file_name,
-                   **({"stages": _document_workflow_stages(row.name, company)} if document_id else {})}
+                   **(_document_workflow_data(row.name, company) if document_id else {})}
     yield from _personal_specialist_documents(company, employee, document_id, common, today)
 
 
@@ -1342,8 +1410,9 @@ def _my_document_workspace(company, group, search, module, type_key, exact, orde
     if (group not in {"all", "processing", "correction", "resolved"} or order not in {"newest", "oldest"}
             or exact not in {"", *_DOCUMENT_STATUSES}):
         frappe.throw(_("فیلتر سند نامعتبر است."))
-    rows = list(_personal_document_rows(company, document_id))
+    rows = _personal_document_rows(company, document_id)
     if document_id:
+        rows = list(rows)
         if not rows:
             frappe.throw(_("سند در دسترس نیست."), frappe.PermissionError)
         return success(rows, meta={"workspace": 2})
@@ -1353,38 +1422,47 @@ def _my_document_workspace(company, group, search, module, type_key, exact, orde
         frappe.throw(_("بازهٔ تاریخ سند نامعتبر است."))
     terms = _workspace_search(search).split()
     counts = dict.fromkeys(("all", "processing", "correction", "resolved"), 0)
-    options, visible = {}, []
-    for row in rows:
-        status = row["status_key"]
-        groups = {"all"}
-        if status in {"draft", "issuing"}:
-            groups.add("processing")
-        if status in {"issued", "expired", "rejected", "voided"}:
-            groups.add("resolved")
-        if row["needs_action"]:
-            groups.add("correction")
-        options[(row["module_key"], row["type_key"])] = {
-            key: row[key] for key in ("module_key", "module_label", "type_key", "request_type")}
-        if ((module and row["module_key"] != module)
-                or (type_key and row["type_key"] != type_key) or (exact and status != exact)):
-            continue
-        issued = getdate(row["issued_on"][:10]) if row.get("issued_on") else None
-        if (start and (not issued or issued < start)) or (end and (not issued or issued > end)):
-            continue
-        if valid and (not (row.get("valid_from") or row.get("valid_to"))
-                or (row.get("valid_from") and getdate(row["valid_from"]) > valid)
-                or (row.get("valid_to") and getdate(row["valid_to"]) < valid)):
-            continue
-        haystack = _workspace_search(" ".join(row[k] or "" for k in (
-            "subject", "request_type", "display_number", "module_key", "module_label")))
-        if all(term in haystack for term in terms):
-            for key in groups:
-                counts[key] += 1
-            if group in groups:
-                visible.append(row)
-    visible.sort(key=lambda row: (row.get("issued_on") or row["creation"], row["name"]), reverse=order == "newest")
+    options = {}
+    total = 0
+
+    def filtered():
+        nonlocal total
+        for row in rows:
+            status = row["status_key"]
+            groups = {"all"}
+            if status in {"draft", "issuing"}:
+                groups.add("processing")
+            if status in {"issued", "expired", "rejected", "voided"}:
+                groups.add("resolved")
+            if row["needs_action"]:
+                groups.add("correction")
+            options[(row["module_key"], row["type_key"])] = {
+                key: row[key] for key in ("module_key", "module_label", "type_key", "request_type")}
+            if ((module and row["module_key"] != module)
+                    or (type_key and row["type_key"] != type_key) or (exact and status != exact)):
+                continue
+            issued = getdate(row["issued_on"][:10]) if row.get("issued_on") else None
+            if (start and (not issued or issued < start)) or (end and (not issued or issued > end)):
+                continue
+            if valid and (not (row.get("valid_from") or row.get("valid_to"))
+                    or (row.get("valid_from") and getdate(row["valid_from"]) > valid)
+                    or (row.get("valid_to") and getdate(row["valid_to"]) < valid)):
+                continue
+            haystack = _workspace_search(" ".join(row[k] or "" for k in (
+                "subject", "request_type", "display_number", "module_key", "module_label")))
+            if all(term in haystack for term in terms):
+                for key in groups:
+                    counts[key] += 1
+                if group in groups:
+                    total += 1
+                    yield row
+    from heapq import nlargest, nsmallest
+
+    select = nlargest if order == "newest" else nsmallest
+    visible = select(offset + length, filtered(),
+        key=lambda row: (row.get("issued_on") or row["creation"], row["name"]))
     return success(visible[offset:offset + length], meta={
-        "total": len(visible), "counts": counts, "filter_options": list(options.values()),
+        "total": total, "counts": counts, "filter_options": list(options.values()),
         "status_options": _DOCUMENT_STATUSES, "workspace": 2,
         "limit_start": offset, "limit_page_length": length})
 
@@ -1471,9 +1549,6 @@ def _recorded_only(workflow_mode, configured_workflow, reference_name, instance_
 def _my_request_workspace(company, group, search, module, type_key, exact, order, offset, length, cursor=None,
                           date_from=None, date_to=None):
     """Same personal endpoint; merge only authorized metadata, never entry values."""
-    from asoud_erp.services.hr_form_catalog import builtin_key
-    from asoud_erp.services.workflow_graph_snapshot import load as snapshot_graph
-
     if (group not in {"all", "processing", "correction", "resolved"}
             or order not in {"newest", "oldest"}
             or exact not in {"", "draft", "submitted", "in_review", "returned", "approved", "done",
@@ -1501,9 +1576,124 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
             after = created, name
         except (ValueError, TypeError):
             frappe.throw(_("نشانگر ادامهٔ فهرست درخواست‌ها نامعتبر است."))
-    requests = frappe.get_all(REQUEST_DOCTYPE, filters={"company": company, "owner": owner},
+    counts = dict.fromkeys(("all", "processing", "correction", "resolved"), 0)
+    options, page = {}, []
+    total = remaining = 0
+
+    def key(row):
+        return row["creation"], row["name"]
+
+    newest = order == "newest"
+    for candidates in _workspace_identity_batches(company, owner, start, end, newest):
+        rows = _workspace_request_metadata(company, owner, candidates)
+        for row in sorted(rows, key=key, reverse=newest):
+            if row["type_key"]:
+                options[(row["module_key"], row["type_key"])] = {
+                    k: row[k] for k in ("module_key", "module_label", "type_key", "request_type")}
+            if ((module and row["module_key"] != module) or (type_key and row["type_key"] != type_key)
+                    or (exact and row["workspace_status"] != exact)):
+                continue
+            haystack = _workspace_search(" ".join(row[k] or "" for k in (
+                "subject", "request_type", "number", "display_number", "module_key", "module_label", "stage_title")))
+            if not all(term in haystack for term in terms):
+                continue
+            counts["all"] += 1
+            if row["workspace_group"]:
+                counts[row["workspace_group"]] += 1
+            if group != "all" and row["workspace_group"] != group:
+                continue
+            total += 1
+            if after is not None:
+                if not (key(row) < after if newest else key(row) > after):
+                    continue
+            elif total <= offset:
+                continue
+            remaining += 1
+            if len(page) < length:
+                page.append(row)
+    next_cursor = None
+    if remaining > length:
+        next_cursor = base64.urlsafe_b64encode(json.dumps([scope, *key(page[-1])]).encode()).decode()
+    return success(page, meta={
+        "total": total, "counts": counts, "filter_options": list(options.values()), "workspace": 1,
+        "limit_start": offset if after is None else 0, "limit_page_length": length, "next_cursor": next_cursor})
+
+
+_WORKSPACE_DB_BATCH = 200
+
+
+def _workspace_identity_batches(company, owner, start, end, newest):
+    """Select canonical identities before hydration; never load the whole workspace.
+
+    Exact lane counts still require evaluating every matching identity, since
+    a returned task and the immutable graph can override a stored status.
+    """
+    direction = "desc" if newest else "asc"
+    comparison = "<" if newest else ">"
+    after = None
+    while True:
+        params = [company, owner, company, owner]
+        conditions = []
+        if start:
+            conditions.append("creation >= %s")
+            params.append(start)
+        if end:
+            conditions.append("creation < date_add(%s, interval 1 day)")
+            params.append(end)
+        if after:
+            conditions.append(f"(creation, name, source) {comparison} (%s, %s, %s)")
+            params.extend(after)
+        where = "where " + " and ".join(conditions) if conditions else ""
+        batch = frappe.db.sql(f"""
+            select name, creation, source from (
+                select q.name, q.creation, 'request' as source
+                from `tabASOUD Workflow Request` q
+                where q.company=%s and q.owner=%s
+                union all
+                select e.name, e.creation, 'entry' as source
+                from `tabASOUD Form Entry` e
+                inner join `tabASOUD Form` f on f.name=e.form and f.company=e.company
+                inner join `tabASOUD Form Revision` r on r.name=e.revision and r.form=e.form
+                where e.company=%s and e.owner=%s
+                  and json_value(r.schema_json, '$.kind')='Request'
+                  and (coalesce(e.reference_doctype, '')!='ASOUD Workflow Request'
+                       or coalesce(e.reference_name, '')=''
+                       or (not exists (
+                           select 1 from `tabASOUD Workflow Request` q
+                           where q.name=e.reference_name and q.company=e.company and q.owner=e.owner
+                       ) and not exists (
+                           select 1 from `tabASOUD Form Entry` newer
+                           inner join `tabASOUD Form` nf on nf.name=newer.form and nf.company=newer.company
+                           inner join `tabASOUD Form Revision` nr on nr.name=newer.revision and nr.form=newer.form
+                           where newer.company=e.company and newer.owner=e.owner
+                             and newer.reference_doctype=e.reference_doctype
+                             and newer.reference_name=e.reference_name
+                             and json_value(nr.schema_json, '$.kind')='Request'
+                             and (newer.creation, newer.name) > (e.creation, e.name)
+                       )))
+            ) candidates {where}
+            order by creation {direction}, name {direction}, source {direction}
+            limit %s
+        """, (*params, _WORKSPACE_DB_BATCH), as_dict=True)
+        if not batch:
+            break
+        yield batch
+        if len(batch) < _WORKSPACE_DB_BATCH:
+            break
+        last = batch[-1]
+        after = (last.creation, last.name, last.source)
+
+
+def _workspace_request_metadata(company, owner, candidates):
+    from asoud_erp.services.hr_form_catalog import builtin_key
+    from asoud_erp.services.workflow_graph_snapshot import load as snapshot_graph
+
+    request_ids = [row.name for row in candidates if row.source == "request"]
+    entry_ids = [row.name for row in candidates if row.source == "entry"]
+    requests = frappe.get_all(REQUEST_DOCTYPE, filters={"company": company, "owner": owner,
+            "name": ["in", request_ids]},
         fields=["name", "subject", "request_type", "workflow_definition", "workflow_instance", "template_key", "requester_employee",
-                "status", "status_key", "display_status", "native_status", "creation"], limit_page_length=0)
+                "status", "status_key", "display_status", "native_status", "creation"], limit_page_length=0) if request_ids else []
     entries = frappe.db.sql("""
         select e.name, e.form, e.subject, e.creation, e.reference_doctype, e.reference_name,
                f.title, coalesce(nullif(json_value(r.schema_json, '$.module'), ''), f.module_key) as module_key,
@@ -1515,29 +1705,17 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
         inner join `tabASOUD Form Revision` r on r.name=e.revision and r.form=e.form
         where e.company=%s and e.owner=%s
           and json_value(r.schema_json, '$.kind')='Request'
-    """, (company, owner), as_dict=True)
-    entries.sort(key=lambda row: (row.creation, row.name), reverse=True)
+          and (e.name in %s or (e.reference_doctype=%s and e.reference_name in %s))
+        order by e.creation desc, e.name desc
+    """, (company, owner, tuple(entry_ids or [""]), REQUEST_DOCTYPE, tuple(request_ids or [""])), as_dict=True)
     own_requests = {row.name for row in requests}
-    linked, standalone, orphan_references = {}, [], set()
+    linked, standalone = {}, []
+    entry_ids = set(entry_ids)
     for entry in entries:
         if entry.reference_doctype == REQUEST_DOCTYPE and entry.reference_name in own_requests:
             linked.setdefault(entry.reference_name, entry)
-        else:
-            # A request revision may point to a native output or have a legacy
-            # reference with no visible primary request. Keep its own metadata.
-            if entry.reference_doctype == REQUEST_DOCTYPE and entry.reference_name:
-                if entry.reference_name in orphan_references:
-                    continue
-                orphan_references.add(entry.reference_name)
+        elif entry.name in entry_ids:
             standalone.append(entry)
-    def in_dates(row):
-        created = getdate(row.creation) if row.creation else None
-        return not ((start and (not created or created < start)) or (end and (not created or created > end)))
-
-    # Canonical deduplication happens before applying the date range. Only
-    # resolve expensive workflow snapshots/assignees for matching records.
-    requests = [row for row in requests if in_dates(row)]
-    standalone = [row for row in standalone if in_dates(row)]
     stored = frappe.get_all("ASOUD Workflow Instance", filters={"reference_doctype": "ASOUD Form Entry",
         "reference_name": ["in", [r.name for r in standalone] or [""]]},
         fields=["name", "reference_name", "started_by"], order_by="creation desc, name desc",
@@ -1632,45 +1810,7 @@ def _my_request_workspace(company, group, search, module, type_key, exact, order
     for entry in standalone:
         inst = instances.get(entry_instances.get(entry.name))
         add(entry, inst, entry)
-    counts = dict.fromkeys(("all", "processing", "correction", "resolved"), 0)
-    options = {}
-    for row in rows:
-        if row["type_key"]:
-            options[(row["module_key"], row["type_key"])] = {
-                key: row[key] for key in ("module_key", "module_label", "type_key", "request_type")}
-    visible = []
-    for row in rows:
-        created = getdate(row['creation'][:10]) if row.get('creation') else None
-        if (start and (not created or created < start)) or (end and (not created or created > end)):
-            continue
-        if ((module and row["module_key"] != module) or (type_key and row["type_key"] != type_key)
-                or (exact and row["workspace_status"] != exact)):
-            continue
-        haystack = _workspace_search(" ".join(row[k] or "" for k in (
-            "subject", "request_type", "number", "display_number", "module_key", "module_label", "stage_title")))
-        if all(term in haystack for term in terms):
-            counts["all"] += 1
-            if row["workspace_group"]:
-                counts[row["workspace_group"]] += 1
-            if group == "all" or row["workspace_group"] == group:
-                visible.append(row)
-    def key(row):
-        return row["creation"], row["name"]
-
-    newest = order == "newest"
-    visible.sort(key=key, reverse=newest)
-    total = len(visible)
-    if after is not None:
-        remaining = [row for row in visible if (key(row) < after if newest else key(row) > after)]
-    else:
-        remaining = visible[offset:]
-    page = remaining[:length]
-    next_cursor = None
-    if len(remaining) > length:
-        next_cursor = base64.urlsafe_b64encode(json.dumps([scope, *key(page[-1])]).encode()).decode()
-    return success(page, meta={
-        "total": total, "counts": counts, "filter_options": list(options.values()), "workspace": 1,
-        "limit_start": offset if after is None else 0, "limit_page_length": length, "next_cursor": next_cursor})
+    return rows
 
 
 @frappe.whitelist()

@@ -61,6 +61,17 @@ class TestHrTemplateGuard(FrappeTestCase):
             name=draft["name"], expected_version=published["draft_version"])["data"]
         self.assertEqual(saved["title"], "ویرایش فرم عمومی")
 
+    def test_shared_designer_contract_reuses_identity_and_checks_version(self):
+        template = {"title": "قالب قرارداد کار", "clauses": employment_contracts.DEFAULT_CLAUSES,
+                    "salary_rows": employment_contracts.DEFAULT_SALARY_ROWS}
+        saved = forms.save_form(self.company, template, specialist_family="contract", expected_version=0)["data"]
+        name = saved["template_id"]
+        with self.assertRaises(frappe.ValidationError):
+            forms.save_form(self.company, template, specialist_family="contract", expected_version=0)
+        forms.transition(name, "publish", saved["draft_version"], company=self.company, specialist_family="contract")
+        self.assertEqual(frappe.db.count("ASOUD Form", {"company": self.company}), 1)
+        self.assertEqual(frappe.db.count("ASOUD Form Revision", {"form": name}), 1)
+
     def test_specialized_drafts_and_versions_are_preserved(self):
         company = self.company
         families = (

@@ -207,6 +207,7 @@ def save_template_draft(
 ) -> dict:
     require_company(company)
     require_roles(TEMPLATE_DESIGNERS, company=company)
+    frappe.db.get_value("Company", company, "name", for_update=True)
 
     if isinstance(clauses, str):
         try:
@@ -270,6 +271,7 @@ def save_template_draft(
 def publish_template(company: str, revision: int = 0) -> dict:
     require_company(company)
     require_roles(TEMPLATE_DESIGNERS, company=company)
+    frappe.db.get_value("Company", company, "name", for_update=True)
 
     name = _ensure_template(company)
     doc = frappe.get_doc("ASOUD Form", name)

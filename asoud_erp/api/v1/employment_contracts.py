@@ -200,7 +200,7 @@ def get_contract_template(company: str, template_id: str | None = None,
         "title": "قالب قرارداد کار",
         "company": company,
         "version": 0,
-        "draft_version": 1,
+        "draft_version": 0,
         "has_draft": False,
         "can_edit_template": designer,
         "is_published": False,
@@ -215,6 +215,7 @@ def save_contract_template(company: str, clauses: Any, salary_rows: Any, title: 
                            workflow: str | None = None) -> dict:
     require_company(company)
     require_roles(TEMPLATE_DESIGNERS, company=company)
+    frappe.db.get_value("Company", company, "name", for_update=True)
 
     if isinstance(clauses, str):
         try:
@@ -281,6 +282,7 @@ def publish_contract_template(company: str, template_id: str | None = None, expe
                               change_note: str = "") -> dict:
     require_company(company)
     require_roles(TEMPLATE_DESIGNERS, company=company)
+    frappe.db.get_value("Company", company, "name", for_update=True)
 
     name = template_id or _template_name(company)
     if not frappe.db.exists("ASOUD Form", name):

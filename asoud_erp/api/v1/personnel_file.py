@@ -373,19 +373,24 @@ def _contract_offices(contract):
         fields=["company"], limit_page_length=0)}
 
 
-def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
+def _contracts(employee, today, *, include_cancelled=False, detail_name=None, workspace_names=None):
     if not employee:
         return []
     filters = {"party_type": "Employee", "party_name": employee.name, "docstatus": ["<=", 2 if include_cancelled else 1]}
     if detail_name:
         filters["name"] = detail_name
+    elif workspace_names is not None:
+        if not workspace_names:
+            return []
+        filters["name"] = ["in", workspace_names]
     meta = frappe.get_meta("Contract")
     optional = [field for field in ("custom_asoud_external_number", "custom_asoud_physical_signature",
                                     "custom_asoud_external_signature_method")
                 if meta.has_field(field)]
     rows = frappe.get_all("Contract", filters=filters,
                           fields=["name", "start_date", "end_date", "status", "is_signed", "signed_on",
-                                  "docstatus", "contract_terms", "creation", "modified", *optional],
+                                  "docstatus", "creation", "modified", *optional,
+                                  *(["contract_terms"] if workspace_names is None else [])],
                           order_by="start_date desc, creation desc")
     snapshots = {}
     if rows:
@@ -419,7 +424,8 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
         "creation": str(row.creation), "modified": str(row.modified),
         "issued_on": snapshots.get(row.name, {}).get("finalized_on") if row.docstatus in (1, 2) else None,
         "issuance_state": snapshots.get(row.name, {}).get("status"),
-        **({"workflow_request": snapshots.get(row.name, {}).get("workflow_request")} if detail_name else {}),
+        **({"workflow_request": snapshots.get(row.name, {}).get("workflow_request"),
+            "template_version": snapshots.get(row.name, {}).get("template_version")} if detail_name else {}),
         "renewal": bool(snapshots.get(row.name, {}).get("renewed_from")),
         "amendment": bool(snapshots.get(row.name, {}).get("addendum")),
         "contract_type": snapshots.get(row.name, {}).get("contract_type"),
@@ -436,9 +442,11 @@ def _contracts(employee, today, *, include_cancelled=False, detail_name=None):
         "days_remaining": days_remaining(row.end_date, today),
         # Mask before cutting, or half a number stays at the edge.
         "terms": personnel_bank.hide_contract_iban(
-            employee.company, employee.name, strip_html(row.contract_terms or ""))[:500],
+            employee.company, employee.name, strip_html(row.get("contract_terms") or ""))[:500] if workspace_names is None else "",
         "file": _contract_file(row.name),
     } for row in rows]
+    if workspace_names is not None:
+        return result
     overlaps = overlapping_contracts(result)
     for row in result:
         row["status_label"] = CONTRACT_STATE_LABELS[row["state"]]

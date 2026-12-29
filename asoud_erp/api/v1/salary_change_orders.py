@@ -140,6 +140,7 @@ def save_salary_change_order_template(
 ) -> dict:
     erp_documents.require_roles(HR_ROLES, company)
     require_company(company)
+    frappe.db.get_value("Company", company, "name", for_update=True)
     if isinstance(template, str):
         try:
             template = json.loads(template)
@@ -187,6 +188,7 @@ def save_salary_change_order_template(
 def publish_salary_change_order_template(company: str, revision: int = 0) -> dict:
     erp_documents.require_roles(HR_ROLES, company)
     require_company(company)
+    frappe.db.get_value("Company", company, "name", for_update=True)
     name = _template_form_name(company)
     if not name or not frappe.db.exists("ASOUD Form", name):
         frappe.throw(_("ابتدا قالب حکم را در فرم‌ساز مرکزی طراحی و ذخیره کنید."))

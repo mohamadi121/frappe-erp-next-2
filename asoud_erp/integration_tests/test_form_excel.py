@@ -169,7 +169,7 @@ class TestFormExcel(FrappeTestCase):
         content = form_excel.get_template(self.office, include_hr=1)['data']['content']
         preview = form_excel.preview_workbook(self.office, content)['data']
         self.assertEqual(preview['errors'], [])
-        self.assertEqual(len(preview['forms']), 4)
+        self.assertEqual(len(preview['forms']), 5)
         with self.assertRaises(frappe.PermissionError):
             form_excel.preview_workbook(self.other, content)
         frappe.defaults.set_user_default('company', self.other, user='Administrator')
@@ -180,7 +180,7 @@ class TestFormExcel(FrappeTestCase):
         # Salary orders are ASOUD Form Entry records, not a separate DocType.
         before = {dt: frappe.db.count(dt) for dt in ('Contract', 'ASOUD Form Entry', 'ASOUD Workflow Request')}
         result = form_excel.commit_workbook(self.office, content, preview['confirmation'])['data']
-        self.assertEqual(len(result['forms']), 4)
+        self.assertEqual(len(result['forms']), 5)
         self.assertTrue(form_excel.commit_workbook(self.office, content, preview['confirmation'])['data']['replayed'])
         self.assertEqual(before, {dt: frappe.db.count(dt) for dt in before})
         for item in result['forms']:

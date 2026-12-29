@@ -69,6 +69,20 @@ class TestRequestList(APITestCase):
         with self.assertRaises(frappe.ValidationError):
             self._list(workspace=1, date_from="2027-01-02", date_to="2027-01-01")
 
+    def test_personal_workspace_small_database_batches_keep_cursor_and_counts(self):
+        full = self._list(workspace=1, limit_page_length=50)
+        with patch.object(workflow_request, "_WORKSPACE_DB_BATCH", 2):
+            first = self._list(workspace=1, limit_page_length=2)
+            names = [row["name"] for row in first["data"]]
+            meta = first["meta"]
+            while meta.get("next_cursor"):
+                page = self._list(workspace=1, limit_page_length=2, cursor=meta["next_cursor"])
+                names.extend(row["name"] for row in page["data"])
+                self.assertEqual(page["meta"]["counts"], full["meta"]["counts"])
+                meta = page["meta"]
+            self.assertEqual(names, [row["name"] for row in full["data"]])
+            self.assertEqual(len(names), len(set(names)))
+
     def test_tabs_and_counts(self):
         everything = self._list()
         self.assertEqual(everything["meta"]["counts"], {"all": 5, "pending": 2, "approved": 1, "rejected": 1})
