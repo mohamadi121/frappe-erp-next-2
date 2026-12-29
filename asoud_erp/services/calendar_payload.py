@@ -14,7 +14,7 @@ def payload(value):
             raise ValueError('ساختار داده معتبر نیست.') from None
     if not isinstance(value, dict):
         raise ValueError('ساختار داده معتبر نیست.')
-    for key in ('done', 'deleted', 'reviewed', 'preview', 'confirm_removals', 'confirm_overlap'):
+    for key in ('done', 'deleted', 'reviewed', 'preview', 'confirm_removals', 'confirm_overlap', 'coverage_confirmed', 'create', 'all_day'):
         if key in value and not isinstance(value[key], bool):
             raise ValueError('مقدار گزینه‌های انتخابی باید درست یا نادرست باشد.')
     return value

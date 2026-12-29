@@ -1385,7 +1385,11 @@ def _request_priority(instance_table):
     return ("COALESCE((SELECT FIELD(r.priority, 'Low', 'Normal', 'High', 'Urgent') "
             "FROM `tabASOUD Workflow Request` r WHERE r.name=" + instance_table
             + ".reference_name AND " + instance_table
-            + ".reference_doctype='ASOUD Workflow Request'), 2)")
+            + ".reference_doctype='ASOUD Workflow Request'), "
+            "(SELECT FIELD(c.priority, 'Low', 'Medium', 'High', 'Urgent') "
+            "FROM `tabASOUD Internal Communication` c WHERE c.name=" + instance_table
+            + ".reference_name AND " + instance_table
+            + ".reference_doctype='ASOUD Internal Communication' AND c.communication_type='Directive'), 2)")
 
 
 @frappe.whitelist()
@@ -1449,7 +1453,9 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     where += _cartable_filters(filters, params, task=True)
     start = max(0, int(start))
     select = (
-        "SELECT name, workflow_instance, workflow_stage, task_title, status, action, assigned_on, completed_on, "
+        "SELECT name, workflow_instance, workflow_stage, task_title, status, action, assigned_on, completed_on, directive_kind, "
+        "(SELECT i.reference_name FROM `tabASOUD Workflow Instance` i WHERE i.name=workflow_instance "
+        "AND i.reference_doctype='ASOUD Internal Communication' AND coalesce(directive_kind,'')!='') AS directive_id, "
         "(SELECT i.reference_doctype FROM `tabASOUD Workflow Instance` i WHERE i.name=workflow_instance) AS document_type, "
         "(SELECT d.company FROM `tabASOUD Workflow Instance` i JOIN `tabASOUD Workflow Definition` d "
         "ON d.name=i.workflow_definition WHERE i.name=workflow_instance) AS company, "

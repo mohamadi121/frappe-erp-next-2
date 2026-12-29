@@ -13,7 +13,7 @@ CONFIG = 'asoud_allow_setup_reset'
 LIMIT = 2000
 BUSY_KEY = 'asoud_setup_reset_busy'
 RECEIPT_TTL = 86400
-RESET_POLICY_VERSION = 5
+RESET_POLICY_VERSION = 6
 COMPANY_DATA = ('ASOUD Office Role Assignment', 'ASOUD Personnel Record',
     'ASOUD Organization Chart', 'ASOUD Document Template', 'ASOUD Party Profile',
     'ASOUD Company Setup', 'Employee', 'Department', 'ASOUD Form', 'ASOUD Workflow Definition')
@@ -50,13 +50,27 @@ def _collect(actor, include_access_blockers=False):
     groups = {'Company': companies}
     blockers = []
     scope = {'company': ['in', names or ['']]}
-    # Show exact calendar dependencies in the existing preview/digest. These
-    # records are intentionally absent from the deletion order: native/shared
-    # Events and Holiday Lists must never be guessed to be disposable setup.
+    # Calendar records are retained, not treated as disposable onboarding data.
+    # Include native/dynamic references and file/notification children in the digest.
     for doctype in ('ASOUD Calendar Scope', 'ASOUD Calendar Holiday'):
         groups[doctype] = rows(doctype, scope)
         if groups[doctype]:
-            blockers.append('دفتر دارای داده تقویم شخصی یا سازمانی است؛ پیش از بازنشانی باید جداگانه تعیین تکلیف شود.')
+            blockers.append('سوابق تقویم محفوظ است؛ تعیین تکلیف توسط مالک از تقویم شخصی/سازمانی و بررسی وابستگی در رکوردهای زیر لازم است. لغو رویداد به معنی حذف سابقه نیست.')
+    bound_events = frappe.get_all('ASOUD Calendar Scope', filters=scope, pluck='event', limit_page_length=LIMIT + 1)
+    native_events = frappe.get_all('Event', filters={'reference_doctype': 'Company', 'reference_docname': ['in', names or ['']]}, pluck='name', limit_page_length=LIMIT + 1)
+    event_names = sorted(set(bound_events + native_events) - {None, ''})
+    groups['Event'] = rows('Event', {'name': ['in', event_names or ['']]})
+    from asoud_erp.services.working_calendar import _bound_lists
+    lists = set()
+    for company in names:
+        lists.update(_bound_lists(company)[0])
+    groups['Holiday List'] = rows('Holiday List', {'name': ['in', sorted(lists) or ['']]})
+    groups['Calendar File'] = rows('File', {'attached_to_doctype': 'Event', 'attached_to_name': ['in', event_names or ['']]})
+    groups['Calendar Notification'] = rows('Notification Log', {'document_type': 'Event', 'document_name': ['in', event_names or ['']]})
+    if event_names:
+        blockers.append('جلسه یا رویداد بومی وابسته وجود دارد؛ حذف خودکار Event مشترک یا دارای سابقه ممنوع است. رکورد اصلی و پیوست‌ها باید با حفظ سابقه بررسی شوند.')
+    if lists:
+        blockers.append('تقویم کاری بومی وابسته وجود دارد؛ انتساب شرکت، پرسنل و شیفت و سوابق پردازش‌شده باید پیش از بازنشانی بررسی شوند. تقویم مشترک حذف نمی‌شود.')
     for doctype in (*COMPANY_DATA, *NATIVE_COMPANY_DATA):
         order = 'lft desc' if doctype == 'Department' else 'name asc'
         groups[doctype] = rows(doctype, scope, order)
@@ -265,6 +279,12 @@ def preview():
     return {'token': token, 'companies': [r['name'] for r in groups['Company']],
         'counts': {key: len(value) for key, value in groups.items() if value},
         'blockers': blockers,
+        'calendar_dependencies': [dict(type=kind, name=row['name'],
+            route='/app/' + {'Event': 'event', 'Holiday List': 'holiday-list', 'Calendar File': 'file',
+                'Calendar Notification': 'notification-log', 'ASOUD Calendar Scope': 'asoud-calendar-scope',
+                'ASOUD Calendar Holiday': 'asoud-calendar-holiday'}[kind] + '/' + row['name'])
+            for kind in ('Event', 'Holiday List', 'Calendar File', 'Calendar Notification', 'ASOUD Calendar Scope', 'ASOUD Calendar Holiday')
+            for row in groups.get(kind, [])],
         'blocking_roles': access_blockers,
         'blocking_users': sorted(list({b['user'] for b in access_blockers if b.get('user')})),
         'access_blockers': access_blockers,

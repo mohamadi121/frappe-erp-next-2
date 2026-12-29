@@ -54,3 +54,10 @@ def test_overnight_shift_preserves_start_date_and_crosses_the_year():
 @pytest.mark.parametrize('start,end', [(None, '08:00'), ('25:00', '08:00'), ('08:00', '08:00')])
 def test_invalid_shift_times_never_become_fabricated_instants(start, end):
     assert shift_bounds('2026-12-31', start, end) == (None, None)
+
+
+@pytest.mark.parametrize('key', ['coverage_confirmed', 'create', 'all_day'])
+def test_calendar_completion_flags_require_json_booleans(key):
+    with pytest.raises(ValueError):
+        payload({key: 'true'})
+    assert payload({key: True}) == {key: True}

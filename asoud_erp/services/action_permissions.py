@@ -7,6 +7,21 @@ from hashlib import sha256
 
 from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS
 
+CALENDAR_ACTIONS = {
+    'calendar.meeting.read': 'مشاهده جلسه',
+    'calendar.meeting.create': 'ایجاد جلسه',
+    'calendar.meeting.edit': 'ویرایش جلسه',
+    'calendar.meeting.cancel': 'لغو جلسه',
+    'calendar.meeting.participants': 'مدیریت دعوت‌شدگان جلسه',
+    'calendar.meeting.rsvp': 'پاسخ به دعوت جلسه',
+    'calendar.personal.read': 'مشاهده تقویم شخصی',
+    'calendar.organization.read': 'مشاهده تقویم سازمانی',
+    'calendar.working.read': 'مشاهده تقویم کاری',
+    'calendar.working.manage': 'مدیریت تقویم کاری',
+    'calendar.organization.manage': 'مدیریت تعطیلات سازمانی',
+    'calendar.official.import': 'واردسازی تعطیلات رسمی',
+}
+
 OMITTED = object()
 FIELD = 'action_permissions_json'
 ASSIGNMENT = 'ASOUD Access Assignment'
@@ -15,7 +30,7 @@ FORM_ACTION = re.compile(r'form\.([0-9a-f]{32})\.(read|submit)\Z')
 
 def keys(value):
     if (not isinstance(value, list) or len(value) > 4096
-            or any(not isinstance(item, str) or (item not in GRANTABLE_ACTIONS and not FORM_ACTION.fullmatch(item)) for item in value)
+            or any(not isinstance(item, str) or (item not in GRANTABLE_ACTIONS and item not in CALENDAR_ACTIONS and not FORM_ACTION.fullmatch(item)) for item in value)
             or len(set(value)) != len(value)):
         raise ValueError('فهرست مجوزهای تخصصی نامعتبر، ناشناخته یا تکراری است.')
     return sorted(value)
@@ -25,6 +40,8 @@ def operational(company, action):
     """Resolve live form identity; syntax alone never authorizes an action."""
     import frappe
 
+    if action in CALENDAR_ACTIONS:
+        return bool(frappe.db.exists('ASOUD Company Setup', {'name': company, 'office_saved': 1}))
     if action.startswith('secretariat.'):
         from asoud_erp.services.secretariat_letter_access import ACTIONS, ready
 

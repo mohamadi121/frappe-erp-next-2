@@ -242,15 +242,16 @@ def notification_query(user=None):
         params = {}
         scoped_instance = instance_office_clause(user, params, company).replace("%(company)s", selected)
         instance = (request_access.instance_query(user) or "1=1") + " AND " + scoped_instance
+        from asoud_erp.services.calendar_access import event_query as calendar_event_query
         sources.update({
             "ASOUD Workflow Instance": instance,
             "ASOUD Workflow Task": (request_access.task_query(user) or "1=1") +
                 " AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE " + scoped_instance + ")",
             "ASOUD Workflow Request": (request_access.request_query(user) or "1=1") + " AND company=" + selected,
             "ASOUD Form Entry": (request_access.form_entry_query(user) or "1=1") + " AND company=" + selected,
-            "Event": "owner=" + actor + " AND status!='Cancelled' AND name IN "
+            "Event": "((owner=" + actor + " AND status!='Cancelled' AND name IN "
                 "(SELECT event FROM `tabASOUD Calendar Scope` WHERE user=" + actor +
-                " AND company=" + selected + " AND active=1)",
+                " AND company=" + selected + " AND active=1)) OR (reference_doctype='Company' AND reference_docname=" + selected + ")) AND " + calendar_event_query(user),
         })
     table = "`tabNotification Log`"
     branches = [f"({table}.document_type={frappe.db.escape(kind)} AND {table}.document_name IN "

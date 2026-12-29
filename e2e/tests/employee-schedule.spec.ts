@@ -4,6 +4,8 @@
  * HR / System managers.
  */
 
+import { execFileSync } from 'node:child_process';
+import { PYTHON } from '../support/config';
 import { randomBytes } from 'node:crypto';
 import { expect, test } from '../support/fixtures';
 import { ASOUD, METHOD, errorText } from '../support/api';
@@ -46,6 +48,12 @@ test.describe('employee schedule visibility', () => {
 });
 
 test('calendar uses private native events, current office and real write permissions', async ({ api }) => {
+  const fixture = (action: string, value: string) => execFileSync(PYTHON,
+    [`${__dirname}/calendar_fixture.py`, action, value], {encoding: 'utf8', env: process.env});
+  const line = fixture('setup', state.company).split('\n').find(row => row.startsWith('@@CALENDAR@@'));
+  if (!line) throw new Error('Missing explicit calendar permission fixture');
+  const snapshot = line.slice('@@CALENDAR@@'.length);
+  try {
   const employee = await api.login('employee');
   await employee.mutate(`${ASOUD}.session.select_office`, { company: state.company });
   const id = randomBytes(12).toString('hex');
@@ -61,6 +69,22 @@ test('calendar uses private native events, current office and real write permiss
       `${ASOUD}.calendar.get_personal`, { company: state.company, id });
     expect(current.deleted).toBe(false);
     expect(current.item.version).toBe(saved.item.version);
+    const partial = await employee.read<{source_status: Record<string, string>; partial: boolean}>(
+      `${ASOUD}.calendar.get_calendar`, {company: state.company, start: payload.date, end: payload.date, source: 'Reminder'});
+    expect(partial.partial).toBe(true);
+    expect(Object.keys(partial.source_status)).toEqual(['Reminder']);
+    const deniedWorking = await employee.get(`${ASOUD}.calendar.get_work_holidays`,
+      {company: state.company, start: payload.date, end: payload.date});
+    expect(deniedWorking.status).toBe(403);
+    const foreignMeeting = await employee.get(`${ASOUD}.calendar.get_meeting`, {company: state.second_company, name: id});
+    expect(foreignMeeting.status).toBe(403);
+    const adminWithoutEmployee = await api.login('admin');
+    await adminWithoutEmployee.mutate(`${ASOUD}.session.select_office`, {company: state.company});
+    const adminMe = await adminWithoutEmployee.read<Me>(METHOD.currentUser);
+    expect(adminMe.employee).toBeNull();
+    const deniedMeeting = await adminWithoutEmployee.post(`${ASOUD}.calendar.save_meeting`,
+      {company: state.company, payload: {action: 'create', mutation_id: randomBytes(12).toString('hex')}});
+    expect(deniedMeeting.status).toBe(403);
     const undated = await employee.mutate<{ items: { due_on: string | null }[] }>(
       `${ASOUD}.workflow_runtime.list_my_workflow_tasks`,
       { company: state.company, status: 'Any', paged: 1, filters: { without_due: true } });
@@ -87,4 +111,5 @@ test('calendar uses private native events, current office and real write permiss
     await employee.mutate(`${ASOUD}.calendar.save_personal`, { company: state.company,
       payload: { ...payload, version: saved.item.version, deleted: true, mutation_id: randomBytes(12).toString('hex') } });
   }
+  } finally { fixture('cleanup', snapshot); }
 });

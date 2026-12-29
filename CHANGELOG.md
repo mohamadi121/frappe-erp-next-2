@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Calendar completion: enforce central action/native permissions and mandatory effect
+  revisions; finish native meetings/RSVP/reminders, reviewed official-date coverage,
+  native working-calendar creation/assignment/effective calendars, source-only retry,
+  atomic conflict preferences, directive links/priority and scoped reset dependency
+  inventory. No core/CI changes. Backend first, retain existing reminder migration,
+  restart workers, explicitly assign grants, then deploy frontend. Live official
+  provider remains external; tests/build/analyze/CI and UI rendering were not run.
+
 - Calendar: add native working-holiday effect previews and direct-write guards,
   personal conflict lookup, independent source statuses, organization overlap
   confirmation, advance/due reminder receipts and overnight display intervals.
