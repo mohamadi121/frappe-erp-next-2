@@ -81,3 +81,18 @@ rechecks authorization and reports real row success/failure, keeping successful
 receipts for retries. Export is permission-checked and limited to the currently
 requested authorized page and safe basic columns; it does not claim whole-database
 export or expose bank/financial values.
+
+## Detail completion and native categories
+
+An existing reviewed Individual without a shared detail can send
+`manual_person_code` plus an explicit group to `save_party`, with its current
+revision. The same office policy and manual-assignment grant apply as on create;
+existing codes cannot be replaced. The form remains the completion entry point.
+`floating_detail.list_floating_details` additionally accepts `unlinked_only=1`;
+that predicate is applied before pagination, with `start` and `page_length` (max
+100). Each detail includes both `linked_doctype` and `linked_document`.
+
+Related section `categories` projects the existing Customer/Supplier group as
+`party_type,group,name,modified` plus native group options. It allows only editing
+an existing authorized linked master with revision; it does not create another
+classification table. All existing Party links of that master must be authorized.
