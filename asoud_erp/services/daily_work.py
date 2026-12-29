@@ -7,10 +7,12 @@ import frappe
 from asoud_erp.services.request_access import require_company
 
 
-def _optional(subject, load, errors):
+def _optional(subject, load, errors, denied=None):
     try:
         return load()
-    except Exception:
+    except Exception as error:
+        if denied is not None and isinstance(error, (frappe.PermissionError, frappe.AuthenticationError)):
+            denied.append(subject)
         errors.append(subject)
         frappe.logger("asoud.daily_work").warning("Could not read daily work section: %s", subject)
         return None
@@ -24,6 +26,19 @@ def _employee(company, user):
 
 
 def _pending_requests(company, user, employee=None):
+    from pypika.functions import Count
+
+    from asoud_erp.services.request_status import group_keys
+
+    request = frappe.qb.DocType("ASOUD Workflow Request")
+    criterion = (request.company == company) & (request.owner == user) & request.status_key.isin(group_keys("pending"))
+    if employee:
+        criterion &= request.requester_employee == employee
+    return (frappe.qb.from_(request).select(Count(request.name))
+            .where(criterion).run()[0][0])
+
+
+def _workspace_requests(company):
     from asoud_erp.api.v1.workflow_request import list_my_requests
 
     return list_my_requests(company=company, workspace=1, status_group="processing",
@@ -32,6 +47,7 @@ def _pending_requests(company, user, employee=None):
 
 def _daily_links(company, employee, admin, user):
     from asoud_erp.api.v1 import personnel
+    from asoud_erp.api.v1.personnel_file import _my_file_identity
     from asoud_erp.api.v1.hr_self_service import _attendance_reader
     from asoud_erp.services.correspondence import office
     from asoud_erp.services.hr_operations import can
@@ -48,9 +64,8 @@ def _daily_links(company, employee, admin, user):
             frappe.local.message_log = messages
 
     selected = frappe.defaults.get_user_default("company", user=user) == company
-    profile = employee.name if employee else admin.name if admin and admin.company == company else None
     return {
-        "profile": bool(selected and profile and permitted(lambda: personnel._person(profile))),
+        "profile": bool(selected and (employee or admin) and permitted(lambda: personnel._person(_my_file_identity()[0]))),
         "attendance": bool(selected and employee and permitted(lambda: _attendance_reader("Employee Checkin"))),
         "attendance_create": bool(selected and employee and can(company, "Employee Checkin", "create")),
         "report": bool(selected and (employee or is_system_admin(user))
@@ -488,7 +503,11 @@ def overview(company):
     site_zone = ZoneInfo(get_system_timezone())
     company_zone = (frappe.db.get_value("Company", company, "time_zone")
                     if frappe.get_meta("Company").has_field("time_zone") else None)
-    errors = []
+    errors, denied = [], []
+
+    def read(subject, load):
+        return _optional(subject, load, errors, denied)
+
     try:
         office_zone = ZoneInfo(company_zone) if company_zone else site_zone
     except ZoneInfoNotFoundError:
@@ -498,10 +517,10 @@ def overview(company):
     employee, link = _employee(company, user)
     admin = own_admin_person(user)
     profile = employee.name if employee else admin.name if admin else None
-    links = _optional("permissions", lambda: _daily_links(company, employee, admin, user), errors) or {}
-    alerts = _optional("notifications", lambda: notifications(company, user), errors)
-    count = _optional("requests", lambda: _pending_requests(company, user), errors)
-    photo = _optional("photo", lambda: _photo(employee, profile), errors) if profile or employee else None
+    links = read("permissions", lambda: _daily_links(company, employee, admin, user)) or {}
+    alerts = read("notifications", lambda: notifications(company, user))
+    count = read("requests", lambda: _workspace_requests(company))
+    photo = read("photo", lambda: _photo(employee, profile)) if profile or employee else None
     return {
         "company": company, "name": employee.employee_name if employee else admin.display_name if admin else
         frappe.db.get_value("User", user, "full_name") or "",
@@ -510,11 +529,15 @@ def overview(company):
         "profile_id": profile, "photo_record": photo, "admin_identity": bool(admin),
         "designation": organization_label(employee.designation) if employee else "مدیر کل سیستم" if admin else "",
         "date": now.date().isoformat(), "timezone": office_zone.key, "updated_at": now.isoformat(),
-        "attendance_today": _optional("attendance", lambda: _attendance(company, employee, now, site_zone), errors),
-        "attendance_reviews": _optional("attendance_reviews",
-            lambda: _attendance_reviews(company, employee, now, site_zone), errors),
-        "work_report_today": _optional("report", lambda: _report(company, user, employee, now.date()), errors),
+        "attendance_today": read("attendance", lambda: _attendance(company, employee, now, site_zone)),
+        "attendance_reviews": read("attendance_reviews",
+            lambda: _attendance_reviews(company, employee, now, site_zone)),
+        "work_report_today": read("report", lambda: _report(company, user, employee, now.date())),
         "pending_requests": count, "notifications": alerts, "section_errors": errors,
+        "section_denied": denied,
+        "day_start": now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat(),
+        "day_end": (now.replace(hour=0, minute=0, second=0, microsecond=0)
+                    + timedelta(days=1)).astimezone(timezone.utc).isoformat(),
     }
 
 

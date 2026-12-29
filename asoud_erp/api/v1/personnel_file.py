@@ -1107,12 +1107,18 @@ def save_insurance_workplace(name: str, scope: str, values, revision: str, reque
 @frappe.whitelist()
 def get_my_personnel_file(complete_first_office: bool = False) -> dict:
     """Read-only own dossier. Retain the old parameter for client compatibility."""
+    profile, admin_identity = _my_file_identity()
+    return success(_read_only_self_file(profile) | {"admin_identity": admin_identity})
+
+
+def _my_file_identity():
+    """Resolve only the authenticated owner, shared by dossier and daily links."""
     user = frappe.session.user
     from asoud_erp.services.form_execution.exit import live_employee_links
 
     company = frappe.defaults.get_user_default("company", user=user)
     if company and live_employee_links(user, company):
-        return success(_read_only_self_file(_my_profile()))
+        return _my_profile(), False
     person = own_admin_person(user)
     if person:
         from asoud_erp.services.request_access import company_access
@@ -1131,8 +1137,8 @@ def get_my_personnel_file(complete_first_office: bool = False) -> dict:
                 frappe.throw("ارتباط پرونده با رکورد پرسنلی معتبر نیست.", frappe.PermissionError)
             if ended_employees(person.company, [employee.name]) and not personnel_api._manager(person.company, "read"):
                 frappe.throw("به این پرونده دسترسی ندارید.", frappe.PermissionError)
-        return success(_read_only_self_file(person.name) | {"admin_identity": True})
-    return success(_read_only_self_file(_my_profile()))
+        return person.name, True
+    return _my_profile(), False
 
 
 def _read_only_self_file(profile):

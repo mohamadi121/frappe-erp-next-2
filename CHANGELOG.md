@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- My Work: share the own-dossier identity checks across authorized office switches; restore the personnel-linked pending counter while retaining the existing processing-workspace count; expose section access denials and UTC office-day bounds, and allow scoped receipt reconciliation by request IDs. No schema migration, core or CI changes. Tests/build/analyzers were not run.
+
 - My work: resolve personal shortcuts by the selected office and native Employee, preserve legacy/admin dossiers and portraits, count the existing personal request workspace, expose check-in review states, and use shared Persian designation labels. Reuse central native HR grants for report and check-in operations. Paired Flutter change required; no schema migration. Validation was limited to static source and diff review; tests, builds and analyze were not run.
 
 - CI: complete the isolated private-file download fixture with the storage controller's `cint` and `related_file` imports. Existing download assertions are unchanged; no deployment migration or local test run.
