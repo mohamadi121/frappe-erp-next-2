@@ -443,7 +443,11 @@ def _party_page(company, search=None, role=None, start=0, page_length=30,
         order_by="modified desc, name asc",
         limit_page_length=page_length,
     ) if names else []
-    from asoud_erp.services.personnel_employee import PROFILE_CACHE_FIELDS, chart_assignment, profile_revisions
+    from asoud_erp.services.personnel_employee import (
+        PROFILE_CACHE_FIELDS,
+        chart_assignment,
+        profile_revisions,
+    )
 
     employee_names = [row.employee for row in rows if row.employee]
     employee_meta = frappe.get_meta("Employee")

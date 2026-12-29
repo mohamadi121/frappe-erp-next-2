@@ -1,13 +1,13 @@
 """Read-only management reports over authorized existing HR records."""
+import json
 from collections import defaultdict
 from datetime import timedelta
-import json
 
 import frappe
 from frappe.utils import getdate
 
 from asoud_erp.services.employment_periods import collaboration_status
-from asoud_erp.services.hr_operations import can, iso_day, reviewer_pool, direct_reports
+from asoud_erp.services.hr_operations import can, direct_reports, iso_day, reviewer_pool
 from asoud_erp.services.office_permission_scope import hr_subject_access
 from asoud_erp.services.request_access import require_company
 from asoud_erp.services.transaction_lines import paging
