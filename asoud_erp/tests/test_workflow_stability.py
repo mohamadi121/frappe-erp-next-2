@@ -108,7 +108,7 @@ def test_reminder_must_fit_the_short_deadline():
         _deadline_policy({'deadline_value': 5, 'deadline_unit': 'Minute', 'reminder_before_minutes': 6})
 
 
-def test_directive_notification_level_tracks_current_recipient_access(world):
+def test_directive_notification_level_tracks_current_recipient_access(world, monkeypatch):
     from asoud_erp.services.daily_work import _notification_instance_level
     from asoud_erp.services.request_access_policy import FULL, NONE
 
@@ -118,6 +118,14 @@ def test_directive_notification_level_tracks_current_recipient_access(world):
         company='C-1', sender='issuer', status='Sent', recipients=[frappe._dict(user='recipient')])
     site.add('ASOUD Workflow Instance', 'DIRECTIVE-I', reference_doctype='ASOUD Internal Communication',
         reference_name='DIRECTIVE')
+    meta = frappe.get_meta
+    def directive_meta(doctype):
+        result = meta(doctype)
+        if doctype == 'ASOUD Internal Communication':
+            result.permissions = [frappe._dict(role='Employee', read=1, permlevel=0)]
+        return result
+
+    monkeypatch.setattr(frappe, 'get_meta', directive_meta)
     instance = frappe.get_doc('ASOUD Workflow Instance', 'DIRECTIVE-I')
     assert _notification_instance_level(instance, 'recipient') == FULL
     assert _notification_instance_level(instance, 'issuer') == FULL

@@ -247,7 +247,7 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
             comment = frappe.get_doc(COMMUNICATION, name).add_comment('Info', 'Restricted audit detail')
         frappe.set_user(EMPLOYEE_USER)
         with self.assertRaises(frappe.PermissionError):
-            comment.check_permission('read')
+            frappe.get_doc('Comment', comment.name).check_permission('read')
         version = frappe.get_last_doc('Version', filters={'ref_doctype': COMMUNICATION, 'docname': name})
         with self.assertRaises(frappe.PermissionError):
             version.check_permission('read')
@@ -373,6 +373,7 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
         return frappe.db.get_value(COMMUNICATION, directive, "workflow_instance")
 
     def test_candidate_pages_preserve_eligibility_and_native_scope(self):
+        second = setup_tenancy()['second']
         frappe.set_user(APPROVER_USER)
         first = directives.list_directive_people(self.company, page_length=1)['data']
         self.assertEqual(len(first['items']), 1)
@@ -391,7 +392,7 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
         rows = directives.list_directive_people(self.company, query='Executor Two')['data']['items']
         self.assertEqual(rows, [])
         with self.assertRaises(frappe.PermissionError):
-            directives.list_directive_people(self.second)
+            directives.list_directive_people(second)
 
     def test_read_receipt_is_idempotent_and_does_not_start_work(self):
         directive = self._issue([EMPLOYEE_USER], EMPLOYEE_USER)
