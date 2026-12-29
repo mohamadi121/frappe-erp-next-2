@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI: complete the isolated private-file download fixture with the storage controller's `cint` and `related_file` imports. Existing download assertions are unchanged; no deployment migration or local test run.
+
 - Secretariat: distinguish directive attachments from correspondence storage when binding execution-report files to workflow tasks; retain protection for reserved paths and correspondence aliases. Correct CI import ordering. No local tests were run.
 
 - Secretariat: isolate private correspondence-file storage from identical ordinary uploads, scope privacy moves and deletion to the actual storage URL, and fail fast on reverse Department/Company lock contention. Preserve the existing formal-letter API, native permissions and frontend; no schema or CI changes.
