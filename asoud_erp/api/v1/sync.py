@@ -61,6 +61,28 @@ def _completed_response(method, values, receipt):
         from .party import replay_person_registration
 
         return replay_person_registration(values, envelope.get("data")) or denied
+    if method in {_ALLOWED_PREFIX + "forms.upload_file", _ALLOWED_PREFIX + "workflow_runtime.upload_workflow_attachment"}:
+        data = envelope.get("data")
+        if not getattr(receipt, "payload_hash", None) or not isinstance(data, dict) or not data.get("name"):
+            return denied
+        file = frappe.get_doc("File", data["name"]) if frappe.db.exists("File", data["name"]) else None
+        if not file or file.owner != frappe.session.user or not file.is_private or not file.is_downloadable():
+            return denied
+        if method.endswith("forms.upload_file"):
+            from .forms import _register_allowed, _upload_scope, load, migrate_schema, revision
+
+            form = load(values.get("form"))
+            if (form.disabled or file.attached_to_doctype or file.attached_to_name
+                    or file.attached_to_field != _upload_scope(form)
+                    or not _register_allowed(form, migrate_schema(json.loads(revision(form).schema_json)), action="submit")):
+                return denied
+            return success({"name": file.name, "label": file.file_name})
+        if file.attached_to_doctype != "ASOUD Workflow Task" or file.attached_to_name != values.get("task"):
+            return denied
+        from .workflow_runtime import _locked_editable_task
+
+        _locked_editable_task(file.attached_to_name)
+        return success({"name": file.name, "file_name": file.file_name, "file_url": file.file_url})
     if not protected:
         return envelope
     # Ordinary correspondence has no approved historical response projection.

@@ -916,6 +916,11 @@ def _validate_shift_request(schema, values, company):
             fail('شیفت پیشنهادی در این روز با شیفت فعلی یکسان است.')
 
 
+def _upload_scope(doc):
+    return "asoud_form_" + hashlib.sha256(json.dumps(
+        [doc.company, doc.name, doc.active_revision, frappe.session.user]).encode()).hexdigest()
+
+
 @frappe.whitelist(methods=['POST'])
 def upload_file(form, filename, content):
     from frappe.utils.file_manager import save_file
@@ -934,7 +939,35 @@ def upload_file(form, filename, content):
     if suffix not in {'pdf', 'jpg', 'jpeg', 'png', 'xlsx', 'csv', 'docx'}:
         fail('نوع فایل مجاز نیست.')
     filename = filename.replace('\\', '/').split('/')[-1]
-    file = save_file(filename, data, None, None, is_private=1)
+    from asoud_erp.services.workflow_attachment_content import content_matches_extension, valid_filename
+
+    if '.' not in filename or not valid_filename(filename) or not content_matches_extension(data, '.' + suffix):
+        fail('نام یا محتوای فایل معتبر نیست.')
+    from asoud_erp.services import security_audit
+
+    scope = _upload_scope(doc)
+    locked = load(form, lock=True)
+    if locked.disabled or _upload_scope(locked) != scope:
+        fail('نسخه فرم تغییر کرده است.')
+    # The same user retrying this upload can reuse only their own unbound File.
+    previous = frappe.db.get_value('File', {
+        'owner': frappe.session.user, 'attached_to_field': scope, 'is_private': 1,
+        'file_name': filename, 'content_hash': hashlib.md5(data, usedforsecurity=False).hexdigest(),
+        'attached_to_doctype': ['is', 'not set'], 'attached_to_name': ['is', 'not set'],
+    }, 'name', for_update=True)
+    if previous:
+        existing = frappe.get_doc('File', previous)
+        if _owned_unbound_file(existing):
+            previous_bytes = existing.get_content()
+            if isinstance(previous_bytes, str):
+                previous_bytes = previous_bytes.encode()
+            if previous_bytes != data:
+                fail('محتوای فایل با بارگذاری قبلی یکسان نیست.')
+            return success({'name': existing.name, 'label': existing.file_name})
+    file = save_file(filename, data, None, None, is_private=1, df=scope)
+    if file.owner != frappe.session.user or file.attached_to_field != scope:
+        fail('مالکیت پیوست تأیید نشد.')
+    security_audit.record("file.upload", target_type="File", target=file.name, company=doc.company)
     return success({'name': file.name, 'label': file.file_name})
 
 
@@ -956,7 +989,8 @@ def _validate_execution_submit(schema, values, company):
 
 
 def _check_submission_values(doc, schema, raw):
-    checked = validate_values(schema, raw, doc.company)
+    checked = validate_values(schema, raw, doc.company, _file_budget={
+        'bytes': 0, 'names': set(), 'upload_scope': _upload_scope(doc)})
     _validate_shift_request(schema, checked, doc.company)
     _validate_execution_submit(schema, checked, doc.company)
     if doc.kind == 'Request':
@@ -1022,7 +1056,10 @@ def _submit_form(name, revision_name, subject, values, request_key):
         from asoud_erp.api.v1.workflow_request import create_request
         workflow_mapping(schema, doc.company, doc)
         payload = {}
+        from asoud_erp.services import request_attachments as files
+
         attachments = []
+        total_bytes = 0
         for field in fields(schema):
             target_key = field.get('workflow_key')
             if not target_key or field['key'] not in checked:
@@ -1038,11 +1075,20 @@ def _submit_form(name, revision_name, subject, values, request_key):
                     fail('فیلد پیوست درخواست فقط یک فایل می‌پذیرد؛ برای این فیلد یک فایل بارگذاری کنید.')
                 for name in names:
                     file = frappe.get_doc('File', name)
-                    file.check_permission('read')
+                    if not _owned_unbound_file(file):
+                        frappe.throw('استفاده از این پیوست مجاز نیست.', frappe.PermissionError)
+                    if len(attachments) >= files.MAX_FILES or int(file.file_size or 0) > files.MAX_FILE_BYTES:
+                        fail('حجم یا تعداد پیوست‌ها بیش از حد مجاز است.')
+                    content = file.get_content()
+                    if isinstance(content, str):
+                        content = content.encode()
+                    total_bytes += len(content)
+                    if len(content) > files.MAX_FILE_BYTES or total_bytes > files.MAX_TOTAL_BYTES:
+                        fail('حجم پیوست‌ها بیش از حد مجاز است.')
                     ref = frappe.generate_hash(length=16)
                     payload[target_key] = f'attachment:{ref}'
                     attachments.append({'filename': file.file_name,
-                                        'content_base64': base64.b64encode(file.get_content()).decode(),
+                                        'content_base64': base64.b64encode(content).decode(),
                                         'ref': ref})
                 continue
             if field['type'] == 'Table':
@@ -1355,8 +1401,12 @@ def _entry_file_refs(schema, values):
 
 
 def _owned_unbound_entry_file(file, entry):
+    return entry.owner == frappe.session.user and _owned_unbound_file(file)
+
+
+def _owned_unbound_file(file):
     return (not file.attached_to_doctype and not file.attached_to_name
-            and file.owner == entry.owner == frappe.session.user
+            and file.owner == frappe.session.user
             and file.is_private and str(file.file_url).startswith('/private/files/')
             and file.has_permission('read') and file.is_downloadable())
 

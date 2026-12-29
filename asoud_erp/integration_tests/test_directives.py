@@ -42,7 +42,7 @@ class TestDirectivesLifecycle(APITestCase):
         frappe.db.commit()
 
     def test_attachment_keeps_office_boundary_for_administrator_with_two_offices(self):
-        image = b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
+        image = b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII="
         unique = uuid.uuid4().hex
         content = base64.b64encode(base64.b64decode(image) + unique.encode()).decode()
         frappe.set_user("Administrator")
@@ -501,7 +501,7 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
         self.assertEqual(frappe.db.get_value("ASOUD API Request", key, "response_json"), receipt)
 
     def test_attachment_policy_tracks_current_office_and_active_recipient(self):
-        png = base64.b64decode(b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==")
+        png = base64.b64decode(b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=")
         # Isolate this recipient fixture from older same-content files in the shared test database.
         image = base64.b64encode(png + uuid.uuid4().bytes)
         frappe.set_user(APPROVER_USER)
@@ -511,6 +511,8 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
         attached = directives.upload_attachment(
             self.company, draft["id"], f"E2E-{uuid.uuid4()}.png", image.decode(), _key("upload"),
         )["data"]["id"]
+        staged = directives.get_directive(self.company, draft["id"])["data"]["pending_attachments"]
+        self.assertIn(attached, [row["id"] for row in staged])
         doc = frappe.get_doc("File", attached)
         self.assertTrue(doc.has_permission("read"))
         self.assertEqual(doc.get_content(), base64.b64decode(image))
@@ -520,6 +522,9 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
             self.company, dict(payload, id=draft["id"], version=draft["version"], attachment_ids=[attached]),
             _key("bind"),
         )
+        bound = directives.get_directive(self.company, draft["id"])["data"]
+        self.assertNotIn(attached, [row["id"] for row in bound["pending_attachments"]])
+        self.assertIn(attached, [row["id"] for row in bound["attachments"]])
         directives.issue(self.company, draft["id"], _key("issue"), version=draft["version"] + 1)
         # A normal share to a currently authorized recipient is not permanent
         # authority to read a private file once the source policy denies access.

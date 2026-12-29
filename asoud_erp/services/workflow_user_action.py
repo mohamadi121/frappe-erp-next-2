@@ -282,6 +282,23 @@ def prepare(task, config, *, draft=False, values=_PRESENTATION):
     known.update(f"{field['key']}__next_day" for field in forms.fields(schema) if field.get('next_day_allowed'))
     if set(raw) - known:
         frappe.throw('اطلاعات اقدام شامل فیلد ناشناخته است.')
+    if len(names) > 30:
+        frappe.throw('تعداد پیوست‌ها بیش از حد مجاز است.')
+    rows = []
+    if names:
+        rows = frappe.get_all('File', filters={'name': ['in', sorted(names)]}, limit_page_length=0,
+            fields=['name', 'owner', 'file_url', 'is_private', 'attached_to_doctype', 'attached_to_name',
+                    'attached_to_field', 'file_size'])
+        scope = forms._upload_scope(forms.load(name)) if name else None
+        if len(rows) != len(names) or sum(int(row.file_size or 0) for row in rows) > 25 * 1024 * 1024:
+            frappe.throw('حجم یا تعداد پیوست‌ها معتبر نیست.')
+        for row in rows:
+            attached = row.attached_to_doctype == 'ASOUD Workflow Task' and row.attached_to_name == task.name
+            staged = (not row.attached_to_doctype and not row.attached_to_name and row.owner == frappe.session.user
+                      and (not row.attached_to_field or row.attached_to_field == scope))
+            if (not row.is_private or not str(row.file_url).startswith('/private/files/')
+                    or not (attached or staged)):
+                frappe.throw('پیوست متعلق به این اقدام نیست.', frappe.PermissionError)
     if draft:
         for file in names:
             if not frappe.has_permission('File', 'read', file):
@@ -290,10 +307,14 @@ def prepare(task, config, *, draft=False, values=_PRESENTATION):
     trusted = set(frappe.get_all('File', filters={'name': ['in', list(previous) or ['']],
         'attached_to_doctype': 'ASOUD Workflow Task', 'attached_to_name': task.name}, pluck='name', limit_page_length=31))
     checked = forms.validate_values(schema, raw, company, _file_budget={'bytes': 0, 'names': set(), 'trusted_names': trusted})
-    for file in frappe.get_all('File', filters={'name': ['in', list(names) or ['']]},
-            fields=['name', 'owner', 'attached_to_doctype', 'attached_to_name'], limit_page_length=31):
+    for file in rows:
         if file.owner == frappe.session.user and not file.attached_to_doctype and not file.attached_to_name:
-            frappe.db.set_value('File', file.name, {'attached_to_doctype': 'ASOUD Workflow Task', 'attached_to_name': task.name})
+            current = frappe.get_doc('File', file.name, for_update=True)
+            if (current.owner != frappe.session.user or current.attached_to_doctype or current.attached_to_name
+                    or current.attached_to_field != file.attached_to_field or not current.is_private):
+                frappe.throw('پیوست تغییر کرده است.', frappe.PermissionError)
+            frappe.db.set_value('File', file.name, {'attached_to_doctype': 'ASOUD Workflow Task',
+                'attached_to_name': task.name, 'attached_to_field': None})
     return checked
 
 

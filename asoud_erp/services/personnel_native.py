@@ -65,6 +65,21 @@ def external_owner(identifier):
     return native, employee
 
 
+def _personnel_content(native):
+    from asoud_erp.services import security_audit
+
+    limit = 5 * 1024 * 1024
+    if int(native.file_size or 0) > limit:
+        frappe.throw("حجم پیوست بیشتر از حد دریافت در برنامه است.")
+    content = native.get_content()
+    if isinstance(content, str):
+        content = content.encode()
+    if not content or len(content) > limit:
+        frappe.throw("حجم پیوست معتبر نیست.")
+    security_audit.record("file.download", target_type="File", target=native.name)
+    return content
+
+
 def read_external(native, include_file=True):
     kind = EXTERNAL_TYPES[native.doctype]
     data = {"kind": kind, "title": native.name, "date": str(native.creation)[:10], "notes": "",
@@ -97,11 +112,7 @@ def read_external(native, include_file=True):
         if include_file:
             if not native.is_private or not str(native.file_url).startswith("/private/files/"):
                 frappe.throw("پیوست پرسنلی باید فایل خصوصی باشد.")
-            content = native.get_content()
-            if isinstance(content, str):
-                content = content.encode()
-            if len(content) > 5 * 1024 * 1024:
-                frappe.throw("حجم پیوست بیشتر از حد دریافت در برنامه است.")
+            content = _personnel_content(native)
             data["file"] = base64.b64encode(content).decode()
     return data
 
@@ -216,6 +227,10 @@ def create_native(person, data):
         filename = PurePosixPath(str(data.get("filename") or "attachment").replace("\\", "/")).name
         # Force the validated content type, including for misleading supplied extensions.
         filename = PurePosixPath(filename).stem + suffix
+        from asoud_erp.services.workflow_attachment_content import content_matches_extension, valid_filename
+
+        if not valid_filename(filename) or not content_matches_extension(raw, suffix):
+            frappe.throw("نام یا محتوای فایل معتبر نیست.")
         native = frappe.get_doc({"doctype": "File", "file_name": filename,
             "content": raw, "is_private": 1,
             "attached_to_doctype": "Employee" if employee else "ASOUD Party Profile",
@@ -323,11 +338,7 @@ def read_record(doc, person, manager=False, include_file=True):
         if include_file:
             if not native.is_private or not str(native.file_url).startswith("/private/files/"):
                 frappe.throw("پیوست پرسنلی باید فایل خصوصی باشد.")
-            content = native.get_content()
-            if isinstance(content, str):
-                content = content.encode()
-            if len(content) > 5 * 1024 * 1024:
-                frappe.throw("حجم پیوست بیشتر از حد دریافت در برنامه است.")
+            content = _personnel_content(native)
             data["file"] = base64.b64encode(content).decode()
     else:
         data["notes"] = strip_html(native.content or "")

@@ -146,7 +146,7 @@ def validate_record(data):
             if date.fromisoformat(data["expiry_date"]) < date.fromisoformat(data["date"]):
                 raise ValueError("Expiry date must not be before the issue date")
     if data["kind"] in {"photo", "document"}:
-        if len(data.get("file", "")) > 7 * 1024 * 1024:
+        if not isinstance(data.get("file"), str) or len(data["file"]) > 4 * ((5 * 1024 * 1024 + 2) // 3):
             raise ValueError("File exceeds size limit")
         raw = base64.b64decode(data.get("file", ""), validate=True)
         if not raw or len(raw) > 5 * 1024 * 1024:

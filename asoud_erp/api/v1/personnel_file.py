@@ -1268,6 +1268,8 @@ def _employee_of(profile_name: str):
 
 
 def _attach(doctype: str, name: str, content_base64: str, filename: str | None):
+    if not isinstance(content_base64, str) or len(content_base64) > 4 * ((MAX_FILE_BYTES + 2) // 3):
+        frappe.throw("حجم فایل از ۵ مگابایت بیشتر است.")
     try:
         raw = base64.b64decode(content_base64 or "", validate=True)
     except (ValueError, TypeError):
@@ -1283,6 +1285,10 @@ def _attach(doctype: str, name: str, content_base64: str, filename: str | None):
     else:
         frappe.throw(_("Only PDF, PNG and JPEG attachments are accepted"))
     stem = PurePosixPath(str(filename or "contract").replace("\\", "/")).stem or "contract"
+    from asoud_erp.services.workflow_attachment_content import content_matches_extension, valid_filename
+
+    if not valid_filename(stem + suffix) or not content_matches_extension(raw, suffix):
+        frappe.throw("نام یا محتوای فایل معتبر نیست.")
     return frappe.get_doc({"doctype": "File", "file_name": stem + suffix, "content": raw, "is_private": 1,
                            "attached_to_doctype": doctype, "attached_to_name": name}).insert(ignore_permissions=True)
 
@@ -1417,9 +1423,11 @@ def get_contract_file(contract: str) -> dict:
     if not row:
         frappe.throw(_("This contract has no attachment"), frappe.DoesNotExistError)
     file = frappe.get_doc("File", row["id"])
-    content = file.get_content()
-    if isinstance(content, str):
-        content = content.encode()
+    from asoud_erp.services.request_attachments import private_content
+
+    if file.attached_to_doctype != "Contract" or file.attached_to_name != doc.name:
+        frappe.throw("پیوست متعلق به این قرارداد نیست.", frappe.PermissionError)
+    content = private_content(file, MAX_FILE_BYTES)
     return success({"filename": file.file_name, "content_base64": base64.b64encode(content).decode()})
 
 
