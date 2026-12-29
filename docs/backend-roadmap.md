@@ -36,7 +36,6 @@ the backend, the app does not call it yet · **Planned** — not implemented.
 | **Payroll** | structure assignment, payroll runs | [`payroll`](api/payroll.md) | Salary Structure Assignment, Payroll Entry, Salary Slip | Ready |
 | **Projects & timesheets** | my tasks, time logging; project management | [`projects`](api/projects.md) | Project, Task, Timesheet, ToDo | Ready |
 | **POS** | till: sessions, quick sale, closing | [`pos`](api/pos.md) | POS Profile, POS Opening/Closing Entry, POS Invoice | Ready |
-
 | **Organizational communications — PTT (واکی‌تاکی)** | optional live voice channels | TBD; reuse ASOUD auth, organization, permission catalog and notifications | Existing User, Employee, Company and Department; media transport to be evaluated | Planned |
 
 ## Request cards → native documents
