@@ -22,9 +22,19 @@ def _correspondence_url(url):
         return False
     # Recognize the reserved locator even if a concurrent native hash lookup
     # sees a newly committed correspondence File; include older paths.
-    return url.startswith(("/private/files/asoud-correspondence-", "/files/asoud-correspondence-",
-                           "/private/files/asoud-mailbox-", "/files/asoud-mailbox-")) or bool(
-        frappe.db.exists("File", {"file_url": url, "attached_to_doctype": COMMUNICATION}))
+    if url.startswith(("/private/files/asoud-correspondence-", "/files/asoud-correspondence-",
+                       "/private/files/asoud-mailbox-", "/files/asoud-mailbox-")):
+        return True
+    # Directives share the communication doctype but own their attachment
+    # policy, including moving pending report files to workflow tasks. Inspect
+    # every alias so a directive cannot hide a correspondence-owned locator.
+    parents = frappe.get_all("File", filters={
+        "file_url": url, "attached_to_doctype": COMMUNICATION,
+    }, pluck="attached_to_name", limit_page_length=0)
+    return any(
+        not parent or frappe.db.get_value(COMMUNICATION, parent, "communication_type") != "Directive"
+        for parent in parents
+    )
 
 
 class ASOUDPrivateFile(File):

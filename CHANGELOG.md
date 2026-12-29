@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Secretariat: distinguish directive attachments from correspondence storage when binding execution-report files to workflow tasks; retain protection for reserved paths and correspondence aliases. Correct CI import ordering. No local tests were run.
+
 - Secretariat: isolate private correspondence-file storage from identical ordinary uploads, scope privacy moves and deletion to the actual storage URL, and fail fast on reverse Department/Company lock contention. Preserve the existing formal-letter API, native permissions and frontend; no schema or CI changes.
 
 - HR: align effective work-day display with native holiday-list precedence, expose scoped future holiday maintenance and existing-data management reports. No core or schema changes; local tests and CI were not run.

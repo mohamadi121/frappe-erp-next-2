@@ -162,7 +162,8 @@ class TestFormalLetters(APITestCase):
         import base64
         from pathlib import Path
 
-        from asoud_erp.api.v1 import forms, secretariat_correspondence as api
+        from asoud_erp.api.v1 import forms
+        from asoud_erp.api.v1 import secretariat_correspondence as api
         from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
         from asoud_erp.integration_tests.request_fixtures import make_definition
         from asoud_erp.integration_tests.request_helpers import valid_pdf_bytes
