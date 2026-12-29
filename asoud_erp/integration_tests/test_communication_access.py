@@ -217,6 +217,8 @@ class TestCommunicationAccess(APITestCase):
         self.assertTrue(doc.has_permission('read'))
         self.assertFalse(doc.has_permission('write'))
         self.assertIn(self.name, [x.name for x in hr.list_communications()['data']])
+        self.assertEqual(hr.get_navigation_access(company=self.company)['data'],
+                         {'company': self.company, 'allowed': True})
         self.assertGreaterEqual(hr.get_dashboard()['data']['unread_communications'], 1)
         frappe.defaults.set_user_default('company', 'another-office')
         self.assertFalse(doc.has_permission('read'))

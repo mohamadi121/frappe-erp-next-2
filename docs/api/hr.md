@@ -6,6 +6,8 @@ The existing success envelope adds `company`, `access` (personnel, organization,
 
 `get_my_profile()` keeps its signature and selects the unique active employment in the current office, checking company and native Employee read permission. Missing or ambiguous employment is an explicit error. Foreign company access is denied. Organization read/write now uses the same existing office role source as the home page.
 
+`get_navigation_access(company)` is an authenticated, read-only projection of the existing HR dashboard entry policy for the explicit office. Its success data is `{"company": string, "allowed": boolean}`. It checks the same office scope, effective permissions, live employment and native Employee read permission as `get_dashboard`, without returning personal records or loading dashboard counters. A valid office with no eligible employment or authorized management capability returns `allowed: false`; forbidden office or Employee access raises PermissionError. An empty office is invalid. The Operations card uses this live result, including before navigation; it is not a new grant or a substitute for authorization on any HR endpoint. No new catalog permission is assigned.
+
 Deploy together with the Flutter client. No schema migration or new permission assignment is required.
 
 Correspondence retains its own selected-office boundary: an explicit HR company cannot override it. The unread communication count is zero when that company differs from the correspondence office. An inaccessible HR company raises PermissionError; a manager without employment receives `employee: null`, `today_report: null`, and `employment_state: unlinked`.

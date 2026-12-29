@@ -213,25 +213,31 @@ def _check_party_detail(doc, user):
     if doc.get("linked_doctype") == "ASOUD Party Profile":
         owner = doc.get("linked_document")
         company = owner and frappe.db.get_value("ASOUD Party Profile", owner, "company")
-        if not company or not company_access(company, user):
+        if (not company or not company_access(company, user)
+                or not frappe.has_permission("ASOUD Party Profile", "read", doc=owner, user=user)):
             frappe.throw("اجازهٔ دسترسی به تفصیلی این شخص را ندارید.", frappe.PermissionError)
 
 
 def _party_detail_query(user):
-    from asoud_erp.services.request_access import _deny_shared_protected_list, company_access
+    from asoud_erp.services.request_access import _deny_shared_protected_list
 
-    allowed = [frappe.db.escape(c) for c in frappe.get_all("Company", pluck="name") if company_access(c, user)]
-    offices = ",".join(allowed) or "NULL"
+    names = frappe.get_list("ASOUD Party Profile", pluck="name", limit_page_length=0, user=user) if frappe.has_permission(
+        "ASOUD Party Profile", "read", user=user) else []
+    allowed = ",".join(frappe.db.escape(name) for name in names) or "NULL"
     denied = ("(COALESCE(`tabASOUD Floating Detail`.`linked_doctype`, '') = 'ASOUD Party Profile' "
               "AND NOT EXISTS (SELECT 1 FROM `tabASOUD Party Profile` AS party_scope "
               "WHERE party_scope.name = `tabASOUD Floating Detail`.`linked_document` "
-              f"AND party_scope.company IN ({offices})))")
+              f"AND party_scope.name IN ({allowed})))")
     _deny_shared_protected_list("ASOUD Floating Detail", user, denied)
     return f"NOT {denied}"
 
 
 def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
     user = user or frappe.session.user
+    if doc.doctype in {"Contact", "Address"} and user != "Administrator":
+        from asoud_erp.services.party_related import native_permission
+
+        native_permission(doc, user, ptype or permission_type or "read")
     if doc.doctype in {'ASOUD Security Audit', 'ASOUD API Request'}:
         from asoud_erp.services.security_record_access import permission as technical_permission
 
@@ -310,6 +316,10 @@ def query(user=None, doctype=None):
     user = user or frappe.session.user
     if user == 'Administrator' or not doctype:
         return ''
+    if doctype in {"Contact", "Address"}:
+        from asoud_erp.services.party_related import native_query
+
+        return native_query(doctype, user)
     if doctype in PERSONNEL_TECHNICAL:
         frappe.throw(PERSONNEL_DENIED, frappe.PermissionError)
     if user == 'Guest' and doctype not in PERSONNEL_SCOPE | PAYMENT_SCOPE:

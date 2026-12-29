@@ -47,6 +47,7 @@ def _require_linked_company(linked_doctype: str | None, linked_document: str | N
         frappe.throw(_("Linked DocType does not exist"))
     if not frappe.db.exists(linked_doctype, linked_document):
         frappe.throw(_("Linked document does not exist"))
+    frappe.get_doc(linked_doctype, linked_document).check_permission("write")
     if not frappe.get_meta(linked_doctype).has_field("company"):
         return
     company = frappe.db.get_value(linked_doctype, linked_document, "company")
@@ -72,37 +73,67 @@ def preview_next_detail_code(detail_group: str) -> dict:
 
 
 @frappe.whitelist()
-def list_floating_details(detail_group: str | None = None, search: str | None = None) -> dict:
+def list_floating_details(detail_group: str | None = None, search: str | None = None,
+                          start=0, page_length=100, unlinked_only=0) -> dict:
     require_roles(("System Manager", "Accounts Manager", "Accounts User"))
     filters: dict = {"disabled": 0}
+    if unlinked_only not in (0, 1, "0", "1"):
+        frappe.throw("فیلتر اتصال کد معتبر نیست.")
+    if int(unlinked_only):
+        filters.update(linked_doctype=["is", "not set"], linked_document=["is", "not set"])
     if detail_group:
         filters["detail_group"] = detail_group
     or_filters = None
     if search:
         or_filters = {"title": ["like", f"%{search}%"], "detail_code": ["like", f"%{search}%"]}
-    rows = frappe.get_all(
-        "ASOUD Floating Detail",
-        filters=filters,
-        or_filters=or_filters,
-        fields=["name", "detail_code", "title", "detail_type", "detail_group", "linked_doctype", "linked_document"],
-        order_by="detail_code asc",
-        limit_page_length=200,
-    )
+    from asoud_erp.services.party_directory import page_bounds
+
+    start, page_length = page_bounds(start, page_length)
     allowed_companies = set(_accessible_companies())
     can_see_unlinked = _may_manage_catalogue()
-    visible = []
-    for row in rows:
-        company = _linked_company(row.get("linked_doctype"), row.get("linked_document"))
-        if company:
-            if company in allowed_companies:
-                visible.append(row)
-        elif can_see_unlinked and row.get("linked_doctype") != "ASOUD Party Profile":
-            visible.append(row)
-    rows = visible
-    for row in rows:
-        row["group_title"] = frappe.db.get_value(
-            "ASOUD Detail Group", row["detail_group"], "group_name"
+    rows, skipped, offset = [], 0, 0
+    # Qualify each bounded native page before applying the public offset. This
+    # keeps memory bounded without losing visible rows behind hidden candidates.
+    while len(rows) < page_length:
+        batch = frappe.get_list(
+            "ASOUD Floating Detail", filters=filters, or_filters=or_filters,
+            fields=["name", "detail_code", "title", "detail_type", "detail_group", "linked_doctype", "linked_document"],
+            order_by="detail_code asc, name asc", limit_start=offset, limit_page_length=100,
         )
+        if not batch:
+            break
+        linked = {}
+        for row in batch:
+            if row.linked_doctype and row.linked_document:
+                linked.setdefault(row.linked_doctype, set()).add(row.linked_document)
+        authorized = {}
+        for doctype, names in linked.items():
+            if not frappe.db.exists("DocType", doctype) or not frappe.has_permission(doctype, "read"):
+                continue
+            criteria = {"name": ["in", list(names)]}
+            if frappe.get_meta(doctype).has_field("company"):
+                criteria["company"] = ["in", list(allowed_companies)]
+            elif not can_see_unlinked:
+                continue
+            authorized[doctype] = set(frappe.get_list(doctype, filters=criteria, pluck="name", limit_page_length=0))
+        for row in batch:
+            if not (row.linked_document in authorized.get(row.linked_doctype, set())
+                    or (not row.linked_doctype and not row.linked_document and can_see_unlinked)):
+                continue
+            if skipped < start:
+                skipped += 1
+            else:
+                rows.append(row)
+                if len(rows) == page_length:
+                    break
+        offset += len(batch)
+        if len(batch) < 100:
+            break
+    groups = list({row.detail_group for row in rows if row.detail_group})
+    titles = dict(frappe.get_all("ASOUD Detail Group", filters={"name": ["in", groups]},
+        fields=["name", "group_name"], as_list=True, limit_page_length=0)) if groups else {}
+    for row in rows:
+        row["group_title"] = titles.get(row.detail_group)
     return success(rows)
 
 
@@ -124,7 +155,25 @@ def create_floating_detail(
 
     settings = frappe.get_single("ASOUD Settings")
     code = detail_code
-    if settings.auto_generate_detail_code or not code:
+    if linked_doctype == "ASOUD Party Profile" and linked_document and frappe.db.get_value(
+        linked_doctype, linked_document, "party_type"
+    ) == "Individual":
+        from asoud_erp.services import person_identity
+        from asoud_erp.services.digits import to_ascii_digits
+        from asoud_erp.services.person_policy import load, shared_code_unavailable
+
+        profile = frappe.get_doc(linked_doctype, linked_document, for_update=True)
+        if profile.identity_review_required or person_identity._accounting_details(profile.company, [profile.name], current=True):
+            frappe.throw("ابتدا وضعیت هویت و کد تفصیلی موجود شخص را بررسی کنید.")
+        policy = load(profile.company, lock=True)
+        if policy["allocation"] == "manual" and not policy["can_assign_manual"]:
+            frappe.throw("مجوز تخصیص دستی کد شخص را ندارید.", frappe.PermissionError)
+        if detail_code is not None and policy["allocation"] != "manual":
+            frappe.throw("سیاست این دفتر تخصیص خودکار کد است.")
+        manual = to_ascii_digits(detail_code.strip()).upper() if isinstance(detail_code, str) else None
+        code = next_detail_code(detail_group, int(settings.detail_code_digits or 5), policy=policy, manual=manual,
+            unavailable=lambda candidate: shared_code_unavailable(profile, candidate))
+    elif settings.auto_generate_detail_code or not code:
         code = next_detail_code(detail_group, int(settings.detail_code_digits or 5))
 
     doc = frappe.get_doc(
@@ -153,6 +202,9 @@ def link_floating_detail(name: str, party_profile: str) -> dict:
         frappe.throw(_("Party profile does not exist"))
     _require_linked_company("ASOUD Party Profile", party_profile)
     doc = frappe.get_doc("ASOUD Floating Detail", name)
+    doc.check_permission("write")
+    frappe.db.get_value("ASOUD Party Profile", party_profile, "name", for_update=True)
+    doc = frappe.get_doc("ASOUD Floating Detail", name, for_update=True)
     if doc.disabled:
         frappe.throw(_("Disabled floating detail cannot be linked"))
     if doc.linked_document and (

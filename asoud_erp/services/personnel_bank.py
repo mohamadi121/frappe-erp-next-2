@@ -172,6 +172,10 @@ def _write_bank_fields(doctype, name, mapping, stored, updates, person):
     # the automatic Version would keep full numbers. A masked Version is written instead.
     frappe.db.set_value(doctype, name, {mapping[field]: value or None for field, value in updates.items()})
     before, after = _masked(stored), _masked({**stored, **updates})
+    if doctype == "ASOUD Party Profile":
+        # A party's bank and holder names are sensitive too, not only numbers.
+        before = {field: "••••" for field in before}
+        after = {field: "••••" for field in after}
     before["account_holder"] = after["account_holder"] = "••••"
     # History readers drop a change whose two sides are equal, which two masks can be.
     changed = [[mapping[field], before[field], after[field] if after[field] != before[field] else

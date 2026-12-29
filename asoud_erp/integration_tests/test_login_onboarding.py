@@ -195,10 +195,11 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertFalse(frappe.has_permission("Employee", "create"))
 
         self.login("Administrator")
+        revision = party.get_party(company=office, name=profile)["data"]["profile_revision"]
         completed = party.save_party(
             name=profile, display_name="مریم راه‌اندازی ویرایش‌شده", party_type="Individual",
             company=office, roles=["Employee"], employee_gender="Female",
-            birth_date="1990-05-01", date_of_joining=nowdate(),
+            birth_date="1990-05-01", date_of_joining=nowdate(), revision=revision,
         )["data"]
         self.assertEqual(completed["name"], profile)
         self.login(ADMIN)

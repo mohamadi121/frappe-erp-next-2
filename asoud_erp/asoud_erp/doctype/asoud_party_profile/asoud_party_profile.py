@@ -1,5 +1,8 @@
+import re
+
 import frappe
 from frappe.model.document import Document
+from frappe.utils import cint
 
 from asoud_erp.services.party_validation import normalize_numeric
 from asoud_erp.services.personnel_contract import validate_financial
@@ -23,6 +26,39 @@ class ASOUDPartyProfile(Document):
                           and not previous.person_identity and previous.user == self.user and self.company else None)
         if initial_office:
             self.update(initial_office)
+        bootstrap = issued and "company" in issued and issued["company"] is None
+        if not self.company and not bootstrap and not (previous and not previous.company):
+            frappe.throw("ثبت پرونده بدون دفتر معتبر مجاز نیست.")
+        if previous and previous.company != self.company and not initial_office:
+            frappe.throw("دفتر پرونده از این مسیر قابل تغییر نیست.", frappe.PermissionError)
+        for field in ("nationality", "residence_country"):
+            if self.get(field) and (not previous or previous.get(field) != self.get(field)):
+                if not frappe.db.exists("Country", self.get(field)):
+                    frappe.throw("کشور انتخاب‌شده معتبر نیست.")
+        if not previous or previous.get("foreign_identifier") != self.get("foreign_identifier"):
+            foreign = normalize_numeric(self.get("foreign_identifier"))
+            self.foreign_identifier = foreign.upper() if foreign else None
+            if self.foreign_identifier and not re.fullmatch(r"[A-Z0-9][A-Z0-9./-]{1,49}", self.foreign_identifier):
+                frappe.throw("شناسه خارجی معتبر بین ۲ تا ۵۰ نویسه وارد کنید.")
+        if self.foreign_identifier and not self.nationality:
+            frappe.throw("کشور تابعیت یا ثبت شناسه خارجی را انتخاب کنید.")
+        if previous and previous.person_identity and any(
+            (previous.get(field) or ("Iran" if field == "nationality" else None))
+            != (self.get(field) or ("Iran" if field == "nationality" else None))
+            for field in ("nationality", "foreign_identifier")
+        ):
+            frappe.throw("کشور و شناسه هویت مشترک از فرم عمومی قابل تغییر نیست.", frappe.PermissionError)
+        if previous and previous.party_type != self.party_type and (
+            previous.employee or previous.customer or previous.supplier or previous.person_identity
+            or frappe.db.exists("ASOUD Floating Detail", {"linked_doctype": self.doctype, "linked_document": self.name})
+        ):
+            frappe.throw("نوع پرونده دارای ارتباط یا کد تفصیلی قابل تغییر نیست.")
+        if previous and cint(previous.disabled) != cint(self.disabled) and not self.flags.asoud_party_status:
+            frappe.throw("تغییر وضعیت نیازمند دلیل و بررسی وابستگی‌ها در پرونده شخص است.")
+        for field, doctype in (("customer", "Customer"), ("supplier", "Supplier")):
+            value = self.get(field)
+            if value and (not previous or previous.get(field) != value):
+                frappe.get_doc(doctype, value).check_permission("write")
         if reviewed:
             self.person_identity = reviewed
             self.identity_review_required = 0
