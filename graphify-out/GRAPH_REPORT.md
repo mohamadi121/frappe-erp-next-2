@@ -2229,3 +2229,9 @@ _Questions this graph is uniquely positioned to answer:_
   _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **Should `TestPersonnelDocuments` be split into smaller, more focused modules?**
   _Cohesion score 0.06426484907497566 - nodes in this community are weakly interconnected._
+## Attachments: targeted static update
+
+Updated AST only for the changed attachment, inventory and queue paths. Unrelated graph sources are preserved. No application tests, build or analyzer were run.
+Changed source files: 9. Current graph: 12906 nodes, 38797 edges.
+
+- Existing central permission, native File, personnel history and private upload contracts are reused. Token cost: 0 input / 0 output; local AST extraction only.

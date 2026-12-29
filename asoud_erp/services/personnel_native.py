@@ -67,13 +67,12 @@ def external_owner(identifier):
 
 def _personnel_content(native):
     from asoud_erp.services import security_audit
+    from asoud_erp.services.attachment_retention import read_content
 
     limit = 5 * 1024 * 1024
     if int(native.file_size or 0) > limit:
         frappe.throw("حجم پیوست بیشتر از حد دریافت در برنامه است.")
-    content = native.get_content()
-    if isinstance(content, str):
-        content = content.encode()
+    content = read_content(native, limit)
     if not content or len(content) > limit:
         frappe.throw("حجم پیوست معتبر نیست.")
     security_audit.record("file.download", target_type="File", target=native.name)

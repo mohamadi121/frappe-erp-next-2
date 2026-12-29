@@ -315,8 +315,8 @@ No tests, build, analyzer or CI were executed for this change at the user's requ
 The inventory is read-only and requires the explicit `attachments.inventory.read` action
 in the selected company. The designated site administrator uses the existing central
 admin policy; ordinary accounts require an explicit assignment. No role-name fallback is used.
-It applies File list restrictions before search, counts and pagination. Duplicates
-indicate matching content hashes in the filtered result. No rows are merged.
+It applies File list restrictions and then native document/download and alias permissions
+before counts, bytes and pagination. No rows are merged and hashes are not proof of duplicates.
 Logical bytes can be null when a size is unavailable. They include repeated files.
 
 The non-whitelisted administrator helper `asoud_erp.services.request_attachments.storage_dry_run(min_free_bytes=None)`
@@ -327,11 +327,17 @@ An unbound file may still be referenced in form values, drafts, historical
 versions or personnel records. No orphan classification or purge is performed.
 
 Inventory accepts optional `file_type`, `owner` (display-name search), `date_from`,
-`date_to` (ISO dates, inclusive) and `status` (`all`, `pending`, `attached`). Filters
-apply before counts and pagination. Each row retains `parent` for compatibility and
-adds `parent_title`; `author` is the display name. `physical_bytes` and `quota_bytes`
-are null because this metadata query cannot establish them. A matching hash is a
-candidate duplicate, not proof of byte equality. The central account-permission UI
+`date_to` (ISO dates, inclusive) and `status` (`all`, `pending`, `attached`, `deleted`,
+`review`). Flutter uses the existing Jalali picker and sends ISO Gregorian dates.
+Modules: `request`, `form`, `communication`, `directive`, `personnel` (Employee),
+`contract` (native Employee Contract), `task`, `temporary` (own proven form uploads).
+Filters apply before counts and pagination. Each row retains `parent` for compatibility and
+adds `parent_title`; `author` is the display name. `physical_bytes` measures readable local
+private blobs once per resolved inode; it is null if any authorized blob cannot be measured.
+`known_physical_bytes` is the measurable subtotal and `physical_complete` distinguishes it
+from a complete measurement. Logical size may also be null; `quota_bytes` remains null.
+These are filtered, authorized bytes, not total disk allocation or server-wide usage.
+The central account-permission UI
 exposes the action through the existing specialized-actions list; current_user
 returns the action only when the current office authorizes it.
 
@@ -340,4 +346,24 @@ server-maintained origin names that entry, always restricted to the entry owner.
 Rows expose `name`, display-name aliases `author_label` / `parent_label`, content type,
 image flag and `allowed_actions`. Request/form download actions reuse get_attachment
 and its entry_name guard; request navigation opens the existing detail. No storage
-URL, content hash or bytes are included in inventory responses.
+URL, content hash or bytes are included in inventory responses. Native personnel/contract
+downloads also require parent read permission and office access. `formal_letter` chooses
+the existing secretariat detail instead of ordinary correspondence. `state` is `attached`,
+`pending`, `deleted` or `review`. Authorized request trash rows expose `restore_in_record`
+and `open_request`; restoration uses the existing request update and its revision checks.
+Other modules do not advertise unsupported delete/restore actions.
+
+Removed aliases retain their parent/confidentiality restrictions but their deletion flag
+does not tombstone an otherwise authorized live alias. The selected deleted File still
+cannot be downloaded. Restore rechecks original field, URL, company, parent, content and
+capacity under the existing request lock and a File lock.
+
+The existing daily scheduler calls `attachment_retention.expire_temporary`. It is disabled
+unless site config `asoud_attachment_temporary_days` is explicitly set to an integer 7–365.
+Only proven, private, unbound form uploads older than that period are quarantined. Form then
+File locks follow upload/submit order. Referenced or aliased files are retained unchanged;
+old files without proven provenance are skipped. Quarantine sets the existing deletion flag,
+keeps bytes, removes the upload from the active temporary budget and records `attachment.expire`.
+The uploader can see it under `temporary` / `review`; it cannot be submitted or downloaded.
+There is no physical purge or automatic recovery into another form. Original local files may
+be selected again. No new migration: the branch's existing File custom-field patch is required.

@@ -28,13 +28,10 @@ def _correspondence_url(url):
     # Directives share the communication doctype but own their attachment
     # policy, including moving pending report files to workflow tasks. Inspect
     # every alias so a directive cannot hide a correspondence-owned locator.
-    parents = frappe.get_all("File", filters={
-        "file_url": url, "attached_to_doctype": COMMUNICATION,
-    }, pluck="attached_to_name", limit_page_length=0)
-    return any(
-        not parent or frappe.db.get_value(COMMUNICATION, parent, "communication_type") != "Directive"
-        for parent in parents
-    )
+    return bool(frappe.db.sql("""SELECT f.name FROM `tabFile` f
+        LEFT JOIN `tabASOUD Internal Communication` c ON c.name=f.attached_to_name
+        WHERE f.file_url=%s AND f.attached_to_doctype=%s
+          AND COALESCE(c.communication_type,'')!='Directive' LIMIT 1""", (url, COMMUNICATION)))
 
 
 class ASOUDPrivateFile(File):
@@ -59,8 +56,9 @@ class ASOUDPrivateFile(File):
         content = self.get("content")
         if self.attached_to_doctype in {"ASOUD Workflow Request", "ASOUD Workflow Task"} and not cint(self.is_private):
             frappe.throw("پیوست درخواست و مرحله باید خصوصی باشد.", frappe.PermissionError)
-        if content and self.is_private and self.attached_to_doctype in {
-                "ASOUD Workflow Request", "ASOUD Workflow Task", "ASOUD Internal Communication", "Employee", "Contract"}:
+        if content and self.is_private and (not self.attached_to_doctype or self.attached_to_doctype in {
+                "ASOUD Workflow Request", "ASOUD Workflow Task", "ASOUD Form Entry", "ASOUD Internal Communication",
+                "Employee", "Contract", "ASOUD Party Profile", "ASOUD Personnel Record"}):
             import base64
 
             from asoud_erp.services.workflow_attachment_content import content_matches_extension, safe_filename
@@ -71,7 +69,10 @@ class ASOUDPrivateFile(File):
                     if len(content) > 14 * 1024 * 1024:
                         raise ValueError()
                     content = base64.b64decode(content, validate=True) if self.decode else content.encode()
-                if not content_matches_extension(content, Path(self.file_name).suffix):
+                maximum = (5 if self.attached_to_doctype in {
+                    'Employee', 'ASOUD Party Profile', 'ASOUD Personnel Record'} else 10) * 1024 * 1024
+                if (not isinstance(content, bytes) or len(content) > maximum
+                        or not content_matches_extension(content, Path(self.file_name).suffix.lower())):
                     raise ValueError()
             except (ValueError, TypeError):
                 frappe.throw("محتوای فایل خراب است یا با نوع و حجم مجاز مطابقت ندارد.")
@@ -246,8 +247,12 @@ class ASOUDPrivateFile(File):
         return super()._delete_file_on_disk()
 
     def on_trash(self):
+        from asoud_erp.services.attachment_retention import has_references
+
         if self.attached_to_doctype in {"ASOUD Workflow Request", "ASOUD Form Entry"} or self.get("asoud_attachment_policy"):
             frappe.throw("حذف دائمی این پیوست مجاز نیست؛ از حذف اتصال در سند استفاده کنید.", frappe.PermissionError)
+        if self.is_private and has_references(self):
+            frappe.throw("این فایل در سند یا تاریخچه استفاده شده است و حذف دائمی آن مجاز نیست.", frappe.PermissionError)
         # Run the existing correspondence authorization before native physical
         # deletion, not only in the later doc_events hook.
         guard_file(self, "on_trash")

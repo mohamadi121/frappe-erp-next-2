@@ -938,6 +938,7 @@ def upload_file(form, filename, content):
         frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
     pending = frappe.db.sql("""SELECT name, file_name, file_size FROM `tabFile`
         WHERE owner=%s AND is_private=1 AND COALESCE(attached_to_name,'')=''
+        AND COALESCE(asoud_attachment_deleted,0)=0
         AND JSON_VALID(asoud_attachment_policy)
         AND JSON_UNQUOTE(JSON_EXTRACT(asoud_attachment_policy, '$.form'))=%s
         AND JSON_UNQUOTE(JSON_EXTRACT(asoud_attachment_policy, '$.revision'))=%s

@@ -115,7 +115,7 @@ def denied(file, user=None, *, include_deleted=True):
     return file.file_url in hidden_file_urls(effective_values(request.name), fields, False)
 
 
-def aliases_denied(file, user=None, *, api=False):
+def aliases_denied(file, user=None, *, api=False, include_deleted=True):
     """A permissive File row cannot unlock another row's protected bytes."""
     from asoud_erp.services.native_bank_reports import bank_report_file_denied
     from asoud_erp.services.request_access import file_permission, guarded_file_denied, hr_file_denied
@@ -135,6 +135,12 @@ def aliases_denied(file, user=None, *, api=False):
     from asoud_erp.services.request_access import certificate_permission
 
     for row in rows:
+        # A removed sibling still owns its confidentiality and parent policy,
+        # but removing its reference must not tombstone an authorized live alias.
+        # Never clear the selected row's deletion state for an ordinary read.
+        if row.get(DELETED) and (row.name != file.name or not include_deleted):
+            row = frappe._dict(row.as_dict() if hasattr(row, "as_dict") else row)
+            row[DELETED] = 0
         row.doctype = "File"
         same_request_api = (api and row.attached_to_doctype == file.attached_to_doctype == REQUEST
                             and row.attached_to_name == file.attached_to_name)
@@ -183,30 +189,118 @@ def remove(names):
 
 def restore(request, names, limits, active):
     from asoud_erp.services import security_audit
-    from asoud_erp.services.workflow_attachment_content import content_matches_extension
+    from asoud_erp.services.request_attachments import MAX_TOTAL_BYTES
+    from asoud_erp.services.workflow_attachment_content import content_matches_extension, safe_filename
 
     result = []
-    for name in names:
-        file = frappe.get_doc("File", name)
+    for name in sorted(set(names)):
+        file = frappe.get_doc("File", name, for_update=True)
         original = policy(file)
         if (file.attached_to_doctype != REQUEST or file.attached_to_name != request.name
                 or original.get("parent") != request.name or original.get("company") != request.company
-                or denied(file, include_deleted=False)):
+                or not file.is_private or not isinstance(original.get("entry"), dict)
+                or original["entry"].get("name") != file.name
+                or original["entry"].get("file_url") != file.file_url
+                or (original.get("field") or "") != (file.attached_to_field or "")
+                or aliases_denied(file, api=True, include_deleted=False)):
             frappe.throw(DENIED, frappe.PermissionError)
         if not file.get(DELETED):
             if any(row["name"] == name for row in active):
                 continue
             frappe.throw(DENIED, frappe.PermissionError)
         content = read_content(file, limits["max_bytes"])
+        try:
+            safe_filename(file.file_name)
+        except ValueError:
+            frappe.throw("نام فایل برای بازیابی معتبر نیست.")
         suffix = Path(file.file_name).suffix.lower()
         if suffix.lstrip(".") not in limits["extensions"] or not content_matches_extension(content, suffix):
             frappe.throw("فایل قابل بازیابی نیست؛ نوع یا محتوای آن معتبر نیست.")
         result.append({**original["entry"], "size": len(content)})
     if len(active) + len(result) > limits["max_files"] or sum(
-            int(row.get("size") or 0) for row in active + result) > 25 * 1024 * 1024:
+            int(row.get("size") or 0) for row in active + result) > MAX_TOTAL_BYTES:
         frappe.throw("تعداد یا مجموع حجم پیوست‌ها بیش از حد مجاز است.")
     for row in result:
         frappe.db.set_value("File", row["name"], DELETED, 0)
         security_audit.record("attachment.restore", target_type="File", target=row["name"],
                               company=request.company, details={"record": request.name}, strict=True)
     return result
+
+
+def has_references(file):
+    """Conservative check of existing attachment-bearing records and histories."""
+    for doctype, fields in (
+        ('ASOUD Form Entry', ('values_json',)),
+        ('ASOUD Workflow Request', ('attachments_json', 'values_json')),
+        ('ASOUD Workflow Task', ('response_json',)),
+        ('ASOUD Personnel Record', ('native_name', 'native_secondary', 'versions_json', 'payload')),
+    ):
+        columns = [field for field in fields if frappe.get_meta(doctype).has_field(field)]
+        conditions = ['(LOCATE(%s, COALESCE(`' + field + '`,\'\'))>0 OR '
+                      'LOCATE(%s, COALESCE(`' + field + '`,\'\'))>0)' for field in columns]
+        if conditions and frappe.db.sql('SELECT name FROM `tab' + doctype + '` WHERE ' +
+                ' OR '.join(conditions) + ' LIMIT 1', tuple(
+                    value for _ in columns for value in (file.name, file.file_url or file.name))):
+            return True
+    return False
+
+
+def _temporary_candidates(cutoff):
+    # Keyset batches keep retained early rows from starving later candidates.
+    cursor = None
+    while True:
+        after = ' AND (creation>%s OR (creation=%s AND name>%s))' if cursor else ''
+        args = (cutoff, *cursor) if cursor else (cutoff,)
+        rows = frappe.db.sql("""SELECT name, creation, asoud_attachment_policy FROM `tabFile`
+            WHERE is_private=1 AND COALESCE(attached_to_name,'')='' AND COALESCE(attached_to_doctype,'')=''
+              AND COALESCE(asoud_attachment_deleted,0)=0 AND creation<%s
+              AND JSON_VALID(asoud_attachment_policy)
+              AND JSON_EXTRACT(asoud_attachment_policy,'$.temporary')=true""" + after +
+            ' ORDER BY creation,name LIMIT 100', args, as_dict=True)
+        if not rows:
+            return
+        cursor = (rows[-1].creation, rows[-1].creation, rows[-1].name)
+        yield from rows
+        if len(rows) < 100:
+            return
+
+
+def expire_temporary():
+    """Opt-in daily quarantine; retain original bytes and audit, never purge."""
+    from frappe.utils import add_days, get_datetime, now_datetime
+
+    from asoud_erp.services import security_audit
+
+    days = frappe.conf.get('asoud_attachment_temporary_days')
+    if days is None:
+        return
+    days = int(days)
+    if not 7 <= days <= 365:
+        frappe.throw('مهلت فایل موقت باید بین ۷ تا ۳۶۵ روز باشد.')
+    cutoff = add_days(now_datetime(), -days)
+    for row in _temporary_candidates(cutoff):
+        frappe.db.savepoint('expire_temporary_file')
+        try:
+            origin = policy(row)
+            form = origin.get('form')
+            if not form or not frappe.db.exists('ASOUD Form', form):
+                continue  # Unproven legacy ownership needs human review.
+            parent = frappe.get_doc('ASOUD Form', form, for_update=True)
+            file = frappe.get_doc('File', row.name, for_update=True)
+            origin = policy(file)
+            if (file.get(DELETED) or file.attached_to_doctype or file.attached_to_name
+                    or not file.is_private or origin.get('temporary') is not True or origin.get('entry_name')
+                    or origin.get('form') != parent.name or origin.get('company') != parent.company
+                    or origin.get('owner') != file.owner or get_datetime(file.creation) >= get_datetime(cutoff)):
+                continue
+            if frappe.db.exists('File', {'file_url': file.file_url, 'name': ['!=', file.name]}):
+                continue
+            if has_references(file):
+                continue
+            origin.update(expired=True, deleted_on=str(now_datetime()), deleted_by='scheduler')
+            frappe.db.set_value('File', file.name, {DELETED: 1, POLICY: json.dumps(origin)})
+            security_audit.record('attachment.expire', target_type='File', target=file.name,
+                                  company=parent.company, details={'retained': True}, strict=True)
+        except Exception:
+            frappe.db.rollback(save_point='expire_temporary_file')
+            frappe.log_error(title='Temporary attachment quarantine failed', message=row.name)

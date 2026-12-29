@@ -60,8 +60,9 @@ def can_see_financial(company: str, user: str | None = None) -> bool:
 
 
 def _content(file) -> bytes:
-    content = file.get_content()
-    return content.encode() if isinstance(content, str) else content
+    from asoud_erp.services.attachment_retention import read_content
+
+    return read_content(file, 5 * 1024 * 1024)
 
 
 def versions_of(value) -> list[dict]:

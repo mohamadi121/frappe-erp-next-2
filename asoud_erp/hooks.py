@@ -100,7 +100,8 @@ fixtures = [
 ]
 
 scheduler_events = {
-    "daily": ["asoud_erp.api.v1.calendar.refresh_official_holidays"],
+    "daily": ["asoud_erp.api.v1.calendar.refresh_official_holidays",
+              "asoud_erp.services.attachment_retention.expire_temporary"],
     "cron": {"* * * * *": ["asoud_erp.services.automatic_action_runtime.dispatch",
                             "asoud_erp.services.workflow_wait.dispatch",
                             "asoud_erp.api.v1.calendar.dispatch_reminders",
