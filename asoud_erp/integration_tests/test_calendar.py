@@ -19,6 +19,87 @@ class TestCalendar(APITestCase):
         for user in (MANAGER_USER, HR_MANAGER_USER, EMPLOYEE_USER, 'Administrator'):
             frappe.defaults.set_user_default('company', self.company, user=user)
 
+    def test_conflict_lookup_finds_moved_record_and_does_not_expose_another_owner(self):
+        from frappe.utils import add_days, nowdate
+
+        frappe.set_user(MANAGER_USER)
+        payload = dict(id='5' * 24, mutation_id='6' * 24, kind='Reminder', title='یادآور جابه‌جاشده',
+                       date=add_days(nowdate(), 10), time='09:00')
+        original = calendar.save_personal(self.company, payload)['data']['item']
+        moved = calendar.save_personal(self.company, {**payload, 'date': add_days(nowdate(), 80),
+            'version': original['version'], 'mutation_id': '7' * 24})['data']['item']
+        self.assertEqual(calendar.get_personal(self.company, payload['id'])['data']['item'], moved)
+        frappe.set_user(EMPLOYEE_USER)
+        self.assertTrue(calendar.get_personal(self.company, payload['id'])['data']['deleted'])
+        with self.assertRaises(frappe.PermissionError):
+            calendar.get_personal(self.second, payload['id'])
+
+    def test_overlapping_holiday_requires_current_explicit_confirmation(self):
+        from frappe.utils import add_days, nowdate
+
+        frappe.set_user('Administrator')
+        value = add_days(nowdate(), 200)
+        first = dict(id='8' * 24, title='تعطیلی اول آزمون', date=value, end_date=value)
+        calendar.save_holiday(self.company, first)
+        second = {**first, 'id': '9' * 24, 'title': 'تعطیلی همزمان آزمون'}
+        preview = calendar.save_holiday(self.company, {**second, 'preview': True})['data']
+        self.assertEqual(len(preview['overlaps']), 1)
+        self.assertFalse(frappe.db.exists(calendar.HOLIDAY, second['id']))
+        with self.assertRaises(frappe.ValidationError):
+            calendar.save_holiday(self.company, second)
+        calendar.save_holiday(self.company, {**second, 'revision': preview['revision'], 'confirm_overlap': True})
+        self.assertTrue(frappe.db.exists(calendar.HOLIDAY, second['id']))
+
+    def test_advance_and_due_notifications_are_each_sent_once_across_offices(self):
+        from datetime import timedelta
+
+        from frappe.utils import now_datetime
+
+        clock = now_datetime().replace(second=0, microsecond=0)
+        due = clock + timedelta(minutes=10)
+        frappe.set_user(MANAGER_USER)
+        payload = dict(id='a1' * 12, mutation_id='b1' * 12, kind='Reminder', title='یادآور آزمون',
+                       date=str(due.date()), time=due.strftime('%H:%M'), server_reminder_minutes=15)
+        calendar.save_personal(self.company, payload)
+        name = frappe.db.get_value(calendar.SCOPE, {'client_id': payload['id'], 'company': self.company,
+                                                   'user': MANAGER_USER}, 'name')
+        frappe.defaults.set_user_default('company', self.second, user=MANAGER_USER)
+        frappe.set_user('Administrator')
+        self.assertTrue(calendar._dispatch_reminder(name, clock))
+        self.assertFalse(calendar._dispatch_reminder(name, clock))
+        self.assertTrue(calendar._dispatch_reminder(name, due))
+        self.assertFalse(calendar._dispatch_reminder(name, due))
+        event = frappe.db.get_value(calendar.SCOPE, name, 'event')
+        self.assertEqual(frappe.db.count('Notification Log', {'document_type': 'Event',
+            'document_name': event, 'for_user': MANAGER_USER}), 2)
+
+    def test_working_calendar_preview_is_bound_to_revision_and_native_paths_guard_history(self):
+        from frappe.utils import add_days, getdate, nowdate
+
+        frappe.set_user('Administrator')
+        first, last = add_days(nowdate(), 120), add_days(nowdate(), 150)
+        name = 'Calendar test ' + frappe.generate_hash(length=10)
+        doc = frappe.get_doc(dict(doctype='Holiday List', holiday_list_name=name,
+                                 from_date=first, to_date=last)).insert()
+        frappe.db.set_value('Company', self.company, 'default_holiday_list', doc.name)
+        payload = dict(company=self.company, holiday_list=doc.name, date=first,
+                       expected_version=str(doc.modified), description='تعطیلی آزمون')
+        preview = calendar.save_work_holiday(**payload, preview=1)['data']
+        self.assertFalse(frappe.db.exists('Holiday', {'parent': doc.name, 'holiday_date': first}))
+        self.assertFalse(preview['was_holiday'])
+        self.assertTrue(preview['is_holiday'])
+        calendar.save_work_holiday(**payload, revision=preview['revision'])
+        with self.assertRaises(frappe.ValidationError):
+            calendar.save_work_holiday(**payload, revision=preview['revision'])
+        # A direct native save cannot rewrite the bound list's historical period.
+        changed = frappe.get_doc('Holiday List', doc.name)
+        changed.from_date = getdate(nowdate())
+        with self.assertRaises(frappe.ValidationError):
+            changed.save()
+        frappe.set_user(EMPLOYEE_USER)
+        with self.assertRaises(frappe.PermissionError):
+            calendar.save_work_holiday(**payload, preview=1)
+
     def test_personal_scope_lifecycle_and_company_isolation(self):
         # 1. Manager saves a personal reminder
         frappe.set_user(MANAGER_USER)

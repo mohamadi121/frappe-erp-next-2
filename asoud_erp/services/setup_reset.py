@@ -13,7 +13,7 @@ CONFIG = 'asoud_allow_setup_reset'
 LIMIT = 2000
 BUSY_KEY = 'asoud_setup_reset_busy'
 RECEIPT_TTL = 86400
-RESET_POLICY_VERSION = 4
+RESET_POLICY_VERSION = 5
 COMPANY_DATA = ('ASOUD Office Role Assignment', 'ASOUD Personnel Record',
     'ASOUD Organization Chart', 'ASOUD Document Template', 'ASOUD Party Profile',
     'ASOUD Company Setup', 'Employee', 'Department', 'ASOUD Form', 'ASOUD Workflow Definition')
@@ -50,6 +50,13 @@ def _collect(actor, include_access_blockers=False):
     groups = {'Company': companies}
     blockers = []
     scope = {'company': ['in', names or ['']]}
+    # Show exact calendar dependencies in the existing preview/digest. These
+    # records are intentionally absent from the deletion order: native/shared
+    # Events and Holiday Lists must never be guessed to be disposable setup.
+    for doctype in ('ASOUD Calendar Scope', 'ASOUD Calendar Holiday'):
+        groups[doctype] = rows(doctype, scope)
+        if groups[doctype]:
+            blockers.append('دفتر دارای داده تقویم شخصی یا سازمانی است؛ پیش از بازنشانی باید جداگانه تعیین تکلیف شود.')
     for doctype in (*COMPANY_DATA, *NATIVE_COMPANY_DATA):
         order = 'lft desc' if doctype == 'Department' else 'name asc'
         groups[doctype] = rows(doctype, scope, order)

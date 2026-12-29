@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 519,
+  "method_count": 520,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -1556,6 +1556,31 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.calendar.get_personal": {
+      "description": "Authoritative conflict lookup, including a moved or deleted personal row.",
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.calendar.get_personal",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "id": {
+          "default": null,
+          "name": "id",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.calendar.get_work_holidays": {
       "description": null,
       "effectful": false,
@@ -1722,9 +1747,21 @@
           "required": true,
           "type": null
         },
+        "preview": {
+          "default": 0,
+          "name": "preview",
+          "required": false,
+          "type": null
+        },
         "remove": {
           "default": 0,
           "name": "remove",
+          "required": false,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
           "required": false,
           "type": null
         }

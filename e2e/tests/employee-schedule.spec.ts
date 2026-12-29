@@ -57,6 +57,17 @@ test('calendar uses private native events, current office and real write permiss
     const own = await employee.read<{ items: { id: string }[] }>(`${ASOUD}.calendar.get_calendar`,
       { company: state.company, start: payload.date, end: payload.date });
     expect(own.items.some(row => row.id === id)).toBe(true);
+    const current = await employee.read<{ item: { version: string }; deleted: boolean }>(
+      `${ASOUD}.calendar.get_personal`, { company: state.company, id });
+    expect(current.deleted).toBe(false);
+    expect(current.item.version).toBe(saved.item.version);
+    const undated = await employee.mutate<{ items: { due_on: string | null }[] }>(
+      `${ASOUD}.workflow_runtime.list_my_workflow_tasks`,
+      { company: state.company, status: 'Any', paged: 1, filters: { without_due: true } });
+    expect(undated.items.every(row => row.due_on == null)).toBe(true);
+    const foreignPersonal = await employee.get(`${ASOUD}.calendar.get_personal`,
+      { company: state.second_company, id });
+    expect(foreignPersonal.status).toBe(403);
     const denied = await employee.post(`${ASOUD}.calendar.save_holiday`, { company: state.company,
       payload: { id, title: 'تعطیلی غیرمجاز', date: payload.date, end_date: payload.date } });
     expect(denied.status).toBe(403);
@@ -68,6 +79,10 @@ test('calendar uses private native events, current office and real write permiss
     const others = await other.read<{ items: { id: string }[] }>(`${ASOUD}.calendar.get_calendar`,
       { company: state.company, start: payload.date, end: payload.date });
     expect(others.items.some(row => row.id === id)).toBe(false);
+    const privateLookup = await other.read<{ item: unknown; deleted: boolean }>(
+      `${ASOUD}.calendar.get_personal`, { company: state.company, id });
+    expect(privateLookup.item).toBeNull();
+    expect(privateLookup.deleted).toBe(true);
   } finally {
     await employee.mutate(`${ASOUD}.calendar.save_personal`, { company: state.company,
       payload: { ...payload, version: saved.item.version, deleted: true, mutation_id: randomBytes(12).toString('hex') } });

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Calendar: add native working-holiday effect previews and direct-write guards,
+  personal conflict lookup, independent source statuses, organization overlap
+  confirmation, advance/due reminder receipts and overnight display intervals.
+  Expose existing calendar gates in the permission catalog without granting new
+  rights; count calendar reset dependencies and block unsafe deletion. Deploy
+  backend first and run `bench migrate` for two additive Calendar Scope fields,
+  restart workers, then deploy the paired Flutter change. Full meeting lifecycle,
+  independent grants, working-calendar assignments and reset deletion remain
+  incomplete. Local tests/build/lint were not run; CI files are unchanged.
+
 - HR navigation: expose only the existing office-scoped HR dashboard entry decision, without personal data or dashboard counts. No new permission, migration or ERPNext core change; deploy with the paired Flutter change. Local tests and CI were not run.
 
 - HR: align effective work-day display with native holiday-list precedence, expose scoped future holiday maintenance and existing-data management reports. No core or schema changes; local tests and CI were not run.

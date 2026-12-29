@@ -1281,11 +1281,16 @@ def _cartable_filters(filters, params, *, task=False):
         except ValueError:
             frappe.throw("فیلترهای کارتابل معتبر نیست.")
     filters = filters or {}
-    if not isinstance(filters, dict) or set(filters) - {"priority", "date_from", "date_to", "due_from", "due_to", "status", "module"}:
+    if not isinstance(filters, dict) or set(filters) - {"priority", "date_from", "date_to", "due_from", "due_to", "status", "module", "without_due"}:
         frappe.throw("فیلترهای کارتابل معتبر نیست.")
     if filters.get("module") and (not isinstance(filters["module"], str) or len(filters["module"]) > 140):
         frappe.throw("ماژول فیلتر معتبر نیست.")
     clauses = []
+    if 'without_due' in filters:
+        if not task or type(filters['without_due']) is not bool:
+            frappe.throw("فیلتر وظایف بدون موعد معتبر نیست.")
+        if filters['without_due']:
+            clauses.append("due_on IS NULL")
     for lower, upper in (("date_from", "date_to"), ("due_from", "due_to")):
         for key in (lower, upper):
             value = filters.get(key)

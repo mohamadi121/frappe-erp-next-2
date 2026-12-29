@@ -60,3 +60,22 @@ def guard_share(doc, method=None):
     if (doc.share_doctype in (SCOPE, HOLIDAY)
             or (doc.share_doctype == 'Event' and frappe.db.exists(SCOPE, {'event': doc.share_name}))):
         frappe.throw('اشتراک‌گذاری رکورد خصوصی تقویم مجاز نیست.', frappe.PermissionError)
+
+
+def notification_creation_target(row, user):
+    """Background delivery authority; viewing still requires the selected office."""
+    if (row.document_type != 'Event' or row.for_user != user or user == 'Guest'
+            or not frappe.db.get_value('User', user, 'enabled')):
+        return None
+    scopes = frappe.get_all(SCOPE, filters={'event': row.document_name, 'user': user, 'active': 1},
+                            fields=['company'])
+    if not scopes or not frappe.db.exists('Event', row.document_name):
+        return None
+    event = frappe.get_doc('Event', row.document_name)
+    if (event.owner != user or event.event_type != 'Private' or event.status != 'Open'
+            or not frappe.has_permission('Event', 'read', event, user=user)):
+        return None
+    for scope in scopes:
+        if company_access(scope.company, user):
+            return dict(doctype='Event', name=event.name, company=scope.company, full=True)
+    return None

@@ -285,10 +285,12 @@ def notification_guard(doc, method=None):
     scoped = kind.startswith("ASOUD ") or kind == "Note" or (kind == "Event" and frappe.db.exists(
         "ASOUD Calendar Scope", {"event": doc.document_name}))
     if scoped:
+        from asoud_erp.services.calendar_access import notification_creation_target as calendar_target
         from asoud_erp.services.daily_work import notification_target
         from asoud_erp.services.directive_access import notification_creation_target
 
-        target = notification_creation_target(doc, doc.for_user) or notification_target(doc, doc.for_user)
+        target = (calendar_target(doc, doc.for_user) or notification_creation_target(doc, doc.for_user)
+                  or notification_target(doc, doc.for_user))
         if not target:
             frappe.throw("گیرنده به مقصد اعلان دسترسی ندارد.", frappe.PermissionError)
         if not target['full']:

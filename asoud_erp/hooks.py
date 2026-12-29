@@ -8,6 +8,9 @@ app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
 doc_events = {
+    "Holiday List": {"validate": "asoud_erp.services.working_calendar.guard_native",
+                     "on_trash": "asoud_erp.services.working_calendar.guard_native",
+                     "before_rename": "asoud_erp.services.working_calendar.guard_native"},
     "Event": {"validate": "asoud_erp.services.calendar_access.guard_event",
               "on_trash": "asoud_erp.services.calendar_access.guard_event",
               "before_rename": "asoud_erp.services.calendar_access.guard_event"},

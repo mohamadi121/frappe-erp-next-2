@@ -129,6 +129,25 @@ def catalog_rows(exists, submittable) -> list[dict]:
     return rows
 
 
+def calendar_groups():
+    """Describe live calendar authorities without creating implicit grants."""
+    entries = (
+        ('personal', 'تقویم شخصی و یادآوری', 'calendar.get_calendar / save_personal / get_personal',
+         'حساب فعال، دسترسی دفتر و مالکیت رویداد شخصی؛ مجوز شخص دیگری ایجاد نمی‌کند.'),
+        ('organization', 'تعطیلات سازمانی', 'calendar.save_holiday',
+         'مجوز نوشتن تقویم تعطیلات در دفتر یا مدیر کل تعیین‌شده؛ نمایندگی مجاز نیست.'),
+        ('working', 'تقویم کاری بومی', 'calendar.get_work_holidays / save_work_holiday',
+         'مجوز بومی تقویم تعطیلات و دفتر فعال؛ محدودیت تقویم مشترک و دوره پردازش‌شده برقرار است.'),
+        ('official', 'ورود تعطیلات رسمی', 'calendar.import_official',
+         'فقط مدیر کل تعیین‌شده سایت؛ مجوز سراسری با نقش دفتر اعطا نمی‌شود.'),
+    )
+    return [dict(key='calendar.' + key, title=title, module='تقویم', group='access',
+        scope='company' if key != 'official' else 'site', status=description, items=[title],
+        permissions=[dict(title=title, action_keys=[], grantable=False, editable=False,
+                          revocable=False, operational=True, state='existing',
+                          gate=gate, status=description)]) for key, title, gate, description in entries]
+
+
 # --- ASOUD capabilities (the «what can this role do» layer on top of DocType rights) -----------------
 #
 # Each capability names the real server gate that enforces it. The system administrator holds
