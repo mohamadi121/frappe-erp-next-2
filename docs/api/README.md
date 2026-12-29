@@ -15,6 +15,8 @@ Personnel registration and verified identity search: [HR onboarding](hr_onboardi
 Office-scoped HR home and personal employment: [HR home](hr.md).
 
 Organisation settings: [secretariat directory](secretariats.md).
+Formal letters: [registration, workflow, delivery, history and reports](secretariat-correspondence.md).
+Ordinary HR letters: [paged correspondence, drafts and confirmed sending](correspondence.md).
 Directives: [revision, permission and reminder delivery contract](directives.md).
 For directives, completed mutation receipts return a minimal acknowledgement only
 after verifying the account, selected office and current directive access.

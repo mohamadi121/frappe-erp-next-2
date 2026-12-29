@@ -298,6 +298,8 @@ def list_communications(box: str = "inbox", limit_start: int = 0, limit_page_len
         mailbox = ("EXISTS (SELECT 1 FROM `tabASOUD Communication Recipient` r WHERE r.parent=m.name "
                    "AND r.parenttype='ASOUD Internal Communication' AND r.parentfield='recipients' AND r.user=%(actor)s)")
     where = communication_query(user).replace("`tabASOUD Internal Communication`.", "m.")
+    if frappe.db.has_column('ASOUD Internal Communication', 'letter_direction'):
+        where = f"({where}) AND COALESCE(m.letter_direction,'')=''"
     return success(frappe.db.sql(
         "SELECT m.name,m.subject,m.sender,m.communication_type,m.priority,m.confidential,m.due_date,m.status,m.modified "
         "FROM `tabASOUD Internal Communication` m WHERE " + mailbox + " AND " + where

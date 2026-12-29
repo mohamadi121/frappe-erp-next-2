@@ -172,6 +172,7 @@ def communication_query(user=None):
     from asoud_erp.services.form_execution.exit import ended_employees
     from asoud_erp.services.office_permission_scope import has_grant
     from asoud_erp.services.request_access import company_access
+    from asoud_erp.services.secretariat_letter_access import query as letter_query
     from asoud_erp.services.system_admin import is_system_admin
 
     raw_user = user or frappe.session.user
@@ -187,7 +188,7 @@ def communication_query(user=None):
                 and (is_system_admin(raw_user) or employees - ended_employees(company, employees))):
             visible.append(frappe.db.escape(company))
     employee_clause = f"{table}.company IN ({','.join(visible) or 'NULL'})"
-    clause = (f"({query(raw_user)} OR ({table}.communication_type='Directive' AND "
+    clause = (f"({query(raw_user)} OR ({letter_query(raw_user)}) OR ({table}.communication_type='Directive' AND "
         f"EXISTS (SELECT 1 FROM `tabUser` du WHERE du.name={user} AND du.enabled=1) AND "
         f"{employee_clause} AND "
         f"({table}.sender={user} OR (COALESCE({table}.directive_discarded,0)=0 AND {table}.status!='Draft' AND EXISTS (SELECT 1 FROM "

@@ -11,12 +11,17 @@ LINKED = {COMMUNICATION, 'ASOUD Workflow Instance', 'ASOUD Workflow Task', 'ASOU
 def protected(doctype, name):
     if doctype not in LINKED or not name or not frappe.db.exists(doctype, name):
         return False
-    return bool(directive_for(frappe.get_doc(doctype, name)))
+    doc = frappe.get_doc(doctype, name)
+    if doctype == COMMUNICATION:
+        return True
+    from asoud_erp.services.secretariat_letter_access import workflow_source
+
+    return bool(directive_for(doc) or workflow_source(doc)[0])
 
 
 def denied_clause(table, type_field, name_field):
     kind, name = f'`tab{table}`.`{type_field}`', f'`tab{table}`.`{name_field}`'
-    letters = "SELECT name FROM `tabASOUD Internal Communication` WHERE communication_type='Directive'"
+    letters = "SELECT name FROM `tabASOUD Internal Communication`"
     instances = ("SELECT name FROM `tabASOUD Workflow Instance` WHERE "
                  f"reference_doctype='{COMMUNICATION}' AND reference_name IN ({letters})")
     return '(' + ' OR '.join([

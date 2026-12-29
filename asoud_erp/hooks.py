@@ -11,6 +11,8 @@ doc_events = {
     "Event": {"validate": "asoud_erp.services.calendar_access.guard_event",
               "on_trash": "asoud_erp.services.calendar_access.guard_event",
               "before_rename": "asoud_erp.services.calendar_access.guard_event"},
+    "Comment": {"validate": "asoud_erp.services.correspondence_history.guard",
+                "on_trash": "asoud_erp.services.correspondence_history.guard"},
     "Note": {"validate": "asoud_erp.services.announcement_access.validate"},
     "ASOUD Internal Communication": {"on_update": "asoud_erp.services.communication_access.notify_communication"},
     "File": {"validate": "asoud_erp.services.communication_access.guard_file",
@@ -23,8 +25,8 @@ doc_events = {
     "Email Queue": {"before_insert": ["asoud_erp.services.first_office_setup.block_internal_mail",
                                       "asoud_erp.services.notification_delivery.bind_notification"]},
     "*": {
-        "validate": ["asoud_erp.services.setup_reset.guard_write", "asoud_erp.services.directive_access.guard_write", "asoud_erp.services.office_permission_scope.guard_write"],
-        "on_trash": ["asoud_erp.services.setup_reset.guard_write", "asoud_erp.services.directive_access.guard_write", "asoud_erp.services.office_permission_scope.guard_write"],
+        "validate": ["asoud_erp.services.setup_reset.guard_write", "asoud_erp.services.directive_access.guard_write", "asoud_erp.services.office_permission_scope.guard_write", "asoud_erp.services.secretariat_letter_workflow.guard"],
+        "on_trash": ["asoud_erp.services.setup_reset.guard_write", "asoud_erp.services.directive_access.guard_write", "asoud_erp.services.office_permission_scope.guard_write", "asoud_erp.services.secretariat_letter_workflow.guard"],
         "before_submit": "asoud_erp.services.office_permission_scope.guard_write",
         "before_cancel": "asoud_erp.services.office_permission_scope.guard_write",
     },
@@ -66,6 +68,7 @@ doc_events = {
     "Employee Health Insurance": {"validate": "asoud_erp.services.personnel_insurer_scope.validate_provider"},
     "ASOUD Office Insurance Provider": {"validate": "asoud_erp.services.personnel_insurer_scope.validate_office_link"},
     "ASOUD Workflow Instance": {"on_update": [
+        "asoud_erp.services.secretariat_letter_workflow.on_update",
         "asoud_erp.services.request_templates.lifecycle.on_instance_update",
         "asoud_erp.services.personnel_introduction_letter_workflow.on_instance_update",
         "asoud_erp.services.employment_certificate_workflow.on_instance_update",

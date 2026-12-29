@@ -17,6 +17,57 @@ import { loadState, sitePrep } from '../support/state';
 
 const state = loadState();
 
+test('ordinary drafts send once and restrict read and archive to participants', async ({api}) => {
+  const sender = await api.login('admin'); // Explicit company delegate, no Employee.
+  const receiver = await api.login('employee');
+  const outsider = await api.login('outsider');
+  const prefix = 'asoud_erp.api.v1.correspondence.';
+  for (const actor of [sender, receiver, outsider]) {
+    await actor.mutate('asoud_erp.api.v1.session.select_office', {company: state.company});
+  }
+  type Letter = {id: string; revision: string; status: string; recipients: {user: string; read_at: string | null}[]};
+  const payload = {subject: subject('CORRESPONDENCE', 'draft'), content: 'Synthetic internal letter',
+    recipients: [{user: receiver.email, kind: 'To'}]};
+  const draft = await sender.mutate<Letter>(prefix + 'save_correspondence', {
+    company: state.company, payload, request_key: requestId('CORRESPONDENCE', 'draft'),
+  });
+  expect(draft.status).toBe('Draft');
+  expect((await receiver.get(prefix + 'get_correspondence', {company: state.company, name: draft.id})).status).toBe(403);
+  const send = {company: state.company, request_key: requestId('CORRESPONDENCE', 'send'),
+    payload: {...payload, id: draft.id, revision: draft.revision, send: true}};
+  const sent = await sender.mutate<Letter>(prefix + 'save_correspondence', send);
+  expect(sent.status).toBe('Sent');
+  expect((await sender.mutate<Letter>(prefix + 'save_correspondence', send)).id).toBe(sent.id);
+  const mailbox = await receiver.read<{items: {id: string}[]; total: number}>(prefix + 'list_correspondence', {
+    company: state.company, search: payload.subject,
+  });
+  expect(mailbox.total).toBe(1);
+  expect(mailbox.items[0].id).toBe(sent.id);
+  expect((await outsider.get(prefix + 'get_correspondence', {company: state.company, name: sent.id})).status).toBe(403);
+  await receiver.mutate(prefix + 'mark_correspondence_read', {company: state.company, name: sent.id});
+  const read = await receiver.read<Letter>(prefix + 'get_correspondence', {company: state.company, name: sent.id});
+  expect(read.recipients.find(row => row.user === receiver.email)?.read_at).toBeTruthy();
+  expect((await receiver.post(prefix + 'archive_correspondence', {
+    company: state.company, name: sent.id, revision: sent.revision,
+  })).status).toBe(403);
+  expect((await sender.mutate<Letter>(prefix + 'archive_correspondence', {
+    company: state.company, name: sent.id, revision: sent.revision,
+  })).status).toBe('Archived');
+});
+
+test('ordinary correspondence rejects foreign-office and anonymous reads', async ({api}) => {
+  const employee = await api.login('employee');
+  const guest = await api.anonymous();
+  const prefix = 'asoud_erp.api.v1.correspondence.';
+  for (const method of ['list_correspondence', 'list_recipients']) {
+    expect((await employee.get(prefix + method, {company: state.second_company})).status).toBe(403);
+    expect((await guest.get(prefix + method, {company: state.company})).status).toBe(403);
+  }
+  expect((await employee.get(prefix + 'get_correspondence', {
+    company: state.second_company, name: 'unavailable-letter',
+  })).status).toBe(403);
+});
+
 test('office profiles copy explicitly and enforce native direct-link boundaries over HTTP', async ({api}) => {
   const fixture = sitePrep<{employee: string; user: string; token: string; assignment: string;
     own: string; foreign: string}>('office-access-fixture');

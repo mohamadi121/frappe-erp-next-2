@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Secretariat formal letters reuse Internal Communication, native workflow snapshots,
+  private File, Comment/Version and request receipts. Add atomic official numbering,
+  approval-gated outgoing registration, delivery evidence, void/archive, paged
+  search/reports, scoped metrics, inert print and formula-safe CSV. Internal letters
+  gain immutable replies/history. Deploy with `bench migrate` for additive letter
+  fields and numbering/list indexes, then the paired Flutter branch. No local
+  tests, lint, analysis or builds ran; regression cases are authored only. Existing
+  integration/HTTP suites contain the additions; CI configuration is unchanged.
+
+- Internal correspondence: add scoped paged mailboxes, revision-checked drafts,
+  idempotent confirmed sending, To/CC recipients, personal read state and archive
+  using existing native models. Prevent sent-content rewrites, forged read state
+  and deletion. Block secretariat/register deactivation while active/running links
+  depend on them, and parent deactivation while registers remain active. Batch
+  candidate eligibility before paging. No schema migration; tests authored for
+  CI, not run locally. Formal registration is covered by the entry above.
 - Directives: add structured progress/obstacles/next steps, separate read receipts,
   controlled draft discard and explicit archive, confidential draft editing and
   paged eligible recipient lookup. Native Task/ToDo lists and status changes now

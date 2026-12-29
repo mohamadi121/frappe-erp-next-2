@@ -69,6 +69,10 @@ QUEUED_EXACT: frozenset[str] = frozenset(
 
 
 DOSSIER_ONLINE_ONLY = frozenset({
+    "asoud_erp.api.v1.correspondence.save_correspondence",
+    "asoud_erp.api.v1.correspondence.mark_correspondence_read",
+    "asoud_erp.api.v1.correspondence.archive_correspondence",
+    "asoud_erp.api.v1.correspondence.reply_correspondence",
     "asoud_erp.api.v1.directives.mark_directive_read",
     "asoud_erp.api.v1.directives.archive_directive",
     "asoud_erp.api.v1.directives.discard_directive_draft",
@@ -101,7 +105,7 @@ def is_queued_mutation(method: str) -> bool:
     This is the exact behaviour of the previous ``sync._is_mutation``: a write-verb
     prefix, or one of the exact names in :data:`QUEUED_EXACT`.
     """
-    if method.startswith('asoud_erp.api.v1.hr_operations.'):
+    if method.startswith(('asoud_erp.api.v1.hr_operations.', 'asoud_erp.api.v1.secretariat_correspondence.')):
         return False
     if method.startswith(tuple('asoud_erp.api.v1.' + module + '.' for module in
                                ('access_profiles', 'role_management', 'role_access', 'user_access'))):
@@ -174,6 +178,10 @@ def _matches_read_rule(method: str) -> bool:
 # nor a read rule. Each entry is the *semantic* kind, with a one-line reason.
 # --------------------------------------------------------------------------- #
 EXACT: dict[str, str] = {
+    'asoud_erp.api.v1.correspondence.reply_correspondence': 'write',
+    'asoud_erp.api.v1.secretariat_correspondence.register_letter': 'write',
+    'asoud_erp.api.v1.secretariat_correspondence.record_delivery': 'write',
+    'asoud_erp.api.v1.secretariat_correspondence.void_letter': 'write',
     "asoud_erp.api.v1.payroll.change_salary_record_state": "write",
     "asoud_erp.api.v1.workflow_operations.get_receipt": "read",
     "asoud_erp.api.v1.workflow_versions.get_versions": "read",

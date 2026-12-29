@@ -1,3 +1,4 @@
+import importlib
 import sys
 import types
 from types import SimpleNamespace
@@ -82,10 +83,14 @@ def links(monkeypatch):
         "erpnext.stock.doctype.item.item": item,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
-    sys.modules.pop("asoud_erp.services.request_link_values", None)
-    from asoud_erp.services import request_link_values
+    name = 'asoud_erp.services.request_link_values'
+    from asoud_erp.tests._fake_site import isolate
 
-    return request_link_values
+    restore = isolate([name])
+    try:
+        yield importlib.import_module(name)
+    finally:
+        restore()
 
 
 FIELDS = [

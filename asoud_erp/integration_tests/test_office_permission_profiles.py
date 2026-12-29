@@ -302,7 +302,7 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
     def test_secretariat_descriptors_cannot_be_saved_as_native_grants(self):
         profile = self.profile()
         groups = access.list_profiles(self.company)['secretariat_permissions']
-        self.assertEqual([len(group['permissions']) for group in groups], [7, 4, 4, 3])
+        self.assertEqual([len(group['permissions']) for group in groups], [7, 4, 4, 5])
         grants = profile['grants'] | {'secretariat.task.reassign': ['write']}
         with self.assertRaises(frappe.ValidationError):
             access.save_profile(self.company, profile['title'], name=profile['name'],

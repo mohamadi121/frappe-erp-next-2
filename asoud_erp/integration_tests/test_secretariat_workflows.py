@@ -41,6 +41,32 @@ class TestSecretariatWorkflowLinks(APITestCase):
     def data(self):
         return api.get_context(**self.scope, definition=self.definition)['data']
 
+    def test_linked_register_cannot_be_disabled_or_change_direction(self):
+        from asoud_erp.api.v1 import secretariat_registers as registers
+
+        created = registers.create_secretariat_register(**self.scope, register_name='دفتر آزمون',
+            register_code='IN-DEPENDENCY', register_type='Incoming', active=True,
+            request_key=uuid4().hex)['data']['register']
+        args = self.args() | {'policy': 'Fixed', 'register_id': created['id']}
+        api.save_link(**args)
+        # Simulate a legacy live dependency without bypassing the runtime guard
+        # through a public API or creating any executable workflow instance.
+        frappe.db.set_value('ASOUD Workflow Definition', self.definition, 'status', 'Active')
+        current = registers.get_secretariat_register(**self.scope, register_id=created['id'])['data']
+        for active, direction in ((False, 'Incoming'), (True, 'Outgoing')):
+            with self.assertRaises(frappe.ValidationError):
+                registers.update_secretariat_register(**self.scope, register_id=created['id'],
+                    revision=current['revision'], register_name='دفتر آزمون', register_code='IN-DEPENDENCY',
+                    register_type=direction, active=active)
+        self.assertEqual(registers.get_secretariat_register(**self.scope,
+            register_id=created['id'])['data']['register']['type'], 'Incoming')
+        frappe.db.set_value('ASOUD Workflow Definition', self.definition, 'status', 'Inactive')
+        # Legacy invalid destinations remain listed for correction; the detail
+        # counter must count the same configured definitions, not only ready ones.
+        frappe.db.set_value('ASOUD Secretariat Register', created['id'], 'is_active', 0)
+        self.assertEqual(api.list_links(**self.scope)['data']['total'], 1)
+        self.assertEqual(secretariats.get_secretariat(**self.scope)['data']['linked_workflow_count'], 1)
+
     def args(self):
         ctx = self.data()
         self.assertTrue(ctx['workflow']['selectable'], ctx['workflow'])

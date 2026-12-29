@@ -120,6 +120,7 @@ def world(monkeypatch):
 
     runtime.start_workflow_instance, runtime.complete_workflow_task = start_workflow_instance, complete_workflow_task
     module = importlib.import_module("asoud_erp.api.v1.workflow_request")
+    monkeypatch.setattr(module, "templates", templates)
     monkeypatch.setattr(module, "require_company", lambda company: None)
     monkeypatch.setattr(module, "validate_link_values", fake_links)
     # Read access is decided by the approved policy level (PA-055); the fake world grants
