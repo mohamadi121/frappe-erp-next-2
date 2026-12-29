@@ -11,6 +11,7 @@ General request and document definitions: [batch Excel import/export](form_excel
 Workflow lists, scope and online operation recovery: [workflow operations](workflow-operations.md).
 
 Person registration and personnel code: [shared person identity](person_identity.md).
+Party directory, native related records and workbook operations: [party completion contract](parties-completion.md).
 Personnel registration and verified identity search: [HR onboarding](hr_onboarding.md).
 Office-scoped HR home and personal employment: [HR home](hr.md).
 

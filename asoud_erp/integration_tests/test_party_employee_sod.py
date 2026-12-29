@@ -12,7 +12,6 @@ import json
 import frappe
 
 from asoud_erp.api.v1 import party
-from asoud_erp.services.personnel_employee import profile_revision
 from asoud_erp.integration_tests.fixtures import APITestCase
 from asoud_erp.integration_tests.tenancy import (
     DESIGNATION_A,
@@ -21,6 +20,7 @@ from asoud_erp.integration_tests.tenancy import (
     PERSONNEL_USER,
     setup_tenancy,
 )
+from asoud_erp.services.personnel_employee import profile_revision
 
 
 class TestPartyEmployeeSoD(APITestCase):

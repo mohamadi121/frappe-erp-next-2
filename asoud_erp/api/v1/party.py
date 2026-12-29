@@ -342,6 +342,8 @@ def _party_page(company, search=None, role=None, start=0, page_length=30,
     require_roles(("System Manager", "Accounts Manager", "Accounts User"))
     require_company(company)
     start, page_length = party_directory.page_bounds(start, page_length)
+    if role and role not in ALLOWED_ROLES:
+        frappe.throw("نوع ارتباط انتخاب‌شده معتبر نیست.")
     if not party_directory.actions(company)["read"]:
         return {"company": company, "items": [], "total": 0, "next_start": None,
                 "allowed_actions": party_directory.actions(company)}
@@ -1037,7 +1039,8 @@ def _saved_party_response(doc, selected_groups, replay=False, ignored_fields=())
             result["first_name"] = " ".join(filter(None, (names.first_name, names.middle_name)))
             result["last_name"] = names.last_name
     identities = person_identity.profile_identities(doc.company, [result], current=replay)
-    codes, review_codes = person_identity.profile_code_state(doc.company, [result], current=replay)
+    codes, review_codes = (person_identity.profile_code_state(doc.company, [result], current=replay)
+                          if frappe.has_permission("ASOUD Floating Detail", "read") else ({}, set()))
     result["shared_person_code"] = codes.get(doc.name)
     result["code_review_required"] = doc.name in review_codes
     result["identity_verification_status"] = identities.get(doc.name, (None, None))[1]
@@ -1057,9 +1060,14 @@ def _saved_party_response(doc, selected_groups, replay=False, ignored_fields=())
     result["floating_details"] = frappe.get_list(
         "ASOUD Floating Detail",
         filters={"linked_doctype": person_identity.PARTY, "linked_document": doc.name, "disabled": 0},
-        fields=["name", "detail_code", "detail_group", "detail_type", "linked_document"],
+        fields=["name", "detail_code", "detail_group", "detail_type", "linked_doctype", "linked_document"],
         order_by="detail_code asc", limit_page_length=0,
     ) if frappe.has_permission("ASOUD Floating Detail", "read") else []
+    groups = list({row.detail_group for row in result["floating_details"] if row.detail_group})
+    group_titles = dict(frappe.get_all("ASOUD Detail Group", filters={"name": ["in", groups]},
+        fields=["name", "group_name"], as_list=True, limit_page_length=0)) if groups else {}
+    for row in result["floating_details"]:
+        row["group_title"] = group_titles.get(row.detail_group)
     result["detail_groups"] = list(dict.fromkeys(row.detail_group for row in result["floating_details"]))
     allowed = ('name', 'company', 'party_type', 'display_name', 'national_id', 'nationality', 'residence_country', 'foreign_identifier', 'mobile', 'phone', 'email', 'website', 'province', 'city', 'address_line', 'postal_code', 'birth_date', 'employee_gender', 'date_of_joining', 'father_name', 'birth_certificate_number', 'birth_certificate_issue_place', 'employment_type', 'job_title', 'department', 'description', 'alias_name', 'manager_name', 'registration_number', 'economic_code', 'founding_date', 'secondary_phone', 'credit_limit', 'opening_balance', 'balance_type', 'region', 'neighborhood', 'plaque', 'unit', 'latitude', 'longitude', 'employee_roles', 'operational_roles', 'customer', 'supplier', 'employee', 'identity_review_required', 'disabled', 'roles', 'ignored_fields', 'profile_revision', 'first_name', 'last_name', 'shared_person_code', 'code_review_required', 'identity_verification_status', 'can_review_identity', 'floating_details', 'detail_groups', 'allowed_actions', 'bank_name', 'iban', 'account_number', 'card_number', 'account_holder')
     return success({key: value for key, value in result.items() if key in allowed})
@@ -1125,10 +1133,10 @@ def get_party_related(company, name, section, start=0, page_length=30):
 
 
 @frappe.whitelist(methods=["POST"])
-def save_party_related(company, name, section, values, record=None, revision=None):
+def save_party_related(company, name, section, values, record=None, revision=None, request_id=None):
     from asoud_erp.services.party_related import save_related
 
-    return success(save_related(company, name, section, values, record, revision))
+    return success(save_related(company, name, section, values, record, revision, request_id))
 
 
 @frappe.whitelist(methods=["POST"])

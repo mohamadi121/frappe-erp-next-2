@@ -86,38 +86,49 @@ def list_floating_details(detail_group: str | None = None, search: str | None = 
     or_filters = None
     if search:
         or_filters = {"title": ["like", f"%{search}%"], "detail_code": ["like", f"%{search}%"]}
-    rows = frappe.get_list(
-        "ASOUD Floating Detail",
-        filters=filters,
-        or_filters=or_filters,
-        fields=["name", "detail_code", "title", "detail_type", "detail_group", "linked_doctype", "linked_document"],
-        order_by="detail_code asc",
-        limit_page_length=0,
-    )
-    allowed_companies = set(_accessible_companies())
-    can_see_unlinked = _may_manage_catalogue()
-    linked = {}
-    for row in rows:
-        if row.linked_doctype and row.linked_document:
-            linked.setdefault(row.linked_doctype, set()).add(row.linked_document)
-    authorized = {}
-    for doctype, names in linked.items():
-        if not frappe.db.exists("DocType", doctype) or not frappe.has_permission(doctype, "read"):
-            continue
-        criteria = {"name": ["in", list(names)]}
-        if frappe.get_meta(doctype).has_field("company"):
-            criteria["company"] = ["in", list(allowed_companies)]
-        elif not can_see_unlinked:
-            continue
-        authorized[doctype] = set(frappe.get_list(doctype, filters=criteria, pluck="name", limit_page_length=0))
-    visible = [row for row in rows if (
-        row.linked_document in authorized.get(row.linked_doctype, set())
-        or (not row.linked_doctype and not row.linked_document and can_see_unlinked)
-    )]
     from asoud_erp.services.party_directory import page_bounds
 
     start, page_length = page_bounds(start, page_length)
-    rows = visible[start:start + page_length]
+    allowed_companies = set(_accessible_companies())
+    can_see_unlinked = _may_manage_catalogue()
+    rows, skipped, offset = [], 0, 0
+    # Qualify each bounded native page before applying the public offset. This
+    # keeps memory bounded without losing visible rows behind hidden candidates.
+    while len(rows) < page_length:
+        batch = frappe.get_list(
+            "ASOUD Floating Detail", filters=filters, or_filters=or_filters,
+            fields=["name", "detail_code", "title", "detail_type", "detail_group", "linked_doctype", "linked_document"],
+            order_by="detail_code asc, name asc", limit_start=offset, limit_page_length=100,
+        )
+        if not batch:
+            break
+        linked = {}
+        for row in batch:
+            if row.linked_doctype and row.linked_document:
+                linked.setdefault(row.linked_doctype, set()).add(row.linked_document)
+        authorized = {}
+        for doctype, names in linked.items():
+            if not frappe.db.exists("DocType", doctype) or not frappe.has_permission(doctype, "read"):
+                continue
+            criteria = {"name": ["in", list(names)]}
+            if frappe.get_meta(doctype).has_field("company"):
+                criteria["company"] = ["in", list(allowed_companies)]
+            elif not can_see_unlinked:
+                continue
+            authorized[doctype] = set(frappe.get_list(doctype, filters=criteria, pluck="name", limit_page_length=0))
+        for row in batch:
+            if not (row.linked_document in authorized.get(row.linked_doctype, set())
+                    or (not row.linked_doctype and not row.linked_document and can_see_unlinked)):
+                continue
+            if skipped < start:
+                skipped += 1
+            else:
+                rows.append(row)
+                if len(rows) == page_length:
+                    break
+        offset += len(batch)
+        if len(batch) < 100:
+            break
     groups = list({row.detail_group for row in rows if row.detail_group})
     titles = dict(frappe.get_all("ASOUD Detail Group", filters={"name": ["in", groups]},
         fields=["name", "group_name"], as_list=True, limit_page_length=0)) if groups else {}

@@ -159,8 +159,17 @@ class TestPartyCompanyScope(APITestCase):
 
         frappe.set_user("Administrator")
         title = "Directory Contact " + uuid4().hex
+        request_id = str(uuid4())
+        values = {"first_name": title, "phone": "02112345678", "mobile_no": "09121234567"}
         created = party.save_party_related(self.company, self.party_a, "contacts",
-            {"first_name": title, "phone": "02112345678", "mobile_no": "09121234567"})["data"]
+            values, request_id=request_id)["data"]
+        replay = party.save_party_related(self.company, self.party_a, "contacts",
+            values, request_id=request_id)["data"]
+        self.assertEqual(created["name"], replay["name"])
+        self.assertEqual(frappe.db.count("Contact", {"first_name": title}), 1)
+        with self.assertRaises(frappe.ValidationError):
+            party.save_party_related(self.company, self.party_a, "contacts",
+                {**values, "first_name": "Different"}, request_id=request_id)
         current = frappe.get_doc("Contact", created["name"])
         with self.assertRaises(frappe.TimestampMismatchError):
             party.save_party_related(self.company, self.party_a, "contacts", {"first_name": "Stale"},

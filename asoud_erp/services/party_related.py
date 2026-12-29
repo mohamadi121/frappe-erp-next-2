@@ -1,6 +1,8 @@
 """Native related master records; Party is an authorization boundary, not a ledger."""
 
+import hashlib
 import json
+from uuid import UUID
 
 import frappe
 
@@ -155,9 +157,13 @@ def list_related(company, name, section, start=0, page_length=30):
         items = frappe.get_all("Version", filters={"ref_doctype": PARTY, "docname": name},
             fields=["name", "owner", "creation", "data"], order_by="creation desc, name desc",
             limit_start=start, limit_page_length=page_length + 1)
+        version_count = frappe.db.count("Version", {"ref_doctype": PARTY, "docname": name})
+        if start <= version_count and len(items) <= page_length:
+            items.append(frappe._dict(name=profile.name, owner=profile.owner, creation=profile.creation,
+                data='{"changed": [["__created"]]}'))
         actors = dict(frappe.get_all("User", filters={"name": ["in", list({item.owner for item in items}) or [""]]},
             fields=["name", "full_name"], as_list=True, limit_page_length=0))
-        labels = {"disabled": "وضعیت پرونده", "display_name": "نام", "roles_text": "ارتباط‌ها",
+        labels = {"__created": "ایجاد پرونده", "disabled": "وضعیت پرونده", "display_name": "نام", "roles_text": "ارتباط‌ها",
                   "customer": "ارتباط مشتری", "supplier": "ارتباط تأمین‌کننده", "employee": "ارتباط پرسنلی",
                   "national_id": "شناسه هویتی", "foreign_identifier": "شناسه خارجی",
                   "address_line": "نشانی", "mobile": "شماره تماس", "email": "ایمیل"}
@@ -197,7 +203,7 @@ def list_related(company, name, section, start=0, page_length=30):
                 "write": _grant(company, doctype, "write") and frappe.has_permission(PARTY, "write", doc=profile)}}
 
 
-def save_related(company, name, section, values, record=None, revision=None):
+def save_related(company, name, section, values, record=None, revision=None, request_id=None):
     profile = party(company, name, "write", lock=True)
     if isinstance(values, str):
         try:
@@ -234,6 +240,31 @@ def save_related(company, name, section, values, record=None, revision=None):
         frappe.throw("فیلد ارسال‌شده برای این بخش مجاز نیست.")
     if any(not isinstance(value, (str, int, float, type(None))) for value in values.values()):
         frappe.throw("مقدار فیلدهای فرم معتبر نیست.")
+    receipt_key = digest = None
+    if request_id is not None:
+        if record or section not in {"contacts", "addresses"}:
+            frappe.throw("شناسه ثبت فقط برای مخاطب یا نشانی جدید پذیرفته می‌شود.")
+        try:
+            request_id = str(UUID(request_id))
+        except (ValueError, TypeError, AttributeError):
+            frappe.throw("شناسه درخواست ثبت معتبر نیست.")
+        if not _grant(company, doctype, "create"):
+            frappe.throw("مجوز ایجاد این رکورد را ندارید.", frappe.PermissionError)
+        receipt_key = "party-related-" + hashlib.sha256(json.dumps(
+            [frappe.session.user, company, name, section, request_id]).encode()).hexdigest()
+        digest = hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        saved = frappe.db.get_value("ASOUD API Request", receipt_key,
+            ["payload_hash", "status", "response_json"], as_dict=True, for_update=True)
+        if saved:
+            if saved.payload_hash != digest or saved.status != "Completed":
+                frappe.throw("این شناسه درخواست قبلاً با اطلاعات دیگری ثبت شده است.")
+            target = json.loads(saved.response_json)["name"]
+            if target not in _filters(profile, section)["name"][1]:
+                frappe.throw("رکورد ثبت‌شده دیگر متعلق به این پرونده نیست.", frappe.PermissionError)
+            current = frappe.get_doc(doctype, target)
+            if not _grant(company, doctype, "read", current):
+                frappe.throw("مجوز مشاهده نتیجه ثبت را ندارید.", frappe.PermissionError)
+            return {"name": current.name, "modified": str(current.modified)}
     if record:
         allowed = _filters(profile, section)["name"][1]
         if record not in allowed:
@@ -306,10 +337,16 @@ def save_related(company, name, section, values, record=None, revision=None):
         doc.flags.ignore_version = True
     doc.update(values)
     doc.save() if record else doc.insert()
-    if section == "banks":
-        from asoud_erp.services.security_audit import record as audit
-        audit("party.bank_change", strict=True, company=company, target_type=doctype, target=doc.name,
-            details={"profile": profile.name, "changed_fields": sorted(values)})
+    from asoud_erp.services.security_audit import record as audit
+
+    audit("party.bank_change" if section == "banks" else "party.related_change", strict=True,
+        company=company, target_type=doctype, target=doc.name,
+        details={"profile": profile.name, "changed_fields": sorted(values), "created": not bool(record)})
+    if receipt_key:
+        # Technical receipt only: business inserts above use native permissions.
+        frappe.get_doc({"doctype": "ASOUD API Request", "request_key": receipt_key,
+            "method": "asoud_erp.api.v1.party.save_party_related", "payload_hash": digest,
+            "status": "Completed", "response_json": json.dumps({"name": doc.name})}).insert(ignore_permissions=True)
     return {"name": doc.name, "modified": str(doc.modified)}
 
 
