@@ -166,7 +166,8 @@ def private_content(file, limit=MAX_FILE_BYTES, *, thumbnail=False):
     import frappe
 
     from asoud_erp.services import security_audit
-    from asoud_erp.services.attachment_retention import aliases_denied, read_content
+    from asoud_erp.services.attachment_retention import aliases_denied, policy, read_content
+    from asoud_erp.services.office_permission_scope import document_company
 
     if (not file.is_private or not str(file.file_url).startswith("/private/files/")
             or aliases_denied(file, api=True)):
@@ -176,7 +177,13 @@ def private_content(file, limit=MAX_FILE_BYTES, *, thumbnail=False):
     content = read_content(file, limit)
     if not content or len(content) > limit:
         frappe.throw("فایل خالی یا بیش از حد مجاز است.")
-    security_audit.record("file.preview" if thumbnail else "file.download", target_type="File", target=file.name)
+    company = policy(file).get("company")
+    if (not company and file.attached_to_doctype and file.attached_to_name
+            and frappe.db.exists(file.attached_to_doctype, file.attached_to_name)):
+        parent = frappe.get_doc(file.attached_to_doctype, file.attached_to_name)
+        company = document_company(parent)
+    security_audit.record("file.preview" if thumbnail else "file.download", target_type="File", target=file.name,
+                          company=company or "", details={"record": file.attached_to_name})
     return content
 
 

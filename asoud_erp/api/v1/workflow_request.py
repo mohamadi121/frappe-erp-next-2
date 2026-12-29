@@ -1637,23 +1637,59 @@ def _downloadable_entry_attachment(file):
     if not file.is_private or not str(file.file_url).startswith("/private/files/") or not file.attached_to_name:
         return False
     if file.attached_to_doctype not in {"ASOUD Workflow Task", "ASOUD Form Entry",
-                                      "ASOUD Internal Communication", "Employee", "Contract"}:
+                                      "ASOUD Internal Communication", "Employee", "Contract", "Salary Structure Assignment"}:
         return False
-    if file.attached_to_doctype in {'Employee', 'Contract'}:
+    if file.attached_to_doctype in {'Employee', 'Contract', 'Salary Structure Assignment'}:
         parent = frappe.get_doc(file.attached_to_doctype, file.attached_to_name)
         from asoud_erp.services.office_permission_scope import document_company
 
         company = document_company(parent)
+        if file.attached_to_doctype == 'Salary Structure Assignment':
+            company = frappe.db.get_value('Employee', parent.employee, 'company') if parent.employee else None
         if not company or not request_access.company_access(company) or not parent.has_permission('read'):
             return False
     return (request_access.file_permission(file, permission_type="read") is not False
             and file.has_permission("read") and file.is_downloadable())
 
 
+def _attachment_readable(file, entry_name=None):
+    """Same domain authorization for listing, thumbnails and actual download."""
+    if (not file.is_private or not str(file.file_url or '').startswith('/private/files/')
+            or attachment_retention.aliases_denied(file, api=True)):
+        return False
+    if file.attached_to_doctype == REQUEST_DOCTYPE:
+        if not file.attached_to_name:
+            return False
+        request = _readable_request(file.attached_to_name)
+        if file.attached_to_field == certificate_access.FIELD and not certificate_permission(request):
+            return False
+        if request_access.request_level(request) != request_access_policy.FULL:
+            fields = confidential_fields(request.name, _fields_by_name(request.workflow_definition))
+            if str(file.file_url) in request_serializer.hidden_file_urls(effective_values(request.name), fields, False):
+                return False
+        return True
+    origin = attachment_retention.policy(file)
+    own_temporary = (not file.attached_to_doctype and not file.attached_to_name
+        and origin.get('temporary') is True and not origin.get('entry_name')
+        and origin.get('owner') == file.owner == frappe.session.user
+        and origin.get('company') and request_access.company_access(origin['company'])
+        and frappe.db.exists('ASOUD Form', {'name': origin.get('form'), 'company': origin['company']})
+        and file.has_permission('read') and file.is_downloadable())
+    return (_downloadable_entry_attachment(file) or own_temporary
+            or _downloadable_unbound_entry_file(file, entry_name))
+
+
 @frappe.whitelist()
 def get_attachment_inventory(company: str, module: str = "request", search: str = "", offset: int = 0,
                              file_type: str = "", owner: str = "", date_from: str = "", date_to: str = "",
-                             status: str = "all"):
+                             status: str = "all", cursor: str | None = None, include_summary: int | str = 1):
+    return _attachment_inventory(company, module, search, offset, file_type, owner, date_from, date_to,
+                                 status, cursor, include_summary)
+
+
+def _attachment_inventory(company, module="request", search="", offset=0, file_type="", owner="",
+                          date_from="", date_to="", status="all", cursor=None, include_summary=1,
+                          usage=None):
     from pathlib import Path
 
     from asoud_erp.services.office_permission_scope import has_action_permission
@@ -1665,6 +1701,9 @@ def get_attachment_inventory(company: str, module: str = "request", search: str 
     parents = {"request": REQUEST_DOCTYPE, "communication": COMMUNICATION, "directive": COMMUNICATION,
                "form": "ASOUD Form Entry", "personnel": "Employee", "contract": "Contract",
                "task": "ASOUD Workflow Task", "temporary": "ASOUD Form"}
+    if frappe.db.exists('DocType', 'Salary Structure Assignment'):
+        parents['salary'] = 'Salary Structure Assignment'
+    summary = str(include_summary).lower() in {'1', 'true'}
     try:
         offset = int(offset)
     except (ValueError, TypeError):
@@ -1718,6 +1757,10 @@ def get_attachment_inventory(company: str, module: str = "request", search: str 
         extra_join = " INNER JOIN `tabEmployee` employee ON p.party_type='Employee' AND employee.name=p.party_name"
         company_match = "employee.company=%(company)s"
         title = "'قرارداد پرسنلی'"
+    if module == 'salary':
+        title = "'حکم حقوق و مزایا'"
+        extra_join = " INNER JOIN `tabEmployee` employee ON employee.name=p.employee"
+        company_match = "employee.company=%(company)s"
     if module == 'task':
         from asoud_erp.services.open_tasks import instance_office_clause
 
@@ -1746,18 +1789,40 @@ def get_attachment_inventory(company: str, module: str = "request", search: str 
                OR LOCATE(%(term)s, p.name) > 0 OR LOCATE(%(term)s, {title}) > 0)"""
     if filters:
         where += " AND " + " AND ".join(filters)
+    # Cursor only restricts candidates; never authorizes or replaces the filters.
+    if cursor:
+        from frappe.utils import get_datetime
+
+        try:
+            if not isinstance(cursor, str) or len(cursor) > 300 or summary or offset:
+                raise ValueError()
+            date, name = json.loads(cursor)
+            if not isinstance(date, str) or not isinstance(name, str) or not name or len(name) > 140:
+                raise ValueError()
+            date = get_datetime(date)
+        except (ValueError, TypeError):
+            frappe.throw("نشانه صفحه معتبر نیست.")
+        where += " AND (`tabFile`.creation < %(cursor_date)s OR (`tabFile`.creation = %(cursor_date)s AND `tabFile`.name < %(cursor_name)s))"
+        args.update(cursor_date=date, cursor_name=name)
     total, logical, measured = 0, 0, 0
     logical_known, physical_known = True, True
     physical_paths, items, parent_details = set(), [], {}
-    start = 0
+    boundary = None
+    more = False
+    root = Path(frappe.get_site_path('private', 'files')).resolve() if summary else None
     while True:
+        batch_where = where
+        if boundary:
+            batch_where += " AND (`tabFile`.creation < %(batch_date)s OR (`tabFile`.creation = %(batch_date)s AND `tabFile`.name < %(batch_name)s))"
+            args.update(batch_date=boundary[0], batch_name=boundary[1])
         rows = frappe.db.sql(f"""SELECT `tabFile`.*, p.name AS parent_id, {title} AS parent_title,
             {direction} AS parent_direction,
             COALESCE(NULLIF(u.full_name,''),'کاربر') AS author
-            {where} ORDER BY `tabFile`.creation DESC, `tabFile`.name DESC LIMIT 100 OFFSET %(start)s""",
-            {**args, "start": start}, as_dict=True)
+            {batch_where} ORDER BY `tabFile`.creation DESC, `tabFile`.name DESC LIMIT 100""",
+            args, as_dict=True)
         if not rows:
             break
+        boundary = (rows[-1].creation, rows[-1].name)
         for row in rows:
             parent_id, parent_title, author = row.pop('parent_id'), row.pop('parent_title'), row.pop('author')
             from asoud_erp.services.secretariat_letter_access import formal
@@ -1771,9 +1836,12 @@ def get_attachment_inventory(company: str, module: str = "request", search: str 
                     if module != 'request':
                         # Expired temporary files remain visible to their uploader;
                         # they are retained for review, never served as active bytes.
-                        if module != 'temporary' or attachment_retention.denied(file, include_deleted=False):
+                        origin_policy = attachment_retention.policy(file)
+                        if (module != 'temporary' or attachment_retention.denied(file, include_deleted=False)
+                                or origin_policy.get('owner') != file.owner
+                                or not (origin_policy.get('expired') is True or origin_policy.get('temporary_removed') is True)):
                             continue
-                        actions = []
+                        actions = ['restore_temporary']
                     else:
                         if parent_id not in parent_details:
                             parent_details[parent_id] = _detail(_readable_request(parent_id))
@@ -1782,14 +1850,14 @@ def get_attachment_inventory(company: str, module: str = "request", search: str 
                             continue
                         actions = ['open_request', 'restore_in_record']
                 else:
-                    if not file.has_permission('read') or not file.is_downloadable():
-                        continue
-                    if module in {'personnel', 'contract'} and not _downloadable_entry_attachment(file):
+                    if not _attachment_readable(file, parent_id if module == 'form' else None):
                         continue
                     actions = ['download']
+                    if module == 'temporary':
+                        actions.append('remove_temporary')
                     if module == 'request':
                         actions.append('open_request')
-                    elif module in {'communication', 'directive', 'form', 'task', 'personnel'}:
+                    elif module in {'communication', 'directive', 'form', 'task', 'personnel', 'contract', 'salary'}:
                         actions.append('open_record')
                     if files.is_image(file.file_name or '') or files.content_type(file.file_name or '') == 'application/pdf':
                         actions.append('preview')
@@ -1798,39 +1866,82 @@ def get_attachment_inventory(company: str, module: str = "request", search: str 
             finally:
                 frappe.local.message_log = messages
             total += 1
-            if file.file_size is None:
-                logical_known = False
-            else:
-                logical += int(file.file_size)
-            try:
-                root = Path(frappe.get_site_path('private', 'files')).resolve()
-                path = Path(file.get_full_path()).resolve()
-                if not str(file.file_url or '').startswith('/private/files/') or not path.is_relative_to(root) or not path.is_file():
-                    raise OSError()
-                info = path.stat()
-                identity = (info.st_dev, info.st_ino) if info.st_ino else str(path)
-                if identity not in physical_paths:
-                    physical_paths.add(identity)
-                    measured += info.st_size
-            except (OSError, ValueError, frappe.ValidationError):
-                physical_known = False
+            if summary:
+                if file.file_size is None:
+                    logical_known = False
+                else:
+                    logical += int(file.file_size)
+                identity = None
+                physical_size = None
+                try:
+                    path = Path(file.get_full_path()).resolve()
+                    if not str(file.file_url or '').startswith('/private/files/') or not path.is_relative_to(root) or not path.is_file():
+                        raise OSError()
+                    info = path.stat()
+                    identity = (info.st_dev, info.st_ino) if info.st_ino else str(path)
+                    physical_size = info.st_size
+                    if identity not in physical_paths:
+                        physical_paths.add(identity)
+                        measured += physical_size
+                except (OSError, ValueError, frappe.ValidationError):
+                    physical_known = False
+                if usage is not None:
+                    usage['files'][file.name] = file.file_size
+                    if identity is None:
+                        usage['physical_known'] = False
+                    else:
+                        usage['physical'][identity] = physical_size
             if offset < total <= offset + 25:
-                items.append(dict(name=file.name, filename=file.file_name, size=file.file_size,
+                item = dict(name=file.name, filename=file.file_name, size=file.file_size,
                     created=str(file.creation), author=author, author_label=author, parent=parent_id,
                     parent_title=parent_title, parent_label=parent_title, parent_doctype=parent,
                     content_type=files.content_type(file.file_name or ''), is_image=files.is_image(file.file_name or ''),
                     state='review' if attachment_retention.policy(file).get('expired') else 'deleted' if removed else
                         'pending' if not file.attached_to_name or file.attached_to_field == 'directive_pending' else 'attached',
                     pending=int(not file.attached_to_name or file.attached_to_field == 'directive_pending'),
-                    formal_letter=formal_letter,
-                    allowed_actions=actions))
-        start += len(rows)
-        if len(rows) < 100:
+                    formal_letter=formal_letter, allowed_actions=actions)
+                if module == 'contract':
+                    item['employee'] = frappe.db.get_value('Contract', parent_id, 'party_name')
+                elif module == 'salary':
+                    item['employee'] = frappe.db.get_value('Salary Structure Assignment', parent_id, 'employee')
+                items.append(item)
+            if total > offset + 25:
+                more = True
+                if not summary:
+                    break
+        if (more and not summary) or len(rows) < 100:
             break
-    return success(dict(items=items, total=total, logical_bytes=logical if logical_known else None,
-        physical_bytes=measured if physical_known else None, known_physical_bytes=measured,
-        physical_complete=physical_known, quota_bytes=None,
-        next_offset=offset + 25 if offset + 25 < total else None))
+    return success(dict(items=items, total=total if summary else None,
+        logical_bytes=logical if summary and logical_known else None,
+        physical_bytes=measured if summary and physical_known else None,
+        known_physical_bytes=measured if summary else None,
+        physical_complete=physical_known if summary else None, quota_bytes=None,
+        summary_complete=summary, next_cursor=json.dumps([items[-1]['created'], items[-1]['name']]) if more and items else None,
+        next_offset=offset + 25 if more else None))
+
+
+@frappe.whitelist()
+def get_attachment_usage(company: str):
+    """Explicit, ACL-filtered company report; never sum shared physical paths twice."""
+    require_company(company)
+    modules = ['request', 'communication', 'directive', 'form', 'personnel', 'contract', 'task', 'temporary']
+    if frappe.db.exists('DocType', 'Salary Structure Assignment'):
+        modules.append('salary')
+    usage = {'files': {}, 'physical': {}, 'physical_known': True}
+    breakdown = {}
+    for module in modules:
+        result = _attachment_inventory(company, module=module, usage=usage)['data']
+        breakdown[module] = {key: result[key] for key in ('total', 'logical_bytes', 'physical_bytes')}
+    sizes = usage['files'].values()
+    measured = sum(usage['physical'].values())
+    configured = frappe.conf.get('asoud_attachment_quota_bytes') or {}
+    quota = configured.get(company) if isinstance(configured, dict) else None
+    if isinstance(quota, bool) or not isinstance(quota, int) or quota <= 0:
+        quota = None
+    return success(dict(total=len(usage['files']), logical_bytes=sum(int(size) for size in sizes) if
+        all(size is not None for size in sizes) else None,
+        physical_bytes=measured if usage['physical_known'] else None, known_physical_bytes=measured,
+        quota_bytes=quota, quota_enforced=False, modules=breakdown, authorized_only=True))
 
 
 @frappe.whitelist()
@@ -1838,44 +1949,16 @@ def get_attachment(name, thumbnail: int | str = 0, entry_name: str | None = None
     if not isinstance(name, str) or not name or not frappe.db.exists("File", name):
         frappe.throw(_("دانلود این پیوست برای شما مجاز نیست."), frappe.PermissionError)
     file = frappe.get_doc("File", name)
-    if attachment_retention.aliases_denied(file, api=True):
+    try:
+        readable = _attachment_readable(file, entry_name)
+    except (frappe.PermissionError, frappe.DoesNotExistError):
+        readable = False
+    if not readable:
         from asoud_erp.services import security_audit
 
         security_audit.record("attachment.access_denied", result="denied", target_type="File", target=file.name,
             company=attachment_retention.policy(file).get("company"), details={"record": file.attached_to_name}, commit=True)
         frappe.throw(attachment_retention.DENIED, frappe.PermissionError)
-    if file.attached_to_doctype != REQUEST_DOCTYPE:
-        temporary = attachment_retention.policy(file)
-        own_temporary = (not file.attached_to_doctype and not file.attached_to_name
-            and temporary.get('temporary') is True and temporary.get('owner') == file.owner == frappe.session.user
-            and temporary.get('company') and request_access.company_access(temporary['company'])
-            and frappe.db.exists('ASOUD Form', {'name': temporary.get('form'), 'company': temporary['company']})
-            and file.has_permission('read') and file.is_downloadable())
-        if (not _downloadable_entry_attachment(file) and not own_temporary
-                and not _downloadable_unbound_entry_file(file, entry_name)):
-            frappe.throw(_("دانلود این پیوست برای شما مجاز نیست."), frappe.PermissionError)
-        return _attachment_content(file, thumbnail)
-    if not file.is_private:
-        frappe.throw("پیوست درخواست نامعتبر است.", frappe.PermissionError)
-    request = _readable_request(file.attached_to_name)
-    if file.attached_to_field == certificate_access.FIELD and not certificate_permission(request):
-        frappe.throw(_(certificate_access.DENIED), frappe.PermissionError)
-    # A previous assignee who acted (MASKED) may read the request but not download a
-    # confidential file (PA-055 P3): the file is confidential when it is one of the urls
-    # hidden from non-FULL viewers.
-    level = request_access.request_level(request)
-    if level != request_access_policy.FULL:
-        fields = confidential_fields(request.name, _fields_by_name(request.workflow_definition))
-        hidden = request_serializer.hidden_file_urls(effective_values(request.name), fields, False)
-        if str(file.file_url) in hidden:
-            from asoud_erp.services import security_audit
-
-            security_audit.record("request.attachment_denied", result="denied",
-                                  target_type="File", target=file.name,
-                                  company=request.company,
-                                  details={"endpoint": "get_attachment", "request": request.name},
-                                  commit=True)
-            frappe.throw(_("دانلود این پیوست برای شما مجاز نیست."), frappe.PermissionError)
     return _attachment_content(file, thumbnail)
 
 

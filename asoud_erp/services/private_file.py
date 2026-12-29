@@ -54,10 +54,14 @@ class ASOUDPrivateFile(File):
 
         guard(self)
         content = self.get("content")
-        if self.attached_to_doctype in {"ASOUD Workflow Request", "ASOUD Workflow Task"} and not cint(self.is_private):
-            frappe.throw("پیوست درخواست و مرحله باید خصوصی باشد.", frappe.PermissionError)
-        if content and self.is_private and (not self.attached_to_doctype or self.attached_to_doctype in {
-                "ASOUD Workflow Request", "ASOUD Workflow Task", "ASOUD Form Entry", "ASOUD Internal Communication",
+        protected = {"ASOUD Workflow Request", "ASOUD Workflow Task", "ASOUD Form Entry",
+                     "ASOUD Internal Communication", "Salary Structure Assignment"}
+        if self.attached_to_doctype in protected and not cint(self.is_private):
+            frappe.throw("پیوست این رکورد باید خصوصی باشد.", frappe.PermissionError)
+        if (not self.is_folder and self.attached_to_doctype in protected and not content
+                and not self.flags.ignore_permissions):
+            frappe.throw("بارگذاری پیوست باید با محتوای فایل انجام شود.", frappe.PermissionError)
+        if content and self.is_private and (not self.attached_to_doctype or self.attached_to_doctype in protected | {
                 "Employee", "Contract", "ASOUD Party Profile", "ASOUD Personnel Record"}):
             import base64
 

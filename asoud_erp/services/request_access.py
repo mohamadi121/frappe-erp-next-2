@@ -257,13 +257,24 @@ def hr_file_denied(doc, user=None):
 
         if file_denied(doc, user):
             return True
+    salary_names = {doc.attached_to_name} if doc.attached_to_doctype == 'Salary Structure Assignment' else set()
+    if doc.is_private and doc.file_url:
+        salary_names.update(frappe.get_all('File', filters={'file_url': doc.file_url, 'is_private': 1,
+            'attached_to_doctype': 'Salary Structure Assignment'}, pluck='attached_to_name', limit_page_length=0))
+    for name in salary_names:
+        if not name or not frappe.db.exists('Salary Structure Assignment', name):
+            return True
+        salary = frappe.get_doc('Salary Structure Assignment', name)
+        company = frappe.db.get_value('Employee', salary.employee, 'company') if salary.employee else None
+        if not company or not company_access(company, user) or not salary.has_permission('read', user=user):
+            return True
     if not managed(user):
         return False
     parents = {(doc.attached_to_doctype, doc.attached_to_name, doc.get('attached_to_field'))}
     if doc.is_private and doc.file_url:
         parents.update((row.attached_to_doctype, row.attached_to_name, row.attached_to_field) for row in frappe.get_all(
             'File', filters={'file_url': doc.file_url, 'is_private': 1,
-                            'attached_to_doctype': ['in', ['Employee', 'Contract']]},
+                            'attached_to_doctype': ['in', ['Employee', 'Contract', 'Salary Structure Assignment']]},
             fields=['attached_to_doctype', 'attached_to_name', 'attached_to_field'], limit_page_length=0))
     for kind, name, field in parents:
         if kind == 'Employee' and field != 'image':
@@ -273,6 +284,9 @@ def hr_file_denied(doc, user=None):
             if not party or party.party_type != 'Employee':
                 continue
             employee, resource = party.party_name, 'Contract'
+        elif kind == 'Salary Structure Assignment' and name:
+            employee = frappe.db.get_value(kind, name, 'employee')
+            resource = kind
         else:
             continue
         company = frappe.db.get_value('Employee', employee, 'company') if employee else None
@@ -450,18 +464,23 @@ def _hr_file_sql(user):
     scoped = user != 'Guest' and managed(user)
     staff = hr_subject_clause(user, 'ASOUD Personnel Record') if scoped else None
     contracts = hr_subject_clause(user, 'Contract') if scoped else None
+    salaries = hr_subject_clause(user, 'Salary Structure Assignment') if scoped and frappe.db.exists('DocType', 'Salary Structure Assignment') else None
 
     def denied(alias):
         portrait = (f"(COALESCE({alias}.attached_to_doctype,'')='ASOUD Party Profile'"
                     f" AND COALESCE({alias}.attached_to_field,'')='{PARTY_PORTRAIT_FIELD}')")
         if not scoped:
             return portrait
+        salary_condition = (f" OR (COALESCE({alias}.attached_to_doctype,'')='Salary Structure Assignment' AND NOT EXISTS ("
+                            f"SELECT 1 FROM `tabSalary Structure Assignment` s WHERE s.name={alias}.attached_to_name"
+                            f" AND s.employee IN ({salaries})))") if salaries is not None else ""
         return (f"({portrait} OR (COALESCE({alias}.attached_to_doctype,'')='Employee'"
                 f" AND COALESCE({alias}.attached_to_field,'')<>'image'"
                 f" AND COALESCE({alias}.attached_to_name,'') NOT IN ({staff}))"
                 f" OR (COALESCE({alias}.attached_to_doctype,'')='Contract' AND EXISTS ("
                 f"SELECT 1 FROM `tabContract` c WHERE c.name={alias}.attached_to_name AND c.party_type='Employee'"
-                f" AND COALESCE(c.party_name,'') NOT IN ({contracts}))))")
+                f" AND COALESCE(c.party_name,'') NOT IN ({contracts})))"
+                + salary_condition + ")")
 
     return (f"({denied('`tabFile`')} OR (COALESCE(`tabFile`.is_private,0)=1"
             f" AND COALESCE(`tabFile`.file_url,'') IN (SELECT f.file_url FROM `tabFile` f"

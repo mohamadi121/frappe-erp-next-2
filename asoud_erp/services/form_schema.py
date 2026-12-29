@@ -957,7 +957,7 @@ def validate_values(schema, raw, company, _file_budget=None):
                 return [check({**field, 'max_files': 1}, v, False) for v in value]
             if not isinstance(value, str) or not frappe.db.exists('File', value):
                 fail(f"{label}: فایل معتبر نیست.")
-            file = frappe.get_doc('File', value)
+            file = frappe.get_doc('File', value, for_update=True) if file_budget.get('form') else frappe.get_doc('File', value)
             file.check_permission('read')
             if file_budget.get('form'):
                 from asoud_erp.services.attachment_retention import policy
@@ -965,8 +965,10 @@ def validate_values(schema, raw, company, _file_budget=None):
                 origin = policy(file)
                 if (origin.get('company') != company or origin.get('form') != file_budget['form']
                         or origin.get('revision') != file_budget['revision']
-                        or origin.get('owner') != frappe.session.user):
-                    fail(f'{label}: منشأ فایل با این دفتر و نسخهٔ فرم یکسان نیست؛ فایل را دوباره بارگذاری کنید.')
+                        or origin.get('owner') != frappe.session.user
+                        or origin.get('temporary') is not True or origin.get('entry_name')
+                        or file.get('asoud_attachment_deleted')):
+                    fail(f'{label}: فایل متعلق به ثبت دیگری است یا منشأ آن معتبر نیست؛ دوباره بارگذاری کنید.')
 
             scope = file_budget.get('upload_scope')
             if scope and (file.attached_to_doctype or file.attached_to_name

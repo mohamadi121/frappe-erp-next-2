@@ -128,7 +128,8 @@ def aliases_denied(file, user=None, *, api=False, include_deleted=True):
     rows = [file]
     if file.is_private and file.file_url:
         rows += frappe.get_all(
-            "File", filters={"file_url": file.file_url, "name": ["!=", file.name]},
+            "File", filters={"name": ["!=", file.name]},
+            or_filters=[["file_url", "=", file.file_url], ["thumbnail_url", "=", file.file_url]],
             fields=["name", "file_url", "is_private", "owner", "attached_to_doctype", "attached_to_name",
                     "attached_to_field", POLICY, DELETED], limit_page_length=0)
     from asoud_erp.services import certificate_access
@@ -161,10 +162,13 @@ def guard(file):
     if file.is_new():
         if file.get(POLICY) or file.get(DELETED):
             frappe.throw(DENIED, frappe.PermissionError)
-        if file.file_url and frappe.db.exists("File", {"file_url": file.file_url, "is_private": 1}):
+        if file.file_url and (frappe.db.exists("File", {"file_url": file.file_url, "is_private": 1})
+                or frappe.db.exists("File", {"thumbnail_url": file.file_url, "is_private": 1})):
             frappe.throw("برای اتصال به سند دیگر، فایل را دوباره بارگذاری کنید.", frappe.PermissionError)
     elif previous and (previous.is_private or previous.get(POLICY)):
         protected = ("owner", "is_private", "file_url", "file_name", "file_size", "content_hash", POLICY, DELETED)
+        if not file.flags.ignore_permissions:
+            protected += ("thumbnail_url",)
         if _binding.get() is not file:
             protected += ("attached_to_doctype", "attached_to_name", "attached_to_field")
         if any(previous.get(key) != file.get(key) for key in protected):
@@ -291,7 +295,7 @@ def expire_temporary():
             if (file.get(DELETED) or file.attached_to_doctype or file.attached_to_name
                     or not file.is_private or origin.get('temporary') is not True or origin.get('entry_name')
                     or origin.get('form') != parent.name or origin.get('company') != parent.company
-                    or origin.get('owner') != file.owner or get_datetime(file.creation) >= get_datetime(cutoff)):
+                    or origin.get('owner') != file.owner or get_datetime(origin.get('restored_on') or file.creation) >= get_datetime(cutoff)):
                 continue
             if frappe.db.exists('File', {'file_url': file.file_url, 'name': ['!=', file.name]}):
                 continue
