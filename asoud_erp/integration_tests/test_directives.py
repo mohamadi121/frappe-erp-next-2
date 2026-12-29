@@ -257,7 +257,8 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
             frappe.get_doc('Version', version.name).check_permission('read')
         with self.assertRaises(frappe.PermissionError):
             frappe.get_list('Comment', filters={'name': comment.name}, pluck='name')
-        self.assertNotIn(version.name, frappe.get_list('Version', pluck='name'))
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_list('Version', filters={'name': version.name}, pluck='name')
         frappe.set_user('Administrator')
         with self.assertRaises(frappe.PermissionError):
             share_document(COMMUNICATION, name, user=UNRELATED_USER, read=1, notify=0)
