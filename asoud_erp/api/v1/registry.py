@@ -79,6 +79,7 @@ DOSSIER_ONLINE_ONLY = frozenset({
     # CalendarRepository owns personal retries; never send a second mutation queue.
     "asoud_erp.api.v1.calendar.save_personal",
     "asoud_erp.api.v1.calendar.save_holiday",
+    "asoud_erp.api.v1.calendar.save_work_holiday",
     "asoud_erp.api.v1.calendar.import_official",
     "asoud_erp.api.v1.personnel_file.update_announcement",
     "asoud_erp.api.v1.personnel_file.mark_announcement_read",
@@ -311,6 +312,7 @@ def classify(method: str) -> str:
 _EFFECTFUL_PREFIXES: tuple[str, ...] = ("submit_", "cancel_", "void_", "approve_", "reject_", "delete_")
 _EFFECTFUL_EXACT: frozenset[str] = frozenset(
     {
+        "asoud_erp.api.v1.calendar.save_work_holiday",
         "asoud_erp.api.v1.payroll.change_salary_record_state",
         "asoud_erp.api.v1.hr_operations.save_exit",
         "asoud_erp.api.v1.hr_operations.create_shift_assignment",

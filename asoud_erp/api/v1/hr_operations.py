@@ -73,3 +73,10 @@ def update_exit_draft(company, employee, interview, expected_day, last_day, reas
 @frappe.whitelist(methods=["POST"])
 def cancel_exit_draft(company, employee, interview, expected_day, reason, restore_day=None, clear_date=0):
     return success(ops.cancel_exit_draft(company, employee, interview, expected_day, reason, restore_day, clear_date))
+
+
+@frappe.whitelist()
+def get_management_reports(company, report=None, from_date=None, to_date=None, group_by="department", start=0, length=20):
+    from asoud_erp.services.hr_management_reports import report as management_report
+
+    return success(management_report(company, report, from_date, to_date, group_by, start, length))
