@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 MODULE = "asoud_erp.api.v1.directives"
-UTILS = ("get_datetime", "get_fullname", "getdate", "now_datetime", "nowdate", "strip_html")
+UTILS = ("get_datetime", "get_fullname", "get_system_timezone", "getdate", "now_datetime", "nowdate", "strip_html")
 
 
 @pytest.fixture
