@@ -245,13 +245,18 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
 
         with service_write():
             comment = frappe.get_doc(COMMUNICATION, name).add_comment('Info', 'Restricted audit detail')
+        frappe.set_user('Administrator')
+        version = frappe.get_doc({
+            'doctype': 'Version', 'ref_doctype': COMMUNICATION, 'docname': name,
+            'data': frappe.as_json({'changed': [['subject', 'Previous subject', 'Restricted audit detail']]}),
+        }).insert(ignore_permissions=True)
         frappe.set_user(EMPLOYEE_USER)
         with self.assertRaises(frappe.PermissionError):
             frappe.get_doc('Comment', comment.name).check_permission('read')
-        version = frappe.get_last_doc('Version', filters={'ref_doctype': COMMUNICATION, 'docname': name})
         with self.assertRaises(frappe.PermissionError):
-            version.check_permission('read')
+            frappe.get_doc('Version', version.name).check_permission('read')
         self.assertNotIn(comment.name, frappe.get_list('Comment', pluck='name'))
+        self.assertNotIn(version.name, frappe.get_list('Version', pluck='name'))
         frappe.set_user('Administrator')
         with self.assertRaises(frappe.PermissionError):
             share_document(COMMUNICATION, name, user=UNRELATED_USER, read=1, notify=0)
