@@ -127,6 +127,10 @@ class TestCalendar(APITestCase):
         frappe.defaults.set_user_default('company', self.second, user=MANAGER_USER)
         with self.assertRaises(frappe.PermissionError):
             calendar.get_calendar(self.company, '2026-10-25', '2026-10-25')
+        from asoud_erp.api.v1.hr_operations import get_management_reports
+
+        with self.assertRaises(frappe.PermissionError):
+            get_management_reports(self.company)
 
     def test_official_preview_is_read_only_and_removal_requires_confirmation(self):
         frappe.set_user('Administrator')

@@ -88,6 +88,23 @@ def details(company, start, end, holiday_list=None):
     return result
 
 
+def _assert_no_processed(company, value):
+    # Do not silently rewrite processed future attendance or leave.
+    if frappe.db.exists("Attendance", {"company": company, "attendance_date": value, "docstatus": 1}):
+        frappe.throw("برای این روز حضور ثبت قطعی دارد؛ اصلاح تقویم نیازمند بررسی جداگانه است.")
+    if frappe.db.exists("Leave Application", {"company": company, "docstatus": 1, "status": "Approved",
+                                             "from_date": ["<=", value], "to_date": [">=", value]}):
+        frappe.throw("برای این روز مرخصی قطعی وجود دارد؛ ابتدا آثار تغییر را بررسی کنید.")
+    # Hourly leave is posted directly to the native ledger, not Leave Application.
+    # A submitted debit is sufficient evidence to block calendar changes, even
+    # if its workflow snapshot is incomplete or cannot be decoded.
+    if frappe.db.exists("Leave Ledger Entry", {
+        "company": company, "docstatus": 1, "transaction_type": "ASOUD Workflow Request",
+        "leaves": ["<", 0], "from_date": ["<=", value], "to_date": [">=", value],
+    }):
+        frappe.throw("برای این روز مرخصی ساعتی ثبت قطعی دارد؛ ابتدا آثار تغییر را بررسی کنید.")
+
+
 def change(company, holiday_list, value, description, expected_version, remove):
     _authorize(company)
     require(company, "Holiday List", "write")
@@ -108,12 +125,7 @@ def change(company, holiday_list, value, description, expected_version, remove):
         frappe.throw("تقویم تغییر کرده است؛ اطلاعات را دوباره دریافت کنید.")
     if not doc.from_date or not doc.to_date or not getdate(doc.from_date) <= value <= getdate(doc.to_date):
         frappe.throw("تاریخ خارج از دوره معتبر تقویم کاری است.")
-    # Do not silently rewrite processed future payroll/attendance/leave.
-    if frappe.db.exists("Attendance", {"company": company, "attendance_date": value, "docstatus": 1}):
-        frappe.throw("برای این روز حضور ثبت قطعی دارد؛ اصلاح تقویم نیازمند بررسی جداگانه است.")
-    if frappe.db.exists("Leave Application", {"company": company, "docstatus": 1, "status": "Approved",
-                                             "from_date": ["<=", value], "to_date": [">=", value]}):
-        frappe.throw("برای این روز مرخصی قطعی وجود دارد؛ ابتدا آثار تغییر را بررسی کنید.")
+    _assert_no_processed(company, value)
     matches = [row for row in doc.holidays if row.holiday_date and getdate(row.holiday_date) == value]
     if len(matches) > 1:
         frappe.throw("چند تعطیلی برای این روز ثبت شده است؛ ابتدا رکورد بومی را بررسی کنید.")

@@ -24,6 +24,12 @@ def catalog(company):
     from asoud_erp.api.v1.personnel import _manager
 
     require_company(company)
+    from asoud_erp.services.secretariat_routing import office_matches
+
+    if not office_matches(company, frappe.session.user):
+        frappe.throw("دفتر فعال تغییر کرده است؛ گزارش‌های دفتر جاری را باز کنید.", frappe.PermissionError)
+    if getattr(frappe.local, "asoud_personnel_representation", None):
+        return {"reports": [], "operations": {}, "today": str(getdate())}
     manager = _manager(company, "read")
     employee = manager and can(company, "Employee")
     keys = set()
