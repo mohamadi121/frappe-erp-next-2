@@ -198,6 +198,21 @@ test.describe('request lifecycle over HTTP', () => {
     expect((await post({ ...args, company: state.second_company, workspace: 1 })).status).toBe(403);
   });
 
+  test('inventory checks the office and management role before returning counts', async ({ api }) => {
+    const method = 'asoud_erp.api.v1.workflow_request.get_attachment_inventory';
+    const admin = await api.login('admin');
+    const page = await admin.read<{ total: number; items: unknown[] }>(method, {
+      company: state.company, module: 'request', search: randomUUID(),
+    });
+    expect(page).toMatchObject({ total: 0, items: [], next_offset: null });
+    for (const key of ['employee', 'outsider'] as const) {
+      const session = await api.login(key);
+      expect((await session.get(method, { company: state.company })).status).toBe(403);
+    }
+    const employee = await api.login('employee');
+    expect((await employee.get(method, { company: state.second_company })).status).toBe(403);
+  });
+
   test('private RecordOnly attachment is downloadable by its owner over HTTP', async ({ api }) => {
     const forms = 'asoud_erp.api.v1.forms.';
     const download = 'asoud_erp.api.v1.workflow_request.get_attachment';
@@ -221,7 +236,20 @@ test.describe('request lifecycle over HTTP', () => {
     const file = await employee.mutate<{ name: string; label: string }>(forms + 'upload_file', {
       form: form.name, filename, content,
     });
+    const retry = await employee.mutate<{ name: string }>(forms + 'upload_file', {
+      form: form.name, filename, content,
+    });
+    expect(retry.name).toBe(file.name);
     expect(file.label).toMatch(/^request-evidence-.*\.csv$/);
+    // Exact upload replay must not consume another temporary slot.
+    expect(await employee.mutate(forms + 'upload_file', { form: form.name, filename, content }))
+      .toMatchObject({ name: file.name, label: file.label });
+    const damaged = await employee.context.post(`/api/method/${forms}upload_file`, {
+      headers: { 'X-Frappe-CSRF-Token': await employee.csrf() },
+      data: { form: form.name, filename: 'invalid.pdf', content: Buffer.from('%PDF-1.7 broken').toString('base64') },
+    });
+    expect(damaged.status()).toBe(417);
+
     const entry = await employee.mutate<{ name: string }>(forms + 'submit_form', {
       name: form.name, revision_name: revision.active_revision, subject: subject('ثبت پیوست', 'record-only'),
       request_key: requestId('record-only', 'entry'), values: JSON.stringify({ proof: file.name }),

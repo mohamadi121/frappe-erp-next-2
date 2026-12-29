@@ -60,8 +60,9 @@ def can_see_financial(company: str, user: str | None = None) -> bool:
 
 
 def _content(file) -> bytes:
-    content = file.get_content()
-    return content.encode() if isinstance(content, str) else content
+    from asoud_erp.services.attachment_retention import read_content
+
+    return read_content(file, 5 * 1024 * 1024)
 
 
 def versions_of(value) -> list[dict]:
@@ -145,9 +146,13 @@ def track_version(doc) -> None:
     if (not before or doc.kind != "document" or before.native_doctype != "File"
             or not before.native_name or before.native_name == doc.native_name):
         return
+    from asoud_erp.services import security_audit
+
     rows = versions_of(before.versions_json)
     rows.append({"file": before.native_name, "replaced_on": now(), "replaced_by": frappe.session.user})
     doc.versions_json = json.dumps(rows, ensure_ascii=False)
+    security_audit.record("file.replace", target_type=RECORD, target=doc.name, company=doc.company,
+                          details={"version": len(rows) + 1})
 
 
 def backfill_versions() -> None:

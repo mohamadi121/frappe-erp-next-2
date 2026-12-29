@@ -28,13 +28,10 @@ def _correspondence_url(url):
     # Directives share the communication doctype but own their attachment
     # policy, including moving pending report files to workflow tasks. Inspect
     # every alias so a directive cannot hide a correspondence-owned locator.
-    parents = frappe.get_all("File", filters={
-        "file_url": url, "attached_to_doctype": COMMUNICATION,
-    }, pluck="attached_to_name", limit_page_length=0)
-    return any(
-        not parent or frappe.db.get_value(COMMUNICATION, parent, "communication_type") != "Directive"
-        for parent in parents
-    )
+    return bool(frappe.db.sql("""SELECT f.name FROM `tabFile` f
+        LEFT JOIN `tabASOUD Internal Communication` c ON c.name=f.attached_to_name
+        WHERE f.file_url=%s AND f.attached_to_doctype=%s
+          AND COALESCE(c.communication_type,'')!='Directive' LIMIT 1""", (url, COMMUNICATION)))
 
 
 class ASOUDPrivateFile(File):
@@ -42,6 +39,10 @@ class ASOUDPrivateFile(File):
 
     def has_permission(self, permtype="read", *, debug=False, user=None):
         if permtype in ("read", "select") and not self.flags.ignore_permissions:
+            from asoud_erp.services.attachment_retention import aliases_denied
+
+            if aliases_denied(self, user):
+                return False
             if (file_access(self, user, permtype) is False
                     or directive_file_permission(self, user, permtype) is False
                     or hr_file_denied(self, user) or bank_report_file_denied(self, user)):
@@ -49,6 +50,36 @@ class ASOUDPrivateFile(File):
         return super().has_permission(permtype, debug=debug, user=user)
 
     def before_insert(self):
+        from asoud_erp.services.attachment_retention import guard
+
+        guard(self)
+        content = self.get("content")
+        protected = {"ASOUD Workflow Request", "ASOUD Workflow Task", "ASOUD Form Entry",
+                     "ASOUD Internal Communication", "Salary Structure Assignment"}
+        if self.attached_to_doctype in protected and not cint(self.is_private):
+            frappe.throw("پیوست این رکورد باید خصوصی باشد.", frappe.PermissionError)
+        if (not self.is_folder and self.attached_to_doctype in protected and not content
+                and not self.flags.ignore_permissions):
+            frappe.throw("بارگذاری پیوست باید با محتوای فایل انجام شود.", frappe.PermissionError)
+        if content and self.is_private and (not self.attached_to_doctype or self.attached_to_doctype in protected | {
+                "Employee", "Contract", "ASOUD Party Profile", "ASOUD Personnel Record"}):
+            import base64
+
+            from asoud_erp.services.workflow_attachment_content import content_matches_extension, safe_filename
+
+            try:
+                self.file_name = safe_filename(self.file_name)
+                if isinstance(content, str):
+                    if len(content) > 14 * 1024 * 1024:
+                        raise ValueError()
+                    content = base64.b64decode(content, validate=True) if self.decode else content.encode()
+                maximum = (5 if self.attached_to_doctype in {
+                    'Employee', 'ASOUD Party Profile', 'ASOUD Personnel Record'} else 10) * 1024 * 1024
+                if (not isinstance(content, bytes) or len(content) > maximum
+                        or not content_matches_extension(content, Path(self.file_name).suffix.lower())):
+                    raise ValueError()
+            except (ValueError, TypeError):
+                frappe.throw("محتوای فایل خراب است یا با نوع و حجم مجاز مطابقت ندارد.")
         # Frappe's File.before_insert can write the blob before validate runs.
         guard_file(self, 'before_insert')
         target = related_file(self)
@@ -66,6 +97,9 @@ class ASOUDPrivateFile(File):
         return super().before_insert()
 
     def before_validate(self):
+        from asoud_erp.services.attachment_retention import guard
+
+        guard(self)
         # Native File.validate can move a private blob before doc_events validate.
         guard_file(self, "before_validate")
         self._guard_correspondence_locator()
@@ -107,6 +141,8 @@ class ASOUDPrivateFile(File):
                          frappe.PermissionError)
 
     def save_file(self, content=None, decode=False, ignore_existing_file_check=False, overwrite=False):
+        if not self.is_new() and self.is_private and (content is not None or overwrite):
+            frappe.throw("بازنویسی فایل خصوصی مجاز نیست؛ نسخهٔ جدید بارگذاری کنید.", frappe.PermissionError)
         # Native optimize_file calls save_file before Document.save/validate.
         guard_file(self, "save_file")
         self._guard_correspondence_locator()
@@ -126,6 +162,8 @@ class ASOUDPrivateFile(File):
                 r"[/\\%?#]", "_", self.file_name or "")
             if _correspondence_url(prospective):
                 return self._save_independent(content, decode)
+        if self._asoud_raw_upload:
+            return self._save_independent(content, decode)
         result = super().save_file(content=content, decode=decode,
                                    ignore_existing_file_check=ignore_existing_file_check, overwrite=overwrite)
         if self._asoud_raw_upload and result is None and _correspondence_url(self.file_url):
@@ -137,6 +175,8 @@ class ASOUDPrivateFile(File):
     def validate_duplicate_entry(self):
         # Frappe checks the hash again after save_file; keep the safe locator
         # if this second lookup selects a correspondence path instead.
+        if getattr(self, "_asoud_raw_upload", False):
+            return
         url = self.file_url
         result = super().validate_duplicate_entry()
         if (getattr(self, "_asoud_raw_upload", False) and self.file_url != url
@@ -211,25 +251,42 @@ class ASOUDPrivateFile(File):
         return super()._delete_file_on_disk()
 
     def on_trash(self):
+        from asoud_erp.services.attachment_retention import has_references
+
+        if self.attached_to_doctype in {"ASOUD Workflow Request", "ASOUD Form Entry"} or self.get("asoud_attachment_policy"):
+            frappe.throw("حذف دائمی این پیوست مجاز نیست؛ از حذف اتصال در سند استفاده کنید.", frappe.PermissionError)
+        if self.is_private and has_references(self):
+            frappe.throw("این فایل در سند یا تاریخچه استفاده شده است و حذف دائمی آن مجاز نیست.", frappe.PermissionError)
         # Run the existing correspondence authorization before native physical
         # deletion, not only in the later doc_events hook.
         guard_file(self, "on_trash")
         return super().on_trash()
 
     def is_downloadable(self):
+        from asoud_erp.services.attachment_retention import aliases_denied
+
+        if aliases_denied(self):
+            return False
         if guarded_file_denied(self) or hr_file_denied(self) or bank_report_file_denied(self):
             return False
+        rows = []
         if self.is_private and self.file_url:
             rows = frappe.get_all("File", filters={
                 "file_url": self.file_url,
                 "name": ["!=", self.name],
-                "attached_to_doctype": ["in", [COMMUNICATION, "ASOUD Workflow Task"]],
+                "attached_to_doctype": ["in", [COMMUNICATION, "ASOUD Workflow Task",
+                                                "ASOUD Workflow Request", "ASOUD Form Entry"]],
             }, fields=["name", "owner", "is_private", "attached_to_doctype",
                        "attached_to_name", "attached_to_field"], limit_page_length=0)
             # Frappe resolves a storage URL through every alias. The same bytes
             # must remain protected even when a different File row is selected.
             for row in rows:
                 row.doctype = "File"
+                if (row.attached_to_doctype in {"ASOUD Workflow Request", "ASOUD Form Entry"}
+                        and self.attached_to_doctype not in {"ASOUD Workflow Request", "ASOUD Form Entry",
+                                                            "ASOUD Workflow Task", COMMUNICATION}
+                        and file_permission(row, permission_type="read") is not True):
+                    return False
                 if directive_file_permission(row, permission_type="read") is False:
                     return False
         permission = file_permission(self, permission_type="read")
@@ -247,13 +304,8 @@ class ASOUDPrivateFile(File):
         # A private path may represent several File records. A more permissive
         # alias may not grant access to the protected attachment's bytes.
         if self.file_url and self.is_private:
-            linked = frappe.get_all('File', filters={'file_url': self.file_url,
-                'attached_to_doctype': ['in', [COMMUNICATION, "ASOUD Workflow Task"]], 'name': ['!=', self.name]},
-                pluck='name', limit_page_length=0)
-            for name in linked:
-                row = frappe.get_doc("File", name)
-                if (file_access(row) is False
-                        or directive_file_permission(row, permission_type="read") is False):
+            for row in rows:
+                if row.attached_to_doctype == COMMUNICATION and file_access(row) is False:
                     return False
         if permission is not None:
             return permission

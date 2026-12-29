@@ -9,7 +9,7 @@ import frappe
 
 from asoud_erp.services import secretariat_letter_access as access
 from asoud_erp.services import secretariat_letters as letters
-from asoud_erp.services.workflow_attachment_content import content_matches_extension
+from asoud_erp.services.workflow_attachment_content import content_matches_extension, valid_filename
 
 _creating = ContextVar('formal_letter_file', default=None)
 MAX_BYTES = 10 * 1024 * 1024
@@ -27,7 +27,7 @@ def upload(company, name, filename, content_base64, key, purpose='attachment'):
     if not isinstance(filename, str) or not isinstance(content_base64, str):
         frappe.throw('نام و محتوای فایل معتبر نیست.')
     safe = Path(filename.replace('\\', '/')).name
-    if not safe or len(safe) > 140:
+    if not valid_filename(safe):
         frappe.throw('نام فایل معتبر نیست یا بیش از حد طولانی است.')
     extension = Path(safe).suffix.lower()
     if extension not in EXTENSIONS or len(content_base64) > MAX_BYTES * 4 // 3 + 4:
@@ -77,9 +77,7 @@ def download(company, name, attachment):
     if (not file or file.attached_to_doctype != letters.DT or file.attached_to_name != name
             or not file.is_private or not access.file_access(file, doc, frappe.session.user)):
         frappe.throw(access.DENIED, frappe.PermissionError)
-    content = file.get_content()
-    if isinstance(content, str):
-        content = content.encode('utf-8')
-    if len(content) > MAX_BYTES:
-        frappe.throw('حجم فایل بیش از حد مجاز دریافت است.')
+    from asoud_erp.services.request_attachments import private_content
+
+    content = private_content(file, MAX_BYTES)
     return dict(company=company, filename=file.file_name, content_base64=base64.b64encode(content).decode())

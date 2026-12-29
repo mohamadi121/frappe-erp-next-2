@@ -43,6 +43,10 @@ def current_user() -> dict:
     from asoud_erp.services.request_access import company_access
 
     if company and company_access(company, user_id):
+        from asoud_erp.services.office_permission_scope import has_action_permission
+
+        if has_action_permission(user_id, company, 'attachments.inventory.read'):
+            permissions.append('attachments.inventory.read')
         if site_admin or 'ASOUD Role Assigner' in effective_roles(user_id, company):
             permissions.append('access.manage')
         from asoud_erp.api.v1.salary_change_orders import office_salary_permission_keys

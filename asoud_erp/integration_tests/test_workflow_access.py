@@ -178,6 +178,8 @@ class TestWorkflowAccess(APITestCase):
         result = workflow_runtime.upload_workflow_attachment(task, 'invoice.pdf', pdf)
         self.assertTrue(result['ok'])
         self.assertEqual(result['data']['file_name'], 'invoice.pdf')
+        again = workflow_runtime.upload_workflow_attachment(task, 'invoice.pdf', pdf)
+        self.assertEqual(again['data']['name'], result['data']['name'])
         # An unknown extension is still refused.
         with self.assertRaises(frappe.ValidationError):
             workflow_runtime.upload_workflow_attachment(task, 'malware.exe', base64.b64encode(b'MZ...').decode())

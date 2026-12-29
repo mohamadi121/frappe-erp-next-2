@@ -146,7 +146,7 @@ def validate_record(data):
             if date.fromisoformat(data["expiry_date"]) < date.fromisoformat(data["date"]):
                 raise ValueError("Expiry date must not be before the issue date")
     if data["kind"] in {"photo", "document"}:
-        if len(data.get("file", "")) > 7 * 1024 * 1024:
+        if not isinstance(data.get("file"), str) or len(data["file"]) > 4 * ((5 * 1024 * 1024 + 2) // 3):
             raise ValueError("File exceeds size limit")
         raw = base64.b64decode(data.get("file", ""), validate=True)
         if not raw or len(raw) > 5 * 1024 * 1024:
@@ -154,6 +154,13 @@ def validate_record(data):
         image = raw.startswith(b"\xff\xd8\xff") or raw.startswith(b"\x89PNG\r\n\x1a\n")
         if not image and not (data["kind"] == "document" and raw.startswith(b"%PDF-")):
             raise ValueError("Only JPEG, PNG and PDF documents are accepted")
+        from asoud_erp.services.workflow_attachment_content import content_matches_extension, safe_filename
+
+        filename = safe_filename(data.get('filename') or ('portrait.jpg' if raw.startswith(b'\xff\xd8\xff') else
+                                 'portrait.png' if image else 'document.pdf'))
+        if not content_matches_extension(raw, '.' + filename.rsplit('.', 1)[-1].lower()):
+            raise ValueError("محتوای فایل خراب است یا با پسوند آن مطابقت ندارد.")
+        data = {**data, 'filename': filename}
     return {key: data[key] for key in
             ("kind", "title", "date", "notes", "start", "end", "score", "file", "filename", "appraisal_cycle",
              "document_category", "document_number", "expiry_date") if key in data}

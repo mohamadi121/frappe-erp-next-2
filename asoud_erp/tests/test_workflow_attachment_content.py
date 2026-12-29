@@ -49,10 +49,29 @@ def test_upload_rejects_non_zip_content_named_xlsx(world):
         world.runtime.upload_workflow_attachment("T1", "sheet.xlsx", _b64(b"not a zip file at all"))
 
 
+@pytest.mark.parametrize("name,data", [
+    ("invoice.pdf", b"%PDF-1.7 body"),
+    ("invoice.docx", b"PK\x03\x04broken"),
+])
+def test_truncated_upload_is_rejected(world, name, data):
+    _open_task(world.site)
+    with pytest.raises(fake.ValidationError):
+        world.runtime.upload_workflow_attachment("T1", name, _b64(data))
+
+
 def test_upload_accepts_content_matching_the_extension(world):
     site = world.site
     _open_task(site)
-    result = world.runtime.upload_workflow_attachment("T1", "invoice.pdf", _b64(b"%PDF-1.7 body"))
+    pytest.importorskip("pypdf")
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+
+    output = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=1, height=1)
+    writer.write(output)
+    result = world.runtime.upload_workflow_attachment("T1", "invoice.pdf", _b64(output.getvalue()))
     assert result["ok"] is True
     assert result["data"]["file_name"] == "invoice.pdf"
 
@@ -62,3 +81,31 @@ def test_upload_still_rejects_unknown_extension(world):
     _open_task(site)
     with pytest.raises(fake.ValidationError):
         world.runtime.upload_workflow_attachment("T1", "malware.exe", _b64(b"MZ..."))
+
+
+@pytest.mark.parametrize("content,extension", [
+    (b"%PDF-1.7 body", ".pdf"),
+    (b"PK\x03\x04payload", ".docx"),
+    (b"\x89PNG\r\n\x1a\ninvalid", ".png"),
+    (b"MZexecutable", ".xls"),
+])
+def test_signature_alone_does_not_validate_a_file(content, extension):
+    from asoud_erp.services.workflow_attachment_content import content_matches_extension
+
+    assert not content_matches_extension(content, extension)
+
+
+def test_office_container_rejects_traversal_and_wrong_document_kind():
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from asoud_erp.services.workflow_attachment_content import content_matches_extension
+
+    output = BytesIO()
+    with ZipFile(output, "w") as archive:
+        archive.writestr("[Content_Types].xml", '<Types><Override PartName="/word/document.xml"/></Types>')
+        archive.writestr("_rels/.rels", "<Relationships/>")
+        archive.writestr("word/document.xml", "<document/>")
+        archive.writestr("../escape.exe", b"MZ")
+    assert not content_matches_extension(output.getvalue(), ".docx")
+    assert not content_matches_extension(output.getvalue(), ".xlsx")

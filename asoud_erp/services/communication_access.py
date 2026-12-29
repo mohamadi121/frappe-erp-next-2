@@ -166,6 +166,14 @@ def guard_file(doc, method=None):
     if doc.attached_to_doctype != COMMUNICATION and doc.is_new():
         return
     previous = doc.get_doc_before_save()
+    if previous and method != 'on_trash':
+        protected = {'ASOUD Workflow Request', 'ASOUD Form Entry'}
+        staged = str(previous.get('attached_to_field') or '').startswith('asoud_form_')
+        if staged or previous.attached_to_doctype in protected or doc.attached_to_doctype in protected:
+            identity = ('attached_to_doctype', 'attached_to_name', 'attached_to_field', 'file_url',
+                        'is_private', 'owner', 'content_hash')
+            if any(previous.get(field) != doc.get(field) for field in identity):
+                frappe.throw(DENIED, frappe.PermissionError)
     old = related_file(previous) if previous else None
     target = related_file(doc)
     from asoud_erp.services import secretariat_letter_access as letters

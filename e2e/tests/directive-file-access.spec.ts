@@ -19,7 +19,7 @@ function onePagePdf(): Buffer {
 }
 
 for (const [ext, mime, sourceContent] of [
-  ['png', 'image/png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==', 'base64')],
+  ['png', 'image/png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=', 'base64')],
   ['pdf', 'application/pdf', onePagePdf()],
 ] as const) {
 test(`private directive ${ext} is authorized for metadata, preview and download`, async ({ api }) => {

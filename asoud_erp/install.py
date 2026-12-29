@@ -14,6 +14,9 @@ def after_install():
 
     ensure_branch_company()
     ensure_insurance_fields()
+    from asoud_erp.services.attachment_retention import ensure_fields as ensure_attachment_fields
+
+    ensure_attachment_fields()
     ensure_announcement_fields()
     ensure_dossier_fields()
     from asoud_erp.services.organization_metadata import ensure_department_description
@@ -72,6 +75,9 @@ def after_migrate():
 
     ensure_department_description()
     ensure_insurance_fields()
+    from asoud_erp.services.attachment_retention import ensure_fields as ensure_attachment_fields
+
+    ensure_attachment_fields()
     ensure_announcement_fields()
     ensure_dossier_fields()
     ensure_security_roles()

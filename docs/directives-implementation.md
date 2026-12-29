@@ -125,3 +125,10 @@ with `start` and `paged=1`. Paged responses return `{items, next_cursor}`.
 Integration tests for start, progress, report type validation, reminders and
 pagination are in `asoud_erp/integration_tests/test_directives.py`. They have
 not been run on a bench for this change, and no live-site migration was run.
+
+## Draft and report attachments
+
+Detail responses include optional `pending_attachments` with the same metadata as attachments.
+Only the owner with a current save_draft or report action can select staged files.
+Reattaching uses the existing attachment_ids and receipt. Removing a draft attachment
+returns it to pending storage. No automatic purge or permanent deletion is performed.

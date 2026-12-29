@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Attachment completion follow-up: isolate alias deletion from confidentiality, revalidate restoration, authorize inventory counts and local physical-size totals, extend existing inventory/download routes, quarantine proven expired temporary uploads through the daily scheduler, and protect recorded file references. See `docs/attachments-review-20261229.md` for the static 22-axis status and remaining limitations. No tests/build/lint/migration/server operations executed.
+
+- Attachment follow-up: reconcile the existing branch and 19-file patches; preserve original confidentiality on restore, centralize office inventory authorization, include owned form files, and retain bounded form-upload retries in memory. No tests/build/analyzer/CI execution. See docs/attachments-review-20261229.md for remaining axes.
+- Harden private attachment format checks, native File alias access and upload origin; retain request files on removal and restore without lowering confidentiality. Exact upload retries use byte equality before capacity checks. Install dependencies and run `bench migrate` for two native File custom fields. See `docs/attachments-review-20261229.md` for incomplete scope; checks intentionally not run.
+
+
 - CI: complete the isolated private-file download fixture with the storage controller's `cint` and `related_file` imports. Existing download assertions are unchanged; no deployment migration or local test run.
 
 - Secretariat: distinguish directive attachments from correspondence storage when binding execution-report files to workflow tasks; retain protection for reserved paths and correspondence aliases. Correct CI import ordering. No local tests were run.

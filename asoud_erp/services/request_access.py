@@ -224,6 +224,10 @@ def guarded_file_denied(doc, user=None, permission_type='read'):
 def file_document_permission(doc, user=None, permission_type=None, ptype=None):
     # A Boolean denial alone lets native Frappe try DocShare again.
     action = permission_type or ptype
+    from asoud_erp.services.attachment_retention import aliases_denied
+
+    if action in (None, "read", "select") and aliases_denied(doc, user):
+        frappe.throw(DENIED, frappe.PermissionError)
     if action in (None, 'read', 'select') and (guarded_file_denied(doc, user, action) or hr_file_denied(doc, user)):
         frappe.throw(DENIED, frappe.PermissionError)
     return file_permission(doc, user, permission_type, ptype=ptype)
@@ -253,13 +257,24 @@ def hr_file_denied(doc, user=None):
 
         if file_denied(doc, user):
             return True
+    salary_names = {doc.attached_to_name} if doc.attached_to_doctype == 'Salary Structure Assignment' else set()
+    if doc.is_private and doc.file_url:
+        salary_names.update(frappe.get_all('File', filters={'file_url': doc.file_url, 'is_private': 1,
+            'attached_to_doctype': 'Salary Structure Assignment'}, pluck='attached_to_name', limit_page_length=0))
+    for name in salary_names:
+        if not name or not frappe.db.exists('Salary Structure Assignment', name):
+            return True
+        salary = frappe.get_doc('Salary Structure Assignment', name)
+        company = frappe.db.get_value('Employee', salary.employee, 'company') if salary.employee else None
+        if not company or not company_access(company, user) or not salary.has_permission('read', user=user):
+            return True
     if not managed(user):
         return False
     parents = {(doc.attached_to_doctype, doc.attached_to_name, doc.get('attached_to_field'))}
     if doc.is_private and doc.file_url:
         parents.update((row.attached_to_doctype, row.attached_to_name, row.attached_to_field) for row in frappe.get_all(
             'File', filters={'file_url': doc.file_url, 'is_private': 1,
-                            'attached_to_doctype': ['in', ['Employee', 'Contract']]},
+                            'attached_to_doctype': ['in', ['Employee', 'Contract', 'Salary Structure Assignment']]},
             fields=['attached_to_doctype', 'attached_to_name', 'attached_to_field'], limit_page_length=0))
     for kind, name, field in parents:
         if kind == 'Employee' and field != 'image':
@@ -269,6 +284,9 @@ def hr_file_denied(doc, user=None):
             if not party or party.party_type != 'Employee':
                 continue
             employee, resource = party.party_name, 'Contract'
+        elif kind == 'Salary Structure Assignment' and name:
+            employee = frappe.db.get_value(kind, name, 'employee')
+            resource = kind
         else:
             continue
         company = frappe.db.get_value('Employee', employee, 'company') if employee else None
@@ -278,8 +296,12 @@ def hr_file_denied(doc, user=None):
 
 
 def file_permission(doc, user=None, permission_type=None, ptype=None):
+    from asoud_erp.services.attachment_retention import denied
     from asoud_erp.services.communication_access import file_access
     from asoud_erp.services.directive_access import file_permission as directive_file_permission
+
+    if denied(doc, user):
+        return False
     result = file_access(doc, user, permission_type)
     if result is not None:
         return result
@@ -375,7 +397,7 @@ def certificate_permission(request, user=None) -> bool:
 
 
 
-def file_query(user=None):
+def file_query(user=None, *, include_deleted=False):
     from asoud_erp.services.communication_access import file_query as ordinary_file_query
     from asoud_erp.services.directive_access import file_clause
     user = user or frappe.session.user
@@ -393,10 +415,23 @@ def file_query(user=None):
         " OR COALESCE(`tabFile`.`attached_to_field`, '') != '" + certificate_access.FIELD + "'"
         " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE `owner` = "
         + frappe.db.escape(user) + "))")
-    return ("(COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Workflow Request'"
+    form_offices = ",".join(frappe.db.escape(company) for company in frappe.get_all(
+        "Company", pluck="name") if company_access(company, user)) or "''"
+    form_entries = ("(COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Form Entry'"
+                    " OR `tabFile`.`attached_to_name` IN (SELECT name FROM `tabASOUD Form Entry`"
+                    " WHERE owner = " + frappe.db.escape(user) + " AND company IN (" + form_offices + ")))")
+    retained = ""
+    if frappe.get_meta("File").has_field("asoud_attachment_deleted"):
+        retained = (("" if include_deleted else "COALESCE(`tabFile`.`asoud_attachment_deleted`, 0) = 0 AND ") +
+            "NOT EXISTS (SELECT 1 FROM `tabFile` alias WHERE alias.file_url = `tabFile`.file_url "
+            "AND alias.is_private=1 AND "
+            "(alias.attached_to_doctype='ASOUD Workflow Request' AND alias.attached_to_name NOT IN "
+            "(SELECT name FROM `tabASOUD Workflow Request` WHERE " + request_query(user) + "))) AND ")
+    return (retained + "(COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Workflow Request'"
             " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
             + request_query(user) + ")) AND (" + file_clause(user) + ")" + certificate
-            + " AND " + ordinary_file_query(user)
+            + " AND " + ordinary_file_query(user) + " AND " + form_entries
+            + " AND COALESCE(`tabFile`.`attached_to_field`, '') != 'asoud_request_detached'"
             + " AND NOT " + protected + (" AND NOT " + hr_denied if hr_denied else "")
             + (" AND NOT " + financial if financial else ""))
 
@@ -429,18 +464,23 @@ def _hr_file_sql(user):
     scoped = user != 'Guest' and managed(user)
     staff = hr_subject_clause(user, 'ASOUD Personnel Record') if scoped else None
     contracts = hr_subject_clause(user, 'Contract') if scoped else None
+    salaries = hr_subject_clause(user, 'Salary Structure Assignment') if scoped and frappe.db.exists('DocType', 'Salary Structure Assignment') else None
 
     def denied(alias):
         portrait = (f"(COALESCE({alias}.attached_to_doctype,'')='ASOUD Party Profile'"
                     f" AND COALESCE({alias}.attached_to_field,'')='{PARTY_PORTRAIT_FIELD}')")
         if not scoped:
             return portrait
+        salary_condition = (f" OR (COALESCE({alias}.attached_to_doctype,'')='Salary Structure Assignment' AND NOT EXISTS ("
+                            f"SELECT 1 FROM `tabSalary Structure Assignment` s WHERE s.name={alias}.attached_to_name"
+                            f" AND s.employee IN ({salaries})))") if salaries is not None else ""
         return (f"({portrait} OR (COALESCE({alias}.attached_to_doctype,'')='Employee'"
                 f" AND COALESCE({alias}.attached_to_field,'')<>'image'"
                 f" AND COALESCE({alias}.attached_to_name,'') NOT IN ({staff}))"
                 f" OR (COALESCE({alias}.attached_to_doctype,'')='Contract' AND EXISTS ("
                 f"SELECT 1 FROM `tabContract` c WHERE c.name={alias}.attached_to_name AND c.party_type='Employee'"
-                f" AND COALESCE(c.party_name,'') NOT IN ({contracts}))))")
+                f" AND COALESCE(c.party_name,'') NOT IN ({contracts})))"
+                + salary_condition + ")")
 
     return (f"({denied('`tabFile`')} OR (COALESCE(`tabFile`.is_private,0)=1"
             f" AND COALESCE(`tabFile`.file_url,'') IN (SELECT f.file_url FROM `tabFile` f"

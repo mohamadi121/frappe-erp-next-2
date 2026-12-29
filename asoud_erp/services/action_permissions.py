@@ -5,7 +5,10 @@ import re
 from contextlib import contextmanager
 from hashlib import sha256
 
-from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS
+from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS as SECRETARIAT_ACTIONS
+
+INVENTORY_ACTION = "attachments.inventory.read"
+GRANTABLE_ACTIONS = SECRETARIAT_ACTIONS | {INVENTORY_ACTION}
 
 OMITTED = object()
 FIELD = 'action_permissions_json'
@@ -25,6 +28,8 @@ def operational(company, action):
     """Resolve live form identity; syntax alone never authorizes an action."""
     import frappe
 
+    if action == INVENTORY_ACTION:
+        return bool(frappe.db.exists('ASOUD Company Setup', {'name': company, 'office_saved': 1}))
     if action.startswith('secretariat.'):
         from asoud_erp.services.secretariat_letter_access import ACTIONS, ready
 
@@ -223,3 +228,13 @@ def online_request(company, method, request_key, payload, perform, read, *, targ
                 'name': result.get('name'), 'revision': result.get('modified') or result.get('token'),
             })}).insert(ignore_permissions=True)
         return result
+
+
+def attachment_groups(company, can_edit=False):
+    active = operational(company, INVENTORY_ACTION)
+    label = 'مشاهده مرکز پیوست‌های دفتر'
+    status = 'فقط فایل‌های مجاز همان رکورد و دفتر نمایش داده می‌شوند.'
+    return [dict(key='attachments.access', title='پیوست‌های دفتر', group='access', scope='company',
+        status=status, items=[label], permissions=[dict(title=label, action_keys=[INVENTORY_ACTION],
+        revocable=can_edit, grantable=active, editable=active and can_edit, operational=active,
+        state='operational' if active else 'inactive', status=status)])]

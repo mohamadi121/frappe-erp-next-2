@@ -898,6 +898,22 @@ def _validate_shift_request(schema, values, company):
             fail('شیفت پیشنهادی در این روز با شیفت فعلی یکسان است.')
 
 
+def _upload_scope(doc):
+    return "asoud_form_" + hashlib.sha256(json.dumps(
+        [doc.company, doc.name, doc.active_revision, frappe.session.user]).encode()).hexdigest()
+
+
+def _pending_form_uploads(doc):
+    return frappe.db.sql("""SELECT name, file_name, file_size FROM `tabFile`
+        WHERE owner=%s AND is_private=1 AND COALESCE(attached_to_name,'')=''
+        AND COALESCE(asoud_attachment_deleted,0)=0
+        AND JSON_VALID(asoud_attachment_policy)
+        AND JSON_UNQUOTE(JSON_EXTRACT(asoud_attachment_policy, '$.form'))=%s
+        AND JSON_UNQUOTE(JSON_EXTRACT(asoud_attachment_policy, '$.revision'))=%s
+        AND JSON_EXTRACT(asoud_attachment_policy, '$.temporary')=true""",
+        (frappe.session.user, doc.name, revision(doc).name), as_dict=True)
+
+
 @frappe.whitelist(methods=['POST'])
 def upload_file(form, filename, content):
     doc = load(form)
@@ -916,11 +932,139 @@ def upload_file(form, filename, content):
     suffix = filename.rsplit('.', 1)[-1].lower()
     if suffix not in {'pdf', 'jpg', 'jpeg', 'png', 'xlsx', 'csv', 'docx'}:
         fail('نوع فایل مجاز نیست.')
-    filename = filename.replace('\\', '/').split('/')[-1]
+    from asoud_erp.services.workflow_attachment_content import content_matches_extension, safe_filename
+
+    try:
+        filename = safe_filename(filename)
+    except ValueError as error:
+        fail(str(error))
+    if not content_matches_extension(data, '.' + suffix):
+        fail('محتوای فایل خراب است یا با نوع آن مطابقت ندارد.')
+    # Serialize the per-form temporary budget after the submit authorization.
+    scope = _upload_scope(doc)
+    doc = load(form, lock=True)
+    if _upload_scope(doc) != scope:
+        fail('نسخه فرم تغییر کرده است.')
+    if doc.disabled or not _register_allowed(doc, migrate_schema(json.loads(revision(doc).schema_json)), action='submit'):
+        frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
+    pending = _pending_form_uploads(doc)
+    from asoud_erp.services.attachment_retention import read_content
+
+    for existing in pending:
+        if existing.file_name == filename and int(existing.file_size or 0) == len(data):
+            if read_content(frappe.get_doc('File', existing.name)) == data:
+                return success({'name': existing.name, 'label': existing.file_name})
+    if len(pending) >= 30 or sum(int(row.file_size or 0) for row in pending) + len(data) > 25 * 1024 * 1024:
+        fail('تعداد یا مجموع حجم فایل‌های موقت این فرم بیش از حد مجاز است.')
     # Preserve the caller's bytes for the File controller; the native helper
     # would preselect an existing private locator by global content hash.
     file = frappe.get_doc(dict(doctype='File', file_name=filename, content=data,
-                               is_private=1)).insert(ignore_permissions=True)
+                               is_private=1, attached_to_field=scope)).insert(ignore_permissions=True)
+    from asoud_erp.services.attachment_retention import POLICY
+
+    frappe.db.set_value('File', file.name, POLICY, json.dumps({
+        'company': doc.company, 'form': doc.name, 'revision': revision(doc).name,
+        'owner': frappe.session.user, 'temporary': True,
+    }), update_modified=False)
+    from asoud_erp.services import security_audit
+
+    security_audit.record('file.upload', target_type='File', target=file.name, company=doc.company, strict=True)
+    return success({'name': file.name, 'label': file.file_name})
+
+
+@frappe.whitelist()
+def list_temporary_attachments(form):
+    doc = load(form)
+    if doc.disabled or not _register_allowed(doc, migrate_schema(json.loads(revision(doc).schema_json)), action='submit'):
+        frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
+    from asoud_erp.services import attachment_retention as retention
+
+    items = []
+    for row in _pending_form_uploads(doc):
+        file = frappe.get_doc('File', row.name)
+        origin = retention.policy(file)
+        if (file.owner == frappe.session.user and file.is_private and not file.attached_to_doctype
+                and not file.attached_to_name and file.attached_to_field == _upload_scope(doc)
+                and origin.get('company') == doc.company and not origin.get('entry_name')
+                and file.has_permission('read') and file.is_downloadable()):
+            items.append({'name': row.name, 'label': row.file_name, 'size': row.file_size})
+    return success(items)
+
+
+def _temporary_attachment_for_edit(company, name):
+    from asoud_erp.services import attachment_retention as retention
+
+    require_company(company)
+    if not isinstance(name, str) or not name or not frappe.db.exists('File', name):
+        frappe.throw(retention.DENIED, frappe.PermissionError)
+    candidate = frappe.get_doc('File', name)
+    initial = retention.policy(candidate)
+    if (initial.get('owner') != frappe.session.user or candidate.owner != frappe.session.user
+            or initial.get('company') != company or not initial.get('form')):
+        frappe.throw(retention.DENIED, frappe.PermissionError)
+    form = load(initial['form'], lock=True)
+    file = frappe.get_doc('File', name, for_update=True)
+    origin = retention.policy(file)
+    if (form.company != company or form.disabled or origin.get('company') != company
+            or origin.get('form') != form.name or origin.get('revision') != revision(form).name
+            or origin.get('owner') != file.owner or file.owner != frappe.session.user
+            or origin.get('temporary') is not True or origin.get('entry_name')
+            or not file.is_private or file.attached_to_doctype or file.attached_to_name
+            or file.attached_to_field != _upload_scope(form)
+            or not _register_allowed(form, migrate_schema(json.loads(revision(form).schema_json)), action='submit')
+            or retention.aliases_denied(file, include_deleted=False)
+            or frappe.db.exists('File', {'file_url': file.file_url, 'name': ['!=', file.name]})
+            or retention.has_references(file)):
+        frappe.throw(retention.DENIED, frappe.PermissionError)
+    return form, file, origin
+
+
+@frappe.whitelist(methods=['POST'])
+def remove_temporary_attachment(company, name):
+    from asoud_erp.services import attachment_retention as retention, security_audit
+
+    form, file, origin = _temporary_attachment_for_edit(company, name)
+    if file.get(retention.DELETED):
+        if origin.get('temporary_removed') is True:
+            return success({'name': file.name})
+        frappe.throw(retention.DENIED, frappe.PermissionError)
+    origin.update(temporary_removed=True, deleted_on=str(frappe.utils.now_datetime()), deleted_by=frappe.session.user)
+    frappe.db.set_value('File', file.name, {retention.DELETED: 1, retention.POLICY: json.dumps(origin)})
+    security_audit.record('attachment.remove', target_type='File', target=file.name, company=company,
+                          details={'record': form.name, 'temporary': True}, strict=True)
+    return success({'name': file.name})
+
+
+@frappe.whitelist(methods=['POST'])
+def restore_temporary_attachment(company, name):
+    from pathlib import Path
+
+    from asoud_erp.services import attachment_retention as retention, security_audit
+    from asoud_erp.services.workflow_attachment_content import content_matches_extension, safe_filename
+
+    form, file, origin = _temporary_attachment_for_edit(company, name)
+    if not file.get(retention.DELETED) and not origin.get('expired') and not origin.get('temporary_removed'):
+        return success({'name': file.name, 'label': file.file_name})
+    if not file.get(retention.DELETED) or (origin.get('expired') is not True and origin.get('temporary_removed') is not True):
+        frappe.throw(retention.DENIED, frappe.PermissionError)
+    content = retention.read_content(file)
+    try:
+        safe_filename(file.file_name)
+    except ValueError:
+        fail('نام فایل معتبر نیست.')
+    suffix = Path(file.file_name).suffix.lower()
+    if suffix not in {'.pdf', '.jpg', '.jpeg', '.png', '.xlsx', '.csv', '.docx'} or not content_matches_extension(content, suffix):
+        fail('محتوای فایل برای بازیابی معتبر نیست.')
+    pending = _pending_form_uploads(form)
+    if len(pending) >= 30 or sum(int(row.file_size or 0) for row in pending) + len(content) > 25 * 1024 * 1024:
+        fail('تعداد یا مجموع حجم فایل‌های موقت بیش از حد مجاز است.')
+    origin.pop('expired', None)
+    origin.pop('temporary_removed', None)
+    origin['restored_on'] = str(frappe.utils.now_datetime())
+    origin['restored_by'] = frappe.session.user
+    frappe.db.set_value('File', file.name, {retention.DELETED: 0, retention.POLICY: json.dumps(origin)})
+    security_audit.record('attachment.restore', target_type='File', target=file.name, company=company,
+                          details={'record': form.name, 'temporary': True}, strict=True)
     return success({'name': file.name, 'label': file.file_name})
 
 
@@ -942,7 +1086,10 @@ def _validate_execution_submit(schema, values, company):
 
 
 def _check_submission_values(doc, schema, raw):
-    checked = validate_values(schema, raw, doc.company)
+    checked = validate_values(schema, raw, doc.company, {
+        "bytes": 0, "names": set(), "form": doc.name, "revision": revision(doc).name,
+        "upload_scope": _upload_scope(doc),
+    })
     _validate_shift_request(schema, checked, doc.company)
     _validate_execution_submit(schema, checked, doc.company)
     if doc.kind == 'Request':
@@ -1008,7 +1155,10 @@ def _submit_form(name, revision_name, subject, values, request_key):
         from asoud_erp.api.v1.workflow_request import create_request
         workflow_mapping(schema, doc.company, doc)
         payload = {}
+        from asoud_erp.services import request_attachments as files
+
         attachments = []
+        total_bytes = 0
         for field in fields(schema):
             target_key = field.get('workflow_key')
             if not target_key or field['key'] not in checked:
@@ -1024,11 +1174,20 @@ def _submit_form(name, revision_name, subject, values, request_key):
                     fail('فیلد پیوست درخواست فقط یک فایل می‌پذیرد؛ برای این فیلد یک فایل بارگذاری کنید.')
                 for name in names:
                     file = frappe.get_doc('File', name)
-                    file.check_permission('read')
+                    if not _owned_unbound_file(file):
+                        frappe.throw('استفاده از این پیوست مجاز نیست.', frappe.PermissionError)
+                    if len(attachments) >= files.MAX_FILES or int(file.file_size or 0) > files.MAX_FILE_BYTES:
+                        fail('حجم یا تعداد پیوست‌ها بیش از حد مجاز است.')
+                    content = file.get_content()
+                    if isinstance(content, str):
+                        content = content.encode()
+                    total_bytes += len(content)
+                    if len(content) > files.MAX_FILE_BYTES or total_bytes > files.MAX_TOTAL_BYTES:
+                        fail('حجم پیوست‌ها بیش از حد مجاز است.')
                     ref = frappe.generate_hash(length=16)
                     payload[target_key] = f'attachment:{ref}'
                     attachments.append({'filename': file.file_name,
-                                        'content_base64': base64.b64encode(file.get_content()).decode(),
+                                        'content_base64': base64.b64encode(content).decode(),
                                         'ref': ref})
                 continue
             if field['type'] == 'Table':
@@ -1054,6 +1213,29 @@ def _submit_form(name, revision_name, subject, values, request_key):
     entry = store(frappe.get_doc({'doctype': 'ASOUD Form Entry', 'form': doc.name, 'revision': rev.name, 'company': doc.company,
         'subject': subject.strip(), 'values_json': json.dumps(checked, ensure_ascii=False) if schema['kind'] == 'Request' else '{}',
         'reference_doctype': reference_type, 'reference_name': reference_name, 'request_key': key, 'fingerprint': fingerprint}))
+    # Submitted files remain native File records. Mark them as referenced so the
+    # temporary upload budget never grows with completed submissions.
+    from asoud_erp.services.attachment_retention import POLICY, policy
+
+    for file_name in _entry_file_refs(schema, checked):
+        file = frappe.get_doc('File', file_name, for_update=True)
+        origin = policy(file)
+        if (origin.get('temporary') is not True or origin.get('entry_name')
+                or origin.get('company') != doc.company or origin.get('form') != doc.name
+                or origin.get('revision') != rev.name or origin.get('owner') != frappe.session.user
+                or file.get('asoud_attachment_deleted')):
+            fail('فایل قبلاً مصرف شده یا منشأ آن معتبر نیست.')
+        origin.setdefault('company', doc.company)
+        origin.setdefault('form', doc.name)
+        origin.setdefault('revision', rev.name)
+        origin.setdefault('owner', frappe.session.user)
+        origin['temporary'] = False
+        origin['entry_name'] = entry.name
+        frappe.db.set_value('File', file.name, POLICY, json.dumps(origin), update_modified=False)
+        from asoud_erp.services import security_audit
+
+        security_audit.record('attachment.bind', target_type='File', target=file.name, company=doc.company,
+                              details={'record': entry.name}, strict=True)
     if schema['kind'] == 'Document':
         from asoud_erp.services.workflow_submission_source import values as source_values
 
@@ -1341,8 +1523,12 @@ def _entry_file_refs(schema, values):
 
 
 def _owned_unbound_entry_file(file, entry):
+    return entry.owner == frappe.session.user and _owned_unbound_file(file)
+
+
+def _owned_unbound_file(file):
     return (not file.attached_to_doctype and not file.attached_to_name
-            and file.owner == entry.owner == frappe.session.user
+            and file.owner == frappe.session.user
             and file.is_private and str(file.file_url).startswith('/private/files/')
             and file.has_permission('read') and file.is_downloadable())
 
