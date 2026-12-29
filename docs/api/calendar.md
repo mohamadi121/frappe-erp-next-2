@@ -37,3 +37,16 @@ Bound native Holiday List writes also run the addon guard through `validate`, `o
 Overnight shifts use the shared schedule result with an explicit next-day display end and original `work_date`; the prior day's crossing shift is included. This does not change attendance/payroll attribution. Invalid/missing hourly leave times remain blank. Native source links carry an actual `record_doctype` and `source_id` when available.
 
 See [the 18-item review](../calendar-completion-review.md) for incomplete requirements and verification limits.
+
+
+## Completion revision contract
+
+`save_work_holiday` and `import_official` require the exact nonempty revision from a fresh preview for every final write. Employment boundaries participate in working-calendar impact.
+
+`get_calendar` accepts optional `source`, one existing source-status key. A partial response contains only requested source statuses and `partial: true`; omitted sources are untouched. Denied sources invalidate all cached ranges. Unavailable optional sources are not retryable errors.
+
+Conflict resolution updates device reminder preferences atomically with the replacement queued mutation. Accepting the server preserves independent device preferences, while server deletion removes scheduled reminders.
+
+Official import permits an empty reviewed date set, with explicit removal confirmation where required. `coverage_confirmed` means every day in the submitted interval was reviewed; otherwise coverage remains unknown/partial. Every final import is audited, including range, source and review time. It never writes native HR holidays.
+
+These changes require coordinated frontend/backend deployment. Checks are static only; no tests/build/analyze/CI execution is claimed.
