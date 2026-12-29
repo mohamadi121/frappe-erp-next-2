@@ -96,6 +96,109 @@ class TestFormalLetters(APITestCase):
         with self.assertRaises(frappe.PermissionError):
             api.get_letter(self.company, draft['id'])
 
+    def _storage_pair(self):
+        import base64
+        from pathlib import Path
+
+        from asoud_erp.api.v1 import secretariat_correspondence as api
+        from asoud_erp.integration_tests.request_helpers import valid_pdf_bytes
+
+        marker = uuid4().hex
+        raw = valid_pdf_bytes() + b'\n%' + marker.encode()
+        original = frappe.get_doc(dict(doctype='File', file_name=marker + '.pdf',
+            content=raw, is_private=1)).insert(ignore_permissions=True)
+        alias = frappe.get_doc(dict(doctype='File', file_name='copy.pdf', content=raw,
+            is_private=1)).insert(ignore_permissions=True)
+        self.assertEqual(original.file_url, alias.file_url)
+        ordinary_path = Path(original.get_full_path())
+        self.addCleanup(lambda: ordinary_path.unlink(missing_ok=True))
+        draft = self._draft()
+        detail = api.upload_attachment(self.company, draft['id'], 'protected.pdf',
+            base64.b64encode(raw).decode(), uuid4().hex)['data']
+        protected = frappe.get_doc('File', detail['attachments'][0]['name'])
+        protected_path = Path(protected.get_full_path())
+        self.addCleanup(lambda: protected_path.unlink(missing_ok=True))
+        self.assertEqual(original.content_hash, protected.content_hash)
+        self.assertNotEqual(original.file_url, protected.file_url)
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_doc(dict(doctype='File', file_name='borrow.pdf', file_url=protected.file_url,
+                is_private=1)).insert(ignore_permissions=True)
+        return original.name, alias.name, protected.name, ordinary_path, protected_path, raw
+
+    def test_privacy_change_updates_only_true_storage_aliases(self):
+        from pathlib import Path
+
+        name, alias, protected, ordinary_path, protected_path, raw = self._storage_pair()
+        original = frappe.get_doc('File', name)
+        letter_url = frappe.db.get_value('File', protected, 'file_url')
+        public_path = Path(frappe.get_site_path('public', 'files', ordinary_path.name))
+        self.addCleanup(lambda: public_path.unlink(missing_ok=True))
+        original.is_private = 0
+        original.save(ignore_permissions=True)
+        self.assertEqual(frappe.db.get_value('File', alias, 'file_url'), original.file_url)
+        self.assertEqual(frappe.db.get_value('File', alias, 'is_private'), 0)
+        self.assertEqual(frappe.db.get_value('File', protected, 'file_url'), letter_url)
+        self.assertEqual(frappe.db.get_value('File', protected, 'is_private'), 1)
+        self.assertFalse(ordinary_path.exists())
+        self.assertEqual(public_path.read_bytes(), raw)
+        self.assertEqual(protected_path.read_bytes(), raw)
+
+    def test_delete_ordinary_locator_only_after_last_real_alias(self):
+        name, alias, protected, ordinary_path, protected_path, raw = self._storage_pair()
+        letter_url = frappe.db.get_value('File', protected, 'file_url')
+        # A registered letter's attachment cannot be deleted even through
+        # the native path before the DocType hook runs.
+        with self.assertRaises(frappe.PermissionError):
+            frappe.delete_doc('File', protected, ignore_permissions=True)
+        self.assertEqual(protected_path.read_bytes(), raw)
+        frappe.delete_doc('File', name, ignore_permissions=True)
+        self.assertTrue(ordinary_path.is_file())
+        frappe.delete_doc('File', alias, ignore_permissions=True)
+        self.assertFalse(ordinary_path.exists())
+        self.assertEqual(frappe.db.get_value('File', protected, 'file_url'), letter_url)
+        self.assertEqual(protected_path.read_bytes(), raw)
+
+    def test_form_upload_with_identical_bytes_does_not_borrow_letter_locator(self):
+        import base64
+        from pathlib import Path
+
+        from asoud_erp.api.v1 import forms
+        from asoud_erp.api.v1 import secretariat_correspondence as api
+        from asoud_erp.integration_tests.legacy_access_fixture import save_legacy_form
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+        from asoud_erp.integration_tests.request_helpers import valid_pdf_bytes
+
+        raw = valid_pdf_bytes() + b'\n%' + uuid4().hex.encode()
+        encoded = base64.b64encode(raw).decode()
+        draft = self._draft()
+        detail = api.upload_attachment(self.company, draft['id'], 'protected.pdf', encoded,
+                                       uuid4().hex)['data']
+        private = frappe.get_doc('File', detail['attachments'][0]['name'])
+        private_path = Path(private.get_full_path())
+        self.addCleanup(lambda: private_path.unlink(missing_ok=True))
+
+        definition, _ = make_definition(self.company, approvals=0)
+        schema = {'kind': 'Request', 'title': 'فرم پیوست مستقل', 'workflow': definition,
+                  'sections': [{'id': 'main', 'title': 'اصلی', 'fields': [
+                      {'key': 'note', 'label': 'توضیح', 'type': 'LongText', 'workflow_key': 'reason'},
+                      {'key': 'doc', 'label': 'مدرک', 'type': 'File', 'workflow_key': 'proof'}]}]}
+        form = save_legacy_form(company=self.company, schema=schema, client_id=uuid4().hex)['data']
+        forms.transition(name=form['name'], action='publish', expected_version=1)
+        frappe.set_user(EMPLOYEE_USER)
+        frappe.defaults.set_user_default('company', self.company)
+        with self.assertRaises(frappe.PermissionError):
+            api.get_letter(self.company, draft['id'])
+        uploaded = forms.upload_file(form['name'], 'independent.pdf', encoded)['data']
+        ordinary = frappe.get_doc('File', uploaded['name'])
+        ordinary_path = Path(ordinary.get_full_path())
+        self.addCleanup(lambda: ordinary_path.unlink(missing_ok=True))
+        self.assertNotEqual(ordinary.file_url, private.file_url)
+        self.assertEqual(ordinary.content_hash, private.content_hash)
+        self.assertTrue(ordinary.is_downloadable())
+        self.assertEqual(ordinary_path.read_bytes(), raw)
+        self.assertEqual(private_path.read_bytes(), raw)
+        frappe.set_user('Administrator')
+
 
 class TestCommunicationAccess(APITestCase):
     def setUp(self):

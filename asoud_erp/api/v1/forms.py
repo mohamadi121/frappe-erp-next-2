@@ -900,7 +900,6 @@ def _validate_shift_request(schema, values, company):
 
 @frappe.whitelist(methods=['POST'])
 def upload_file(form, filename, content):
-    from frappe.utils.file_manager import save_file
     doc = load(form)
     if doc.disabled or not _register_allowed(doc, migrate_schema(json.loads(revision(doc).schema_json)), action='submit'):
         frappe.throw('دسترسی مجاز نیست.', frappe.PermissionError)
@@ -910,13 +909,18 @@ def upload_file(form, filename, content):
         data = base64.b64decode(content, validate=True)
     except ValueError:
         fail('فایل معتبر نیست.')
+    if not data:
+        fail('فایل معتبر نیست.')
     if len(data) > 10 * 1024 * 1024:
         fail('فایل بیش از حد بزرگ است.')
     suffix = filename.rsplit('.', 1)[-1].lower()
     if suffix not in {'pdf', 'jpg', 'jpeg', 'png', 'xlsx', 'csv', 'docx'}:
         fail('نوع فایل مجاز نیست.')
     filename = filename.replace('\\', '/').split('/')[-1]
-    file = save_file(filename, data, None, None, is_private=1)
+    # Preserve the caller's bytes for the File controller; the native helper
+    # would preselect an existing private locator by global content hash.
+    file = frappe.get_doc(dict(doctype='File', file_name=filename, content=data,
+                               is_private=1)).insert(ignore_permissions=True)
     return success({'name': file.name, 'label': file.file_name})
 
 

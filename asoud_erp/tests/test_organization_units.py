@@ -14,6 +14,8 @@ class Refused(Exception):
 def units(monkeypatch):
     frappe = types.ModuleType("frappe")
     frappe.throw = lambda message, *args: (_ for _ in ()).throw(Refused(message))
+    frappe.QueryTimeoutError = type("QueryTimeoutError", (Exception,), {})
+    frappe.QueryDeadlockError = type("QueryDeadlockError", (Exception,), {})
     frappe.state = {"locks": 0, "chart": [], "title": "Old title"}
 
     def sql(query, *args):
@@ -65,6 +67,30 @@ def test_moving_linked_unit_to_another_company_is_refused(units):
     units.frappe_state["chart"] = [{"code": "P", "department_id": "DEPT-1"}]
     with pytest.raises(Refused, match="غیرفعال یا به شرکت دیگر"):
         units.guard_department(unit(new_company="C2"), "on_update")
+
+
+@pytest.mark.parametrize("changes,method", [
+    ({"disabled": 1}, "validate"),
+    ({"new_company": "C2"}, "validate"),
+    ({}, "on_trash"),
+    ({}, "before_rename"),
+])
+def test_native_department_guard_does_not_wait_on_company_lock(units, monkeypatch, changes, method):
+    def busy(query, company):
+        assert query.endswith("for update nowait")
+        assert company == "C1"
+        raise units.frappe.QueryTimeoutError()
+
+    def unexpected(*args):
+        pytest.fail("Department mutation continued without the Company lock")
+
+    monkeypatch.setattr(units.frappe.db, "sql", busy)
+    monkeypatch.setattr(units, "references", unexpected)
+    with pytest.raises(Refused, match="مجدداً تلاش کنید"):
+        if method == "before_rename":
+            units.guard_rename(unit(**changes), method)
+        else:
+            units.guard_department(unit(**changes), method)
 
 
 def test_trash_of_linked_unit_is_refused_and_unlinked_trash_passes(units):

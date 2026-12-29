@@ -105,3 +105,9 @@ official number and draft/void/archive marking; no file links or history payload
 `get_export_page(company,filters,start)` returns `company,csv,next_start,total` for
 the same 30-row authorized report page. CSV cells are formula-neutralized. The app
 exports the displayed page, never an implicitly unlimited ledger dump.
+### حفاظت مسیر ذخیره پیوست
+
+- بارگذاری خصوصی نامه با محتوای واقعی و مسیر مستقل File انجام می‌شود؛ هش واقعی و نام نمایشی برای فایل بومی حفظ می‌شوند. فایل عادی با محتوای یکسان مسیر نامه را به ارث نمی‌برد. مجوزهای قبلی کماکان لازم‌اند.
+- تغییر محرمانگی فایل فقط روی نام‌های مستعار همان URL اعمال می‌شود، نه همه فایل‌های دارای هش یکسان. مسیر حفاظت‌شده مکاتبه قابل جابه‌جایی یا استفاده به‌عنوان نام مستعار عمومی نیست.
+- حذف نسخه محلی بر اساس نبود رکورد دیگر برای همان URL است. فایل جداگانه با هش یکسان سالم می‌ماند. گارد مجوز پیوست قبل از حذف فیزیکی اجرا می‌شود.
+- هنگام تغییر بومی Department، قفل Company در گارد بدون انتظار گرفته می‌شود تا ترتیب معکوس قفل‌ها باعث انتظار حلقوی نشود؛ در صورت تداخل پیام تلاش مجدد داده می‌شود.
