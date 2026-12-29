@@ -195,10 +195,12 @@ def actionable_rows(rows, user):
             if instance.get("reference_doctype") == "ASOUD Internal Communication":
                 from asoud_erp.services.directive_access import action_task_allowed, directive_for, has_execution_grant
 
+                from asoud_erp.services.directive_action_grants import task_kinds
+
                 directive = directive_for(instance)
                 if directive:
                     task = frappe.get_doc('ASOUD Workflow Task', row.name)
-                    if (has_execution_grant(user, directive.company) and action_task_allowed(
+                    if (has_execution_grant(user, directive.company) and task.directive_kind in task_kinds(user, directive.company) and action_task_allowed(
                             directive.status, directive.sender, directive.recipients, task, user)):
                         result.append(row)
                     continue

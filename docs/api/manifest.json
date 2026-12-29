@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 527,
+  "method_count": 533,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -2181,6 +2181,48 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.directives.cancel_directive": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.directives.cancel_directive",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "directive": {
+          "default": null,
+          "name": "directive",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "version": {
+          "default": null,
+          "name": "version",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.directives.close": {
       "description": null,
       "effectful": false,
@@ -2302,6 +2344,54 @@
         "company": {
           "default": null,
           "name": "company",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.directives.extend_directive": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.directives.extend_directive",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "directive": {
+          "default": null,
+          "name": "directive",
+          "required": true,
+          "type": null
+        },
+        "due_date": {
+          "default": null,
+          "name": "due_date",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "version": {
+          "default": null,
+          "name": "version",
           "required": true,
           "type": null
         }
@@ -2534,6 +2624,74 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.directives.list_recovery_directives": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.directives.list_recovery_directives",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.directives.list_recovery_managers": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.directives.list_recovery_managers",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "directive": {
+          "default": null,
+          "name": "directive",
+          "required": true,
+          "type": null
+        },
+        "page_length": {
+          "default": 50,
+          "name": "page_length",
+          "required": false,
+          "type": null
+        },
+        "query": {
+          "default": "",
+          "name": "query",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.directives.mark_directive_read": {
       "description": null,
       "effectful": false,
@@ -2584,6 +2742,79 @@
           "default": true,
           "name": "include_people",
           "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.directives.receipt_status": {
+      "description": "Read an actor's committed acknowledgement, never the saved payload or file.",
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.directives.receipt_status",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.directives.recover_directive": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.directives.recover_directive",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "directive": {
+          "default": null,
+          "name": "directive",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        },
+        "substitute": {
+          "default": null,
+          "name": "substitute",
+          "required": true,
+          "type": null
+        },
+        "version": {
+          "default": null,
+          "name": "version",
+          "required": true,
           "type": null
         }
       },

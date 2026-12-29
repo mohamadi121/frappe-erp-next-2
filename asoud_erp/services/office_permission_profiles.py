@@ -162,6 +162,7 @@ def list_profiles(company):
         'where a.company=%s group by a.managed_role', (company,), as_dict=True)}
     from asoud_erp.services.office_permission_templates import accountant_example, examples
     from asoud_erp.services.secretariat_permission_contract import profile_groups
+    from asoud_erp.services.directive_action_grants import groups as directive_groups
 
     available = catalog()
     example = accountant_example(available)
@@ -170,7 +171,8 @@ def list_profiles(company):
     return {'profiles': [{**profile_row(row), 'user_count': counts.get(row.name, 0)} for row in rows], 'catalog': available,
         'secretariat_permissions': [*profile_groups(actions.office_authority(company),
             runtime=actions.operational(company, 'secretariat.registration.read')),
-            *actions.form_groups(company, actions.office_authority(company))],
+            *actions.form_groups(company, actions.office_authority(company)),
+            *directive_groups(company, actions.office_authority(company))],
         'catalog_layout': access_catalog_layout.read(available),
         'examples': [item for item in presets if item['grants'] and not any(row.title == item['title'] for row in rows)]}
 
@@ -346,6 +348,7 @@ def get_account(company, employee, profile_operation=None, profile=None, history
     from asoud_erp.services.office_account_lifecycle import can_manage
     from asoud_erp.services.office_permission_scope import action_assignment, native_roles
     from asoud_erp.services.secretariat_permission_contract import profile_groups
+    from asoud_erp.services.directive_action_grants import groups as directive_groups
 
     live = action_assignment(doc.user_id, company) if row and doc.user_id else None
     native_live = bool(row and enabled and row.native_role == account_role(doc.user_id, company)
@@ -393,7 +396,7 @@ def get_account(company, employee, profile_operation=None, profile=None, history
         'action_permissions': specialized, 'action_permissions_invalid': action_invalid,
         'secretariat_permissions': [*profile_groups(can_edit,
             runtime=actions.operational(company, 'secretariat.registration.read')),
-            *actions.form_groups(company, can_edit)], 'permission_sources': sources}
+            *actions.form_groups(company, can_edit), *directive_groups(company, can_edit)], 'permission_sources': sources}
     try:
         history_start = int(history_start)
         if history_start < 0:

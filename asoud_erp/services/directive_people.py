@@ -4,6 +4,7 @@ import frappe
 
 from asoud_erp.services.form_execution.exit import ended_employees
 from asoud_erp.services.directive_access import has_execution_grant
+from asoud_erp.services.directive_action_grants import permits
 
 
 def page(company, *, sender, manager=None, excluded=(), query='', start=0, page_length=50):
@@ -37,7 +38,7 @@ def page(company, *, sender, manager=None, excluded=(), query='', start=0, page_
         for row in rows:
             if row.name not in ended and row.user_id not in blocked:
                 if row.user_id not in grants:
-                    grants[row.user_id] = has_execution_grant(row.user_id, company)
+                    grants[row.user_id] = has_execution_grant(row.user_id, company) and permits(row.user_id, company, 'report')
                 if not grants[row.user_id]:
                     offset += 1
                     continue

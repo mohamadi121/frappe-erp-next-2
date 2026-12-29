@@ -203,6 +203,10 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.workflow_runtime.recover_secretariat_task": "write",
     "asoud_erp.api.v1.secretariat_registers.suggest_secretariat_register_code": "read",
     # --- writes that carry no write verb (classification is independent of queue policy) ---
+    "asoud_erp.api.v1.directives.receipt_status": "read",
+    "asoud_erp.api.v1.directives.cancel_directive": "write",
+    "asoud_erp.api.v1.directives.extend_directive": "write",
+    "asoud_erp.api.v1.directives.recover_directive": "write",
     "asoud_erp.api.v1.directives.issue": "write",
     "asoud_erp.api.v1.directives.start": "write",
     "asoud_erp.api.v1.directives.report": "write",
@@ -318,6 +322,8 @@ def classify(method: str) -> str:
 _EFFECTFUL_PREFIXES: tuple[str, ...] = ("submit_", "cancel_", "void_", "approve_", "reject_", "delete_")
 _EFFECTFUL_EXACT: frozenset[str] = frozenset(
     {
+        "asoud_erp.api.v1.directives.extend_directive",
+        "asoud_erp.api.v1.directives.recover_directive",
         "asoud_erp.api.v1.calendar.save_work_holiday",
         "asoud_erp.api.v1.payroll.change_salary_record_state",
         "asoud_erp.api.v1.hr_operations.save_exit",
