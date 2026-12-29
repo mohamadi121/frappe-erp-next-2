@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 520,
+  "method_count": 527,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -4091,11 +4091,29 @@
           "required": false,
           "type": "str | None"
         },
+        "page_length": {
+          "default": 100,
+          "name": "page_length",
+          "required": false,
+          "type": null
+        },
         "search": {
           "default": null,
           "name": "search",
           "required": false,
           "type": "str | None"
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        },
+        "unlinked_only": {
+          "default": 0,
+          "name": "unlinked_only",
+          "required": false,
+          "type": null
         }
       },
       "pilot": false
@@ -7843,6 +7861,79 @@
           "name": "name",
           "required": true,
           "type": "str"
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": false,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.party.export_party_page": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.party.export_party_page",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "kind": {
+          "default": null,
+          "name": "kind",
+          "required": false,
+          "type": null
+        },
+        "page_length": {
+          "default": 30,
+          "name": "page_length",
+          "required": false,
+          "type": null
+        },
+        "review": {
+          "default": null,
+          "name": "review",
+          "required": false,
+          "type": null
+        },
+        "role": {
+          "default": null,
+          "name": "role",
+          "required": false,
+          "type": null
+        },
+        "search": {
+          "default": null,
+          "name": "search",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        },
+        "status": {
+          "default": "all",
+          "name": "status",
+          "required": false,
+          "type": null
         }
       },
       "pilot": false
@@ -7908,6 +7999,165 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.party.get_party": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.party.get_party",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.party.get_party_page": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.party.get_party_page",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": "str"
+        },
+        "kind": {
+          "default": null,
+          "name": "kind",
+          "required": false,
+          "type": null
+        },
+        "page_length": {
+          "default": 30,
+          "name": "page_length",
+          "required": false,
+          "type": null
+        },
+        "review": {
+          "default": null,
+          "name": "review",
+          "required": false,
+          "type": null
+        },
+        "role": {
+          "default": null,
+          "name": "role",
+          "required": false,
+          "type": null
+        },
+        "search": {
+          "default": null,
+          "name": "search",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        },
+        "status": {
+          "default": "active",
+          "name": "status",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.party.get_party_related": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.party.get_party_related",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "page_length": {
+          "default": 30,
+          "name": "page_length",
+          "required": false,
+          "type": null
+        },
+        "section": {
+          "default": null,
+          "name": "section",
+          "required": true,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.party.import_party_rows": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.party.import_party_rows",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "preview": {
+          "default": 1,
+          "name": "preview",
+          "required": false,
+          "type": null
+        },
+        "rows": {
+          "default": null,
+          "name": "rows",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.party.list_parties": {
       "description": null,
       "effectful": false,
@@ -7924,17 +8174,47 @@
           "required": true,
           "type": "str"
         },
+        "kind": {
+          "default": null,
+          "name": "kind",
+          "required": false,
+          "type": null
+        },
+        "page_length": {
+          "default": 30,
+          "name": "page_length",
+          "required": false,
+          "type": null
+        },
+        "review": {
+          "default": null,
+          "name": "review",
+          "required": false,
+          "type": null
+        },
         "role": {
           "default": null,
           "name": "role",
           "required": false,
-          "type": "str | None"
+          "type": null
         },
         "search": {
           "default": null,
           "name": "search",
           "required": false,
-          "type": "str | None"
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        },
+        "status": {
+          "default": "active",
+          "name": "status",
+          "required": false,
+          "type": null
         }
       },
       "pilot": false
@@ -8128,6 +8408,12 @@
           "required": false,
           "type": "str | None"
         },
+        "foreign_identifier": {
+          "default": null,
+          "name": "foreign_identifier",
+          "required": false,
+          "type": "str | None"
+        },
         "founding_date": {
           "default": null,
           "name": "founding_date",
@@ -8197,6 +8483,12 @@
         "national_id": {
           "default": null,
           "name": "national_id",
+          "required": false,
+          "type": "str | None"
+        },
+        "nationality": {
+          "default": null,
+          "name": "nationality",
           "required": false,
           "type": "str | None"
         },
@@ -8272,6 +8564,12 @@
           "required": false,
           "type": "str | None"
         },
+        "residence_country": {
+          "default": null,
+          "name": "residence_country",
+          "required": false,
+          "type": "str | None"
+        },
         "revision": {
           "default": null,
           "name": "revision",
@@ -8301,6 +8599,102 @@
           "name": "website",
           "required": false,
           "type": "str | None"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.party.save_party_related": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.party.save_party_related",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "record": {
+          "default": null,
+          "name": "record",
+          "required": false,
+          "type": null
+        },
+        "request_id": {
+          "default": null,
+          "name": "request_id",
+          "required": false,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": false,
+          "type": null
+        },
+        "section": {
+          "default": null,
+          "name": "section",
+          "required": true,
+          "type": null
+        },
+        "values": {
+          "default": null,
+          "name": "values",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.party.set_party_status": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.party.set_party_status",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "disabled": {
+          "default": null,
+          "name": "disabled",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
+          "required": true,
+          "type": null
         }
       },
       "pilot": false

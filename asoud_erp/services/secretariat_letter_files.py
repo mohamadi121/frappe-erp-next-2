@@ -60,6 +60,10 @@ def upload(company, name, filename, content_base64, key, purpose='attachment'):
             file.insert(ignore_permissions=True)
         finally:
             _creating.reset(token)
+        if (not file.is_private or not (file.file_url or '').startswith('/private/files/')
+                or frappe.db.get_value('File', {'file_url': file.file_url, 'name': ['!=', file.name]},
+                                       'name', for_update=True)):
+            frappe.throw('محل ذخیره پیوست اختصاصی و خصوصی نیست.')
         letters.event(doc, 'افزودن پیوست خصوصی')
         return doc
 

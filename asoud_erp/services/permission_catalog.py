@@ -38,7 +38,8 @@ PROTECTED_HR_DOCTYPES = frozenset({
 MODULES: dict[str, tuple[tuple[str, str], ...]] = {
     "حسابداری": (("Journal Entry", "سند حسابداری"), ("Payment Entry", "دریافت و پرداخت"), ("Account", "حساب‌ها"),
                  ("GL Entry", "دفتر کل و تراز آزمایشی")),
-    "اشخاص و شرکت‌ها": (("Customer", "مشتریان"), ("Supplier", "تأمین‌کنندگان"), ("Contact", "مخاطبان")),
+    "اشخاص و شرکت‌ها": (("Customer", "مشتریان"), ("Supplier", "تأمین‌کنندگان"), ("Contact", "مخاطبان"),
+                         ("Address", "نشانی‌های طرف‌حساب")),
     "کالا و انبار": (("Item", "کالاها"), ("Warehouse", "انبارها"), ("Stock Entry", "ورود و خروج انبار")),
     "خرید": (("Material Request", "درخواست کالا"), ("Purchase Order", "سفارش خرید"), ("Purchase Invoice", "فاکتور خرید")),
     "فروش": (("Quotation", "پیش‌فاکتور"), ("Sales Order", "سفارش فروش"), ("Sales Invoice", "فاکتور فروش")),

@@ -23,6 +23,7 @@ asoud_erp.patches.v0_22.office_insurance_scope
 asoud_erp.patches.v0_22.access_provenance
 asoud_erp.patches.v0_22.site_admin_designation
 asoud_erp.patches.v0_22.note_announcements
+asoud_erp.patches.v0_22.party_finance_scope
 asoud_erp.patches.v0_22.secretariat_correspondence
 asoud_erp.patches.v0_22.directive_discarded
 asoud_erp.patches.v0_22.calendar_reminder_settings

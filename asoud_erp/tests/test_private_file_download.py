@@ -18,9 +18,11 @@ def private_file(monkeypatch):
 
     modules = {
         "frappe": {"PermissionError": PermissionError, "local": SimpleNamespace()},
+        "frappe.utils": {"cint": lambda value: int(value or 0)},
         "frappe.core.doctype.file.file": {"File": NativeFile},
         "asoud_erp.services.communication_access": {
-            "COMMUNICATION": "Communication", "file_access": lambda *a: None, "guard_file": lambda *a: None},
+            "COMMUNICATION": "Communication", "file_access": lambda *a: None,
+            "guard_file": lambda *a: None, "related_file": lambda *a: None},
         "asoud_erp.services.directive_access": {"file_permission": lambda *a, **k: None},
         "asoud_erp.services.native_bank_reports": {"bank_report_file_denied": lambda *a: False},
         "asoud_erp.services.request_access": {
