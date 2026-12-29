@@ -60,20 +60,29 @@ def test_cartable_counts_authorized_records_before_view_filter(directives, monke
     runtime._workflow_query = lambda query: query.strip().casefold()
     monkeypatch.setitem(sys.modules, runtime.__name__, runtime)
     directives.frappe.session.user = "actor"
-    monkeypatch.setattr(directives, "nowdate", lambda: "2026-01-03")
+    monkeypatch.setattr(directives, "now_datetime", lambda: "2026-01-03 00:00:00")
+    monkeypatch.setattr(directives, "get_datetime", lambda value: str(value))
+    monkeypatch.setattr(directives, "has_execution_grant", lambda *a: True)
     monkeypatch.setattr(directives, "getdate", lambda value: str(value)[:10])
     rows = [SimpleNamespace(name=name, company="A", sender=sender, subject=name, status="Sent",
             priority="High", creation="2026-01-01", due_date="2026-01-02", workflow_instance=name)
             for name, sender in [("own", "actor"), ("received", "other"), ("hidden", "other")]]
     recipients = [SimpleNamespace(parent=name, user=user, recipient_type="To", directive_state="Pending")
                   for name, user in [("own", "other"), ("received", "actor"), ("hidden", "other")]]
-    monkeypatch.setattr(directives.frappe, "get_list", lambda *a, **k: rows, raising=False)
+    import asoud_erp.services.directive_access as access
+
+    monkeypatch.setattr(access, 'communication_query', lambda *a, **k: '1=1')
+    monkeypatch.setattr(directives.frappe, 'db', SimpleNamespace(sql=lambda *a, **k: rows), raising=False)
 
     def get_all(doctype, **kwargs):
         if doctype == "ASOUD Communication Recipient":
             return recipients
         if doctype == "ASOUD Workflow Task":
-            return [SimpleNamespace(workflow_instance="received", status="Open")]
+            if kwargs.get('pluck'):
+                return []
+            return [SimpleNamespace(workflow_instance=name, status="Open", assigned_to=user,
+                directive_kind='Report', due_on='2026-01-02 23:59:59')
+                for name, user in [('received', 'actor'), ('own', 'other')]]
         return []
 
     monkeypatch.setattr(directives.frappe, "get_all", get_all, raising=False)
@@ -82,3 +91,10 @@ def test_cartable_counts_authorized_records_before_view_filter(directives, monke
     assert counts == {"open": 2, "action": 1, "overdue": 2}
     selected, _ = directives._cartable_directives(["A"], view="drafts")
     assert selected == []
+    selected, _ = directives._cartable_directives(["A"], directive_state='Pending')
+    assert {row.name for row in selected} == {'own', 'received'}
+    selected, _ = directives._cartable_directives(["A"], directive_state='Returned')
+    assert selected == []
+    monkeypatch.setattr(directives, 'has_execution_grant', lambda *a: False)
+    selected, counts = directives._cartable_directives(["A"], view='mine')
+    assert selected == [] and counts['action'] == 0

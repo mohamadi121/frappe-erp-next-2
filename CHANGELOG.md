@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Directives: enforce active office execution grants and issuer-only native raw records, use server task-state deadlines/counts, keep writes online with legacy receipt-only replay, recover/retire private staged attachments, expose executor timestamps and return reasons, and separate mixed cartable results. No ERPNext core or schema changes; paired Flutter deployment required. Tests authored, not executed.
+
 - CI: complete the isolated private-file download fixture with the storage controller's `cint` and `related_file` imports. Existing download assertions are unchanged; no deployment migration or local test run.
 
 - Secretariat: distinguish directive attachments from correspondence storage when binding execution-report files to workflow tasks; retain protection for reserved paths and correspondence aliases. Correct CI import ordering. No local tests were run.

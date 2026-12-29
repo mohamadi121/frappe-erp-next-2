@@ -202,13 +202,17 @@ def test_cancel_methods_are_replayable(monkeypatch):
     assert calls == [{"name": "INV-1"}]
 
 
-def test_directive_actions_are_accepted_as_queued_mutations(monkeypatch):
-    # Regression: the app queues issue/report/review/transfer/close/start; the allow-list only knew
-    # verb prefixes with an underscore, so the server answered METHOD_NOT_ALLOWED and a directive stayed a draft.
+def test_directive_writes_never_enter_the_shared_outbox(monkeypatch):
     sync = _load_module(monkeypatch)
-    for action in ("issue", "start", "report", "review", "transfer", "close"):
-        assert sync._is_mutation(f"asoud_erp.api.v1.directives.{action}")
-    assert sync._is_mutation("asoud_erp.api.v1.directives.save_draft")
+    for action in ("issue", "start", "report", "review", "transfer", "close", "save_draft",
+                   "upload_attachment", "discard_staged_attachment"):
+        assert not sync._is_mutation(f"asoud_erp.api.v1.directives.{action}")
+    # Older queued requests may only look up a completed receipt. No new target
+    # invocation or generic API Request insert is permitted.
+    sync.frappe.db = types.SimpleNamespace(get_value=lambda *a, **k: None)
+    sync.frappe.local = types.SimpleNamespace()
+    result = sync.execute_mutation('legacy-directive-key', 'asoud_erp.api.v1.directives.issue', {})
+    assert result['error']['code'] == 'METHOD_NOT_ALLOWED'
     assert not sync._is_mutation("asoud_erp.api.v1.directives.options")
     assert not sync._is_mutation("asoud_erp.api.v1.other.issue")
 

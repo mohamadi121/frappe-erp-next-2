@@ -265,6 +265,72 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
         frappe.set_user(EMPLOYEE_USER)
         self.assertTrue(directives.history(self.company, name)['data']['items'])
 
+    def test_recipient_reads_only_the_projected_directive(self):
+        name = self._issue([EMPLOYEE_USER, EXECUTOR2_USER], EXECUTOR2_USER)
+        frappe.set_user(EMPLOYEE_USER)
+        data = directives.get_directive(self.company, name)['data']
+        self.assertEqual([row['person']['id'] for row in data['executors']], [EMPLOYEE_USER])
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_doc(COMMUNICATION, name).check_permission('read')
+        self.assertNotIn(name, frappe.get_list(COMMUNICATION, filters={'name': name}, pluck='name'))
+        self.assertIn(name, [row['id'] for row in directives.list_directives(self.company)['data']['items']])
+        instance = self._instance(name)
+        summary = workflow_runtime.get_workflow_instance(instance)['data']
+        self.assertNotIn(EXECUTOR2_USER, summary['current_assignees'])
+        task = self._report_task(name, EMPLOYEE_USER)
+        self.assertIn(task, [row['name'] for row in workflow_runtime.list_my_workflow_tasks(paged=1)['data']['items']])
+        mixed = workflow_runtime.list_my_workflow_tasks(paged=1, view='all', cartable_counts=1)['data']['items']
+        self.assertNotIn(task, [row['name'] for row in mixed])
+
+    def test_candidate_requires_native_write_in_both_lists_and_at_issue(self):
+        from asoud_erp.services.office_permission_scope import has_grant
+
+        frappe.set_user(APPROVER_USER)
+        draft = directives.save_draft(self.company, self._payload([EMPLOYEE_USER], EMPLOYEE_USER), _key('draft'))['data']
+        def scoped_grant(user, company, doctype, action, *args, **kwargs):
+            if user == EMPLOYEE_USER and doctype == COMMUNICATION and action == 'write':
+                return False
+            return has_grant(user, company, doctype, action, *args, **kwargs)
+        with patch('asoud_erp.services.office_permission_scope.has_grant', side_effect=scoped_grant):
+            self.assertNotIn(EMPLOYEE_USER, [p['id'] for p in directives.options(self.company)['data']['people']])
+            self.assertNotIn(EMPLOYEE_USER, [p['id'] for p in directives.list_directive_people(self.company)['data']['items']])
+            with self.assertRaises(frappe.PermissionError):
+                directives.issue(self.company, draft['id'], _key('issue'), version=draft['version'])
+        self.assertFalse(self._instance(draft['id']))
+
+    def test_unknown_review_decision_does_not_return_or_approve_report(self):
+        name = self._issue([EMPLOYEE_USER], EMPLOYEE_USER)
+        frappe.set_user(EMPLOYEE_USER)
+        directives.report(self.company, name, {'body': FINAL_BODY, 'done_date': str(nowdate())}, _key('report'))
+        frappe.set_user(APPROVER_USER)
+        report = directives.reports(self.company, name)['data']['items'][0]
+        with self.assertRaises(frappe.ValidationError):
+            directives.review(self.company, name, report['id'], 'unknown', 'reason', _key('review'))
+        self.assertEqual(directives.reports(self.company, name)['data']['items'][0]['status'], 'Awaiting Review')
+
+    def test_staged_file_capacity_recovery_and_logical_discard(self):
+        frappe.set_user(APPROVER_USER)
+        frappe.defaults.set_user_default('company', self.company, user=APPROVER_USER)
+        draft = directives.save_draft(self.company, self._payload([EMPLOYEE_USER], EMPLOYEE_USER), _key('draft'))['data']
+        image = base64.b64encode(base64.b64decode(b'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==') + uuid.uuid4().bytes).decode()
+        policy = dict(directives._policy(), max_count=1)
+        with patch.object(directives, '_policy', return_value=policy):
+            first = directives.upload_attachment(self.company, draft['id'], 'first.png', image, _key('upload'))['data']['id']
+            with self.assertRaises(frappe.ValidationError):
+                directives.upload_attachment(self.company, draft['id'], 'second.png', image, _key('upload'))
+            self.assertEqual([f['id'] for f in directives.get_directive(self.company, draft['id'])['data']['staged_attachments']], [first])
+            key = _key('discard-file')
+            directives.discard_staged_attachment(self.company, draft['id'], first, key)
+            directives.discard_staged_attachment(self.company, draft['id'], first, key)
+            self.assertTrue(frappe.db.exists('File', first))
+            self.assertEqual(frappe.db.get_value('File', first, 'attached_to_field'), 'directive_retired')
+            second = directives.upload_attachment(self.company, draft['id'], 'second.png', image, _key('upload'))['data']['id']
+            self.assertNotEqual(frappe.db.get_value('File', first, 'file_url'), frappe.db.get_value('File', second, 'file_url'))
+            payload = dict(self._payload([EMPLOYEE_USER], EMPLOYEE_USER), id=draft['id'], version=draft['version'], attachment_ids=[second])
+            directives.save_draft(self.company, payload, _key('bind'))
+            with self.assertRaises(frappe.PermissionError):
+                directives.discard_staged_attachment(self.company, draft['id'], second, _key('discard-bound'))
+
     def test_issue_requires_the_saved_revision_before_creating_runtime(self):
         frappe.set_user(APPROVER_USER)
         payload = self._payload([EMPLOYEE_USER], EMPLOYEE_USER)
@@ -483,7 +549,13 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
         key = _key("sync")
         method = "asoud_erp.api.v1.directives.start"
         frappe.defaults.set_user_default("company", self.company, user=EMPLOYEE_USER)
-        self.assertTrue(sync.execute_mutation(key, method, values)["ok"])
+        self.assertEqual(sync.execute_mutation(key, method, values)["error"]["code"], "METHOD_NOT_ALLOWED")
+        result = directives.start(**values)
+        self.assertTrue(result["ok"])
+        # Seed the shape of an already-completed pre-upgrade outbox receipt.
+        frappe.get_doc({"doctype": "ASOUD API Request", "request_key": key, "owner": EMPLOYEE_USER,
+            "method": method, "payload_hash": sync._fingerprint(method, values), "status": "Completed",
+            "response_json": frappe.as_json(result)}).insert(ignore_permissions=True)
         instance = self._instance(directive_id)
         counts = {"workflow_instance": instance, "action": "شروع کار"}
         count = frappe.db.count("ASOUD Workflow Activity", counts)

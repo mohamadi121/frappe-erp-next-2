@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 526,
+  "method_count": 527,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -2247,6 +2247,42 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.directives.discard_staged_attachment": {
+      "description": "Retire only the actor's unused staging record; never delete a stored blob.",
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.directives.discard_staged_attachment",
+      "parameters": {
+        "attachment": {
+          "default": null,
+          "name": "attachment",
+          "required": true,
+          "type": null
+        },
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "directive": {
+          "default": null,
+          "name": "directive",
+          "required": true,
+          "type": null
+        },
+        "request_key": {
+          "default": null,
+          "name": "request_key",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.directives.download_attachment": {
       "description": null,
       "effectful": false,
@@ -2444,6 +2480,12 @@
         "cursor": {
           "default": null,
           "name": "cursor",
+          "required": false,
+          "type": null
+        },
+        "directive_state": {
+          "default": null,
+          "name": "directive_state",
           "required": false,
           "type": null
         },

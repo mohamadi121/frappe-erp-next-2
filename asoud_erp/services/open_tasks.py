@@ -192,15 +192,18 @@ def actionable_rows(rows, user):
                         and (followup_of(task.draft_json) or hr_review_of(task.draft_json))):
                     result.append(row)
                 continue
-            if instance.current_stage != row.workflow_stage:
-                # Directives own parallel Report/Review/Close tasks, without a
-                # single current_stage. Their native record guard still applies.
-                if instance.reference_doctype != "ASOUD Internal Communication":
-                    continue
-                from asoud_erp.services.directive_access import directive_for
+            if instance.get("reference_doctype") == "ASOUD Internal Communication":
+                from asoud_erp.services.directive_access import action_task_allowed, directive_for, has_execution_grant
 
-                if not directive_for(instance):
+                directive = directive_for(instance)
+                if directive:
+                    task = frappe.get_doc('ASOUD Workflow Task', row.name)
+                    if (has_execution_grant(user, directive.company) and action_task_allowed(
+                            directive.status, directive.sender, directive.recipients, task, user)):
+                        result.append(row)
                     continue
+            if instance.current_stage != row.workflow_stage:
+                continue
         # A task with no stage (e.g. an instance-less task) has no stage to resolve,
         # so the current rules apply and it is kept.
         if not row.workflow_stage:

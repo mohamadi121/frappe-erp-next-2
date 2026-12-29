@@ -12,10 +12,9 @@ methods and must not be conflated:
   the AST test (``test_every_whitelisted_method_is_classified``) and the future
   Flutter read-only set consume.
 * ``is_queued_mutation(method)`` — whether ``sync.execute_mutation`` accepts the
-  method into the offline outbox. This reproduces the previous ``sync.py``
-  allow-list *exactly*, so routing behaviour does not change (except the F-1
-  ``void_native_document`` / ``reissue_native_document`` fix, which is now an
-  explicit entry here).
+  method into the offline outbox. The previous ``sync.py`` allow-list is retained except for explicitly
+  online-only operations, including directives. Old directive receipts may be
+  recovered through sync without executing a new queued mutation.
 
 The known mismatch: ``hr.save_report`` is a write (``save_`` prefix, queued by sync)
 but the Flutter client still treats it as read-only (``_report`` suffix). It is
@@ -56,11 +55,10 @@ WRITE_PREFIXES: tuple[str, ...] = (
 )
 
 # Writes whose name carries no write verb and that the offline outbox must queue.
-# These are the exact names the old ``sync._MUTATION_METHODS`` accepted.
+# Exact writes still allowed in the shared queue.
 QUEUED_EXACT: frozenset[str] = frozenset(
-    [f"asoud_erp.api.v1.directives.{action}" for action in ("issue", "start", "report", "review", "transfer", "close")]
     # The app queues the active-office choice; `set_` is not a general write verb.
-    + ["asoud_erp.api.v1.setup.set_default_office"]
+    ["asoud_erp.api.v1.setup.set_default_office"]
     # F-1: the app queues void/reissue of an executed native document; neither verb
     # carries a write prefix, so both are listed by exact name.
     + ["asoud_erp.api.v1.workflow_request.void_native_document",
@@ -107,10 +105,11 @@ DOSSIER_ONLINE_ONLY = frozenset({
 def is_queued_mutation(method: str) -> bool:
     """Whether ``sync.execute_mutation`` accepts ``method`` into the offline outbox.
 
-    This is the exact behaviour of the previous ``sync._is_mutation``: a write-verb
-    prefix, or one of the exact names in :data:`QUEUED_EXACT`.
+    A write-verb prefix or an exact name in :data:`QUEUED_EXACT` is accepted
+    unless explicitly online-only.
     """
-    if method.startswith(('asoud_erp.api.v1.hr_operations.', 'asoud_erp.api.v1.secretariat_correspondence.')):
+    if method.startswith(('asoud_erp.api.v1.hr_operations.', 'asoud_erp.api.v1.secretariat_correspondence.',
+                          'asoud_erp.api.v1.directives.')):
         return False
     if method.startswith(tuple('asoud_erp.api.v1.' + module + '.' for module in
                                ('access_profiles', 'role_management', 'role_access', 'user_access'))):
@@ -203,7 +202,7 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.secretariat_members.reactivate_membership": "write",
     "asoud_erp.api.v1.workflow_runtime.recover_secretariat_task": "write",
     "asoud_erp.api.v1.secretariat_registers.suggest_secretariat_register_code": "read",
-    # --- writes that carry no write verb (queued by the offline outbox) ---
+    # --- writes that carry no write verb (classification is independent of queue policy) ---
     "asoud_erp.api.v1.directives.issue": "write",
     "asoud_erp.api.v1.directives.start": "write",
     "asoud_erp.api.v1.directives.report": "write",
@@ -211,6 +210,7 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.directives.transfer": "write",
     "asoud_erp.api.v1.directives.close": "write",
     "asoud_erp.api.v1.directives.discard_directive_draft": "write",
+    "asoud_erp.api.v1.directives.discard_staged_attachment": "write",
     "asoud_erp.api.v1.setup.set_default_office": "write",
     "asoud_erp.api.v1.workflow_request.void_native_document": "write",
     "asoud_erp.api.v1.workflow_request.reissue_native_document": "write",
