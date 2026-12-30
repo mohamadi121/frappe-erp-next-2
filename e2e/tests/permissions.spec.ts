@@ -75,6 +75,14 @@ test('office profiles copy explicitly and enforce native direct-link boundaries 
   const outsider = await api.login('employee');
   const guest = await api.anonymous();
   const prefix = 'asoud_erp.api.v1.access_profiles.';
+  const listing = await admin.read<{admin_profile: unknown; departments: unknown[]}>(prefix + 'list_profiles', {
+    company: state.company,
+  });
+  expect(listing.admin_profile).toBeNull(); // office delegation never elects a site administrator
+  expect(Array.isArray(listing.departments)).toBe(true);
+  expect((await admin.post(prefix + 'delete_profile', {
+    company: state.company, name: '__site_admin__', modified: 'invalid',
+  })).status).toBe(403);
   const profile = await admin.mutate<{name: string; modified: string}>(prefix + 'save_profile', {
     company: state.company, title: `E2E Profile ${RUN_ID}`, grants: {'Journal Entry': ['read']},
   });
@@ -111,9 +119,18 @@ test('office profiles copy explicitly and enforce native direct-link boundaries 
     expect(response.status, errorText(response)).toBe(417);
     expect(errorText(response)).toContain('Data Import is not allowed');
   }
+  expect((await admin.post(prefix + 'save_account_access', {
+    company: state.company, employee: fixture.employee, token: fixture.token, profile: profile.name, grants: {},
+  })).status).toBe(417);
+  const preview = await admin.read<{profile_revision: string; proposed_grants: Record<string, string[]>}>(
+    prefix + 'get_account', {
+      company: state.company, employee: fixture.employee, profile_operation: 'apply', profile: profile.name,
+    });
+  expect(preview.profile_revision).toBe(profile.modified);
   await admin.mutate(prefix + 'save_account_access', {
     company: state.company, employee: fixture.employee, token: fixture.token,
-    profile: profile.name, grants: {'Journal Entry': ['read']},
+    profile: profile.name, grants: preview.proposed_grants,
+    profile_operation: 'apply', profile_revision: preview.profile_revision,
   });
   const account = await admin.read<{grants: Record<string, string[]>; action_permissions: string[]}>(prefix + 'get_account', {
     company: state.company, employee: fixture.employee,

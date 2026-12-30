@@ -43,8 +43,9 @@ class TestActionPermissionRace(FrappeTestCase):
         employee = 'EMP-' + tag
         role = access.account_role(user, office)
         assignment = 'ASSIGN-' + tag
-        form = uuid4().hex
-        actions = (f'form.{form}.read', f'form.{form}.submit')
+        # Two individually valid choices. A bare submit now requires read.
+        forms = (uuid4().hex, uuid4().hex)
+        actions = tuple(f'form.{form}.read' for form in forms)
         made = []
 
         def row(doctype, name, **values):
@@ -56,10 +57,11 @@ class TestActionPermissionRace(FrappeTestCase):
             return doc
 
         try:
-            row('ASOUD Form', form, company=office, kind='Request', title=tag,
-                explicit_access=1, active_revision=form + '-revision', disabled=0)
-            row('ASOUD Form Revision', form + '-revision', form=form, version=1,
-                schema_json='{}', published_by='Administrator')
+            for index, form in enumerate(forms):
+                row('ASOUD Form', form, company=office, kind='Request', title=f'{tag}-{index}',
+                    explicit_access=1, active_revision=form + '-revision', disabled=0)
+                row('ASOUD Form Revision', form + '-revision', form=form, version=1,
+                    schema_json='{}', published_by='Administrator')
             if office_state is None:
                 row('ASOUD Company Setup', office, company=office, office_saved=1)
             else:

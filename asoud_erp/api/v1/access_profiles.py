@@ -65,8 +65,8 @@ def delete_profile(company, name, modified):
 
 
 @frappe.whitelist()
-def list_accounts(company, start=0, page_length=50, search='', status='', profile=None, kind='personnel'):
-    return success(service.list_accounts(company, start, page_length, search, status, profile, kind))
+def list_accounts(company, start=0, page_length=50, search='', status='', profile=None, kind='personnel', department=None):
+    return success(service.list_accounts(company, start, page_length, search, status, profile, kind, department))
 
 
 @frappe.whitelist()
@@ -83,15 +83,21 @@ def change_account_state(company, employee, action, reason):
 
 @frappe.whitelist(methods=['POST'])
 def create_account(company, employee, contact=None, method='email', invite=0, delivery=None,
-                   username=None, channels=None, profile=None, grants=None, profile_revision=None, existing_user=None):
+                   username=None, channels=None, profile=None, grants=None, profile_revision=None, existing_user=None,
+                   action_permissions=OMITTED, adoption_token=None):
+    if adoption_token is not None:
+        _strict_request({'company', 'employee', 'adoption_token'})
+        return success(service.adopt_account(company, employee, adoption_token))
     if existing_user is not None:
         _strict_request({'company', 'employee', 'existing_user'})
         return success(service.link_account(company, employee, existing_user))
-    if all(value is None for value in (username, channels, profile, grants, profile_revision)):
+    if action_permissions is OMITTED and all(value is None for value in (username, channels, profile, grants, profile_revision)):
         return success(service.create_account(company, employee, contact, method, bool(frappe.utils.cint(invite)), delivery))
-    _strict_request({'company', 'employee', 'username', 'channels', 'profile', 'grants', 'profile_revision'})
+    _strict_request({'company', 'employee', 'username', 'channels', 'profile', 'grants', 'profile_revision',
+                     'action_permissions'})
     return success(service.create_account(
         company, employee, username=username, channels=frappe.parse_json(channels),
+        action_permissions=frappe.parse_json(action_permissions) if action_permissions is not OMITTED else OMITTED,
         profile=profile, grants=frappe.parse_json(grants), profile_revision=profile_revision))
 
 

@@ -48,6 +48,18 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.access_profiles.create_account",
       "parameters": {
+        "action_permissions": {
+          "default": null,
+          "name": "action_permissions",
+          "required": false,
+          "type": null
+        },
+        "adoption_token": {
+          "default": null,
+          "name": "adoption_token",
+          "required": false,
+          "type": null
+        },
         "channels": {
           "default": null,
           "name": "channels",
@@ -296,6 +308,12 @@
           "default": null,
           "name": "company",
           "required": true,
+          "type": null
+        },
+        "department": {
+          "default": null,
+          "name": "department",
+          "required": false,
           "type": null
         },
         "kind": {

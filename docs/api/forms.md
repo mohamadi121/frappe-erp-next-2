@@ -3,9 +3,11 @@
 `asoud_erp.api.v1.forms` manages company-scoped, versioned presentation forms. It
 does not replace ERPNext documents or validation.
 
-Designers (`System Manager`, `HR Manager`, `Accounts Manager`, or `Purchase
-Manager`) use `save_form`, `get_validation`, `get_options`, `get_history`, and
-`transition`. Only a System Manager may publish, enable, or disable a form.
+Managed accounts need `forms.design` to design drafts, `forms.publish` to
+publish and `forms.lifecycle` to enable or disable a form. For accounts still
+using roles, `System Manager`, `HR Manager`, `Accounts Manager` and `Purchase
+Manager` can design drafts. `System Manager` retains publishing and lifecycle
+permissions in this mode.
 Every call takes or resolves the form's company and checks company access.
 
 Management rows for specialized HR document templates carry `template_family`
@@ -16,6 +18,27 @@ Generic `save_form`, `transition`, and `copy_form` reject specialized targets
 with «این قالب تخصصی منابع انسانی است؛ از طراح اختصاصی سند استفاده کنید.»
 The two specialty module identifiers are reserved, not public schema targets.
 Ordinary HR forms using module `HR` keep the existing schema and lifecycle.
+
+### Specialty templates in Excel
+
+The existing `asoud_erp.api.v1.form_excel` endpoints require the active office
+and form design permission. `get_catalog(company, start)` lists only authorized
+templates. `get_template(company, include_hr=1)` downloads the supported subset
+for this account. `export_workbook(company, selections, basis)`,
+`preview_workbook(company, content)` and
+`commit_workbook(company, content, confirmation)` check every selected or
+imported template again. A forbidden template rejects the batch. With no
+eligible template, requesting the HR workbook returns a permission error.
+
+| Template | Additional design permission |
+|---|---|
+| Contract, extension and addendum | `hr.contract.design` |
+| Employment certificate | `hr.certificate.design` |
+| Introduction letter | `hr.introduction.design` |
+| Salary change order | `salary.orders.design` |
+
+The dedicated hiring order editor remains outside the workbook format.
+Legacy accounts retain the HR Manager and System Manager role checks.
 
 ## Request submission workflow selection
 

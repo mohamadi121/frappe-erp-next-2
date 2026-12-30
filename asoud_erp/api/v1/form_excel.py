@@ -11,12 +11,17 @@ import frappe
 
 from asoud_erp.api.v1 import forms
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services import form_excel_origin as origin
 from asoud_erp.services import form_excel_workbook as codec
 from asoud_erp.services import form_schema
-from asoud_erp.services.erp_documents import has_roles, require_roles
-from asoud_erp.services.hr_template_identity import template_family
-from asoud_erp.services.office_permission_scope import managed, native_roles
+from asoud_erp.services.hr_template_identity import (
+    NAME_PREFIXES,
+    SPECIALTY_MODULES,
+    design_permission,
+    template_family,
+    template_name,
+)
 from asoud_erp.services.request_access import require_company
 from asoud_erp.services.secretariat_routing import office_matches
 
@@ -26,7 +31,7 @@ _PAGE = 30
 
 
 def _role_here(user, company):
-    return user == "Administrator" or not managed(user) or bool(set(native_roles(user, company)).intersection(forms.DESIGNERS))
+    return user == frappe.session.user and business.allowed(company, 'forms.design')
 
 
 def available_for_catalog(company):
@@ -39,7 +44,7 @@ def available_for_catalog(company):
 
 def _scope(company, *, lock=False):
     user = frappe.session.user
-    require_roles(forms.DESIGNERS)
+    business.require(company, 'forms.design')
     require_company(company)
     if not _role_here(user, company):
         frappe.throw("در این دفتر مجوز مدیریت فرم‌ها را ندارید.", frappe.PermissionError)
@@ -108,13 +113,19 @@ def get_catalog(company, start=0, mode=None):
         return catalog(company, start)
     _scope(company)
     # Selector authorizes each candidate explicitly; never rely on selected IDs on export.
-    matches = frappe.get_all(_FORM, filters={"company": company, "kind": ["in", codec.GENERAL_KINDS]},
+    permitted = _hr_families(company)
+    filters = {"company": company, "kind": ["in", codec.GENERAL_KINDS]}
+    excluded = [template_name(family, company) for family in NAME_PREFIXES if family not in permitted]
+    if excluded:
+        filters["name"] = ["not in", excluded]
+    filters["module_key"] = ["not in", [module for module, family in SPECIALTY_MODULES.items()
+                                       if family not in permitted]]
+    matches = frappe.get_all(_FORM, filters=filters,
                              fields=["name", "title", "kind", "draft_version", "active_revision", "module_key"],
                              order_by="name asc", limit_start=_page(start), limit_page_length=_PAGE + 1)
     rows = [{"name": r.name, "title": r.title, "kind": r.kind, "draft_version": r.draft_version,
              "published": bool(r.active_revision)} for r in matches[:_PAGE]
-            if not template_family(company, r.name, r.module_key) or (
-                template_family(company, r.name, r.module_key) in codec.HR_FAMILIES and _hr_allowed(company))]
+            if template_family(company, r.name, r.module_key) in permitted | {None}]
     return success({"items": rows, "has_more": len(matches) > _PAGE})
 
 
@@ -128,7 +139,9 @@ def get_template(company, include_hr=0, mode=None):
     ticket = origin.issue_origin(_key(), site=_site(), company=company, purpose="template", sources=[])
     payload = []
     if str(include_hr) == '1':
-        require_roles(('System Manager', 'HR Manager'), company)
+        permitted = _hr_families(company)
+        if not permitted:
+            frappe.throw('مجوز طراحی هیچ‌یک از قالب‌های اکسل منابع انسانی را در این دفتر ندارید.', frappe.PermissionError)
         from asoud_erp.services import employment_certificates, personnel_introduction_letters
         from asoud_erp.services.employment_contract import (
             DEFAULT_CLAUSES,
@@ -141,7 +154,7 @@ def get_template(company, include_hr=0, mode=None):
                      ('certificate', employment_certificates.validate_template(employment_certificates.DEFAULT_TEMPLATE), 'قالب گواهی اشتغال'),
                      ('introduction', personnel_introduction_letters.validate_template(personnel_introduction_letters.DEFAULT_TEMPLATE), 'قالب معرفی‌نامه')]
         payload = [{'ref': family, 'schema': codec.encode_hr_template(family, template, title,
-                    _hr_version(company, family))} for family, template, title in templates]
+                    _hr_version(company, family))} for family, template, title in templates if family in permitted]
     return _download("ASOUD-Form-Template.xlsx", forms=payload, kind="template", ticket=ticket)
 
 
@@ -166,8 +179,8 @@ def export_workbook(company, selections, basis="draft", mode=None):
                                          "kind": ["in", codec.GENERAL_KINDS]},
                           fields=["name", "title", "kind", "module_key", "draft_json", "draft_version", "active_revision"],
                           limit_page_length=len(selections))
-    by_name = {r.name: r for r in rows if not template_family(company, r.name, r.module_key) or (
-        template_family(company, r.name, r.module_key) in codec.HR_FAMILIES and _hr_allowed(company))}
+    permitted = _hr_families(company)
+    by_name = {r.name: r for r in rows if template_family(company, r.name, r.module_key) in permitted | {None}}
     if set(by_name) != set(selections):
         frappe.throw("یک یا چند فرم در این دفتر قابل دریافت نیست.", frappe.PermissionError)
     published = {}
@@ -396,13 +409,13 @@ def list_history(company, start=0, mode=None):
                     "has_more": len(receipts) > _PAGE})
 
 
-def _hr_allowed(company):
-    return has_roles(('System Manager', 'HR Manager'), company)
+def _hr_families(company):
+    """Resolve each supported permission once per request, independently of page size."""
+    return {family for family in codec.HR_FAMILIES if business.allowed(company, design_permission(family))}
 
 
 def _hr_name(company, family):
     from asoud_erp.api.v1 import salary_change_orders
-    from asoud_erp.services.hr_template_identity import template_name
     return (template_name(family, company) if family != 'salary'
             else salary_change_orders._template_form_name(company))
 
@@ -413,8 +426,8 @@ def _hr_version(company, family):
 
 
 def _hr_validate(company, schema, *, check_version=True):
-    require_roles(('System Manager', 'HR Manager'), company)
     family, template, version = codec.decode_hr_template(schema)
+    business.require(company, design_permission(family))
     if check_version and _hr_version(company, family) != version:
         forms.fail('نسخهٔ قالب تخصصی تغییر کرده است؛ اکسل را دوباره از همین دفتر دریافت کنید.')
     if family == 'contract':

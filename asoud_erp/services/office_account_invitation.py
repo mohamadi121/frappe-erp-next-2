@@ -55,11 +55,12 @@ def _send_email(recipient, body):
 
 
 def issue(company, employee, channels):
-    from asoud_erp.services.office_permission_profiles import assignment, registered_contact
+    from asoud_erp.services.office_permission_profiles import _check_target, assignment, registered_contact
 
     _, row = assignment(company, employee)
     state = account_state.ensure(row.user, lock=True)
     user = frappe.get_doc('User', row.user, for_update=True)
+    _check_target(user.name)
     doc = frappe.db.get_value('Employee', {'name': employee, 'company': company,
                                           'user_id': row.user, 'status': 'Active'},
                               ['cell_number', 'personal_email', 'company_email'],

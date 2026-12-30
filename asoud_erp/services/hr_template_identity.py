@@ -10,6 +10,15 @@ NAME_PREFIXES = {
 SPECIALTY_MODULES = {"hiring_order": "hiring", "salary_change_order": "salary"}
 
 
+def design_permission(family):
+    """Map only registered HR template families to their design action."""
+    if family == "salary":
+        return "salary.orders.design"
+    if isinstance(family, str) and (family in NAME_PREFIXES or family == "hiring"):
+        return f"hr.{family}.design"
+    return None
+
+
 def template_name(family, company):
     return hashlib.sha256(f"{NAME_PREFIXES[family]}:{company}".encode()).hexdigest()[:32]
 

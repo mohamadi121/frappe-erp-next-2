@@ -5,6 +5,63 @@ ACCOUNTANT_DAILY = frozenset({'Journal Entry', 'Payment Entry', 'Purchase Order'
 ACCOUNTANT_MASTERS = frozenset({'Account', 'Fiscal Year'})
 
 
+def administrator_matrix(catalog, groups):
+    """Derive the read-only view from exactly the available permission descriptors."""
+    grants = {row['doctype']: list(row['actions']) for row in catalog if row['actions'] and not row.get('inactive')}
+    for row in catalog:
+        if row.get('inactive'):
+            continue
+        for detail in row.get('details', ()):
+            if detail['actions']:
+                grants[f"{row['doctype']}::{detail['level']}"] = list(detail['actions'])
+    keys = sorted({key for group in groups for item in group['permissions']
+                   if item.get('operational') for key in item['action_keys']})
+    return grants, keys
+
+
+def inconsistent_copy(profile, source):
+    # An old but correctly attributed snapshot is NOT a broken link.
+    if profile:
+        return source['profile'] != profile or not source['revision']
+    return bool(source['profile'] or source['revision'] or any(source['copied'].values()) or source['copied_actions'])
+
+
+def missing_dependency(groups, old_grants, before, grants, after):
+    """Allow unchanged historical grants, but don't add or create broken dependencies."""
+    old, chosen = set(before), set(after)
+    for group in groups:
+        for row in group['permissions']:
+            active = chosen.intersection(row['action_keys'])
+            if not active or not row.get('operational'):
+                continue
+            added = bool(active - old)
+            for requirement in row.get('requires', ()):
+                if requirement not in chosen and (added or requirement in old):
+                    return True
+            for doc, required in row.get('requires_grants', {}).items():
+                missing = set(required).difference(grants.get(doc, ()))
+                if missing and (added or missing.intersection(old_grants.get(doc, ()))):
+                    return True
+    return False
+
+
+def effective_actions(groups, native, selected):
+    """Keep live rights with all prerequisites, independent of display order."""
+    rows = {key: item for group in groups for item in group['permissions']
+            if item.get('operational') for key in item['action_keys']}
+    pending = set(selected) & rows.keys()
+    usable = set()
+    while pending:
+        ready = {key for key in pending if usable.issuperset(rows[key].get('requires', ()))
+                 and all(set(values) <= set(native.get(document, ()))
+                         for document, values in rows[key].get('requires_grants', {}).items())}
+        if not ready:
+            break
+        usable.update(ready)
+        pending.difference_update(ready)
+    return sorted(usable)
+
+
 def merge_grants(*maps):
     result = {}
     for grants in maps:

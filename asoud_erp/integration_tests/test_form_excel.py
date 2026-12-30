@@ -163,6 +163,33 @@ class TestFormExcel(FrappeTestCase):
         self.assertEqual(frappe.db.get_value("ASOUD Form Revision", after.active_revision, "schema_json"), revision)
 
 
+    def test_salary_designer_cannot_preview_or_export_another_hr_family(self):
+        from asoud_erp.services import office_permission_profiles as access
+
+        office = frappe.new_doc('ASOUD Company Setup')
+        office.company, office.office_saved = self.office, 1
+        office.save(ignore_permissions=True)
+        all_templates = form_excel.get_template(self.office, include_hr=1)['data']['content']
+        preview = form_excel.preview_workbook(self.office, all_templates)['data']
+        saved = form_excel.commit_workbook(self.office, all_templates, preview['confirmation'])['data']
+        employee = frappe.get_doc({'doctype': 'Employee', 'first_name': 'Excel Designer',
+            'gender': 'Male', 'date_of_birth': '1990-01-01', 'date_of_joining': '2020-01-01',
+            'company': self.office, 'status': 'Active', 'create_user_permission': 0}).insert(ignore_permissions=True)
+        account = access.create_account(self.office, employee.name, 'xlsx.' + uuid4().hex + '@example.com')
+        access.save_account_access(self.office, employee.name, {}, account['token'],
+                                   action_permissions=['forms.design', 'salary.orders.design'])
+        frappe.set_user(account['user'])
+        frappe.defaults.set_user_default('company', self.office)
+        workbook = form_excel.get_template(self.office, include_hr=1)['data']['content']
+        _, rows = read_workbook(base64.b64decode(workbook))
+        self.assertEqual([row['schema']['hr_template']['family'] for row in rows], ['salary'])
+        self.assertFalse(form_excel.preview_workbook(self.office, workbook)['data']['errors'])
+        self.assertEqual(len(form_excel.get_catalog(self.office)['data']['items']), 1)
+        with self.assertRaises(frappe.PermissionError):
+            form_excel.preview_workbook(self.office, all_templates)
+        with self.assertRaises(frappe.PermissionError):
+            form_excel.export_workbook(self.office, [item['name'] for item in saved['forms']])
+
     def test_hr_templates_preview_version_replay_and_company_scope(self):
         from asoud_erp.api.v1 import employment_contracts, salary_change_orders
 
