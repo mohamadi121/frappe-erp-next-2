@@ -595,6 +595,16 @@ class TestPersonnelFile(FrappeTestCase):
                 "subject": "Daily work count fixture", "request_type": "Daily work test",
                 "workflow_definition": "test placeholder"})
             row.name = "daily-count-" + frappe.generate_hash(length=12)
+            if status == "in_review":
+                instance = frappe.get_doc({
+                    "doctype": "ASOUD Workflow Instance",
+                    "name": "daily-instance-" + frappe.generate_hash(length=12),
+                    "workflow_definition": row.workflow_definition,
+                    "subject": row.subject, "status": "Running", "started_by": owner,
+                    "reference_doctype": row.doctype, "reference_name": row.name,
+                })
+                instance.db_insert()
+                row.workflow_instance = instance.name
             row.set_user_and_timestamp()
             row.owner = owner
             row.db_insert()
