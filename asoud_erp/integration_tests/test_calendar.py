@@ -7,6 +7,25 @@ from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, APITestCase
 from asoud_erp.integration_tests.tenancy import HR_MANAGER_USER, MANAGER_USER, setup_tenancy
 
 
+def grant_personal_calendar(company, user):
+    """Provision the calendar action for tests that exercise the shared API."""
+    from asoud_erp.services.action_permissions import assignment_json
+
+    doctype = 'ASOUD Access Assignment'
+    employee = frappe.db.get_value('Employee', {'user_id': user, 'company': company}, 'name')
+    grants = assignment_json(['calendar.personal.read'])
+    name = frappe.db.get_value(doctype, {'user': user, 'company': company}, 'name')
+    if name:
+        frappe.db.set_value(doctype, name, 'action_permissions_json', grants)
+    else:
+        doc = frappe.get_doc(dict(doctype=doctype, name=frappe.generate_hash(), user=user,
+                                  company=company, employee=employee, action_permissions_json=grants))
+        doc.set_user_and_timestamp()
+        doc.set_docstatus()
+        doc.db_insert()
+    frappe.clear_cache(user=user)
+
+
 class TestCalendar(APITestCase):
     @classmethod
     def setUpClass(cls):
@@ -76,7 +95,8 @@ class TestCalendar(APITestCase):
         frappe.set_user('Administrator')
         value = add_days(nowdate(), 200)
         first = dict(id='8' * 24, title='تعطیلی اول آزمون', date=value, end_date=value)
-        calendar.save_holiday(self.company, first)
+        revision = calendar.save_holiday(self.company, {**first, 'preview': True})['data']['revision']
+        calendar.save_holiday(self.company, {**first, 'revision': revision})
         second = {**first, 'id': '9' * 24, 'title': 'تعطیلی همزمان آزمون'}
         preview = calendar.save_holiday(self.company, {**second, 'preview': True})['data']
         self.assertEqual(len(preview['overlaps']), 1)
@@ -194,15 +214,12 @@ class TestCalendar(APITestCase):
         # 1. HR Manager saves an organization holiday
         frappe.set_user(HR_MANAGER_USER)
         holiday_id = "f" * 24
-        calendar.save_holiday(
-            company=self.company,
-            payload={
-                "id": holiday_id,
-                "title": "تعطیلی سالگرد تأسیس سازمان",
-                "date": "2026-11-01",
-                "end_date": "2026-11-01",
-            },
-        )
+        payload = {
+            "id": holiday_id, "title": "تعطیلی سالگرد تأسیس سازمان",
+            "date": "2026-11-01", "end_date": "2026-11-01",
+        }
+        revision = calendar.save_holiday(self.company, {**payload, 'preview': True})['data']['revision']
+        calendar.save_holiday(self.company, {**payload, 'revision': revision})
 
         # 2. Holiday appears in calendar response
         frappe.set_user(MANAGER_USER)

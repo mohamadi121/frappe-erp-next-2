@@ -468,6 +468,9 @@ def guard_assignment(doc, method=None):
     if (previous.get(field) if previous else None) == doc.get(field):
         return
     company = doc.name if doc.doctype == 'Company' else doc.get('company')
+    if (doc.doctype == 'Employee' and doc.is_new() and company
+            and doc.get(field) == frappe.db.get_value('Company', company, 'default_holiday_list')):
+        return
     if doc.doctype == 'Shift Type':
         companies = set(frappe.get_all('Employee', filters={'default_shift': doc.name}, pluck='company'))
         companies.update(frappe.get_all('Shift Assignment', filters={'shift_type': doc.name, 'docstatus': 1}, pluck='company'))
