@@ -47,8 +47,8 @@ def _workspace_requests(company):
 
 def _daily_links(company, employee, admin, user):
     from asoud_erp.api.v1 import personnel
-    from asoud_erp.api.v1.personnel_file import _my_file_identity
     from asoud_erp.api.v1.hr_self_service import _attendance_reader
+    from asoud_erp.api.v1.personnel_file import _my_file_identity
     from asoud_erp.services.correspondence import office
     from asoud_erp.services.hr_operations import can
     from asoud_erp.services.system_admin import is_system_admin
