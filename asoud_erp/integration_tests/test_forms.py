@@ -810,7 +810,7 @@ class TestForms(APITestCase):
         from asoud_erp.integration_tests.test_calendar import grant_personal_calendar
 
         frappe.db.savepoint('form_calendar_grant')
-        grant_personal_calendar(self.company, EMPLOYEE_USER)
+        grant_personal_calendar(self.company, emp_user)
         frappe.defaults.set_user_default('company', self.company)
         cal_res = calendar.save_personal(
             company=self.company,
@@ -824,7 +824,7 @@ class TestForms(APITestCase):
         self.assertTrue(any(item["id"] == "1" * 24 for item in cal_items))
 
         frappe.db.rollback(save_point='form_calendar_grant')
-        frappe.clear_cache(user=EMPLOYEE_USER)
+        frappe.clear_cache(user=emp_user)
 
         # d) CANNOT call designer/management operations
         with self.assertRaises(frappe.PermissionError):

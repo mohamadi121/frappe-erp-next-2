@@ -10,20 +10,38 @@ from asoud_erp.integration_tests.tenancy import HR_MANAGER_USER, MANAGER_USER, s
 def grant_personal_calendar(company, user):
     """Provision the calendar action for tests that exercise the shared API."""
     from asoud_erp.services.action_permissions import assignment_json
+    from asoud_erp.services.office_permission_profiles import account_role
 
-    doctype = 'ASOUD Access Assignment'
-    employee = frappe.db.get_value('Employee', {'user_id': user, 'company': company}, 'name')
-    grants = assignment_json(['calendar.personal.read'])
-    name = frappe.db.get_value(doctype, {'user': user, 'company': company}, 'name')
-    if name:
-        frappe.db.set_value(doctype, name, 'action_permissions_json', grants)
-    else:
-        doc = frappe.get_doc(dict(doctype=doctype, name=frappe.generate_hash(), user=user,
-                                  company=company, employee=employee, action_permissions_json=grants))
+    def insert_fixture(doctype, **values):
+        doc = frappe.get_doc(dict(doctype=doctype, **values))
         doc.set_user_and_timestamp()
         doc.set_docstatus()
         doc.db_insert()
+
+    setup = 'ASOUD Company Setup'
+    if frappe.db.exists(setup, company):
+        frappe.db.set_value(setup, company, 'office_saved', 1)
+    else:
+        insert_fixture(setup, name=company, company=company, office_saved=1)
+
+    role = account_role(user, company)
+    if not frappe.db.exists('Role', role):
+        insert_fixture('Role', name=role, role_name=role, disabled=0)
+    if not frappe.db.exists('Has Role', {'parenttype': 'User', 'parent': user, 'role': role}):
+        insert_fixture('Has Role', name=frappe.generate_hash(), parent=user,
+                       parenttype='User', parentfield='roles', role=role)
+
+    doctype = 'ASOUD Access Assignment'
+    employee = frappe.db.get_value('Employee', {'user_id': user, 'company': company}, 'name')
+    values = dict(employee=employee, native_role=role,
+                  action_permissions_json=assignment_json(['calendar.personal.read']))
+    name = frappe.db.get_value(doctype, {'user': user, 'company': company}, 'name')
+    if name:
+        frappe.db.set_value(doctype, name, values)
+    else:
+        insert_fixture(doctype, name=frappe.generate_hash(), user=user, company=company, **values)
     frappe.clear_cache(user=user)
+
 
 
 class TestCalendar(APITestCase):
