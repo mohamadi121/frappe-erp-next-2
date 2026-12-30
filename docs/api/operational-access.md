@@ -62,3 +62,44 @@ workflow eligibility, document state and record restrictions remain authoritativ
 See the [source inventory](access-surface.md) for all application modules and
 technical exceptions. Its name matches are a review aid and cannot replace
 a Frappe integration run or device acceptance tests.
+
+
+## Final site-administrator contract
+
+The sole identity authority is `services/system_admin.py`: an explicitly designated,
+active internal account, independent of personnel employment/office membership, or
+the technical recovery identity. A native role alone never designates an owner.
+There is no first-login election or guessed migration. Primary ownership must be
+explicitly established/transferred by trusted site authority, with a reason, audit
+and a shared transaction lock. Direct changes cannot remove the primary owner or
+last active named administrator. Bootstrap/migration implements the mechanism but
+does not select or mutate an actual production account during development.
+
+The existing protected `admin_profile` becomes account-specific effective data,
+not an assumed matrix. Additive fields include `user`, `effective_grants`,
+`effective_actions`, `permission_gaps`, `action_gaps`, `access_consistent` and
+`all_offices`. Native supported document actions, advanced actions, field levels,
+shared documents and published form actions are measured against the designated
+account. Only actually available powers are selected; the view remains locked.
+Native-role reconciliation repairs missing supported rights without granting any
+new capability to ordinary accounts. Protected administrator profiles are never
+ordinary assignable/copyable/importable templates.
+
+`site_groups` maps office.create, setup.structure, setup.accounting,
+setup.first_hr, admin.accounts and admin.actions to existing live service gates
+and native prerequisites. These site-only powers are not office profile grants.
+Office views retain an explicit destination company; a global administrator may
+inspect each office's actual forms/documents without mixing records or reusing
+stale session authority. Backend and Flutter consume the same effective payload.
+
+Designated administrator oversight includes confidential corporate correspondence
+and personnel financial data through the existing record/file services with an
+access audit. This does not assign a task, approve one's own request, delete a
+posted financial record, erase security history or weaken native lifecycle rules.
+Private technical tokens/receipts and personal impersonation remain separately
+protected. Native DocPerm grants and supported per-field User Permission behavior
+are synchronized in the addon; no core edit, general bypass or identity spoofing.
+
+All verification for this correction is static. Tests, build, analyzer, lint and
+CI are not run; CI configuration remains unchanged. Deploy backend/migrations and
+explicitly establish the primary owner before deploying the matching client.
