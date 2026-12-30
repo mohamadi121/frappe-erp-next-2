@@ -35,6 +35,7 @@ def test_valid_attendance():
 def api(monkeypatch):
     fake = ModuleType("frappe")
     fake.whitelist = lambda *a, **kw: lambda fn: fn
+    fake.local = SimpleNamespace()
     fake.session = SimpleNamespace(user="employee@example.com")
     fake.PermissionError = PermissionError
     fake.throw = lambda msg, *args: (_ for _ in ()).throw(PermissionError(msg))
@@ -54,6 +55,12 @@ def api(monkeypatch):
         if not fake.get_list("Company", filters={"name": company}, pluck="name"):
             fake.throw("به این دفتر دسترسی ندارید.")
 
+    # This fixture represents an unconverted account, with no site designation.
+    from asoud_erp.services import office_access, system_admin
+
+    monkeypatch.setattr(office_access, "effective_roles", lambda user, company: set(fake.get_roles()))
+    monkeypatch.setattr(system_admin, "is_system_admin", lambda user=None: False)
+    access.company_access = lambda company, user=None: bool(fake.get_list("Company", filters={"name": company}))
     access.require_company = require_company
     monkeypatch.setitem(sys.modules, access.__name__, access)
     exits = ModuleType("asoud_erp.services.form_execution.exit")

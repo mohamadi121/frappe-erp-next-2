@@ -33,6 +33,44 @@ def test_selection_deduplicates_and_accepts_json(api):
     assert api._detail_groups('["10000", "30000", "10000"]') == ["10000", "30000"]
 
 
+@pytest.mark.parametrize("operation", ["read", "create", "edit", "delete"])
+def test_scoped_chart_operations_require_the_matching_action(api, monkeypatch, operation):
+    require = Mock()
+    monkeypatch.setattr(api, "managed", lambda user: True)
+    monkeypatch.setattr(api.business, "require", require)
+    assert api._authorize("office", operation)
+    require.assert_called_once_with("office", "accounting.chart." + operation)
+
+
+@pytest.mark.parametrize("operation", ["create", "edit", "delete"])
+def test_scoped_chart_permissions_do_not_edit_shared_detail_catalogue(api, monkeypatch, operation):
+    monkeypatch.setattr(api, "_authorize", lambda company, action: True)
+    api.frappe.PermissionError = PermissionError
+    api.frappe.throw = lambda message, error: (_ for _ in ()).throw(error(message))
+    with pytest.raises(PermissionError):
+        if operation == "create":
+            api.create_account("office", "title", "Ledger", detail_groups=["10000"])
+        elif operation == "edit":
+            api.update_account("office", "DETAIL::test::account", "title")
+        else:
+            api.delete_account("office", "DETAIL::test::account")
+
+
+def test_scoped_edit_preserves_hidden_mappings(api, monkeypatch):
+    doc = SimpleNamespace(account_number="1", is_group=0, get=lambda name: "Ledger", save=Mock(),
+                          as_dict=lambda: {})
+    api.frappe.get_doc = Mock(return_value=doc)
+    api.frappe.db.exists.side_effect = lambda dt, *args, **kwargs: dt == "Account" and "name" in args[0]
+    monkeypatch.setattr(api, "_authorize", lambda company, action: True)
+    monkeypatch.setattr(api, "_selected_groups", lambda company, account: ["10000"])
+    save_groups = Mock()
+    monkeypatch.setattr(api, "_save_groups", save_groups)
+    result = api.update_account("office", "account", "Title", detail_groups=[])
+    doc.save.assert_called_once()
+    save_groups.assert_not_called()
+    assert result["data"]["detail_groups"] == []
+
+
 @pytest.mark.parametrize("value", [{}, [1], [""]])
 def test_invalid_selection_rejected(api, value):
     with pytest.raises(ValueError):

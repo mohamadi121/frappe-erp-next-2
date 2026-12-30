@@ -103,6 +103,7 @@ def _ensure_template(company: str) -> str:
             "draft_version": 1,
         })
         doc.flags.form_service = True
+        doc.flags.initial_hr_template = True
         doc.flags.ignore_permissions = True
         doc.insert(set_name=name)
     return name

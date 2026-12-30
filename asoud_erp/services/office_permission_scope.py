@@ -3,6 +3,8 @@ import frappe
 
 from asoud_erp.services.permission_catalog import PROTECTED_HR_DOCTYPES
 
+WORKFLOW_LINKS = frozenset({'ASOUD Workflow Stage', 'ASOUD Workflow Transition'})
+WORKFLOW_PARENT = 'ASOUD Workflow Definition'
 PERSONNEL_SCOPE = frozenset({"Employee", "ASOUD Party Profile"})
 PAYMENT_SCOPE = frozenset({"Bank Account", "Bank Transaction", "Payment Entry", "Payment Request"})
 PERSONNEL_TECHNICAL = frozenset({"ASOUD Person Identity", "ASOUD Checkin Review"})
@@ -23,6 +25,11 @@ def guard_personnel_share(doc, method=None):
 
 
 def managed(user):
+    from asoud_erp.services.system_admin import is_system_admin
+
+    if user == 'Administrator' or (not getattr(frappe.local, 'asoud_personnel_representation', None)
+            and is_system_admin(user)):
+        return False
     return frappe.db.table_exists('ASOUD Access Assignment') and bool(frappe.db.exists(
         'ASOUD Access Assignment', {'user': user, 'company': ['is', 'set']}))
 
@@ -36,7 +43,10 @@ def native_roles(user, company):
         "select a.native_role, a.employee from `tabASOUD Access Assignment` a "
         "left join `tabEmployee` e on e.name=a.employee "
         "inner join tabRole r on r.name=a.native_role and r.disabled=0 "
-        "where a.user=%s and a.company=%s and (coalesce(a.employee, '')='' "
+        "where a.user=%s and a.company=%s "
+        "and exists (select 1 from `tabHas Role` h where h.parenttype='User' "
+        "and h.parent=a.user and h.role=a.native_role) "
+        "and (coalesce(a.employee, '')='' "
         "or (e.company=a.company and e.user_id=a.user and e.status='Active'))",
         (user, company))
     ended = ended_employees(company, (employee for _, employee in rows))
@@ -122,6 +132,24 @@ def action_assignment(user, company, *, lock=False):
     return row
 
 
+def assigned_actions(user, company, *, lock=False):
+    """One live assignment projection. None is reserved for designated admins."""
+    from asoud_erp.services.action_permissions import assigned
+    from asoud_erp.services.request_access import company_access
+    from asoud_erp.services.system_admin import is_system_admin
+
+    if not company_access(company, user):
+        return set()
+    if is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        return None
+    row = action_assignment(user, company, lock=lock)
+    try:
+        return set(assigned(row.action_permissions_json)) if row else set()
+    except (TypeError, ValueError):
+        frappe.logger('asoud.security').warning('Invalid action permission assignment: %s', row.name)
+        return set()
+
+
 def has_action_permission(user, company, action, *, lock=False):
     """This decision is not record ACL, eligibility, or permission to execute."""
     from asoud_erp.services.action_permissions import assigned, operational
@@ -151,7 +179,8 @@ def _management_office(user):
     if (company and office_matches(company, user)
             and company_access(company, user)
             and frappe.db.get_value('ASOUD Company Setup', company, 'office_saved')
-            and 'ASOUD Role Assigner' in effective_roles(user, company)):
+            and ('ASOUD Role Assigner' in effective_roles(user, company)
+                 or has_action_permission(user, company, 'access.manage'))):
         return company
     return None
 
@@ -193,6 +222,9 @@ def document_company(doc):
         return None  # legacy technical assignment, awaiting explicit review
     if doc.doctype == 'Company':
         return doc.name
+    if doc.doctype in WORKFLOW_LINKS:
+        parent = doc.get('workflow_definition')
+        return frappe.db.get_value(WORKFLOW_PARENT, parent, 'company') if parent else None
     if doc.doctype == 'Contract' and doc.get('party_type') == 'Employee':
         return frappe.db.get_value('Employee', doc.get('party_name'), 'company') if doc.get('party_name') else None
     if doc.meta.has_field('company'):
@@ -281,7 +313,19 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
                 and (before.get('party_type'), before.get('party_name'))
                 != (doc.get('party_type'), doc.get('party_name'))):
             return False
+        if (doc.doctype in WORKFLOW_LINKS and managed(user)
+                and before.get('workflow_definition') != doc.get('workflow_definition')):
+            frappe.throw('تغییر گردش کار مرجع مجاز نیست.', frappe.PermissionError)
     company = document_company(doc)
+    if doc.doctype in WORKFLOW_LINKS and managed(user):
+        parent_action = 'write' if action in {'create', 'write', 'delete'} else 'read'
+        if (not company or not has_grant(user, company, WORKFLOW_PARENT, parent_action)
+                or not has_grant(user, company, doc.doctype, 'read' if action == 'select' else action)):
+            frappe.throw('مجوز دسترسی به این بخش از گردش کار را ندارید.', frappe.PermissionError)
+        return None
+    if doc.doctype == 'Contract' and doc.get('party_type') != 'Employee' and managed(user):
+        # The office role may carry Contract for employee contracts only.
+        frappe.throw('مجوز قرارداد پرسنلی به سایر قراردادها تسری ندارد.', frappe.PermissionError)
     if (doc.doctype == 'Contract' and doc.get('party_type') == 'Employee'
             and action in {'read', 'select'} and managed(user)):
         if not company or not hr_subject_access(company, doc.get('party_name'), 'Contract', user=user):
@@ -305,7 +349,7 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
             # Native self-service permissions still decide the permitted actions.
             return None
     # Workflow task/instance permissions remain owned by the existing runtime.
-    if doc.doctype.startswith('ASOUD Workflow'):
+    if doc.doctype.startswith('ASOUD Workflow') and doc.doctype != 'ASOUD Workflow Definition':
         return None
     grant_doctype = "ASOUD Party Profile" if doc.doctype in DOSSIER_CATALOGS else doc.doctype
     grant_action = "write" if grant_doctype != doc.doctype and action == "create" else action
@@ -331,10 +375,19 @@ def query(user=None, doctype=None):
     if doctype == "ASOUD Floating Detail":
         return _party_detail_query(user)
     meta = frappe.get_meta(doctype)
+    if doctype in WORKFLOW_LINKS and managed(user):
+        from asoud_erp.services.request_access import _deny_shared_protected_list
+
+        offices = [frappe.db.escape(c) for c in frappe.get_all('Company', pluck='name')
+                   if has_grant(user, c, WORKFLOW_PARENT, 'read') and has_grant(user, c, doctype, 'read')]
+        allowed = (f"`tab{doctype}`.`workflow_definition` IN (SELECT `name` FROM `tab{WORKFLOW_PARENT}` "
+                   f"WHERE `company` IN ({','.join(offices)}))") if offices else '1=0'
+        _deny_shared_protected_list(doctype, user, f'NOT COALESCE(({allowed}), 0)')
+        return allowed
     if doctype == 'Contract' and managed(user):
         from asoud_erp.services.request_access import _deny_shared_protected_list
 
-        denied = (f"(COALESCE(`tabContract`.`party_type`,'') = 'Employee' AND "
+        denied = (f"(COALESCE(`tabContract`.`party_type`,'') <> 'Employee' OR "
                   f"COALESCE(`tabContract`.`party_name`,'') NOT IN ({hr_subject_clause(user, doctype)}))")
         _deny_shared_protected_list(doctype, user, denied)
         return f'NOT {denied}'
@@ -345,7 +398,7 @@ def query(user=None, doctype=None):
 
     companies = [name for name in frappe.get_all('Company', pluck='name') if company_access(name, user)]
     personal = doctype == 'Employee' or linked_employee
-    if managed(user) and doctype != 'Company' and not doctype.startswith('ASOUD Workflow'):
+    if managed(user) and doctype != 'Company' and (doctype == 'ASOUD Workflow Definition' or not doctype.startswith('ASOUD Workflow')):
         grant_doctype = "ASOUD Party Profile" if doctype in DOSSIER_CATALOGS else doctype
         companies = [c for c in companies if has_grant(user, c, grant_doctype, 'read') or (
             personal and frappe.db.exists('Employee', {'company': c, 'user_id': user}))]
@@ -376,6 +429,51 @@ def query(user=None, doctype=None):
     return scope
 
 
+def _service_write(doc, company, action):
+    """Recognize private service storage only after the office and actor are known.
+
+    No native document share is granted. On a normal Desk/API write these
+    records still follow the native permission and controller restrictions.
+    """
+    if action not in {'create', 'write'} or not doc.flags.get('ignore_permissions'):
+        return False
+    from asoud_erp.services.request_access import company_access
+
+    if not company_access(company):
+        return False
+    if doc.doctype == 'ASOUD Internal Communication':
+        from asoud_erp.services.secretariat_letter_access import service_write
+
+        return service_write(doc)
+    if doc.doctype == 'ASOUD Secretariat Numbering Settings':
+        from asoud_erp.services.secretariat_scope import current_office
+
+        # The controller separately requires the exact numbering_write context.
+        current_office(company, 'write', capability='numbering.configure')
+        return True
+    if doc.doctype == 'ASOUD Checkin Review':
+        from asoud_erp.services.attendance_capture import receipt_write
+
+        return receipt_write(doc)
+    if doc.doctype == 'ASOUD Calendar Scope' and doc.flags.get('calendar_service'):
+        return doc.get('user') == frappe.session.user
+    from asoud_erp.services import business_permissions as business
+
+    if doc.doctype == 'ASOUD Calendar Holiday' and doc.flags.get('calendar_service'):
+        return business.allowed(company, 'calendar.holidays')
+    if doc.doctype == 'ASOUD Form' and doc.flags.get('form_service'):
+        from asoud_erp.services.hr_template_identity import design_permission, template_family
+
+        family = template_family(company, doc.name, doc.get('module_key'))
+        if family and action == 'create':
+            # The service can install these built-in defaults on first issue.
+            issue = 'salary.orders.issue' if family == 'salary' else f'hr.{family}.issue'
+            if doc.flags.get('initial_hr_template') and not doc.get('active_revision') and business.allowed(company, issue):
+                return True
+        return business.allowed(company, design_permission(family) if family else 'forms.design')
+    return False
+
+
 def guard_write(doc, method=None):
     if doc.doctype == 'Salary Component':
         from asoud_erp.services.system_admin import is_system_admin
@@ -388,6 +486,8 @@ def guard_write(doc, method=None):
         return
     before = doc.get_doc_before_save()
     company = document_company(doc)
+    if doc.doctype in WORKFLOW_LINKS and not company:
+        frappe.throw('دفتر گردش کار مرجع مشخص نیست.', frappe.PermissionError)
     if not company and doc.doctype != 'Contract':
         return
     if before and document_company(before) != company:
@@ -399,6 +499,16 @@ def guard_write(doc, method=None):
         action = 'submit'
     elif method == 'before_cancel':
         action = 'cancel'
+    if _service_write(doc, company, action):
+        return
+    if doc.doctype == 'ASOUD Document Template':
+        from asoud_erp.api.v1.document_templates import _managed_draft
+        from asoud_erp.services import business_permissions as business
+
+        business.require(company, 'documents.design')
+        _managed_draft(company, doc)
+        if before:
+            _managed_draft(company, before)
     if (doc.doctype == 'ASOUD Form Entry' and action == 'create'
             and doc.flags.get('form_service') and doc.form and doc.revision):
         from asoud_erp.services.action_permissions import form_allowed

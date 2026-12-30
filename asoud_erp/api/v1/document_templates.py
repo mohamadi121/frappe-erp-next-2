@@ -13,6 +13,7 @@ import frappe
 from frappe import _
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.document_templates import (
     LINK_TARGETS,
     MODULES,
@@ -29,10 +30,10 @@ from asoud_erp.services.document_templates import (
     resolve_values,
 )
 from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services.office_permission_scope import managed
 from asoud_erp.services.request_access import require_company
 
 DOCTYPE = "ASOUD Document Template"
-MANAGER_ROLES = ("System Manager", "Accounts Manager", "Purchase Manager")
 # Roles that may save a template of each module.
 MODULE_ROLES = {
     "Finance": ("System Manager", "Accounts Manager"),
@@ -50,6 +51,21 @@ _LINK_RULES = {
     "Customer": ({"disabled": 0}, False),
     "Supplier": ({"disabled": 0}, False),
 }
+
+
+def _managed_draft(company, doc):
+    # A designer of office drafts gains neither posting authority nor access
+    # to templates of unrelated (or still unavailable) modules.
+    if not managed(frappe.session.user):
+        return
+    if (doc.get('document_type') != 'Journal Entry' or doc.get('auto_submit')
+            or not doc.get('create_as_draft') or not frappe.has_permission('Journal Entry', 'create')):
+        frappe.throw('فقط قالب پیش‌نویس سند حسابداری این دفتر مجاز است.', frappe.PermissionError)
+    if doc.get('source_workflow'):
+        definition = frappe.get_doc('ASOUD Workflow Definition', doc.get('source_workflow'))
+        if definition.company != company:
+            frappe.throw('گردش کار متعلق به این دفتر نیست.', frappe.PermissionError)
+        definition.check_permission('read')
 
 
 def _options(values: dict[str, str]) -> list[dict]:
@@ -93,7 +109,7 @@ def _request_fields(workflow: str | None) -> dict[str, str] | None:
 @frappe.whitelist()
 def document_template_options(company: str, workflow: str | None = None) -> dict:
     """Modules, document types, target fields and value sources for the wizard."""
-    require_roles(MANAGER_ROLES)
+    business.require(company, 'documents.design')
     require_company(company)
     request_fields = [
         {"key": key, "label": label, "type": value_type}
@@ -101,6 +117,8 @@ def document_template_options(company: str, workflow: str | None = None) -> dict
     ]
     if workflow:
         definition = frappe.get_doc("ASOUD Workflow Definition", workflow)
+        if managed(frappe.session.user):
+            definition.check_permission('read')
         if definition.company and definition.company != company:
             frappe.throw(_("Request type belongs to another company"))
         from asoud_erp.api.v1.workflow_request import _fields
@@ -111,11 +129,13 @@ def document_template_options(company: str, workflow: str | None = None) -> dict
             for field in _fields(definition)
             if isinstance(field, dict) and field.get("key") not in REQUEST_BASE_FIELDS
         ]
+    scoped = managed(frappe.session.user)
     return success({
+        "draft_only": scoped,
         "modules": [
             {"key": key, "label": module["label"], "description": module["description"],
              "types": module["types"]}
-            for key, module in MODULES.items()
+            for key, module in MODULES.items() if not scoped or key == "Finance"
         ],
         "fields": TARGET_FIELDS,
         "sources": {
@@ -131,7 +151,7 @@ def document_template_options(company: str, workflow: str | None = None) -> dict
 @frappe.whitelist()
 def document_template_link_options(company: str, target_type: str, txt: str = "") -> dict:
     """Account / Cost Center / Project / Warehouse choices for a fixed value."""
-    require_roles(MANAGER_ROLES)
+    business.require(company, 'documents.design')
     require_company(company)
     if target_type not in LINK_TARGETS:
         frappe.throw(_("Unsupported field type"))
@@ -158,11 +178,16 @@ def document_template_link_options(company: str, target_type: str, txt: str = ""
 def list_document_templates(company: str, kind: str = "custom", module: str | None = None,
                             document_type: str | None = None, search: str | None = None) -> dict:
     """Saved templates («الگوهای سفارشی») or the built-in presets («الگوهای آماده»)."""
-    require_roles(MANAGER_ROLES)
+    business.require(company, 'documents.design')
     require_company(company)
     search = (search or "").strip().casefold()
 
+    scoped = managed(frappe.session.user)
+
     def keep(row: dict) -> bool:
+        if scoped and (row["document_type"] != "Journal Entry" or row.get("auto_submit")
+                       or not row.get("create_as_draft", True)):
+            return False
         return (
             (not module or row["module"] == module)
             and (not document_type or row["document_type"] == document_type)
@@ -174,7 +199,8 @@ def list_document_templates(company: str, kind: str = "custom", module: str | No
         return success([row for row in rows if keep(row)])
     if kind != "custom":
         frappe.throw(_("Invalid template list"))
-    names = frappe.get_all(DOCTYPE, filters={"company": company}, pluck="name",
+    find = frappe.get_list if scoped else frappe.get_all
+    names = find(DOCTYPE, filters={"company": company}, pluck="name",
                            order_by="modified desc", limit_page_length=0)
     rows = [{**_serialize(frappe.get_doc(DOCTYPE, name)), "kind": "custom"} for name in names]
     return success([row for row in rows if keep(row)])
@@ -182,9 +208,12 @@ def list_document_templates(company: str, kind: str = "custom", module: str | No
 
 @frappe.whitelist()
 def get_document_template(name: str) -> dict:
-    require_roles(MANAGER_ROLES)
     doc = frappe.get_doc(DOCTYPE, name)
+    business.require(doc.company, 'documents.design')
     require_company(doc.company)
+    if managed(frappe.session.user):
+        doc.check_permission('read')
+    _managed_draft(doc.company, doc)
     return success(_serialize(doc))
 
 
@@ -223,14 +252,17 @@ def _validate_links(mapping: dict, document_type: str, company: str) -> None:
 def save_document_template(company: str, template: str | dict, name: str | None = None,
                            source_workflow: str | None = None, preset_key: str | None = None) -> dict:
     """Create or update a template; `template` follows `normalize_template`."""
-    require_roles(MANAGER_ROLES)
+    business.require(company, 'documents.design')
     require_company(company)
     raw = json.loads(template) if isinstance(template, str) else template
     if not isinstance(raw, dict):
         frappe.throw(_("Template must be an object"))
-    require_roles(MODULE_ROLES.get(raw.get("module"), ("System Manager",)))
+    if not managed(frappe.session.user):
+        require_roles(MODULE_ROLES.get(raw.get("module"), ("System Manager",)))
     if source_workflow:
         workflow_company = frappe.db.get_value("ASOUD Workflow Definition", source_workflow, "company")
+        if managed(frappe.session.user):
+            frappe.get_doc("ASOUD Workflow Definition", source_workflow).check_permission("read")
         if workflow_company and workflow_company != company:
             frappe.throw(_("Request type belongs to another company"))
     try:
@@ -252,8 +284,10 @@ def save_document_template(company: str, template: str | dict, name: str | None 
         "reusable": int(normalized["reusable"]),
         "manager_note": normalized["manager_note"],
     }
+    _managed_draft(company, values)
     if name:
         doc = frappe.get_doc(DOCTYPE, name)
+        _managed_draft(company, doc)
         if doc.company != company:
             frappe.throw(_("Template belongs to another company"), frappe.PermissionError)
         doc.update(values)
@@ -265,11 +299,12 @@ def save_document_template(company: str, template: str | dict, name: str | None 
 
 @frappe.whitelist(methods=["POST"])
 def set_document_template_status(name: str, status: str) -> dict:
-    require_roles(MANAGER_ROLES)
+    business.require(frappe.db.get_value(DOCTYPE, name, 'company'), 'documents.design')
     if status not in {"Active", "Inactive"}:
         frappe.throw(_("Invalid template status"))
     doc = frappe.get_doc(DOCTYPE, name)
     require_company(doc.company)
+    _managed_draft(doc.company, doc)
     doc.status = status
     doc.save()
     return success(_serialize(doc))

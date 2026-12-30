@@ -2,6 +2,7 @@
 
 import json
 import re
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -10,6 +11,7 @@ from asoud_erp.services.person_identity import fingerprint
 from asoud_erp.services.self_service import LOG_TYPES, active_employee, coordinates
 
 RECEIPT = "ASOUD Checkin Review"
+_review_write = ContextVar("asoud_private_checkin_receipt", default=None)
 CLOCK_TOLERANCE = timedelta(minutes=5)
 FIELDS = ["name", "request_id", "employee", "company", "log_type", "occurred_at", "received_at",
           "status", "review_flags", "checkin", "review_reason"]
@@ -124,7 +126,8 @@ def capture(log_type, latitude, longitude, device_id, request_id, occurred_at, o
             "status": "pending_review" if offline_replay else "accepted",
             "review_flags": json.dumps(flags), "checkin": doc.name if doc else None,
             **({"has_location": 1, "latitude": location[0], "longitude": location[1]} if location else {}),
-        }).insert(ignore_permissions=True)
+        })
+        _write_receipt(receipt, create=True)
         return _result(receipt, doc)
     except Exception:
         frappe.db.rollback(save_point="asoud_capture_checkin")
@@ -205,8 +208,24 @@ def decide(company, review_id, decision, reason):
             receipt.checkin = doc.name
         receipt.update({"status": "approved" if doc else "rejected", "review_reason": reason.strip(),
                         "reviewed_by": frappe.session.user, "reviewed_at": utc_text(datetime.now(timezone.utc))})
-        receipt.save(ignore_permissions=True)
+        _write_receipt(receipt, create=False)
         return _result(receipt, doc)
     except Exception:
         frappe.db.rollback(save_point="asoud_review_checkin")
         raise
+
+
+def receipt_write(doc):
+    return _review_write.get() is doc
+
+
+def _write_receipt(doc, *, create):
+    # This record is internal evidence, not a document grant to the employee.
+    token = _review_write.set(doc)
+    try:
+        if create:
+            doc.insert(ignore_permissions=True)
+        else:
+            doc.save(ignore_permissions=True)
+    finally:
+        _review_write.reset(token)

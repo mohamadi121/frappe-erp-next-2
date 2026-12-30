@@ -86,33 +86,58 @@ def active_named_admins(exclude: str | None = None) -> list[str]:
                                  pluck="name", limit_page_length=0))
 
 
-def _lock_admins() -> None:
+def _lock_admins() -> set[str]:
+    """Serialize changes and re-read membership outside the request's earlier snapshot."""
     import frappe
 
-    # Serialises concurrent demotions: two requests removing the last two admins at once.
+    # Keep the existing System Manager lock first. Under REPEATABLE READ a
+    # plain get_all after waiting for this lock can still see a demoted admin.
     frappe.db.sql("select name from tabRole where name=%s for update", (SYSTEM_ADMIN_ROLE,))
+    rows = frappe.db.sql(
+        "select u.name from `tabHas Role` h "
+        "join tabUser u on u.name=h.parent "
+        "join `tabASOUD Account State` s on s.name=u.name "
+        "where h.parenttype='User' and h.role=%s and s.site_admin_designated=1 "
+        "and u.enabled=1 and u.user_type='System User' and u.name not in ('Administrator', 'Guest') "
+        "order by u.name for update", (SYSTEM_ADMIN_ROLE,))
+    return {name for (name,) in rows}
+
+
+def _current_admin_actor(active: set[str]) -> bool:
+    import frappe
+
+    return (not getattr(frappe.local, 'asoud_personnel_representation', None)
+            and (frappe.session.user == 'Administrator' or frappe.session.user in active))
 
 
 def guard_user_change(doc, method=None) -> None:
     """``User.validate``: refuse to demote/disable the last named administrator."""
     import frappe
 
+    from asoud_erp.services.site_operational_grants import protect
+
+    protect(doc)
     if doc.is_new() or doc.name in PROTECTED_USERS:
         return
     before = doc.get_doc_before_save()
     if not before:
         return
-    was_admin = is_designated(doc.name) and is_active_admin(enabled=before.enabled, roles=[r.role for r in before.roles],
-                                user_type=before.user_type)
-    will_be_admin = is_active_admin(enabled=doc.enabled, roles=[r.role for r in doc.roles],
-                                    user_type=doc.user_type)
-    if is_designated(doc.name) and was_admin != will_be_admin:
-        if not is_system_admin() or getattr(frappe.local, 'asoud_personnel_representation', None):
-            frappe.throw('تغییر وضعیت مدیر کل نیازمند اختیار مدیر کل سایت است.', frappe.PermissionError)
-    if was_admin and not will_be_admin:
-        _lock_admins()
-    message = admin_change_violation(target=doc.name, was_admin=was_admin, will_be_admin=will_be_admin,
-                                     other_active_admins=active_named_admins(exclude=doc.name))
+    was_eligible = is_active_admin(enabled=before.enabled, roles=[r.role for r in before.roles],
+                                   user_type=before.user_type)
+    eligible = is_active_admin(enabled=doc.enabled, roles=[r.role for r in doc.roles],
+                               user_type=doc.user_type)
+    if was_eligible == eligible or not designation_ready():
+        return
+    active = _lock_admins()
+    # A disabled designated account isn't in the active set yet. Restoring
+    # its native eligibility requires the same authority as a demotion.
+    if doc.name not in active and not (eligible and frappe.db.get_value(
+            'ASOUD Account State', doc.name, 'site_admin_designated', for_update=True)):
+        return
+    if not _current_admin_actor(active):
+        frappe.throw('تغییر وضعیت مدیر کل نیازمند اختیار مدیر کل سایت است.', frappe.PermissionError)
+    message = admin_change_violation(target=doc.name, was_admin=doc.name in active, will_be_admin=eligible,
+                                     other_active_admins=active)
     if message:
         frappe.throw(message, frappe.PermissionError)
 
@@ -121,21 +146,16 @@ def guard_user_trash(doc, method=None) -> None:
     """``User.on_trash``: the last named administrator cannot be deleted."""
     import frappe
 
-    if doc.name in PROTECTED_USERS:
+    if doc.name in PROTECTED_USERS or not designation_ready():
         return
-    # The standard User.on_trash disables the in-memory doc before hooks run: judge by the stored row.
-    stored = frappe.db.get_value("User", doc.name, ["enabled", "user_type"], as_dict=True)
-    if not stored:
+    # User.on_trash disables the in-memory document. Use locked stored rows.
+    active = _lock_admins()
+    if doc.name not in active:
         return
-    stored_roles = frappe.get_all("Has Role", filters={"parent": doc.name, "parenttype": "User"},
-                                  pluck="role", limit_page_length=0)
-    was_admin = is_designated(doc.name) and is_active_admin(enabled=stored.enabled, roles=stored_roles, user_type=stored.user_type)
-    if was_admin:
-        if not is_system_admin() or getattr(frappe.local, 'asoud_personnel_representation', None):
-            frappe.throw('حذف مدیر کل نیازمند اختیار مدیر کل سایت است.', frappe.PermissionError)
-        _lock_admins()
-    message = admin_change_violation(target=doc.name, was_admin=was_admin, will_be_admin=False,
-                                     other_active_admins=active_named_admins(exclude=doc.name))
+    if not _current_admin_actor(active):
+        frappe.throw('حذف مدیر کل نیازمند اختیار مدیر کل سایت است.', frappe.PermissionError)
+    message = admin_change_violation(target=doc.name, was_admin=True, will_be_admin=False,
+                                     other_active_admins=active)
     if message:
         frappe.throw(message, frappe.PermissionError)
 
@@ -168,16 +188,16 @@ def set_designation(user, enabled, reason):
             or not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500):
         frappe.throw('حساب، وضعیت و دلیل تعیین مدیر کل را به‌درستی مشخص کنید.')
     with atomic('asoud_site_admin_designation'):
-        _lock_admins()
-        if not is_system_admin():
+        active = _lock_admins()
+        if not _current_admin_actor(active):
             frappe.throw('اختیار مدیر کل تغییر کرده است؛ دوباره وارد شوید.', frappe.PermissionError)
         target = frappe.get_doc('User', user, for_update=True)
         state = account_state.ensure(user, lock=True)
         before = bool(state.get('site_admin_designated'))
         if enabled and not is_active_admin(enabled=target.enabled, roles=[r.role for r in target.roles], user_type=target.user_type):
             frappe.throw('حساب منتخب باید فعال، داخلی و دارای نقش بومی مدیر سیستم باشد.')
-        violation = admin_change_violation(target=user, was_admin=before, will_be_admin=bool(enabled),
-            other_active_admins=active_named_admins(exclude=user))
+        violation = admin_change_violation(target=user, was_admin=user in active, will_be_admin=bool(enabled),
+            other_active_admins=active)
         if violation:
             frappe.throw(violation, frappe.PermissionError)
         previous = frappe.flags.get('asoud_site_admin_designation')
@@ -187,6 +207,9 @@ def set_designation(user, enabled, reason):
             state.save(ignore_permissions=True)
         finally:
             frappe.flags.asoud_site_admin_designation = previous
+        from asoud_erp.services.site_operational_grants import sync_user
+
+        sync_user(target, provision=bool(enabled))
         security_audit.record('system_admin.designation', target_type='User', target=user, strict=True,
             details={'before': before, 'after': bool(enabled), 'reason': reason.strip(), 'scope': 'site'})
         frappe.clear_cache(user=user)

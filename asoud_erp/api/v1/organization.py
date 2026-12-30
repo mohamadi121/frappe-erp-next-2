@@ -19,13 +19,6 @@ from asoud_erp.services.organization_units import (
 )
 
 
-def _office_roles(company):
-    from asoud_erp.services.office_permission_scope import managed, native_roles
-
-    user = frappe.session.user
-    return native_roles(user, company) if managed(user) and user != 'Administrator' else frappe.get_roles()
-
-
 def _access(company, write=False):
     from asoud_erp.services.request_access import require_company
 

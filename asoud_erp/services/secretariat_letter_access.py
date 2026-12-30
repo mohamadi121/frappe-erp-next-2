@@ -121,6 +121,10 @@ def writing(doc):
         _writing.reset(token)
 
 
+def service_write(doc):
+    return _writing.get() is doc and formal(doc)
+
+
 def guard(doc, previous, action):
     if action == 'delete' or _writing.get() is not doc:
         frappe.throw('تغییر نامه رسمی فقط از عملیات مجاز دبیرخانه انجام می‌شود.', frappe.PermissionError)

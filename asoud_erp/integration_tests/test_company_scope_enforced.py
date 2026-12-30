@@ -185,6 +185,35 @@ class TestAccountCompanyScope(APITestCase):
         self.assertIsInstance(account.list_accounts(company=self.company)["data"], list)
         self.assertTrue(account.preview_chart_template(company=self.company)["data"]["rows"])
 
+    def test_scoped_chart_read_does_not_authorize_mutations_or_shared_masters(self):
+        from asoud_erp.services import office_permission_profiles as access
+
+        frappe.set_user('Administrator')
+        setup = frappe.get_doc('ASOUD Company Setup', self.company) if frappe.db.exists(
+            'ASOUD Company Setup', self.company) else frappe.new_doc('ASOUD Company Setup')
+        setup.company, setup.office_saved = self.company, 1
+        setup.save(ignore_permissions=True)
+        frappe.defaults.set_user_default('company', self.company)
+        employee = frappe.get_doc({'doctype': 'Employee', 'first_name': 'Chart Reader',
+            'gender': 'Male', 'date_of_birth': '1990-01-01', 'date_of_joining': '2020-01-01',
+            'company': self.company, 'status': 'Active', 'create_user_permission': 0}).insert(ignore_permissions=True)
+        user = access.create_account(self.company, employee.name, 'chart.' + frappe.generate_hash(length=12) + '@example.com')
+        access.save_account_access(self.company, employee.name, {'Account': ['read']}, user['token'],
+                                   action_permissions=['accounting.chart.read'])
+        frappe.set_user(user['user'])
+        frappe.defaults.set_user_default('company', self.company)
+        rows = account.list_accounts(self.company)['data']
+        self.assertTrue(rows)
+        self.assertFalse(any(row['detail_groups'] or row['name'].startswith('DETAIL::') for row in rows))
+        with self.assertRaises(frappe.PermissionError):
+            account.list_accounts(self.second)
+        with self.assertRaises(frappe.PermissionError):
+            account.import_accounts(self.company, [])
+        with self.assertRaises(frappe.PermissionError):
+            account.update_account(self.company, rows[0]['name'], 'عنوان جدید')
+        with self.assertRaises(frappe.PermissionError):
+            account.delete_account(self.company, rows[0]['name'])
+
 
 class TestFloatingDetailCompanyScope(APITestCase):
     """``ASOUD Floating Detail`` has no company column, so the tenant boundary is

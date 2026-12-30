@@ -79,6 +79,9 @@ def after_migrate():
     ensure_system_templates()
     ensure_banks()
     ensure_native_bank_permissions()
+    from asoud_erp.services.site_operational_grants import reconcile
+
+    reconcile()
     for code, title, party_role in DEFAULT_GROUPS:
         existing = frappe.db.exists("ASOUD Detail Group", code)
         if not existing:

@@ -552,20 +552,26 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         entry = forms.submit_form(name, current['revision'], 'ثبت آزمون', values, key)['data']
         self.assertEqual(forms.get_entry(entry['name'])['data']['values']['amount'], '10')
 
-    def test_removed_native_membership_invalidates_form_grant(self):
+    def test_removed_native_membership_invalidates_native_and_form_grants(self):
         self.select_action_office()
         employee, account = self.account()
         read, _ = self.form_actions()
-        access.save_account_access(self.company, employee.name, {}, account['token'], action_permissions=[read])
+        access.save_account_access(self.company, employee.name, {'Journal Entry': ['read']},
+            account['token'], action_permissions=[read])
         self.assertTrue(scope.has_action_permission(account['user'], self.company, read))
         user = frappe.get_doc('User', account['user'])
         native = access.account_role(user.name, self.company)
+        self.assertIn(native, scope.native_roles(user.name, self.company))
+        self.assertTrue(scope.has_grant(user.name, self.company, 'Journal Entry', 'read'))
         # Simulate the missing native membership itself; a normal User save
         # can restore the managed role from the linked role profile.
         frappe.db.delete('Has Role', {'parent': user.name, 'parenttype': 'User', 'role': native})
         frappe.clear_cache(user=user.name)
         self.assertFalse(frappe.db.exists('Has Role', {'parent': user.name, 'parenttype': 'User', 'role': native}))
         self.assertFalse(scope.has_action_permission(account['user'], self.company, read))
+        self.assertNotIn(native, scope.native_roles(user.name, self.company))
+        self.assertFalse(scope.has_grant(user.name, self.company, 'Journal Entry', 'read'))
+        self.assertIsNone(access.get_account(self.company, employee.name)['token'])
 
     def test_action_template_and_assignment_copy_revoke_and_preserve(self):
         from asoud_erp.services import workflow_secretariat_members as resolver

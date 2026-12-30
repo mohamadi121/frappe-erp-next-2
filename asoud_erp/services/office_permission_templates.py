@@ -138,7 +138,34 @@ def accountant_example(catalog):
         'grants': grants}
 
 
-def examples(catalog, permissions):
+# Only propose actions supported by the actual granted documents. Editing a
+# suggestion does not prescribe a role, administer accounts or grant approvals.
+PRESET_ACTIONS = {
+    'ACCOUNTANT': ('accounting.chart.read',),
+    'FINANCE_MANAGER': ('accounting.chart.read', 'accounting.chart.create', 'accounting.chart.edit',
+                        'party.read', 'party.manage'),
+    'HR_MANAGER': ('organization.read', 'organization.manage', 'hr.personnel.view',
+                   'hr.personnel.create', 'hr.personnel.edit', 'hr.checkin.review'),
+    'HR_USER': ('organization.read', 'hr.personnel.view'),
+}
+
+
+def suggested_actions(code, grants, groups):
+    available = {key: item for group in groups if not group.get('site_only')
+                 for item in group['permissions'] if item.get('editable') and item.get('operational')
+                 for key in item['action_keys']}
+    actions = []
+    for key in PRESET_ACTIONS.get(code, ()):
+        item = available.get(key)
+        if not item or not set(item.get('requires', ())).issubset(actions):
+            continue
+        if all(set(needed).issubset(grants.get(doctype, ()))
+               for doctype, needed in item.get('requires_grants', {}).items()):
+            actions.append(key)
+    return actions
+
+
+def examples(catalog, permissions, groups=()):
     """Project existing presets onto supported office documents, never onto roles.
 
     Owner-only and field-level permissions cannot become company-wide grants.
@@ -148,7 +175,7 @@ def examples(catalog, permissions):
 
     result = []
     for code, title, _, roles in TEMPLATES:
-        if code in {'SYSTEM_ADMIN', 'OFFICE_CREATOR', 'ROLE_ASSIGNER', 'EMPLOYEE'}:
+        if code not in {'FINANCE_MANAGER', 'HR_MANAGER', 'HR_USER', 'PAYROLL_MANAGER'}:
             continue
         grants = {}
         for item in catalog:
@@ -159,6 +186,7 @@ def examples(catalog, permissions):
             if 'read' in selected:
                 grants[item['doctype']] = sorted(selected)
         if grants:
-            result.append({'title': title, 'grants': grants, 'description':
+            result.append({'title': title, 'grants': grants,
+                'action_permissions': suggested_actions(code, grants, groups), 'description':
                 'الگوی اسناد قابل پشتیبانی همین دفتر؛ بدون واگذاری نقش فنی یا مسئولیت گردش کار.'})
     return result

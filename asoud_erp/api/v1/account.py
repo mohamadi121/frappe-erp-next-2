@@ -10,10 +10,27 @@ from asoud_erp.api.v1.floating_detail import (
     _require_linked_company,
 )
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.account_code_service import next_account_code
 from asoud_erp.services.chart_template_service import template_rows
 from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services.office_permission_scope import managed
 from asoud_erp.services.request_access import require_company
+
+
+def _authorize(company, action):
+    """Chart rights never authorize operations on the shared detail catalogue."""
+    require_company(company)
+    scoped = managed(frappe.session.user)
+    if scoped:
+        business.require(company, f"accounting.chart.{action}")
+    else:
+        require_roles(business.ACCOUNTS if action == "read" else business.CONFIG)
+    return scoped
+
+
+def _deny_shared():
+    frappe.throw("دسترسی کدینگ دفتر شامل تغییر تفصیلی شناور و گروه‌های مشترک نیست.", frappe.PermissionError)
 
 
 def _detail_groups(value):
@@ -66,9 +83,9 @@ def _resolve_parent_account(company: str, value: str | None) -> str | None:
 
 @frappe.whitelist()
 def list_accounts(company: str) -> dict:
-    require_roles(("System Manager", "Accounts Manager", "Accounts User"))
-    require_company(company)
-    rows = frappe.get_all(
+    scoped = _authorize(company, "read")
+    fetch = frappe.get_list if scoped else frappe.get_all
+    rows = fetch(
         "Account",
         filters={"company": company, "account_number": ["is", "set"]},
         fields=[
@@ -80,13 +97,23 @@ def list_accounts(company: str) -> dict:
             "is_group",
             "disabled",
             "account_type",
+            "asoud_account_level",
         ],
         order_by="account_number asc",
         limit_page_length=0,
     )
+    digits = None
     for row in rows:
-        row["asoud_level"] = frappe.db.get_value("Account", row.name, "asoud_account_level") or _account_level(company, row.account_number, row.is_group)
-        row["detail_groups"] = _selected_groups(company, row.name)
+        level = row.pop("asoud_account_level", None)
+        if not level and row.is_group:
+            if digits is None:
+                digits = int(frappe.db.get_value("ASOUD Company Setup", company, "group_code_digits") or 1)
+            level = "Group" if len(str(row.account_number or "")) <= digits else "General"
+        row["asoud_level"] = level or "Ledger"
+        row["detail_groups"] = []
+    if scoped:
+        return success(rows)
+    accounts = {row.name: row for row in rows}
     mappings = frappe.get_all(
         "ASOUD Account Mapping",
         filters={"company": company, "disabled": 0, "allow_floating_detail": 1},
@@ -99,6 +126,8 @@ def list_accounts(company: str) -> dict:
     allowed_companies = set(_accessible_companies())
     can_see_unlinked = _may_manage_catalogue()
     for mapping in mappings:
+        if mapping.account in accounts:
+            accounts[mapping.account]["detail_groups"].append(mapping.detail_group)
         details = frappe.get_all(
             "ASOUD Floating Detail",
             filters={"detail_group": mapping.detail_group, "disabled": 0},
@@ -131,8 +160,7 @@ def list_accounts(company: str) -> dict:
 
 @frappe.whitelist()
 def preview_next_code(company: str, level: str, parent_account: str | None = None) -> dict:
-    require_roles(("System Manager", "Accounts Manager", "Accounts User"))
-    require_company(company)
+    _authorize(company, "read")
     return success({"account_number": next_account_code(company, level, parent_account)})
 
 
@@ -148,8 +176,15 @@ def create_account(
     account_type: str | None = None,
     detail_groups: str | list[str] | None = None,
 ) -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
-    require_company(company)
+    scoped = _authorize(company, "create")
+    return _create_account(company, account_name, level, parent_account, account_number, auto_code,
+                           root_type, account_type, detail_groups, scoped=scoped)
+
+
+def _create_account(company, account_name, level, parent_account=None, account_number=None, auto_code=1,
+                    root_type=None, account_type=None, detail_groups=None, *, scoped):
+    if scoped and (level == "Detail" or detail_groups not in (None, [], "[]")):
+        _deny_shared()
     if not account_name or len(account_name.strip()) < 3:
         frappe.throw(_("Account name must contain at least 3 characters"))
     groups = _detail_groups(detail_groups) if detail_groups is not None else []
@@ -226,18 +261,18 @@ def create_account(
         }
     )
     doc.insert()
-    _save_groups(company, doc.name, groups)
+    if groups:
+        _save_groups(company, doc.name, groups)
     result = doc.as_dict()
     result["asoud_level"] = level
-    result["detail_groups"] = groups
+    result["detail_groups"] = [] if scoped else groups
     return success(result)
 
 
 @frappe.whitelist(methods=["POST"])
 def import_accounts(company: str, rows: str | list[dict]) -> dict:
     """Import a validated batch atomically; Frappe rolls the request back on failure."""
-    require_roles(("System Manager", "Accounts Manager"))
-    require_company(company)
+    scoped = _authorize(company, "create")
     payload = json.loads(rows) if isinstance(rows, str) else rows
     if not isinstance(payload, list) or not payload or len(payload) > 500:
         frappe.throw(_("The import must contain between 1 and 500 rows"))
@@ -252,7 +287,8 @@ def import_accounts(company: str, rows: str | list[dict]) -> dict:
         parent = _resolve_parent_account(company, row.get("parent_account"))
         if row.get("parent_account") and not parent:
             frappe.throw(_("Parent account was not found at line {0}").format(index))
-        response = create_account(
+        response = _create_account(
+            scoped=scoped,
             company=company,
             account_name=str(row.get("account_name") or ""),
             level=level,
@@ -268,8 +304,7 @@ def import_accounts(company: str, rows: str | list[dict]) -> dict:
 
 @frappe.whitelist()
 def preview_chart_template(company: str, template: str = "Iran Standard") -> dict:
-    require_roles(("System Manager", "Accounts Manager", "Accounts User"))
-    require_company(company)
+    _authorize(company, "read")
     if not frappe.db.exists("Company", company):
         frappe.throw(_("Company does not exist"))
     try:
@@ -281,8 +316,7 @@ def preview_chart_template(company: str, template: str = "Iran Standard") -> dic
 
 @frappe.whitelist(methods=["POST"])
 def apply_chart_template(company: str, template: str = "Iran Standard") -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
-    require_company(company)
+    scoped = _authorize(company, "create")
     if not frappe.db.exists("Company", company):
         frappe.throw(_("Company does not exist"))
     existing_coded_accounts = frappe.get_all(
@@ -309,7 +343,8 @@ def apply_chart_template(company: str, template: str = "Iran Standard") -> dict:
             created_by_key[row["key"]] = existing
             continue
         parent = created_by_key.get(row.get("parent_key"))
-        response = create_account(
+        response = _create_account(
+            scoped=scoped,
             company=company,
             account_name=row["title"],
             level=row["level"],
@@ -352,9 +387,10 @@ def _validate_detail_company(company: str, account: str) -> None:
 @frappe.whitelist(methods=["POST"])
 def delete_account(company: str, account: str) -> dict:
     """Delete an unused leaf account while preserving ERPNext accounting integrity."""
-    require_roles(("System Manager", "Accounts Manager"))
-    require_company(company)
+    scoped = _authorize(company, "delete")
     if account.startswith("DETAIL::"):
+        if scoped:
+            _deny_shared()
         _validate_detail_company(company, account)
         detail_name = account.split("::", 2)[1]
         if not frappe.db.exists("ASOUD Floating Detail", detail_name):
@@ -366,6 +402,8 @@ def delete_account(company: str, account: str) -> dict:
     if frappe.db.exists("Account", {"parent_account": account, "company": company}):
         frappe.throw(_("Delete child accounts before deleting this account"))
     doc = frappe.get_doc("Account", account)
+    if scoped and _selected_groups(company, account):
+        _deny_shared()
     doc.check_permission("delete")
     frappe.delete_doc("Account", account)
     return success({"name": account, "deleted": True})
@@ -382,9 +420,10 @@ def update_account(
     account_type: str | None = None,
     detail_groups: str | list[str] | None = None,
 ) -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
-    require_company(company)
+    scoped = _authorize(company, "edit")
     if account.startswith("DETAIL::"):
+        if scoped:
+            _deny_shared()
         _validate_detail_company(company, account)
         detail_name = account.split("::", 2)[1]
         if not frappe.db.exists("ASOUD Floating Detail", detail_name):
@@ -417,14 +456,16 @@ def update_account(
         frappe.throw(_("Parent account is not a group in the selected company"))
     doc = frappe.get_doc("Account", account)
     level = doc.get("asoud_account_level") or _account_level(company, doc.account_number, doc.is_group)
-    groups = _selected_groups(company, account) if detail_groups is None else _detail_groups(detail_groups)
+    if scoped and detail_groups not in (None, [], "[]"):
+        _deny_shared()
+    groups = _selected_groups(company, account) if scoped or detail_groups is None else _detail_groups(detail_groups)
     target_group = int(level in {"Group", "General"} and not groups)
     if groups and frappe.db.exists("Account", {"parent_account": account}):
         frappe.throw(_("An account with children cannot become terminal"))
     if target_group != int(doc.is_group) and frappe.db.exists("GL Entry", {"account": account}):
         frappe.throw(_("An account with posted entries cannot change group status"))
     # Remove mappings while the account is still a leaf, before converting back.
-    if not groups:
+    if not scoped and not groups:
         _save_groups(company, account, [])
     doc.is_group = target_group
     doc.asoud_account_level = level
@@ -436,9 +477,9 @@ def update_account(
     if account_type is not None:
         doc.account_type = account_type
     doc.save()
-    if groups:
+    if not scoped and groups:
         _save_groups(company, account, groups)
     result = doc.as_dict()
     result["asoud_level"] = level
-    result["detail_groups"] = groups
+    result["detail_groups"] = [] if scoped else groups
     return success(result)
