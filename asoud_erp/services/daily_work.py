@@ -214,7 +214,7 @@ def notification_target(row, user, company=None):
             return {"doctype": target.doctype, "name": target.name, "company": company, "full": False}
     elif target.doctype == "Event":
         if target.get('reference_doctype') == 'Company':
-            from asoud_erp.services.calendar_access import meeting_member, allowed
+            from asoud_erp.services.calendar_access import allowed, meeting_member
             if (target.reference_docname == company and allowed(company, 'meeting.read', user)
                     and meeting_member(target, user) and frappe.has_permission('Event', 'read', target, user=user)):
                 return {'doctype': 'Event', 'name': target.name, 'company': company, 'full': True}

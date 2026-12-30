@@ -1,4 +1,5 @@
 """Temporary explicit grants for the existing calendar HTTP regression case."""
+import importlib
 import json
 import os
 import sys
@@ -6,9 +7,9 @@ import sys
 bench = os.environ.get("E2E_BENCH_PATH", os.path.expanduser("~/frappe-dev/bench"))
 for app in ("frappe", "erpnext", "hrms"):
     sys.path.insert(0, os.path.join(bench, "apps", app))
-import frappe
-from asoud_erp.services.action_permissions import assignment_json
-from asoud_erp.services.office_permission_profiles import account_role
+frappe = importlib.import_module("frappe")
+assignment_json = importlib.import_module("asoud_erp.services.action_permissions").assignment_json
+account_role = importlib.import_module("asoud_erp.services.office_permission_profiles").account_role
 
 os.chdir(os.path.join(bench, "sites"))
 frappe.init(site=os.environ.get("E2E_SITE", "asoud.test"))

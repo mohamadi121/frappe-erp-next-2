@@ -167,6 +167,7 @@ def validate_meeting_people(company, users):
     employees = frappe.get_all('Employee', filters={'company': company, 'user_id': ['in', sorted(users) or ['']],
         'status': 'Active'}, fields=['name', 'user_id', 'date_of_joining', 'relieving_date'], limit_page_length=0)
     from frappe.utils import getdate
+
     from asoud_erp.services.form_execution.exit import ended_employees
     from asoud_erp.services.system_admin import is_system_admin
     ended = ended_employees(company, [row.name for row in employees])
@@ -241,8 +242,9 @@ def update_attending_status(event_name, attendee, status):
         return native(event_name, attendee, status)
     if attendee != frappe.session.user or doc.reference_doctype != 'Company':
         frappe.throw(DENIED, frappe.PermissionError)
-    from asoud_erp.api.v1.calendar import save_meeting
     from secrets import token_hex
+
+    from asoud_erp.api.v1.calendar import save_meeting
     return save_meeting(doc.reference_docname, dict(id=doc.name, version=str(doc.modified),
         action='rsvp', response=status, mutation_id=token_hex(12)))
 
@@ -250,7 +252,8 @@ def update_attending_status(event_name, attendee, status):
 def _meeting_intervals(row, first, last):
     """Use v15 native date helpers and Event recurrence semantics, bounded by the query interval."""
     from datetime import datetime, timedelta
-    from frappe.utils import get_datetime, getdate, add_months, add_years, month_diff
+
+    from frappe.utils import add_months, add_years, get_datetime, getdate, month_diff
     start, end = get_datetime(row.starts_on), get_datetime(row.ends_on or row.starts_on)
     if not row.repeat_this_event:
         return [(start, end)] if start.date() <= last and end.date() >= first else []
@@ -275,6 +278,7 @@ def _meeting_intervals(row, first, last):
 
 def validate_meeting_schedule(doc):
     from datetime import timedelta
+
     from frappe.utils import get_datetime, getdate
     first = get_datetime(doc.starts_on).date()
     last = getdate(doc.repeat_till) if doc.repeat_this_event and doc.repeat_till else get_datetime(doc.ends_on or doc.starts_on).date()

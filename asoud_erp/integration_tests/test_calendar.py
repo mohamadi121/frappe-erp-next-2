@@ -23,7 +23,9 @@ class TestCalendar(APITestCase):
         from asoud_erp.services.office_permission_profiles import account_role
         def fixture(doctype, **values):
             doc = frappe.get_doc(dict(doctype=doctype, **values))
-            doc.set_user_and_timestamp(); doc.set_docstatus(); doc.db_insert()
+            doc.set_user_and_timestamp()
+            doc.set_docstatus()
+            doc.db_insert()
             return doc
         if not frappe.db.exists('ASOUD Company Setup', self.company):
             fixture('ASOUD Company Setup', name=self.company, company=self.company, office_saved=1)

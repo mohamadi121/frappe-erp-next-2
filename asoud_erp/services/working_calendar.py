@@ -6,7 +6,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import getdate
 
-from asoud_erp.services.calendar_access import require_office, require_action, allowed
+from asoud_erp.services.calendar_access import allowed, require_action, require_office
 from asoud_erp.services.hr_operations import can, require
 from asoud_erp.services.security_audit import record
 
@@ -392,7 +392,8 @@ def manage(company, data):
     shift_lists = {row.name: row.holiday_list for row in shifts}
     default = frappe.db.get_value('Company', company, 'default_holiday_list')
     referenced = {default} | {row.holiday_list for row in employees} | set(shift_lists.values())
-    referenced.discard(None); referenced.discard('')
+    referenced.discard(None)
+    referenced.discard('')
     headers = frappe.get_all('Holiday List', filters={'name': ['in', sorted(referenced) or ['']]},
         fields=['name', 'from_date', 'to_date', 'modified'], order_by='name', limit_page_length=0)
     holidays = frappe.get_all('Holiday', filters={'parent': ['in', sorted(referenced) or ['']], 'parenttype': 'Holiday List'},
