@@ -59,7 +59,13 @@ class ASOUDPrivateFile(File):
             and self.get("content") and target
         )
         self._guard_correspondence_locator()
-        if self.flags.asoud_correspondence_upload:
+        self.flags.asoud_directive_upload = False
+        if (self.is_new() and cint(self.is_private) and not self.file_url and self.get('content')
+                and self.attached_to_doctype == COMMUNICATION and self.get('attached_to_field') == 'directive_pending'):
+            from asoud_erp.services.directive_access import directive_for
+
+            self.flags.asoud_directive_upload = bool(directive_for(self))
+        if self.flags.asoud_correspondence_upload or self.flags.asoud_directive_upload:
             # Native File.before_insert also performs a second deduplication
             # check after save_file. Its normal behavior remains everywhere else.
             self.flags.ignore_duplicate_entry_error = True
@@ -115,6 +121,9 @@ class ASOUDPrivateFile(File):
             # another record's URL. Keep the original display filename/bytes.
             return self._save_independent(content, decode, correspondence=True)
 
+        if self.is_new() and getattr(self.flags, "asoud_directive_upload", False):
+            return self._save_independent(content, decode)
+
         # Only a new private upload backed by supplied bytes may get a fresh
         # blob. Never treat a client-supplied URL/hash as proof of possession.
         self._asoud_raw_upload = bool(self.is_new() and cint(self.is_private) and
@@ -139,7 +148,7 @@ class ASOUDPrivateFile(File):
         # if this second lookup selects a correspondence path instead.
         url = self.file_url
         result = super().validate_duplicate_entry()
-        if (getattr(self, "_asoud_raw_upload", False) and self.file_url != url
+        if getattr(self.flags, "asoud_directive_upload", False) or (getattr(self, "_asoud_raw_upload", False) and self.file_url != url
                 and _correspondence_url(self.file_url)):
             self.file_url = url
         return result

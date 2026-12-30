@@ -5,6 +5,8 @@ import re
 from contextlib import contextmanager
 from hashlib import sha256
 
+from asoud_erp.services.directive_action_grants import CONTROL
+from asoud_erp.services.directive_action_grants import GRANTABLE as DIRECTIVE_ACTIONS
 from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS
 
 OMITTED = object()
@@ -15,9 +17,11 @@ FORM_ACTION = re.compile(r'form\.([0-9a-f]{32})\.(read|submit)\Z')
 
 def keys(value):
     if (not isinstance(value, list) or len(value) > 4096
-            or any(not isinstance(item, str) or (item not in GRANTABLE_ACTIONS and not FORM_ACTION.fullmatch(item)) for item in value)
+            or any(not isinstance(item, str) or (item not in GRANTABLE_ACTIONS and item not in DIRECTIVE_ACTIONS and not FORM_ACTION.fullmatch(item)) for item in value)
             or len(set(value)) != len(value)):
         raise ValueError('فهرست مجوزهای تخصصی نامعتبر، ناشناخته یا تکراری است.')
+    if set(value) & DIRECTIVE_ACTIONS and CONTROL not in value:
+        raise ValueError('برای تخصیص اقدامات دستورات، کنترل اختصاصی دستورات را نیز انتخاب کنید.')
     return sorted(value)
 
 
@@ -29,6 +33,9 @@ def operational(company, action):
         from asoud_erp.services.secretariat_letter_access import ACTIONS, ready
 
         return action in ACTIONS and ready() and bool(frappe.db.exists(
+            'ASOUD Company Setup', {'name': company, 'office_saved': 1}))
+    if action in DIRECTIVE_ACTIONS:
+        return frappe.db.has_column(ASSIGNMENT, FIELD) and bool(frappe.db.exists(
             'ASOUD Company Setup', {'name': company, 'office_saved': 1}))
     match = FORM_ACTION.fullmatch(action)
     if not match or not frappe.db.has_column('ASOUD Form', 'explicit_access'):

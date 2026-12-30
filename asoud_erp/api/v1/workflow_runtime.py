@@ -162,6 +162,12 @@ def _instance_summary(instance) -> dict:
         order_by="assigned_on asc",
         limit_page_length=0,
     )
+    if instance.reference_doctype == 'ASOUD Internal Communication':
+        from asoud_erp.services.directive_access import directive_for
+
+        directive = directive_for(instance)
+        if directive and directive.sender != frappe.session.user:
+            assignees = [user for user in assignees if user == frappe.session.user]
     end_outcome = _end_outcomes([instance.name]).get(instance.name)
     users = list({*assignees, instance.started_by} - {None, ""})
     people = {row.name: row.full_name for row in frappe.get_all("User", filters={"name": ["in", users]},
@@ -1202,6 +1208,15 @@ def _instance_summaries(names) -> list[dict]:
         fields=["workflow_instance", "assigned_to"], order_by="assigned_on asc", limit_page_length=0,
     ):
         assignees.setdefault(row.workflow_instance, []).append(row.assigned_to)
+    directive_refs = {row.reference_name: row.name for row in instances.values()
+                      if row.reference_doctype == 'ASOUD Internal Communication' and row.reference_name}
+    if directive_refs:
+        for row in frappe.get_all('ASOUD Internal Communication', filters={
+                'name': ['in', list(directive_refs)], 'communication_type': 'Directive'},
+                fields=['name', 'sender'], limit_page_length=0):
+            if row.sender != frappe.session.user:
+                instance_id = directive_refs[row.name]
+                assignees[instance_id] = [user for user in assignees.get(instance_id, []) if user == frappe.session.user]
     end_outcomes = _end_outcomes(names)
     form_types = _instance_form_types(list(instances.values()))
     users = set().union(*[set(values) for values in assignees.values()]) if assignees else set()
@@ -1403,6 +1418,11 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     user = frappe.session.user
     office = open_tasks.resolve_office(company, all_offices=_is_paged(all_offices))
     where, params = open_tasks.where_clause(user, company=office, status=status)
+    if view is not None:
+        where += (" AND NOT EXISTS (SELECT 1 FROM `tabASOUD Workflow Instance` di "
+                  "JOIN `tabASOUD Internal Communication` dc ON dc.name=di.reference_name "
+                  "WHERE di.name=`tabASOUD Workflow Task`.workflow_instance "
+                  "AND di.reference_doctype='ASOUD Internal Communication' AND dc.communication_type='Directive')")
     view = _cartable_view(view)
     if status == "Any":
         where = where.replace("status=%(status)s", "status IN ('Open','Completed','Rejected','Cancelled')")
@@ -1496,6 +1516,11 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False, 
     where = ("started_by=%(user)s AND " + ("status=%(status)s AND " if status else "") + instance_clause()
              + " AND (" + guarded_instance_clause() + ")")
     params = {"user": frappe.session.user, "status": status}
+    if view is not None:
+        where += (" AND NOT EXISTS (SELECT 1 FROM `tabASOUD Internal Communication` dc "
+                  "WHERE dc.name=`tabASOUD Workflow Instance`.reference_name "
+                  "AND `tabASOUD Workflow Instance`.reference_doctype='ASOUD Internal Communication' "
+                  "AND dc.communication_type='Directive')")
     view = _cartable_view(view)
     if view in {"others", "referrals", "done"}:
         related = "(started_by=%(user)s OR name IN (SELECT workflow_instance FROM `tabASOUD Workflow Activity` WHERE actor=%(user)s) OR name IN (SELECT workflow_instance FROM `tabASOUD Workflow Task` WHERE assigned_to=%(user)s))"

@@ -53,32 +53,37 @@ def test_state_summarises_active_recipients(directives, status, states, expected
     assert directives._state(_doc(status, *states)) == expected
 
 
-def test_cartable_counts_authorized_records_before_view_filter(directives, monkeypatch):
+def test_cartable_uses_authorized_sql_counts_and_bounded_page(directives, monkeypatch):
     runtime = types.ModuleType("asoud_erp.api.v1.workflow_runtime")
     runtime._cartable_filters = lambda filters, params: ""
     runtime._cartable_view = lambda view: view or "all"
     runtime._workflow_query = lambda query: query.strip().casefold()
+    runtime._normalized_search_sql = lambda expression: expression
     monkeypatch.setitem(sys.modules, runtime.__name__, runtime)
-    directives.frappe.session.user = "actor"
-    monkeypatch.setattr(directives, "nowdate", lambda: "2026-01-03")
-    monkeypatch.setattr(directives, "getdate", lambda value: str(value)[:10])
-    rows = [SimpleNamespace(name=name, company="A", sender=sender, subject=name, status="Sent",
-            priority="High", creation="2026-01-01", due_date="2026-01-02", workflow_instance=name)
-            for name, sender in [("own", "actor"), ("received", "other"), ("hidden", "other")]]
-    recipients = [SimpleNamespace(parent=name, user=user, recipient_type="To", directive_state="Pending")
-                  for name, user in [("own", "other"), ("received", "actor"), ("hidden", "other")]]
-    monkeypatch.setattr(directives.frappe, "get_list", lambda *a, **k: rows, raising=False)
+    sys.modules.pop("asoud_erp.services.directive_list", None)
+    from asoud_erp.services import directive_list
 
-    def get_all(doctype, **kwargs):
-        if doctype == "ASOUD Communication Recipient":
-            return recipients
-        if doctype == "ASOUD Workflow Task":
-            return [SimpleNamespace(workflow_instance="received", status="Open")]
-        return []
+    monkeypatch.setattr(directive_list, 'frappe', directives.frappe)
+    monkeypatch.setattr(directive_list, 'communication_query', lambda *a, **k: '1=1')
+    monkeypatch.setattr(directive_list, 'has_execution_grant', lambda *a: True)
+    monkeypatch.setattr(directive_list, 'task_kinds', lambda *a: {'Report', 'Review', 'Close'})
+    calls = []
 
-    monkeypatch.setattr(directives.frappe, "get_all", get_all, raising=False)
-    selected, counts = directives._cartable_directives(["A"], view="mine")
-    assert [r.name for r in selected] == ["received"]
-    assert counts == {"open": 2, "action": 1, "overdue": 2}
-    selected, _ = directives._cartable_directives(["A"], view="drafts")
-    assert selected == []
+    def sql(statement, params, **kwargs):
+        calls.append((statement, dict(params)))
+        if 'SUM(action_flag)' in statement:
+            return [dict(open_count=2, action_count=1, overdue_count=2)]
+        if 'SELECT COUNT(*)' in statement:
+            return [(1,)]
+        return [SimpleNamespace(name='received', company='A')]
+
+    monkeypatch.setattr(directives.frappe, 'db', SimpleNamespace(sql=sql), raising=False)
+    rows, counts, total, start = directive_list.page(['A'], start=0, size=1, view='mine')
+    assert [r.name for r in rows] == ['received']
+    assert counts == {'open': 2, 'action': 1, 'overdue': 2}
+    assert total == 1 and start == 0
+    assert "sender=%(actor)s OR (status!='Draft'" in calls[0][0]
+    assert 'd.action_flag=1' not in calls[0][0]
+    assert 'd.action_flag=1' in calls[-1][0]
+    assert 'LIMIT %(size)s OFFSET %(start)s' in calls[-1][0]
+    assert calls[-1][1]['size'] == 1

@@ -65,3 +65,15 @@ def test_dynamic_keys_survive_revisions_without_accepting_arbitrary_actions():
     for key in [f'form.{form}.approve', 'form.foreign.read', f'form.{form}.read.extra']:
         with pytest.raises(ValueError):
             actions.keys([key])
+
+
+def test_directive_action_mode_does_not_restore_access_when_last_action_removed():
+    from asoud_erp.services.directive_action_grants import CONTROL, permits
+
+    with pytest.raises(ValueError):
+        actions.keys(['directives.report'])
+    grants = set(actions.keys([CONTROL, 'directives.report']))
+    assert permits('user', 'office', 'report', grants=grants, resolved=True)
+    assert not permits('user', 'office', 'review', grants=grants, resolved=True)
+    assert not permits('user', 'office', 'report', grants={CONTROL}, resolved=True)
+    assert permits('user', 'office', 'report', grants=None, resolved=True)

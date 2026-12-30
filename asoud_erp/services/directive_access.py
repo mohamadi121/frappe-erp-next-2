@@ -31,6 +31,35 @@ def _admin_in_company(user, company):
     return is_system_admin(user) and company_access(company, user)
 
 
+def has_execution_grant(user, company):
+    """Assignments require both native read and write in the source office."""
+    from asoud_erp.services.office_permission_scope import has_grant
+
+    return all(has_grant(user, company, COMMUNICATION, action) for action in ('read', 'write'))
+
+
+def action_task_allowed(status, sender, members, task, user):
+    """The lifecycle predicate shared by cards, detail and the task counter.
+
+    This is additional to current company/record/read/write authorization.
+    Review/Close only belong to the issuer; Report belongs to the active executor.
+    """
+    if status != 'Sent' or task.status != 'Open' or task.assigned_to != user:
+        return False
+    active = [row for row in members if row.recipient_type == 'To'
+              and row.directive_state != 'Transferred']
+    if task.directive_kind == 'Report':
+        return any(row.user == user and row.directive_state in ('Pending', 'In Progress', 'Returned')
+                   for row in active)
+    if user != sender:
+        return False
+    if task.directive_kind == 'Review':
+        return any(row.directive_state == 'Awaiting Review' for row in active)
+    if task.directive_kind == 'Close':
+        return bool(active) and all(row.directive_state == 'Approved' for row in active)
+    return False
+
+
 def can_read(doc, user=None):
     """Sender or recipient with an active personnel file in the company; a system administrator
     needs no personnel file (still only for directives they sent or received)."""
@@ -69,7 +98,10 @@ def notification_creation_target(row, user):
 def communication_permission(doc, user=None, permission_type=None):
     if doc.communication_type != "Directive":
         return None
-    if permission_type not in (None, "read", "select") or not can_read(doc, user):
+    # The native document serializes the whole recipient child table and
+    # primary_executor. Recipients must use the dedicated projected API.
+    if (permission_type not in (None, "read", "select") or not can_read(doc, user)
+            or doc.sender != (user or frappe.session.user)):
         frappe.throw('اجازه دسترسی به این دستور را ندارید.', frappe.PermissionError)
     return True
 
@@ -121,7 +153,10 @@ def file_permission(doc, user=None, permission_type=None):
         return workflow_permission(frappe.get_doc(doc.attached_to_doctype, doc.attached_to_name), user, "read")
     if doc.attached_to_field == "directive":
         return True
-    return doc.owner == user  # staged uploads are private even from the issuer
+    # Retired staging is excluded from active list/attach/download RPCs. Keep
+    # its original owner-only native ACL so legacy same-byte aliases do not
+    # lose an otherwise valid read merely because staging was retired.
+    return doc.owner == user  # staging is private even from the issuer
 
 
 def selected_file_office(company, user, *, lock=False):
@@ -167,7 +202,7 @@ def reject_generic(doc):
         frappe.throw("این وظیفه فقط با تأیید یا عدم دریافت تجهیز قابل اقدام است.", frappe.PermissionError)
 
 
-def communication_query(user=None):
+def communication_query(user=None, *, enforce_share=True):
     from asoud_erp.services.communication_access import query
     from asoud_erp.services.form_execution.exit import ended_employees
     from asoud_erp.services.office_permission_scope import has_grant
@@ -195,8 +230,46 @@ def communication_query(user=None):
         f"`tabASOUD Communication Recipient` dr WHERE dr.parent={table}.name AND dr.parenttype='{COMMUNICATION}' AND dr.user={user})))))")
     from asoud_erp.services.request_access import _deny_shared_protected_list
 
-    _deny_shared_protected_list(COMMUNICATION, raw_user, f"{table}.communication_type='Directive' AND NOT {clause}")
+    if enforce_share:
+        _deny_shared_protected_list(COMMUNICATION, raw_user, f"{table}.communication_type='Directive' AND NOT {clause}")
     return clause
+
+
+def raw_communication_query(user=None):
+    """Native list/export must not expose recipient rows or the primary executor."""
+    actor = user or frappe.session.user
+    table = "`tabASOUD Internal Communication`"
+    issuer_only = f"({table}.communication_type!='Directive' OR {table}.sender={frappe.db.escape(actor)})"
+    from asoud_erp.services.request_access import _deny_shared_protected_list
+
+    _deny_shared_protected_list(COMMUNICATION, actor, f"NOT {issuer_only}")
+    return f"({communication_query(actor)}) AND {issuer_only}"
+
+
+def recipient_permission(doc, user=None, permission_type=None, ptype=None):
+    if doc.parenttype != COMMUNICATION or not doc.parent:
+        return None
+    if not frappe.db.exists(COMMUNICATION, doc.parent):
+        frappe.throw('گیرنده سند معتبر نیست.', frappe.PermissionError)
+    parent = frappe.get_doc(COMMUNICATION, doc.parent)
+    if parent.communication_type == 'Directive':
+        return communication_permission(parent, user, ptype or permission_type)
+    return None
+
+
+def recipient_query(user=None):
+    """Deny raw child rows of directives unless the native parent is readable."""
+    actor = user or frappe.session.user
+    table = '`tabASOUD Communication Recipient`'
+    parent = '`tabASOUD Internal Communication`'
+    allowed = communication_query(actor, enforce_share=False)
+    denied = (f"{table}.parenttype='{COMMUNICATION}' AND {table}.parent IN "
+              f"(SELECT name FROM {parent} WHERE communication_type='Directive' AND "
+              f"(sender!={frappe.db.escape(actor)} OR NOT ({allowed})))")
+    from asoud_erp.services.request_access import _deny_shared_protected_list
+
+    _deny_shared_protected_list('ASOUD Communication Recipient', actor, denied)
+    return f'NOT ({denied})'
 
 
 def instance_clause(user=None):
@@ -231,4 +304,4 @@ def file_clause(user=None):
         "`tabFile`.attached_to_name IN (SELECT name FROM `tabASOUD Workflow Task` WHERE "
         + task_clause(raw_user) + " AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE "
         + instance_clause(raw_user) + "))) AND (COALESCE(`tabFile`.attached_to_field,'') != 'directive_pending' OR "
-        f"`tabFile`.owner={user}) AND ({scoped})")
+        f"`tabFile`.owner={user}) AND COALESCE(`tabFile`.attached_to_field,'') != 'directive_retired' AND ({scoped})")
