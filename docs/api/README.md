@@ -2,6 +2,8 @@
 
 [ASOUD-ARCH-01](arch01.md)
 
+[Office permissions and mobile navigation](operational-access.md) · [Access profiles](access-profiles.md)
+
 Personal calendar, display holidays, import preview and source coverage: [calendar](calendar.md).
 
 Office cards and selection: [shared authorised scope and contact validation](offices.md).

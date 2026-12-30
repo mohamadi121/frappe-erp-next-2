@@ -1,5 +1,57 @@
 # Office-bound access templates and user accounts
 
+## Protected administrator and office profile contract
+
+All responses use the existing v1 envelope. Every route checks the current
+actor and company. No role, profile name, client flag or first login confers
+site authority. All changes to the office matrix are online.
+
+- `list_profiles(company)` adds `admin_profile`, separate from assignable
+  `profiles`. For an authorized site administrator it is a computed object
+  with `name="__site_admin__"`, `title="مدیر کل سیستم"`, `description`,
+  `company`, `site_admin=true`, `protected=true`, `readonly=true`,
+  `enabled=true`, `user_count`, `grants` and `action_permissions`. Otherwise it
+  is null. It reflects the current site's supported catalogue, excluding
+  inactive features. It cannot be assigned, saved, imported, disabled or
+  deleted. The live record, confidentiality and workflow rules still apply.
+- `list_profiles` and `get_account` expose `can_edit_actions`,
+  `native_inactive` (Persian titles) and the same combined specialist groups
+  in `secretariat_permissions`. For a new right, dependencies in `requires`
+  (keys) and `requires_grants` (document → actions) must be satisfied.
+  Excel `import_rows` may include an `action_permissions` array per template.
+  Preview and commit use the same validation, office and revision checks.
+- `list_profiles.departments` lists actual company departments as
+  `[{name, title, count}]`. `list_accounts` accepts optional `department`
+  (Department name). The office, unit, profile, search and status predicates
+  run before pagination. Status `review` returns inconsistent profile links.
+  Ordinary profile `user_count` includes only confirmed links. `review_count`
+  separates inconsistent links. `list_accounts` includes `profile_mismatch`.
+- `get_account` exposes `site_admin`. The site administrator has the protected
+  matrix and `token=null`. `profile_mismatch` and Persian `profile_warning`
+  flag inconsistencies separately from a merely older copy. Changing a
+  profile on `save_account_access` requires `profile_operation`. Use the live
+  `get_account` preview, its `token`, `profile_revision`, `proposed_profile`,
+  `proposed_grants` and `proposed_actions`. A stale version or a change to the
+  profile field alone fails before writing. Copy/revoke preserve personal
+  rights. Profile-source history has `document="profile"`,
+  `profile_before_title`, `profile_after_title`, `profile_before_revision`
+  and `profile_after_revision` even if no individual permission changed.
+- When using the username/channels variant of `create_account`, send
+  the entire selected profile's `grants`, `profile_revision` and
+  `action_permissions` (may be omitted for an empty action set).
+  Server and reviewed template must agree. A partial selection fails with
+  «مجوزها با نسخهٔ انتخاب‌شدهٔ پروفایل یکسان نیستند.» Use the no-profile
+  variant for an independent document matrix. Profile copy uses the same
+  operation as existing accounts and rolls back together with creation.
+- Linking an existing user does not itself migrate permissions.
+  `get_account` includes `can_adopt`, `adoption_token` and `adoption_notice`.
+  An eligible legacy account may be explicitly confirmed by a site
+  administrator with `POST create_account(company,employee,adoption_token)`.
+  Recheck identity, scope, roles and revisions under locks. Only an empty
+  office matrix is created. Ambiguous grants, other offices, protected
+  identities and stale reviews are refused with a Persian explanation.
+  Never infer copied rights from a manual grant or migrate in bulk.
+
 ## Copy provenance and reviewed operations
 
 The existing Access Assignment stores `permission_sources_json` (schema 1), guarded
