@@ -220,6 +220,7 @@ System administrator only: creates the first HR lead (gets `HR Manager`) without
 
 ### `hr_onboarding.issue_temporary_password(party_profile)` — POST
 New temporary password (shown once), forces a change at the next sign-in; audited, secret never stored in the log.
+Technical accounts and accounts designated as site administrators are protected from reissue through personnel onboarding.
 
 ## hr and directives (administrator without an Employee)
 

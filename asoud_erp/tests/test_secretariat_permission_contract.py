@@ -87,6 +87,7 @@ def test_each_runtime_secretariat_action_has_one_checkbox_and_valid_prerequisite
     assert set(by_key) == GRANTABLE_ACTIONS
     recovery = by_key['secretariat.task.reassign']
     assert not recovery['operational'] and not recovery['editable'] and recovery['revocable']
+    assert 'گردش کار' in recovery['status'] and 'غیرفعال' in recovery['status']
     assert all(len(r['action_keys']) == 1 and r['operational'] and r['editable']
                for key, r in by_key.items() if key != 'secretariat.task.reassign')
     for key, row in by_key.items():

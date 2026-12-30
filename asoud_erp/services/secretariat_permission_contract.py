@@ -86,7 +86,10 @@ def profile_groups(can_edit=False, runtime=False):
             state = 'operational' if live else (override[0] if override else default_state)
             requires, native = requirements(action)
             if action == 'task.reassign':
-                status = 'فقط برای مدیر تعیین‌شده در مرحله واجد شرایط گردش کار.'
+                status = ('تعیین تکلیف در گردش کار فعلاً غیرفعال است. این عملیات فقط برای مدیر '
+                          'تعیین‌شده در مرحله واجد شرایط گردش کار تعریف شده است.')
+            elif not live:
+                status = 'این قابلیت هنوز آماده واگذاری نیست.'
             elif action in MANAGEMENT:
                 status = 'تابع مجوز سند و دفتر جاری است.'
             else:
@@ -94,7 +97,7 @@ def profile_groups(can_edit=False, runtime=False):
             permissions.append(dict(title=label, action_keys=['secretariat.' + action],
                 requires=requires, requires_grants=native, revocable=can_edit,
                 grantable=live, editable=live and can_edit, operational=live,
-                state=state, status=status if live else 'این قابلیت هنوز آماده واگذاری نیست.'))
+                state=state, status=status))
         groups.append(dict(key=key, title=title, module='secretariat', group=key,
             status='فقط قابلیت عملیاتی قابل واگذاری است.',
             items=[entry['title'] for entry in permissions], permissions=permissions))

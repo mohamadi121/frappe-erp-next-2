@@ -48,7 +48,10 @@ def require(company, action, user=None):
 def readable(doc, user=None, content=True):
     return bool(formal(doc) and allowed(doc.company, 'registration.read', user)
         and (not content or allowed(doc.company, 'correspondence.read', user))
-        and (not doc.confidential or allowed(doc.company, 'correspondence.confidential.read', user)))
+        and (allowed(doc.company, 'correspondence.confidential.read', user) or (
+            not doc.confidential and (not doc.get('reply_to') or not frappe.db.exists(COMMUNICATION, {
+                'name': doc.reply_to, 'company': doc.company, 'letter_direction': 'Incoming', 'confidential': 1,
+            })))))
 
 
 def member(company, secretariat, user=None):
@@ -101,14 +104,19 @@ def operation(doc, action, user=None):
         frappe.throw('دبیرخانه غیرفعال یا خارج از دفتر جاری است.')
 
 
-def query(user=None, content=True):
+def query(user=None, content=True, *, table=TABLE):
     user = user or frappe.session.user
     company = office(user, confidential=True)
     if not company or not allowed(company, 'registration.read', user) or (
             content and not allowed(company, 'correspondence.read', user)):
         return '1=0'
-    confidential = '' if allowed(company, 'correspondence.confidential.read', user) else f' AND {TABLE}.confidential=0'
-    return (f"({TABLE}.company={frappe.db.escape(company)} AND {TABLE}.letter_direction IN ('Incoming','Outgoing')"
+    confidential = ''
+    if not allowed(company, 'correspondence.confidential.read', user):
+        # A reply identifies its original letter, including through native document reads.
+        confidential = (f' AND COALESCE({table}.confidential,0)=0 AND NOT EXISTS (SELECT 1 FROM {TABLE} original '
+                        f'WHERE original.name={table}.reply_to AND original.company={table}.company '
+                        "AND original.letter_direction='Incoming' AND original.confidential=1)")
+    return (f"({table}.company={frappe.db.escape(company)} AND {table}.letter_direction IN ('Incoming','Outgoing')"
             + confidential + ')')
 
 

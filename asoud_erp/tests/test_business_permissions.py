@@ -1,4 +1,9 @@
 """Contract checks use no Frappe imports or live data."""
+import sys
+from types import SimpleNamespace
+
+import pytest
+
 from asoud_erp.services import action_permissions, business_permissions
 
 
@@ -27,10 +32,28 @@ def test_native_requirements_fail_closed_on_unavailable_operations():
     assert business_permissions.supported({'Employee': ['read']}, {'Employee': {'read'}})
 
 
-def test_office_checks_require_both_checkbox_and_live_native_membership(monkeypatch):
-    import sys
-    from types import SimpleNamespace
+def test_form_assignment_requires_read_without_blocking_legacy_grant_removal(monkeypatch):
+    class PermissionError(Exception):
+        pass
 
+    def deny(message, error):
+        raise error(message)
+
+    monkeypatch.setitem(sys.modules, 'frappe', SimpleNamespace(throw=deny, PermissionError=PermissionError))
+    monkeypatch.setattr(action_permissions, 'operational', lambda company, action: True)
+    prefix = 'form.' + 'a' * 32
+    read, submit = f'{prefix}.read', f'{prefix}.submit'
+    validate = action_permissions.validate_additions
+    with pytest.raises(PermissionError):
+        validate('office', [], [submit])
+    with pytest.raises(PermissionError):
+        validate('office', [read, submit], [submit])
+    validate('office', [], [read, submit])
+    validate('office', [submit], [submit])
+    validate('office', [submit], [])
+
+
+def test_office_checks_require_both_checkbox_and_live_native_membership(monkeypatch):
     class Rule(dict):
         role = 'office-a'
 
@@ -53,9 +76,6 @@ def test_office_checks_require_both_checkbox_and_live_native_membership(monkeypa
 
 
 def test_checks_do_not_turn_a_label_into_site_authority(monkeypatch):
-    import sys
-    from types import SimpleNamespace
-
     monkeypatch.setitem(sys.modules, 'frappe', SimpleNamespace())
     allows = business_permissions._allows
     assert all(allows(('site', set(), None), key) for key in business_permissions.KEYS)

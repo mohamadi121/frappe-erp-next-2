@@ -51,8 +51,15 @@ def operational(company, action):
 def validate_additions(company, before, after):
     import frappe
 
-    if any(not operational(company, key) for key in set(after) - set(before)):
+    previous, current = set(before), set(after)
+    if any(not operational(company, key) for key in current - previous):
         frappe.throw('مجوز جدید باید متعلق به قابلیت عملیاتی و فرم فعال همین دفتر باشد.', frappe.PermissionError)
+    for key in current:
+        match = FORM_ACTION.fullmatch(key)
+        if match and match[2] == 'submit':
+            read = f'form.{match[1]}.read'
+            if read not in current and (key not in previous or read in previous):
+                frappe.throw('مجوز ارسال فرم به مجوز مشاهده همان فرم نیاز دارد.', frappe.PermissionError)
 
 
 def form_allowed(doc, action='read'):
@@ -67,7 +74,9 @@ def form_allowed(doc, action='read'):
 
     if not doc.get('explicit_access'):
         return True
-    return has_action_permission(frappe.session.user, doc.company, f'form.{doc.name}.{action}')
+    prefix = f'form.{doc.name}'
+    return has_action_permission(frappe.session.user, doc.company, f'{prefix}.{action}') and (
+        action != 'submit' or has_action_permission(frappe.session.user, doc.company, f'{prefix}.read'))
 
 
 def form_groups(company, can_edit=False):

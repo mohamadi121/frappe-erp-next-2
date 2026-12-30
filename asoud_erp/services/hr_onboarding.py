@@ -15,7 +15,7 @@ from asoud_erp.services.credential_policy import (
 )
 from asoud_erp.services.delegation import DELEGATE_ROLE
 from asoud_erp.services.digits import to_ascii_digits
-from asoud_erp.services.system_admin import is_system_admin
+from asoud_erp.services.system_admin import PROTECTED_USERS, designation_ready, is_system_admin
 
 TEMP_PASSWORD_HOURS = 72
 
@@ -575,9 +575,15 @@ def issue_temporary_password(person: str) -> dict:
     _open_employee(employee, profile.company)
     if employee.user_id == frappe.session.user:
         frappe.throw("برای حساب خودتان از «تغییر رمز عبور» استفاده کنید.", frappe.PermissionError)
-    if {"System Manager"} & set(frappe.get_roles(employee.user_id)) and not is_system_admin():
+    user = employee.user_id
+    frappe.db.get_value("User", user, "name", for_update=True)
+    if (user in PROTECTED_USERS or user == frappe.conf.get("asoud_workflow_service_user")
+            or (designation_ready() and frappe.db.get_value(
+                account_state.DOCTYPE, user, "site_admin_designated", for_update=True))):
+        frappe.throw("صدور رمز موقت از مسیر پرسنل برای حساب محافظت‌شده مجاز نیست.", frappe.PermissionError)
+    if {"System Manager"} & set(frappe.get_roles(user)) and not is_system_admin():
         frappe.throw("حساب مدیر کل را فقط مدیر کل سیستم می‌تواند مدیریت کند.", frappe.PermissionError)
-    return _activate(employee.user_id, "", "temporary_password")
+    return _activate(user, "", "temporary_password")
 
 
 __all__ = ["register", "issue_temporary_password", "DELEGATE_ROLE"]

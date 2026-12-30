@@ -24,11 +24,15 @@ def filters(company, values, *, content=True):
         'pending_referral': f"{table}.letter_state='Registered' AND COALESCE({table}.workflow_instance,'')=''",
         'pending_send': f"{table}.letter_direction='Outgoing' AND {table}.letter_state='Registered' AND {table}.delivery_status IN ('Pending','Failed')",
         'pending_action': f"EXISTS (SELECT 1 FROM `tabASOUD Workflow Instance` i WHERE i.name={table}.workflow_instance AND i.status='Running')",
-        'awaiting_response': f"{table}.letter_state='Registered' AND {table}.due_date IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {table} reply WHERE reply.reply_to={table}.name AND reply.company={table}.company AND reply.letter_state IN ('Registered','Archived'))",
         'delivery': f"{table}.letter_state IN ('Registered','Archived') AND {table}.delivery_status IN ('Sent','Received','Failed')",
     }
     view = values.get('view')
     if view:
+        if view == 'awaiting_response':
+            replies = access.query(content=content, table='reply')
+            views[view] = (f"{table}.letter_state='Registered' AND {table}.due_date IS NOT NULL AND NOT EXISTS "
+                           f"(SELECT 1 FROM {table} reply WHERE reply.reply_to={table}.name "
+                           f"AND reply.letter_state IN ('Registered','Archived') AND {replies})")
         if view not in views:
             frappe.throw('نمای مکاتبات معتبر نیست.')
         where.append('(' + views[view] + ')')

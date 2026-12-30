@@ -96,6 +96,38 @@ class TestFormalLetters(APITestCase):
         with self.assertRaises(frappe.PermissionError):
             api.get_letter(self.company, draft['id'])
 
+    def test_confidential_links_are_filtered_from_letter_reads_and_response_counts(self):
+        from asoud_erp.api.v1 import secretariat_correspondence as api
+        from asoud_erp.services import office_permission_profiles as profiles
+
+        employee = frappe.get_doc(doctype='Employee', first_name='Formal letter reader',
+            gender='Male', date_of_birth='1990-01-01', date_of_joining='2020-01-01',
+            company=self.company, status='Active', create_user_permission=0).insert(ignore_permissions=True)
+        account = profiles.create_account(self.company, employee.name, 'letter.' + uuid4().hex + '@example.com')
+        profiles.save_account_access(self.company, employee.name, {access.COMMUNICATION: ['read']},
+            account['token'], action_permissions=[
+                'secretariat.registration.read', 'secretariat.correspondence.read'])
+
+        def letter(direction, confidential, **fields):
+            return _row(access.COMMUNICATION, company=self.company, sender='Administrator',
+                communication_type='Internal Letter', subject='نامه آزمایشی', status='Sent',
+                letter_direction=direction, letter_state='Registered', secretariat=self.parent.name,
+                confidential=confidential, **fields)
+
+        private_original = letter('Incoming', 1)
+        linked_reply = letter('Outgoing', 0, reply_to=private_original.name)
+        public_original = letter('Incoming', 0, due_date=frappe.utils.nowdate())
+        letter('Outgoing', 1, reply_to=public_original.name)
+
+        frappe.set_user(account['user'])
+        frappe.defaults.set_user_default('company', self.company)
+        self.assertFalse(frappe.get_doc(access.COMMUNICATION, linked_reply.name).has_permission('read'))
+        with self.assertRaises(frappe.PermissionError):
+            api.get_letter(self.company, linked_reply.name)
+        filters = {'secretariat': self.parent.name}
+        self.assertEqual(api.list_letters(self.company, filters)['data']['total'], 1)
+        self.assertEqual(api.list_letters(self.company, {**filters, 'view': 'awaiting_response'})['data']['total'], 1)
+
     def _storage_pair(self):
         import base64
         from pathlib import Path

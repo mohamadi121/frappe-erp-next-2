@@ -475,6 +475,22 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         forms.transition(form['name'], 'publish', form['draft_version'])
         return [f"form.{form['name']}.read", f"form.{form['name']}.submit"]
 
+    def test_current_user_preserves_managed_scope_without_a_selected_office(self):
+        from asoud_erp.api.v1 import auth
+
+        self.select_action_office()
+        _, account = self.account()
+        previous = frappe.session.user
+        try:
+            frappe.set_user(account['user'])
+            with mock.patch.object(frappe.defaults, 'get_user_default', return_value=None):
+                current = auth.current_user()['data']
+            self.assertIsNone(current['permission_company'])
+            self.assertIn('business.assigned', current['permissions'])
+            self.assertNotIn('workflow.design', current['permissions'])
+        finally:
+            frappe.set_user(previous)
+
     def test_dormant_action_cannot_be_added_but_legacy_storage_is_preserved(self):
         from asoud_erp.services.action_permissions import assignment_json
 
@@ -524,6 +540,10 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         self.select_action_office()
         employee, account = self.account()
         read, submit = self.form_actions()
+        with self.assertRaises(frappe.PermissionError):
+            access.save_profile(self.company, 'Submit without read', grants={}, action_permissions=[submit])
+        with self.assertRaises(frappe.PermissionError):
+            access.save_account_access(self.company, employee.name, {}, account['token'], action_permissions=[submit])
         name = read.split('.')[1]
         form = forms.get_form(name)['data']
         self.assertTrue(form['explicit_access'])
@@ -542,6 +562,8 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         frappe.set_user('Administrator')
         granted = access.save_account_access(self.company, employee.name, {}, granted['token'],
             action_permissions=[read, submit])
+        with self.assertRaises(frappe.PermissionError):
+            access.save_account_access(self.company, employee.name, {}, granted['token'], action_permissions=[submit])
         draft = forms.get_form(name, manage=1)['data']
         changed = forms.save_form(self.company, schema('فرم بازبینی شده'), name, draft['draft_version'])['data']
         forms.transition(name, 'publish', changed['draft_version'])

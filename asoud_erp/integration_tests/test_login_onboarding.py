@@ -1332,6 +1332,17 @@ class TestHrOnboarding(LoginOnboardingBase):
         with self.assertRaises(frappe.PermissionError):
             hr_onboarding.issue_temporary_password(result["person"])
 
+    def test_temporary_password_reissue_cannot_target_designated_admin(self):
+        self.login(HR_USER)
+        result = self.register()
+        user = result["user"]
+        self.login(ADMIN)
+        account = frappe.get_doc("User", user)
+        account.add_roles("System Manager")
+        system_admin.set_designation(user, True, "Protect designated administrator from personnel reissue")
+        with self.assertRaises(frappe.PermissionError):
+            hr_onboarding.issue_temporary_password(result["person"])
+
 
 class TestAuditTrail(LoginOnboardingBase):
     def test_failed_and_successful_logins_are_mirrored_without_secrets(self):

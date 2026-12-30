@@ -40,17 +40,17 @@ def current_user() -> dict:
         permissions.append('office.create')
     company = frappe.defaults.get_user_default('company', user=user_id)
     from asoud_erp.services.office_access import effective_roles
+    from asoud_erp.services.office_permission_scope import managed, native_roles
     from asoud_erp.services.request_access import company_access
 
+    has_assignment = managed(user_id)
+    if has_assignment:
+        permissions.append('business.assigned')
     scoped_company = company if company and company_access(company, user_id) else None
     if scoped_company:
         from asoud_erp.services import business_permissions, secretariat_scope
-        from asoud_erp.services.office_permission_scope import managed
 
-        if managed(user_id):
-            permissions.append('business.assigned')
-            from asoud_erp.services.office_permission_scope import native_roles
-
+        if has_assignment:
             linked = native_roles(user_id, company)
             if linked and frappe.db.exists('Custom DocPerm', {'role': ['in', linked], 'read': 1,
                     'parent': ['in', ['Employee Checkin', 'Shift Assignment', 'Leave Allocation',
