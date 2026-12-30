@@ -7,7 +7,7 @@ from asoud_erp.services.secretariat_permission_contract import profile_groups
 def test_catalog_describes_all_titles_and_independent_actions():
     groups = profile_groups()
     assert [group['key'] for group in groups] == ['management', 'access', 'operations', 'oversight']
-    assert [len(group['permissions']) for group in groups] == [7, 4, 4, 5]
+    assert [len(group['permissions']) for group in groups] == [8, 5, 5, 7]
     actions = []
     for group in groups:
         assert group['items'] == [row['title'] for row in group['permissions']]
@@ -16,7 +16,7 @@ def test_catalog_describes_all_titles_and_independent_actions():
             assert row['grantable'] is False
             assert row['status']
             actions.extend(row['action_keys'])
-    assert len(actions) == len(set(actions)) == 22
+    assert len(actions) == len(set(actions)) == 25
     assert {
         'secretariat.registration.incoming', 'secretariat.registration.outgoing',
         'secretariat.registration.void', 'secretariat.delivery.receive',
@@ -28,7 +28,7 @@ def test_catalog_describes_all_titles_and_independent_actions():
 def test_acl_is_distinct_from_inactive_and_management_controls():
     groups = {group['key']: group['permissions'] for group in profile_groups()}
     assert {row['state'] for row in groups['management']} == {'existing'}
-    assert [row['state'] for row in groups['access']] == ['inactive', 'record_acl', 'record_acl', 'record_acl']
+    assert [row['state'] for row in groups['access']] == ['inactive', 'record_acl', 'record_acl', 'record_acl', 'record_acl']
     assert {row['state'] for row in groups['operations'] + groups['oversight']} == {'inactive'}
 
 
@@ -43,7 +43,7 @@ def test_template_and_assignment_formats_are_independent():
     assert not any(row['editable'] for group in profile_groups(True) for row in group['permissions'])
 
 
-@pytest.mark.parametrize('value', [None, {}, [True], ['secretariat.settings.read'],
+@pytest.mark.parametrize('value', [None, {}, [True], ['secretariat.settings.unknown'],
                                   ['unknown'], ['secretariat.task.reassign'] * 2])
 def test_rejects_invalid_grant_payloads(value):
     with pytest.raises(ValueError):
@@ -77,3 +77,31 @@ def test_directive_action_mode_does_not_restore_access_when_last_action_removed(
     assert not permits('user', 'office', 'review', grants=grants, resolved=True)
     assert not permits('user', 'office', 'report', grants={CONTROL}, resolved=True)
     assert permits('user', 'office', 'report', grants=None, resolved=True)
+
+
+def test_each_runtime_secretariat_action_has_one_checkbox_and_valid_prerequisites():
+    from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS
+
+    groups = profile_groups(True, runtime=True)
+    by_key = {row['action_keys'][0]: row for group in groups for row in group['permissions']}
+    assert set(by_key) == GRANTABLE_ACTIONS
+    recovery = by_key['secretariat.task.reassign']
+    assert not recovery['operational'] and not recovery['editable'] and recovery['revocable']
+    assert all(len(r['action_keys']) == 1 and r['operational'] and r['editable']
+               for key, r in by_key.items() if key != 'secretariat.task.reassign')
+    for key, row in by_key.items():
+        assert key not in row['requires']
+        assert set(row['requires']).issubset(by_key)
+    assert 'secretariat.attachments.read' in by_key['secretariat.attachments.download']['requires']
+    assert 'secretariat.correspondence.report' in by_key['secretariat.correspondence.export']['requires']
+    assert 'secretariat.settings.read' in by_key['secretariat.members.manage']['requires']
+    assert by_key['secretariat.registration.read']['requires_grants'] == {'ASOUD Internal Communication': ['read']}
+    assert by_key['secretariat.settings.create']['requires_grants'] == {
+        'ASOUD Secretariat': ['read', 'create'], 'Department': ['read']}
+    for action in ('members.manage', 'registration.incoming', 'registration.outgoing'):
+        assert by_key['secretariat.' + action]['requires_grants']['Employee'] == ['read']
+    assert by_key['secretariat.coverage.manage']['requires_grants']['Department'] == ['read']
+    assert by_key['secretariat.correspondence.route']['requires_grants']['ASOUD Workflow Definition'] == ['read']
+    assert 'secretariat.settings.update' not in by_key['secretariat.members.manage']['requires']
+    assert all(not row['editable']
+               for group in profile_groups(False, runtime=True) for row in group['permissions'])

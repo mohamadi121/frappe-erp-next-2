@@ -57,7 +57,7 @@ def update(company, secretariat_id, register_id, revision, register_name, regist
         # registers under this parent cannot concurrently choose the same code.
         parent = _writable_parent(company, secretariat_id, lock=True)
         doc = _register(parent, register_id, lock=True)
-        current_office(parent.company, "write")
+        current_office(parent.company, "write", capability="registers.manage")
         if str(doc.modified) != revision:
             frappe.throw("مشخصات این دفتر ثبت تغییر کرده است. اطلاعات جدید را دریافت و تغییرات خود را بررسی کنید.",
                          title="SECRETARIAT_REGISTER_CONFLICT")

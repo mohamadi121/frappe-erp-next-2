@@ -104,19 +104,15 @@ class TestSecretariatMemberEligibility(SecretariatMemberFixture, APITestCase):
                 eligibility.scope_for(self.instance, self.stage)
 
     def test_recovery_grant_does_not_authorize_existing_task_reassignment(self):
-        from asoud_erp.services import office_permission_profiles as access
         from asoud_erp.services.office_permission_scope import has_action_permission
 
         actor = EMPLOYEE_USER
         owner = APPROVER_USER
         employee = self.records['employee']
-        role = access.account_role(actor, self.company)
-        _row('Role', name=role, role_name=role, disabled=0)
-        record = _row('ASOUD Access Assignment', user=actor, company=self.company, employee=employee,
-                      native_role=role)
-        access.save_account_access(self.company, employee, {}, str(record.modified),
-                                   action_permissions=['secretariat.task.reassign'])
-        self.assertTrue(has_action_permission(actor, self.company, 'secretariat.task.reassign'))
+        self._grant_recovery_fixture(actor, employee, 'secretariat.task.reassign')
+        self.assertFalse(has_action_permission(actor, self.company, 'secretariat.task.reassign'))
+        with patch('asoud_erp.services.workflow_task_recovery._enabled', return_value=True):
+            self.assertTrue(has_action_permission(actor, self.company, 'secretariat.task.reassign'))
         task = self.task(owner)
         frappe.db.set_value(task.doctype, task.name, 'action', 'Claimed')
         snapshot = self.instance.graph_snapshot_json
@@ -165,9 +161,13 @@ class TestSecretariatMemberEligibility(SecretariatMemberFixture, APITestCase):
 
         role = access.account_role(user, self.company)
         _row('Role', name=role, role_name=role, disabled=0)
-        row = _row('ASOUD Access Assignment', user=user, company=self.company, employee=employee, native_role=role)
-        result = access.save_account_access(self.company, employee, {}, str(row.modified), action_permissions=[action])
-        return result['token']
+        # Model a historical assignment. New assignment of a dormant action is prohibited.
+        from asoud_erp.services.action_permissions import assignment_json
+
+        _row('Has Role', parent=user, parenttype='User', parentfield='roles', role=role)
+        _row('ASOUD Access Assignment', user=user, company=self.company, employee=employee, native_role=role,
+             action_permissions_json=assignment_json([action]))
+        frappe.clear_cache(user=user)
 
     def test_recovery_policy_snapshot_keeps_identity_and_does_not_create_grants(self):
         from asoud_erp.services import secretariat_recovery_policy as policy
@@ -578,6 +578,7 @@ class TestSecretariatClaimRace(FrappeTestCase):
             if action:
                 role = account_role(email, company)
                 create('Role', name=role, role_name=role, disabled=0)
+                create('Has Role', parent=email, parenttype='User', parentfield='roles', role=role)
                 create('ASOUD Access Assignment', user=email, company=company, employee=employee.name,
                        native_role=role, action_permissions_json=assignment_json([action]))
             return email, employee.name

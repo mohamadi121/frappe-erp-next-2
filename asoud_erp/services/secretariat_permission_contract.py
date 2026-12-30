@@ -1,67 +1,100 @@
-"""Read-only action descriptors. Neither a grant store nor an authorization check."""
+"""One catalogue of independently assignable office actions and prerequisites."""
 
 _GROUPS = (
     ('management', 'مدیریت دبیرخانه', 'existing', (
-        ('مشاهده تنظیمات', ('secretariat.settings.read',)),
-        ('ایجاد و ویرایش دبیرخانه', ('secretariat.settings.create', 'secretariat.settings.update')),
-        ('مدیریت اعضا', ('secretariat.members.manage',)),
-        ('مدیریت حوزه فعالیت', ('secretariat.coverage.manage',)),
-        ('مدیریت دفاتر ثبت', ('secretariat.registers.manage',)),
-        ('تنظیم شماره‌گذاری', ('secretariat.numbering.configure',)),
-        ('تنظیم گردش کار', ('secretariat.workflow.configure',)),
+        ('مشاهده تنظیمات', 'settings.read'),
+        ('ایجاد دبیرخانه', 'settings.create'),
+        ('ویرایش مشخصات و وضعیت دبیرخانه', 'settings.update'),
+        ('مدیریت اعضا', 'members.manage'),
+        ('مدیریت حوزه فعالیت', 'coverage.manage'),
+        ('مدیریت دفاتر ثبت', 'registers.manage'),
+        ('تنظیم شماره‌گذاری', 'numbering.configure'),
+        ('تنظیم گردش کار', 'workflow.configure'),
     )),
-    ('access', 'دسترسی به مکاتبات', None, (
-        ('مشاهده اطلاعات ثبتی', ('secretariat.registration.read',), 'inactive'),
-        ('مشاهده محتوای مکاتبات', ('secretariat.correspondence.read',), 'record_acl'),
-        ('مشاهده و دانلود پیوست‌ها', ('secretariat.attachments.read',), 'record_acl'),
-        ('مشاهده مکاتبات محرمانه', ('secretariat.correspondence.confidential.read',), 'record_acl'),
+    ('access', 'دسترسی به مکاتبات', 'record_acl', (
+        ('مشاهده اطلاعات ثبتی', 'registration.read', 'inactive'),
+        ('مشاهده محتوای مکاتبات', 'correspondence.read'),
+        ('مشاهده فهرست پیوست‌ها', 'attachments.read'),
+        ('دریافت پیوست مجاز', 'attachments.download'),
+        ('مشاهده مکاتبات محرمانه', 'correspondence.confidential.read'),
     )),
     ('operations', 'عملیات دبیرخانه', 'inactive', (
-        ('ثبت رسمی نامه وارده', ('secretariat.registration.incoming',)),
-        ('ثبت رسمی نامه صادره', ('secretariat.registration.outgoing',)),
-        ('ثبت دریافت و ارسال', ('secretariat.delivery.receive', 'secretariat.delivery.send')),
-        ('ارجاع مکاتبات', ('secretariat.correspondence.route',)),
+        ('ثبت رسمی نامه وارده', 'registration.incoming'),
+        ('ثبت رسمی نامه صادره', 'registration.outgoing'),
+        ('ثبت دریافت', 'delivery.receive'),
+        ('ثبت ارسال', 'delivery.send'),
+        ('ارجاع مکاتبات', 'correspondence.route'),
     )),
     ('oversight', 'کنترل و نظارت', 'inactive', (
-        ('تعیین تکلیف وظایف بلاتکلیف', ('secretariat.task.reassign',)),
-        ('ابطال ثبت رسمی', ('secretariat.registration.void',)),
-        ('مشاهده سوابق تغییرات', ('secretariat.correspondence.history.read',)),
-        ('بایگانی مکاتبات', ('secretariat.correspondence.archive',)),
-        ('گزارش مکاتبات', ('secretariat.correspondence.report',)),
+        ('تعیین تکلیف وظایف بلاتکلیف', 'task.reassign'),
+        ('ابطال ثبت رسمی', 'registration.void'),
+        ('مشاهده سوابق تغییرات', 'correspondence.history.read'),
+        ('بایگانی مکاتبات', 'correspondence.archive'),
+        ('گزارش مکاتبات', 'correspondence.report'),
+        ('چاپ نامه', 'correspondence.print'),
+        ('دریافت خروجی گزارش مکاتبات', 'correspondence.export'),
     )),
 )
 
-_STATUS = {
-    'existing': 'تابع کنترل مدیریتی فعلی؛ از این پروفایل واگذار نمی‌شود.',
-    'record_acl': 'تابع مجوز همان رکورد؛ از این پروفایل واگذار نمی‌شود.',
-    'inactive': 'این اقدام تخصصی هنوز فعال و قابل واگذاری نیست.',
-}
+MANAGEMENT = frozenset(entry[1] for entry in _GROUPS[0][3])
+GRANTABLE_ACTIONS = frozenset('secretariat.' + entry[1] for group in _GROUPS for entry in group[3])
+LETTER_ACTIONS = frozenset(key for key in GRANTABLE_ACTIONS if key != 'secretariat.task.reassign'
+                           and key.removeprefix('secretariat.') not in MANAGEMENT)
 
-# These business actions can be allocated independently while their execution
-# remains guarded. All other identifiers describe existing ACLs or future work.
-GRANTABLE_ACTIONS = frozenset(f'secretariat.{key}' for key in (
-    'registration.incoming', 'registration.outgoing', 'registration.void',
-    'task.reassign', 'correspondence.route', 'delivery.receive', 'delivery.send',
-    'registration.read', 'correspondence.read', 'attachments.read',
-    'correspondence.confidential.read', 'correspondence.history.read',
-    'correspondence.archive', 'correspondence.report',
-))
+
+def requirements(action):
+    """Return all prerequisites, including transitive ones, for the existing access editor."""
+    if action == 'task.reassign':
+        return [], {}  # Subject to the nominated workflow manager and frozen task rules.
+    if action in MANAGEMENT:
+        grants = {'ASOUD Secretariat': ['read']}
+        if action == 'settings.read':
+            return [], grants
+        grants['ASOUD Secretariat'].append('create' if action == 'settings.create' else 'write')
+        if action in ('settings.create', 'coverage.manage'):
+            grants['Department'] = ['read']
+        elif action == 'members.manage':
+            grants['Employee'] = ['read']
+        elif action == 'workflow.configure':
+            grants['ASOUD Workflow Definition'] = ['read', 'write']
+        return ['secretariat.settings.read'], grants
+    requires = []
+    if action != 'registration.read':
+        requires.append('secretariat.registration.read')
+        if action != 'correspondence.read':
+            requires.append('secretariat.correspondence.read')
+    if action == 'attachments.download':
+        requires.append('secretariat.attachments.read')
+    elif action == 'correspondence.export':
+        requires.append('secretariat.correspondence.report')
+    grants = {'ASOUD Internal Communication': ['read']}
+    if action in ('registration.incoming', 'registration.outgoing'):
+        grants['Employee'] = ['read']
+    elif action == 'correspondence.route':
+        grants['ASOUD Workflow Definition'] = ['read']
+    return requires, grants
 
 
 def profile_groups(can_edit=False, runtime=False):
     groups = []
     for key, title, default_state, entries in _GROUPS:
         permissions = []
-        for label, actions, *override in entries:
-            state = override[0] if override else default_state
-            if runtime and all(action in GRANTABLE_ACTIONS and action != 'secretariat.task.reassign' for action in actions):
-                state = 'operational'
-            grantable = state == 'operational' and all(action in GRANTABLE_ACTIONS for action in actions)
-            permissions.append(dict(title=label, action_keys=list(actions),
-                revocable=can_edit,
-                grantable=grantable, editable=grantable and can_edit, operational=grantable,
-                state=state, status=('تابع محدوده دفتر، عضویت و مجوز رکورد است.'
-                    if grantable else _STATUS[state])))
-        groups.append(dict(key=key, title=title, status='فقط قابلیت عملیاتی قابل واگذاری است.',
+        for label, action, *override in entries:
+            # Task recovery is deliberately closed by the existing workflow service.
+            live = bool(runtime and action != 'task.reassign')
+            state = 'operational' if live else (override[0] if override else default_state)
+            requires, native = requirements(action)
+            if action == 'task.reassign':
+                status = 'فقط برای مدیر تعیین‌شده در مرحله واجد شرایط گردش کار.'
+            elif action in MANAGEMENT:
+                status = 'تابع مجوز سند و دفتر جاری است.'
+            else:
+                status = 'تابع مجوز نامه و برای عملیات، عضویت فعال در دبیرخانه است.'
+            permissions.append(dict(title=label, action_keys=['secretariat.' + action],
+                requires=requires, requires_grants=native, revocable=can_edit,
+                grantable=live, editable=live and can_edit, operational=live,
+                state=state, status=status if live else 'این قابلیت هنوز آماده واگذاری نیست.'))
+        groups.append(dict(key=key, title=title, module='secretariat', group=key,
+            status='فقط قابلیت عملیاتی قابل واگذاری است.',
             items=[entry['title'] for entry in permissions], permissions=permissions))
     return groups

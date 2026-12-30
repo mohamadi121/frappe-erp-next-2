@@ -128,7 +128,8 @@ def design_route(definition, context, *, stage_name=None, choice=None, policy=No
     if not context.required:
         return Route('NOT_REQUIRED')
     try:
-        current_office(context.company, 'write' if choice else 'read')
+        current_office(context.company, 'write' if choice else 'read',
+                       capability='workflow.configure' if choice else 'settings.read')
         if not office_matches(context.company, frappe.session.user):
             return Route('NOT_AUTHORIZED')
         if not frappe.db.exists(DEFINITION, {'name': definition, 'company': context.company}):

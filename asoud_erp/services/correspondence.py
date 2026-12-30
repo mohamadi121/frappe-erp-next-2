@@ -30,11 +30,13 @@ def document(company, name, *, action='read', lock=False):
     if not isinstance(name, str) or not name or not frappe.db.exists(DOCTYPE, {'name': name, 'company': company}):
         frappe.throw(access.DENIED, frappe.PermissionError)
     doc = frappe.get_doc(DOCTYPE, name)
-    if not access.participant(doc, user, action) or not doc.has_permission(action):
+    # Formal correspondence has a distinct projection and action checks on the same DocType.
+    if doc.get('letter_direction') or not access.participant(doc, user, action) or not doc.has_permission(action):
         frappe.throw(access.DENIED, frappe.PermissionError)
     if lock:
         doc = frappe.get_doc(DOCTYPE, name, for_update=True)
-        if doc.company != company or not access.participant(doc, user, action) or not doc.has_permission(action):
+        if (doc.company != company or doc.get('letter_direction') or not access.participant(doc, user, action)
+                or not doc.has_permission(action)):
             frappe.throw(access.DENIED, frappe.PermissionError)
     return doc
 
@@ -61,9 +63,10 @@ def listing(company, box='inbox', search='', start=0):
         "AND r.parenttype=%(doctype)s AND r.parentfield='recipients' AND r.user=%(user)s AND r.read_at IS NULL) AS unread "
         f"FROM {table} LEFT JOIN `tabUser` u ON u.name={table}.sender WHERE {where} "
         f"ORDER BY {table}.modified DESC,{table}.name DESC LIMIT %(size)s OFFSET %(start)s", values, as_dict=True)
+    can_create = has_grant(user, company, DOCTYPE, 'create') and access.ordinary_action(company, 'compose')
     return dict(company=company, items=rows, total=total,
                 next_start=start + PAGE if start + PAGE < total else None,
-                can_create=has_grant(user, company, DOCTYPE, 'create'))
+                can_create=can_create, can_send=can_create and access.ordinary_action(company, 'send'))
 
 
 def detail(company, name):
@@ -74,19 +77,24 @@ def detail(company, name):
     files = frappe.get_list('File', filters={'attached_to_doctype': DOCTYPE, 'attached_to_name': doc.name,
         'is_private': 1}, fields=['name', 'file_name', 'file_url']) if frappe.has_permission('File', 'read') else []
     # Native File visibility is independent of permission to read the letter.
+    user = frappe.session.user
+    editable = access.participant(doc, user, 'write') and doc.has_permission('write')
+    draft = doc.status == 'Draft' and editable and access.ordinary_action(company, 'compose')
+    sent = doc.status in ('Sent', 'Closed')
     return dict(company=company, id=doc.name, revision=str(doc.modified), subject=doc.subject,
         content=doc.content, content_text=strip_html(doc.content or ''), priority=doc.priority,
         confidential=bool(doc.confidential), status=doc.status,
         due_date=doc.due_date, sender=names.get(doc.sender) or 'فرستنده', attachments=files,
         recipients=[dict(user=row.user, title=names.get(row.user) or 'گیرنده', kind=row.recipient_type,
                          read_at=row.read_at) for row in doc.recipients],
-        can_reply=doc.status in ('Sent', 'Closed') and has_grant(frappe.session.user, company, DOCTYPE, 'write'),
-        can_edit=doc.status == 'Draft' and access.participant(doc, frappe.session.user, 'write') and doc.has_permission('write'),
-        can_archive=doc.status in ('Sent', 'Closed') and access.participant(doc, frappe.session.user, 'write') and doc.has_permission('write'))
+        can_reply=sent and has_grant(user, company, DOCTYPE, 'write') and access.ordinary_action(company, 'reply'),
+        can_edit=draft, can_send=draft and access.ordinary_action(company, 'send'),
+        can_archive=sent and editable and access.ordinary_action(company, 'archive'))
 
 
 def recipients(company, search='', start=0):
     office(company, 'create')
+    access.ordinary_action(company, 'compose', require=True)
     return recipient_options(company, search, start)
 
 
@@ -125,6 +133,7 @@ def save(company, payload, request_key):
 
 def _save(company, payload, request_key):
     user = office(company, 'create' if not payload.get('id') else 'write')
+    access.ordinary_action(company, 'send' if payload.get('send') else 'compose', require=True)
     if not re.fullmatch(r'[A-Za-z0-9_-]{16,100}', str(request_key or '')):
         frappe.throw('شناسه درخواست معتبر نیست.')
     if set(payload) - {'id', 'revision', 'subject', 'content', 'priority', 'confidential', 'recipients', 'send'}:
@@ -184,6 +193,7 @@ def mark_read(company, name):
 
 def archive(company, name, revision):
     doc = document(company, name, action='write', lock=True)
+    access.ordinary_action(company, 'archive', require=True)
     if doc.status == 'Archived':
         return detail(company, name)
     if doc.status not in ('Sent', 'Closed') or str(doc.modified) != revision:

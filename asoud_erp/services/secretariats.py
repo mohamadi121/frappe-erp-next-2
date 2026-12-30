@@ -2,18 +2,82 @@ import frappe
 
 from asoud_erp.services.office_permission_scope import has_grant
 from asoud_erp.services.secretariat_create import clean_title, searchable_people, valid_contact
-from asoud_erp.services.secretariat_scope import DOCTYPE, branch_has_company, current_office, secretariat_edit
+from asoud_erp.services.secretariat_scope import (
+    DOCTYPE,
+    branch_has_company,
+    current_office,
+    navigation,
+    secretariat_edit,
+    setting_allowed,
+)
 from asoud_erp.services.secretariat_search import normalise, sql_normalise
 
 PAGE_SIZE = 30
 
 
-def list_secretariats(company=None, status="all", search="", start=0):
-    company = current_office(company)
+def _operator_items(company, status, search, start, *, selected=None):
+    """Provide an operational picker only. Do not expose settings, personnel or coverage."""
+    from asoud_erp.services.form_execution.exit import ended_employees
+    from asoud_erp.services.secretariat_letter_access import TABLE, query
+
     user = frappe.session.user
-    if status not in {"all", "active", "inactive"} or len(search) > 120 or not 0 <= start <= 1_000_000:
+    candidates = frappe.get_all('Employee', filters={'company': company, 'user_id': user,
+        'status': 'Active'}, pluck='name', limit_page_length=0)
+    eligible = sorted(set(candidates) - ended_employees(company, candidates))
+    values = dict(company=company, employees=tuple(eligible or ['']), start=start, size=PAGE_SIZE)
+    base = (" FROM `tabASOUD Secretariat` s WHERE s.company=%(company)s AND s.active=1 "
+            "AND (EXISTS (SELECT 1 FROM `tabASOUD Secretariat Member` m WHERE m.secretariat=s.name "
+            "AND m.status='Active' AND m.employee IN %(employees)s) "
+            f"OR EXISTS (SELECT 1 FROM {TABLE} WHERE {TABLE}.secretariat=s.name AND {query(content=False)}))")
+    count = int(frappe.db.sql('SELECT COUNT(*)' + base, values)[0][0])
+    if selected:
+        base += ' AND s.name=%(selected)s'
+        values['selected'] = selected
+    if search:
+        base += f" AND LOCATE(%(needle)s, {sql_normalise('s.title')}) > 0"
+        values['needle'] = normalise(search)
+    total = (0 if status == 'inactive' else
+             int(frappe.db.sql('SELECT COUNT(*)' + base, values)[0][0]) if search or selected else count)
+    rows = frappe.db.sql("SELECT s.name AS id,s.title" + base +
+        " ORDER BY s.title,s.name LIMIT %(size)s OFFSET %(start)s", values, as_dict=True) if total else []
+    company_name = frappe.db.get_value('Company', company, 'company_name') or company
+    items = [dict(id=row.id, company=company, title=row.title, code='', active=True, units=[], branches=[],
+                  coverage='Selected', primary_contact=None, company_name=company_name, can_edit=False,
+                  can_manage_settings=False, can_read_letters=True, can_read_internal=True,
+                  can_manage_members=False, can_manage_coverage=False, can_manage_registers=False,
+                  can_configure_numbering=False, can_configure_workflow=False, can_read_workflow=False)
+             for row in rows]
+    return dict(company=company, can_create=False, can_manage_settings=False, can_read_letters=True,
+                can_read_internal=True, counts=dict(all=count, active=count, inactive=0), total=total,
+                next_start=start + PAGE_SIZE if start + PAGE_SIZE < total else None, items=items)
+
+
+def _operator_only(company):
+    if not isinstance(company, str) or not company:
+        return False
+    rights = navigation(company)
+    return 'secretariat.open' in rights and 'secretariat.settings.open' not in rights
+
+
+def _reading(company):
+    from asoud_erp.services.secretariat_letter_access import COMMUNICATION, allowed
+
+    return dict(can_manage_settings=True, can_read_letters=allowed(company, 'registration.read'),
+                can_read_internal=has_grant(frappe.session.user, company, COMMUNICATION, 'read'))
+
+
+def list_secretariats(company=None, status="all", search="", start=0):
+    operator = _operator_only(company)
+    if not operator:
+        company = current_office(company)
+    if (status not in ("all", "active", "inactive") or not isinstance(search, str) or len(search) > 120
+            or not isinstance(start, int) or not 0 <= start <= 1_000_000):
         frappe.throw("فیلتر فهرست دبیرخانه‌ها معتبر نیست.")
-    can_create = frappe.has_permission(DOCTYPE, "create") and has_grant(user, company, DOCTYPE, "create")
+    if operator:
+        return _operator_items(company, status, search, start)
+    user = frappe.session.user
+    can_create = (setting_allowed(company, 'settings.create') and frappe.has_permission(DOCTYPE, "create")
+                  and has_grant(user, company, DOCTYPE, "create"))
     counts = frappe.db.sql("""select count(*) as `all`, coalesce(sum(active=1),0) as active,
         coalesce(sum(active=0),0) as inactive from `tabASOUD Secretariat` where company = %s""",
         (company,), as_dict=True)[0]
@@ -47,12 +111,18 @@ def list_secretariats(company=None, status="all", search="", start=0):
         " order by s.title, s.name limit %(limit)s offset %(start)s", values, as_dict=True)
     _add_unit_labels(items, use_branch)
     _add_member_counts(items)
-    return dict(company=company, can_create=bool(can_create),
+    return dict(company=company, can_create=bool(can_create), **_reading(company),
                 counts={key: int(counts[key]) for key in ("all", "active", "inactive")}, total=total,
                 next_start=start + PAGE_SIZE if start + PAGE_SIZE < total else None, items=items)
 
 
 def get_secretariat(company, secretariat_id):
+    if _operator_only(company):
+        if isinstance(secretariat_id, str) and secretariat_id:
+            data = _operator_items(company, 'active', '', 0, selected=secretariat_id)
+            if data['items']:
+                return data['items'][0]
+        frappe.throw('دبیرخانه در محدوده مجاز شما نیست.', frappe.PermissionError)
     company = current_office(company)
     doc = _document(company, secretariat_id)
     from asoud_erp.services.secretariat_workflows import linked_workflow_count
@@ -86,18 +156,35 @@ def _document(company, secretariat_id, *, lock=False):
     return doc
 
 
-def _can_edit(doc):
-    return bool(has_grant(frappe.session.user, doc.company, DOCTYPE, "write") and doc.has_permission("write"))
+def _can_edit(doc, capability="settings.update"):
+    user = frappe.session.user
+    dependency = {"members.manage": "Employee", "coverage.manage": "Department"}.get(capability)
+    if dependency and (not has_grant(user, doc.company, dependency, "read")
+                       or not frappe.has_permission(dependency, "read")):
+        return False
+    return bool(setting_allowed(doc.company, capability) and has_grant(user, doc.company, DOCTYPE, "write")
+                and doc.has_permission("write"))
 
 
 def _details(doc):
     company = doc.company
     contact = frappe.db.get_value("Employee", {"name": doc.primary_contact, "company": company},
                                   "employee_name") if doc.primary_contact else None
+    definition = 'ASOUD Workflow Definition'
+    can_workflow = bool(has_grant(frappe.session.user, company, definition, 'read')
+                        and frappe.has_permission(definition, 'read'))
     detail = frappe._dict(id=doc.name, title=doc.title, code=doc.code, company=company, active=doc.active,
                           coverage=doc.coverage, primary_contact=contact,
                           company_name=frappe.db.get_value("Company", company, "company_name") or company,
-                          can_edit=_can_edit(doc),
+                          can_edit=_can_edit(doc), **_reading(company),
+                          can_manage_members=_can_edit(doc, "members.manage"),
+                          can_manage_coverage=_can_edit(doc, "coverage.manage"),
+                          can_manage_registers=_can_edit(doc, "registers.manage"),
+                          can_configure_numbering=_can_edit(doc, "numbering.configure"),
+                          can_read_workflow=can_workflow,
+                          can_configure_workflow=bool(can_workflow and _can_edit(doc, "workflow.configure")
+                              and has_grant(frappe.session.user, company, definition, 'write')
+                              and frappe.has_permission(definition, 'write')),
                           numbering_abbreviation=doc.get("numbering_abbreviation") or None)
     _add_unit_labels([detail], branch_has_company(), separate_branches=True)
     _add_member_counts([detail])
@@ -115,11 +202,11 @@ def _add_member_counts(items):
         item["member_count"] = int(counts.get(item.id, 0))
 
 
-def _edit_doc(company, secretariat_id, *, lock=False):
+def _edit_doc(company, secretariat_id, *, lock=False, capability="settings.update"):
     company = current_office(company)
-    current_office(company, "write")
+    current_office(company, "write", capability=capability)
     doc = _document(company, secretariat_id, lock=lock)
-    if not _can_edit(doc):
+    if not _can_edit(doc, capability):
         frappe.throw("اجازه ویرایش این دبیرخانه را ندارید.", frappe.PermissionError)
     return doc
 

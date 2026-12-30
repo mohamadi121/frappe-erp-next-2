@@ -100,14 +100,16 @@ def get_print_html(company, name):
     from asoud_erp.services.secretariat_letter_access import require
     from asoud_erp.services.secretariat_letter_output import print_html
 
-    require(company, 'correspondence.report')
+    require(company, 'correspondence.print')
     return success(dict(company=company, html=print_html(letters.detail(company, name))))
 
 
 @frappe.whitelist(methods=['GET', 'POST'])
 def get_export_page(company, filters=None, start=0):
+    from asoud_erp.services.secretariat_letter_access import require
     from asoud_erp.services.secretariat_letter_output import export_csv
 
+    require(company, 'correspondence.export')
     page = reads.listing(company, _object(filters or {}), _start(start), report=True)
     return success(dict(company=company, csv=export_csv(page['items']),
         next_start=page['next_start'], total=page['total']))

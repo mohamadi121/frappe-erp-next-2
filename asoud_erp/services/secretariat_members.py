@@ -5,6 +5,7 @@ from contextvars import ContextVar
 
 import frappe
 
+from asoud_erp.services.office_permission_scope import managed
 from asoud_erp.services.request_access import company_access
 from asoud_erp.services.secretariat_create import searchable_people, valid_contact
 from asoud_erp.services.secretariat_scope import current_office
@@ -33,11 +34,22 @@ def _mutation():
         _writing.reset(token)
 
 
+def _visible_employees(doc, names):
+    # Native employee user permissions still bound the membership projection and writes.
+    if not names:
+        return []
+    return frappe.get_list("Employee", filters={"company": doc.company, "name": ["in", names]},
+                           pluck="name", limit_page_length=0)
+
+
 def _member(doc, member_id, lock=False):
     name = frappe.db.get_value(MEMBER, {"secretariat": doc.name, "name": member_id}, "name")
     if not name:
         frappe.throw("عضویت در این دبیرخانه یافت نشد.")
-    return frappe.get_doc(MEMBER, name, for_update=lock)
+    row = frappe.get_doc(MEMBER, name, for_update=lock)
+    if managed(frappe.session.user) and not _visible_employees(doc, [row.employee]):
+        frappe.throw("اجازه دسترسی به این عضویت را ندارید.", frappe.PermissionError)
+    return row
 
 
 def _header(doc):
@@ -86,14 +98,18 @@ def _people_rows(doc, conditions, values):
 
 
 def listing(company, secretariat_id, status, search, start):
-    doc = _edit_doc(company, secretariat_id)
+    doc = _edit_doc(company, secretariat_id, capability="members.manage")
     if status not in ("all", "Active", "Ended") or len(search) > 120 or not 0 <= start <= 1_000_000:
         frappe.throw("فیلتر عضویت معتبر نیست.")
-    counts = frappe.db.sql("""select count(*) as total, coalesce(sum(status='Active'),0) active,
-        coalesce(sum(status='Ended'),0) ended from `tabASOUD Secretariat Member` where secretariat=%s""",
-        doc.name, as_dict=True)[0]
     values = dict(company=doc.company, secretariat=doc.name, start=start, limit=PAGE, needle=normalise(search))
     where = "m.secretariat=%(secretariat)s"
+    if managed(frappe.session.user):
+        ids = frappe.get_all(MEMBER, filters={"secretariat": doc.name}, pluck="employee", limit_page_length=0)
+        values["employees"] = tuple(_visible_employees(doc, ids) or [""])
+        where += " and m.employee in %(employees)s"
+    counts = frappe.db.sql(f"""select count(*) as total, coalesce(sum(status='Active'),0) active,
+        coalesce(sum(status='Ended'),0) ended from `tabASOUD Secretariat Member` m where {where}""",
+        values, as_dict=True)[0]
     if status != "all":
         values["status"] = status
         where += " and m.status=%(status)s"
@@ -110,7 +126,7 @@ def listing(company, secretariat_id, status, search, start):
 
 
 def candidates(company, secretariat_id, search, start):
-    doc = _edit_doc(company, secretariat_id)
+    doc = _edit_doc(company, secretariat_id, capability="members.manage")
     data = searchable_people(doc.company, search, start, exclude_secretariat=doc.name)
     for item in data["items"]:
         item.is_primary = item.id == doc.primary_contact
@@ -124,14 +140,14 @@ def _require_person(company, employee):
 
 
 def add(company, secretariat_id, employees):
-    _edit_doc(company, secretariat_id)
+    _edit_doc(company, secretariat_id, capability="members.manage")
     if (not isinstance(employees, list) or not 1 <= len(employees) <= PAGE
             or any(not isinstance(e, str) or not e.strip() or len(e) > 140 for e in employees)
             or len(employees) != len(set(employees))):
         frappe.throw("فهرست پرسنل انتخاب‌شده معتبر نیست؛ حداکثر ۳۰ نفر بدون تکرار انتخاب کنید.")
     with _mutation():
-        parent = _edit_doc(company, secretariat_id, lock=True)
-        current_office(company, "write")
+        parent = _edit_doc(company, secretariat_id, capability="members.manage", lock=True)
+        current_office(company, "write", capability="members.manage")
         for employee in sorted(employees):
             _require_person(company, employee)
         existing = frappe.db.sql("""select name from `tabASOUD Secretariat Member`
@@ -146,10 +162,10 @@ def add(company, secretariat_id, employees):
 
 
 def change(company, secretariat_id, member_id, modified, status):
-    parent = _edit_doc(company, secretariat_id)
+    parent = _edit_doc(company, secretariat_id, capability="members.manage")
     with _mutation():
         row = _member(parent, member_id, lock=True)
-        current_office(company, "write")
+        current_office(company, "write", capability="members.manage")
         if row.status == status:
             frappe.throw("وضعیت عضویت قبلاً تغییر کرده است؛ فهرست را تازه کنید.", title="SECRETARIAT_MEMBER_CONFLICT")
         if str(row.modified) != modified:
@@ -162,14 +178,14 @@ def change(company, secretariat_id, member_id, modified, status):
 
 
 def details(company, secretariat_id, member_id):
-    parent = _edit_doc(company, secretariat_id)
+    parent = _edit_doc(company, secretariat_id, capability="members.manage")
     row = _member(parent, member_id)
     return dict(secretariat=_header(parent), member=_people_rows(parent, "m.name=%(member)s",
                 dict(company=company, member=row.name, limit=1, start=0))[0])
 
 
 def history(company, secretariat_id, member_id, start):
-    parent = _edit_doc(company, secretariat_id)
+    parent = _edit_doc(company, secretariat_id, capability="members.manage")
     row = _member(parent, member_id)
     if not 0 <= start <= 1_000_000:
         frappe.throw("صفحهٔ تاریخچه معتبر نیست.")

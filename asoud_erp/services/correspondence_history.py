@@ -6,7 +6,7 @@ from contextvars import ContextVar
 import frappe
 from frappe.utils import get_system_timezone, strip_html
 
-from asoud_erp.services.communication_access import COMMUNICATION
+from asoud_erp.services.communication_access import COMMUNICATION, ordinary_action
 from asoud_erp.services.directive_paging import site_iso_datetime
 
 _writing = ContextVar('correspondence_history_write', default=None)
@@ -80,6 +80,7 @@ def reply(company, name, text, request_key):
     with atomic('correspondence_reply'):
         frappe.db.sql('SELECT name FROM tabUser WHERE name=%s FOR UPDATE', actor)
         doc = correspondence.document(company, name, lock=True)
+        ordinary_action(company, 'reply', require=True)
         existing = frappe.db.get_value('ASOUD API Request', key, ['method', 'payload_hash'], as_dict=True)
         if existing:
             if existing.method != 'correspondence.reply' or existing.payload_hash != digest:

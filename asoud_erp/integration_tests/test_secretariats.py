@@ -54,6 +54,36 @@ class TestSecretariats(APITestCase):
             return frappe.get_doc(dict(doctype=DOCTYPE, title="دبیرخانه مرکزی", code=code,
                                        company=company or self.company, **kwargs)).insert()
 
+    def test_delegated_register_manager_cannot_edit_members_or_settings(self):
+        from asoud_erp.services import office_permission_profiles as access
+        from asoud_erp.services.secretariat_scope import navigation
+
+        parent = self._add("DELEGATED", active=1)
+        employee = frappe.get_doc(dict(doctype="Employee", first_name="Office Register", gender="Male",
+            date_of_birth="1990-01-01", date_of_joining="2020-01-01", company=self.company, status="Active",
+            create_user_permission=0)).insert(ignore_permissions=True)
+        login = "register." + frappe.generate_hash(length=12) + "@example.com"
+        account = access.create_account(self.company, employee.name, login)
+        access.save_account_access(self.company, employee.name, {DOCTYPE: ["read", "write"]}, account["token"],
+            action_permissions=["secretariat.settings.read", "secretariat.registers.manage"])
+        user = account["user"]
+        frappe.defaults.set_user_default("company", self.company, user=user)
+        try:
+            frappe.set_user(user)
+            self.assertIn("secretariat.settings.open", navigation(self.company))
+            data = api.get_secretariat(self.company, parent.name)["data"]
+            self.assertTrue(data["can_manage_registers"])
+            self.assertFalse(data["can_edit"])
+            self.assertFalse(data["can_manage_members"])
+            self.assertFalse(data["can_configure_numbering"])
+            self.assertFalse(data["can_read_letters"])
+            with self.assertRaises(frappe.PermissionError):
+                api.get_secretariat_edit(self.company, parent.name)
+            with self.assertRaises(frappe.PermissionError):
+                api.get_secretariat(self.second, parent.name)
+        finally:
+            frappe.set_user("Administrator")
+
     def test_numbering_settings_history_rollbacks_uniqueness_and_rollover(self):
         frappe.defaults.set_user_default("company", self.company)
         parent = self._add("NUMBERING-PARENT", active=0)

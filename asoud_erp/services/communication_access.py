@@ -49,7 +49,9 @@ def permission(doc, user=None, permission_type=None, ptype=None, **kwargs):
         if action in ('write', 'create'):
             allowed = allowed and letters.allowed(doc.company, 'registration.' + doc.letter_direction.lower(), user)
         elif action in ('print', 'report', 'export'):
-            allowed = allowed and letters.allowed(doc.company, 'correspondence.report', user)
+            allowed = allowed and letters.allowed(doc.company, 'correspondence.' + action, user)
+            if action == 'export':
+                allowed = allowed and letters.allowed(doc.company, 'correspondence.report', user)
         elif action not in ('read', 'select', 'print', 'report', 'export'):
             allowed = False
         return None if allowed else False
@@ -122,6 +124,34 @@ def file_query(user):
             f"sh.share_doctype='File' AND sh.share_name={file}.name AND sh.user={uid} AND sh.read=1 AND sh.everyone=0))))")
 
 
+def ordinary_action(company, action, *, require=False):
+    """Additional action gate for managed senders after the existing native and record ACL."""
+    from asoud_erp.services import business_permissions
+    from asoud_erp.services.office_permission_scope import managed
+
+    if not managed(frappe.session.user):
+        return True
+    key = 'correspondence.' + action
+    if require:
+        business_permissions.require(company, key)
+        return True
+    return business_permissions.allowed(company, key)
+
+
+def _guard_ordinary_change(doc, previous, action):
+    # This gate also covers the legacy HR method and writes through Desk / native REST.
+    if doc.status == 'Archived':
+        from asoud_erp.services.office_permission_scope import managed
+
+        if managed(frappe.session.user) and (not previous or previous.status not in SENT):
+            frappe.throw(DENIED, frappe.PermissionError)
+        ordinary_action(doc.company, 'archive', require=True)
+    elif action == 'delete' or doc.status == 'Draft':
+        ordinary_action(doc.company, 'compose', require=True)
+    else:
+        ordinary_action(doc.company, 'send', require=True)
+
+
 def guard_communication(doc, *, action='write'):
     previous = doc.get_doc_before_save()
     from asoud_erp.services import secretariat_letter_access as letters
@@ -141,6 +171,7 @@ def guard_communication(doc, *, action='write'):
     if previous and (previous.sender != doc.sender or previous.company != doc.company
                      or not participant(previous, user, action)):
         frappe.throw(DENIED, frappe.PermissionError)
+    _guard_ordinary_change(doc, previous, action)
     if action != 'delete' and any(doc.get(key) != (previous.get(key) if previous else None)
             for key in ('workflow_instance', 'primary_executor', 'issued_on', 'closed_on') if doc.get(key)):
         frappe.throw(DENIED, frappe.PermissionError)
@@ -190,6 +221,8 @@ def guard_file(doc, method=None):
             frappe.throw(DENIED, frappe.PermissionError)
     if target is False or (target and (not doc.is_private or not participant(target, frappe.session.user, 'write'))):
         frappe.throw(DENIED, frappe.PermissionError)
+    if target:
+        ordinary_action(target.company, 'compose' if target.status == 'Draft' else 'send', require=True)
 
 
 def guard_share(doc, method=None):

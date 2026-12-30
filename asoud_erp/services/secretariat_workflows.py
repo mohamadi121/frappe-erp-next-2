@@ -61,7 +61,7 @@ def _workflow(parent, name, lock=False):
 
 
 def _may_edit(parent, doc):
-    return _can_edit(parent) and _workflow_allowed(doc, 'write')
+    return _can_edit(parent, "workflow.configure") and _workflow_allowed(doc, 'write')
 
 
 def _can_nominate():
@@ -228,7 +228,7 @@ def listing(company, secretariat_id, search, direction, start):
             if (direction in ('all', item['direction']) and _matches(query, workflow['title'], workflow['module'],
                     item['title'], (item['register'] or {}).get('title'))):
                 results.append(dict(workflow=workflow, stage=item))
-    can_manage = _can_edit(parent) and frappe.has_permission(DEFINITION, 'write') and has_grant(
+    can_manage = _can_edit(parent, "workflow.configure") and frappe.has_permission(DEFINITION, 'write') and has_grant(
         frappe.session.user, parent.company, DEFINITION, 'write')
     return dict(company=parent.company, secretariat=_header(parent), counts=counts, can_manage=bool(can_manage),
                 items=results[start:start + PAGE], total=len(results),
@@ -320,7 +320,7 @@ def save(company, secretariat_id, definition, stage_id, revision, direction, pol
     point = 'secretariat_workflow_link'
     frappe.db.savepoint(point)
     try:
-        parent = _writable_parent(company, secretariat_id, lock=True)
+        parent = _writable_parent(company, secretariat_id, capability="workflow.configure", lock=True)
         doc = _workflow(parent, definition, lock=True)
         if not _may_edit(parent, doc):
             frappe.throw('مجوز مدیریت دبیرخانه و ویرایش فرآیند لازم است.', frappe.PermissionError)
@@ -329,7 +329,7 @@ def save(company, secretariat_id, definition, stage_id, revision, direction, pol
         stage = frappe.get_doc(STAGE, stage_id, for_update=True)
         if stage.workflow_definition != doc.name or not stage.has_permission('write') or not _eligible(stage):
             _fail('این مرحله قابل تنظیم نیست.')
-        current_office(parent.company, 'write')
+        current_office(parent.company, "write", capability="workflow.configure")
         old = _link(stage)
         if KEY in _config(stage) and old.get('secretariat') != parent.name:
             _fail('این مرحله قبلاً به مقصد دیگری متصل شده است.', 'SECRETARIAT_WORKFLOW_OCCUPIED')

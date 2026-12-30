@@ -94,7 +94,7 @@ def create(company, secretariat_id, register_name, register_code, register_type,
     frappe.db.savepoint(SAVEPOINT)
     try:
         parent = _writable_parent(company, secretariat_id, lock=True)
-        current_office(parent.company, "write")
+        current_office(parent.company, "write", capability="registers.manage")
         fingerprint = _digest(parent.company, parent.name, title, code, register_type, active)
         receipt = _claim(key, fingerprint, actor)
         if receipt.method != METHOD or receipt.payload_hash != fingerprint:

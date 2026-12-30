@@ -8,21 +8,25 @@ import frappe
 from asoud_erp.services.communication_access import COMMUNICATION, DENIED, active_user, office
 from asoud_erp.services.office_permission_scope import has_action_permission, has_grant
 from asoud_erp.services.request_access import company_access
+from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS, LETTER_ACTIONS
 from asoud_erp.services.system_admin import is_system_admin
 
 TABLE = '`tabASOUD Internal Communication`'
 DIRECTIONS = ('Incoming', 'Outgoing')
-ACTIONS = frozenset('secretariat.' + key for key in (
-    'registration.read', 'correspondence.read', 'attachments.read',
-    'correspondence.confidential.read', 'registration.incoming', 'registration.outgoing',
-    'correspondence.route', 'delivery.receive', 'delivery.send', 'registration.void',
-    'correspondence.archive', 'correspondence.history.read', 'correspondence.report',
-))
+ACTIONS = GRANTABLE_ACTIONS - {'secretariat.task.reassign'}
 _writing = ContextVar('asoud_formal_letter_write', default=None)
 
 
 def ready():
     return frappe.db.has_column(COMMUNICATION, 'letter_direction')
+
+
+def action_ready(key):
+    if key == 'secretariat.task.reassign':
+        from asoud_erp.services.workflow_task_recovery import _enabled
+
+        return _enabled()
+    return key in ACTIONS and ready()
 
 
 def formal(doc):
@@ -31,7 +35,7 @@ def formal(doc):
 
 def allowed(company, action, user=None):
     user = user or frappe.session.user
-    return bool(ready() and active_user(user) and office(user, confidential=True) == company
+    return bool('secretariat.' + action in LETTER_ACTIONS and ready() and active_user(user) and office(user, confidential=True) == company
         and company_access(company, user) and has_grant(user, company, COMMUNICATION, 'read')
         and has_action_permission(user, company, 'secretariat.' + action))
 
@@ -47,18 +51,45 @@ def readable(doc, user=None, content=True):
         and (not doc.confidential or allowed(doc.company, 'correspondence.confidential.read', user)))
 
 
-def require_member(doc, user=None):
+def member(company, secretariat, user=None):
     from asoud_erp.services.form_execution.exit import ended_employees
 
     user = user or frappe.session.user
     if is_system_admin(user):
-        return
+        return not getattr(frappe.local, 'asoud_personnel_representation', None)
     employees = frappe.db.sql(
         "SELECT e.name FROM `tabASOUD Secretariat Member` m JOIN `tabEmployee` e ON e.name=m.employee "
         "WHERE m.secretariat=%s AND m.status='Active' AND e.company=%s AND e.user_id=%s AND e.status='Active'",
-        (doc.secretariat, doc.company, user), pluck=True)
-    if not set(employees) - ended_employees(doc.company, employees):
+        (secretariat, company, user), pluck=True)
+    return bool(set(employees) - ended_employees(company, employees))
+
+
+def require_member(doc, user=None):
+    if not member(doc.company, doc.secretariat, user):
         frappe.throw('عضویت فعال و صلاحیت اقدام در این دبیرخانه احراز نشد.', frappe.PermissionError)
+
+
+def capabilities(company, secretariat):
+    """One live assignment and membership lookup for display. Writes re-evaluate operation()."""
+    from asoud_erp.services.office_permission_scope import assigned_actions
+
+    user = frappe.session.user
+    checked = assigned_actions(user, company)
+    actions = {key.removeprefix('secretariat.'): (checked is None or key in checked)
+               for key in LETTER_ACTIONS}
+    # The caller already checked registration.read; never turn that assumption into authority.
+    if not allowed(company, 'registration.read'):
+        return {}
+    if not actions['correspondence.read']:
+        return {'registration.read': True, 'correspondence.read': False}
+    if not (secretariat and member(company, secretariat, user) and frappe.db.exists(
+            'ASOUD Secretariat', {'name': secretariat, 'company': company, 'active': 1})):
+        for action in ('registration.incoming', 'registration.outgoing', 'correspondence.route',
+                       'delivery.receive', 'delivery.send', 'registration.void', 'correspondence.archive'):
+            actions[action] = False
+    actions['attachments.download'] &= actions['attachments.read']
+    actions['correspondence.export'] &= actions['correspondence.report']
+    return actions
 
 
 def operation(doc, action, user=None):
@@ -148,6 +179,11 @@ def check_task_actor(task):
 
 
 def file_access(file, source, user):
-    return readable(source, user) and allowed(source.company, 'attachments.read', user) and (
+    return (readable(source, user) and allowed(source.company, 'attachments.read', user)
+            and allowed(source.company, 'attachments.download', user) and file_visible(file, user))
+
+
+def file_visible(file, user):
+    return (
         file.owner == user or bool(frappe.db.exists('DocShare', {
             'share_doctype': 'File', 'share_name': file.name, 'user': user, 'read': 1, 'everyone': 0})))

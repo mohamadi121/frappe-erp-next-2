@@ -57,12 +57,17 @@ test('formal letter reads and writes require explicit office actions over HTTP',
   await admin.mutate(selectOffice, { company });
   await employee.mutate(selectOffice, { company });
   const prefix = 'asoud_erp.api.v1.secretariat_correspondence.';
-  const page = await admin.get<{ items: unknown[]; total: number }>(prefix + 'list_letters', { company });
+  const page = await admin.get<{ items: unknown[]; total: number; capabilities: Record<string, boolean> }>(prefix + 'list_letters', { company });
   expect(page.status).toBe(200);
   expect(Array.isArray(page.envelope.data.items)).toBe(true);
+  for (const key of ['registration.read', 'correspondence.read', 'attachments.download', 'correspondence.print']) {
+    expect(page.envelope.data.capabilities[key]).toBe(true);
+  }
   for (const actor of [employee, outsider]) {
     expect((await actor.get(prefix + 'list_letters', { company })).status).toBe(403);
     expect((await actor.get(prefix + 'get_report', { company })).status).toBe(403);
+    expect((await actor.get(prefix + 'get_export_page', { company })).status).toBe(403);
+    expect((await actor.get(prefix + 'get_print_html', { company, name: randomUUID() })).status).toBe(403);
     expect((await actor.post(prefix + 'register_letter', {
       company, name: randomUUID(), revision: 'stale', request_key: randomUUID(),
     })).status).toBe(403);

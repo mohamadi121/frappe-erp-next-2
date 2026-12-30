@@ -79,7 +79,7 @@ def _context(parent, register, clock, row, *, decorate=True):
                                         "register_abbreviation", order_by="jalali_year desc") if year else None)
         values = dict(register_abbreviation=previous or "", separator="/", digit_width=4, start_number=1)
     effective = row.secretariat_abbreviation if row else shared
-    can_prepare = _can_edit(parent)
+    can_prepare = _can_edit(parent, "numbering.configure")
     data = dict(year=year, timezone=zone, year_source=source, saved=row is not None,
                 shared_abbreviation=effective, shared_locked=bool(shared),
                 can_prepare=can_prepare, can_edit=bool(year and can_prepare),
@@ -139,7 +139,7 @@ def _check_year(year, expected):
 
 
 def preview(company, secretariat_id, register_id, year, shared, register_mark, separator, digits, start):
-    parent = _parent(company, secretariat_id)
+    parent = _writable_parent(company, secretariat_id, capability="numbering.configure")
     register = _register(parent, register_id)
     actual, _, _ = _known_period(parent.company)
     _check_year(actual, year)
@@ -210,14 +210,14 @@ def _verified_version(doc, expected):
 
 
 def save(company, secretariat_id, register_id, year, revision, shared, register_mark, separator, digits, start):
-    company = _writable_parent(company, secretariat_id).company
+    company = _writable_parent(company, secretariat_id, capability="numbering.configure").company
     frappe.db.savepoint(SAVEPOINT)
     try:
         # Company -> Secretariat -> Register -> Period. No shared global counter.
         frappe.db.get_value("Company", company, "name", for_update=True)
-        parent = _writable_parent(company, secretariat_id, lock=True)
+        parent = _writable_parent(company, secretariat_id, capability="numbering.configure", lock=True)
         register = _register(parent, register_id, lock=True)
-        current_office(parent.company, "write")
+        current_office(parent.company, "write", capability="numbering.configure")
         clock = _known_period(parent.company)
         _check_year(clock[0], year)
         row = _row(register.name, year, lock=True)
@@ -272,7 +272,7 @@ def save(company, secretariat_id, register_id, year, revision, shared, register_
 def history(company, secretariat_id, register_id, start):
     if not 0 <= start <= 400:
         frappe.throw("شمارهٔ صفحهٔ تاریخچه معتبر نیست.")
-    parent = _writable_parent(company, secretariat_id)
+    parent = _writable_parent(company, secretariat_id, capability="numbering.configure")
     register = _register(parent, register_id)
     periods = frappe.get_all(DOCTYPE, filters={"register": register.name, "company": parent.company},
                              fields=["name", "jalali_year", "owner", "creation", "modified", "shared_version"],

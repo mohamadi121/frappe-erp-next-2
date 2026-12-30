@@ -130,6 +130,7 @@ def save(company, payload, request_key):
         _destination(company, payload.get('secretariat'), payload.get('register'), direction, payload.get('unit'))
         doc = document(company, payload['id'], lock=True) if payload.get('id') else frappe.new_doc(DT)
         if not doc.is_new():
+            access.operation(doc, action)  # Check the original secretariat before changing the destination.
             revision(doc, payload.get('revision'))
             if doc.letter_state != 'Draft' or doc.letter_direction != direction:
                 frappe.throw('فقط پیش‌نویس نامه قابل ویرایش است.')
@@ -194,20 +195,14 @@ def detail(company, name):
               'reference_date', 'received_on', 'official_number', 'registration_year', 'registered_on',
               'delivery_status', 'delivered_on', 'void_reason', 'workflow_instance', 'reply_to')
     result = {field: doc.get(field) for field in fields}
-    capabilities = {}
-    for action in ('registration.' + doc.letter_direction.lower(), 'correspondence.route', 'delivery.receive',
-                   'delivery.send', 'registration.void', 'correspondence.archive', 'correspondence.history.read',
-                   'attachments.read', 'correspondence.report'):
-        try:
-            if action in ('correspondence.history.read', 'attachments.read', 'correspondence.report'):
-                access.require(company, action)
-            else:
-                access.operation(doc, action)
-            capabilities[action] = True
-        except (frappe.PermissionError, frappe.ValidationError):
-            capabilities[action] = False
+    capabilities = access.capabilities(company, doc.secretariat)
+    running = bool(doc.workflow_instance and frappe.db.get_value(
+        'ASOUD Workflow Instance', doc.workflow_instance, 'status') == 'Running')
+    if running:
+        for key in ('registration.void', 'correspondence.archive', 'correspondence.route'):
+            capabilities[key] = False
     files = frappe.get_list('File', filters={'attached_to_doctype': DT, 'attached_to_name': name, 'is_private': 1},
-        fields=['name', 'file_name', 'file_size'], limit_page_length=100) if access.allowed(company, 'attachments.read') else []
+        fields=['name', 'file_name', 'file_size'], limit_page_length=100) if capabilities.get('attachments.read') else []
     result.update(company=company, id=doc.name, revision=str(doc.modified), confidential=bool(doc.confidential),
         sender=labels.get(doc.sender) or 'فرستنده', content_text=strip_html(doc.content),
         recipients=[dict(user=row.user, title=labels.get(row.user) or 'گیرنده', kind=row.recipient_type,
@@ -223,7 +218,7 @@ def detail(company, name):
         result[field + '_title'] = frappe.db.get_value(doctype, doc.get(field), label) if doc.get(field) else None
     result['party_title'] = frappe.db.get_value(doc.party_type, doc.party_name,
         {'Customer': 'customer_name', 'Supplier': 'supplier_name', 'Contact': 'full_name'}[doc.party_type])
-    result['can_reply'] = doc.letter_direction == 'Incoming' and doc.letter_state == 'Registered' and access.allowed(company, 'registration.outgoing')
+    result['can_reply'] = doc.letter_direction == 'Incoming' and doc.letter_state == 'Registered' and capabilities.get('registration.outgoing', False)
     return result
 
 
@@ -270,7 +265,8 @@ def change_state(company, name, expected, action, key, reason=''):
         access.operation(doc, action)
         if doc.workflow_instance and frappe.db.get_value('ASOUD Workflow Instance', doc.workflow_instance, 'status') == 'Running':
             frappe.throw('ابتدا گردش کار باز نامه را تعیین تکلیف کنید.')
-        if doc.letter_state not in ('Registered', 'Voided'):
+        if doc.letter_state not in ('Registered', 'Voided') or (
+                action == 'registration.void' and doc.letter_state != 'Registered'):
             frappe.throw('وضعیت نامه برای این اقدام معتبر نیست.')
         if action == 'registration.void':
             doc.void_reason = _text(reason, 'دلیل ابطال', 2000)
@@ -306,7 +302,8 @@ def delivery(company, name, expected, kind, method, occurred_at, note, proof_fil
         if proof_file:
             file = frappe.get_doc('File', proof_file)
             if (file.attached_to_doctype != DT or file.attached_to_name != name or not file.is_private
-                    or not access.file_access(file, doc, frappe.session.user)):
+                    or not access.allowed(company, 'attachments.read')
+                    or not access.file_visible(file, frappe.session.user)):
                 frappe.throw(access.DENIED, frappe.PermissionError)
         label = {'Sent': 'ارسال', 'Received': 'دریافت', 'Failed': 'عدم تحویل'}[kind]
         event(doc, f'{label} — {channel} — {at}: {description or ""}' + ('؛ مدرک تحویل پیوست شد.' if proof_file else ''))

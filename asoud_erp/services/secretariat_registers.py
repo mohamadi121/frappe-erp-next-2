@@ -21,9 +21,9 @@ def _parent(company, secretariat_id):
     return _document(current_office(company), secretariat_id)
 
 
-def _writable_parent(company, secretariat_id, *, lock=False):
+def _writable_parent(company, secretariat_id, *, lock=False, capability="registers.manage"):
     _parent(company, secretariat_id)
-    return _edit_doc(company, secretariat_id, lock=lock)
+    return _edit_doc(company, secretariat_id, lock=lock, capability=capability)
 
 
 def _header(doc):
@@ -58,7 +58,7 @@ def listing(company, secretariat_id, search, status, register_type, start):
     total = frappe.db.sql("select count(*)" + filtered, values)[0][0]
     rows = frappe.db.sql(FIELDS + filtered + " order by r.register_name,r.name limit %(limit)s offset %(start)s",
                          values, as_dict=True)
-    return dict(company=doc.company, secretariat=_header(doc), can_manage=_can_edit(doc),
+    return dict(company=doc.company, secretariat=_header(doc), can_manage=_can_edit(doc, "registers.manage"),
                 counts={key: int(counts[key]) for key in STATUSES}, total=total,
                 next_start=start + PAGE if start + PAGE < total else None,
                 items=[_serialize(row) for row in rows])
@@ -84,7 +84,7 @@ def _register(parent, register_id, *, lock=False):
 
 
 def _detail_data(parent, doc):
-    manage = _can_edit(parent)
+    manage = _can_edit(parent, "registers.manage")
     return dict(company=parent.company, secretariat=_header(parent),
                 register=dict(id=doc.name, title=doc.register_name, code=doc.register_code,
                               type=doc.register_type, active=bool(doc.is_active)),

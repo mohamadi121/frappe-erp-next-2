@@ -11,12 +11,13 @@ from asoud_erp.services import secretariat_letters as letters
 from asoud_erp.services.secretariat_numbering import _period
 
 
-def filters(company, values):
+def filters(company, values, *, content=True):
     access.require(company, 'registration.read')
-    access.require(company, 'correspondence.read')
+    if content:
+        access.require(company, 'correspondence.read')
     if not isinstance(values, dict):
         frappe.throw('فیلتر نامه‌ها معتبر نیست.')
-    where, params = [access.query()], {}
+    where, params = [access.query(content=content)], {}
     table = access.TABLE
     views = {
         'pending_registration': f"{table}.letter_state IN ('Draft','Approved')",
@@ -52,7 +53,10 @@ def filters(company, values):
     search = values.get('search', '')
     if not isinstance(search, str) or len(search) > 120:
         frappe.throw('عبارت جست‌وجو معتبر نیست.')
-    if search:
+    if search and not content:
+        where.append(f"LOCATE(%(search)s, COALESCE({table}.official_number, '')) > 0")
+        params['search'] = search
+    elif search:
         columns = ('subject', 'official_number', 'reference_number', 'party_name')
         where.append('(' + ' OR '.join(f"LOCATE(%(search)s,COALESCE({access.TABLE}.{field},''))>0" for field in columns)
             + f" OR EXISTS (SELECT 1 FROM `tabUser` u WHERE u.name={access.TABLE}.sender AND LOCATE(%(search)s,u.full_name)>0)"
@@ -73,25 +77,32 @@ def listing(company, values, start=0, report=False):
         frappe.throw('شماره صفحه معتبر نیست.')
     if report:
         access.require(company, 'correspondence.report')
-    where, params = filters(company, values)
+    content = report or access.allowed(company, 'correspondence.read')
+    where, params = filters(company, values, content=content)
     params.update(start=start, size=letters.PAGE)
     table = access.TABLE
     total = frappe.db.sql(f'SELECT COUNT(*) FROM {table} WHERE {where}', params)[0][0]
+    # Keep restricted data out of the result at the query boundary, including the search path.
+    columns = (f'{table}.name AS id,{table}.subject,{table}.reference_number,{table}.due_date,'
+               f'{table}.confidential,u.full_name AS sender,' if content else '')
+    sender_join = f' LEFT JOIN `tabUser` u ON u.name={table}.sender' if content else ''
     rows = frappe.db.sql(
-        f'SELECT {table}.name AS id,{table}.subject,{table}.official_number,{table}.reference_number,'
-        f'{table}.letter_direction AS direction,{table}.letter_state AS state,{table}.registered_on,'
-        f'{table}.due_date,{table}.delivery_status,{table}.confidential,s.title AS secretariat_title,'
-        f'r.register_name AS register_title,u.full_name AS sender '
-        f'FROM {table} LEFT JOIN `tabASOUD Secretariat` s ON s.name={table}.secretariat '
-        f'LEFT JOIN `tabASOUD Secretariat Register` r ON r.name={table}.letter_register '
-        f'LEFT JOIN `tabUser` u ON u.name={table}.sender WHERE {where} '
+        f'SELECT {columns}{table}.official_number,{table}.letter_direction AS direction,'
+        f'{table}.letter_state AS state,{table}.registered_on,{table}.delivery_status,'
+        's.title AS secretariat_title,r.register_name AS register_title '
+        f'FROM {table} LEFT JOIN `tabASOUD Secretariat` s ON s.name={table}.secretariat AND s.company={table}.company '
+        f'LEFT JOIN `tabASOUD Secretariat Register` r ON r.name={table}.letter_register AND r.secretariat=s.name '
+        f'{sender_join} WHERE {where} '
         f'ORDER BY {table}.modified DESC,{table}.name DESC LIMIT %(size)s OFFSET %(start)s', params, as_dict=True)
+    rights = access.capabilities(company, values.get('secretariat'))
+    for direction in access.DIRECTIONS:
+        rights[direction] = rights.get('registration.' + direction.lower(), False)
     return dict(company=company, items=rows, total=total, next_start=start + letters.PAGE if start + letters.PAGE < total else None,
-        capabilities={direction: access.allowed(company, 'registration.' + direction.lower()) for direction in access.DIRECTIONS})
+                capabilities=rights)
 
 
 def metrics(company, secretariat=None):
-    where, params = filters(company, {'secretariat': secretariat})
+    where, params = filters(company, {'secretariat': secretariat}, content=False)
     _, zone, _ = _period(company)
     params.update(day_start=None, day_end=None)
     if zone:
@@ -108,13 +119,16 @@ def metrics(company, secretariat=None):
     if not zone:
         counts['received_today'] = None  # Unknown office day is never a fabricated zero.
     return dict(company=company, **counts,
-        capabilities={key.removeprefix('secretariat.'): access.allowed(company, key.removeprefix('secretariat.'))
-                      for key in access.ACTIONS})
+        capabilities=access.capabilities(company, secretariat))
 
 
 def options(company, kind, direction='Incoming', secretariat=None, search='', start=0, party_type='Contact'):
+    access.require(company, 'registration.read')
+    access.require(company, 'correspondence.read')
+    if direction not in access.DIRECTIONS:
+        frappe.throw('جهت نامه معتبر نیست.')
     access.require(company, 'correspondence.route' if kind == 'workflows' else
-        'registration.' + direction.lower() if direction in access.DIRECTIONS else 'registration.read')
+        'registration.' + direction.lower())
     if not isinstance(search, str) or len(search) > 120 or not isinstance(start, int) or not 0 <= start <= 1000000:
         frappe.throw('جست‌وجو معتبر نیست.')
     if kind == 'parties':

@@ -52,7 +52,7 @@ def _read(company, secretariat_id):
 def _data(doc, *, include_options=True):
     company = doc.company
     has_branch = any(row.branch for row in doc.get(TABLE))
-    allowed = _can_edit(doc)
+    allowed = _can_edit(doc, "coverage.manage")
     return dict(
         id=doc.name, company=company, company_name=frappe.db.get_value("Company", company, "company_name") or company,
         title=doc.title, code=doc.code, active=bool(doc.active), coverage=doc.coverage,
@@ -110,10 +110,10 @@ def _reverse(after, diff):
 
 
 def update(company, secretariat_id, revision, coverage, departments):
-    _edit_doc(company, secretariat_id)
+    _edit_doc(company, secretariat_id, capability="coverage.manage")
     frappe.db.savepoint("asoud_secretariat_coverage")
     try:
-        doc = _edit_doc(company, secretariat_id, lock=True)
+        doc = _edit_doc(company, secretariat_id, capability="coverage.manage", lock=True)
         # Read the parent and its rows under the same Frappe document lock.
         before = _state(doc)
         if _version(doc) != revision:
@@ -132,7 +132,7 @@ def update(company, secretariat_id, revision, coverage, departments):
         doc.set(TABLE, [])
         for department in departments:
             doc.append(TABLE, by_unit.get(department) or {"department": department})
-        current_office(doc.company, "write")
+        current_office(doc.company, "write", capability="coverage.manage")
         with secretariat_coverage_edit():
             doc.save(ignore_version=False)
         actual = _versions(doc, 1)
