@@ -363,6 +363,7 @@ def report_detail(company, report):
     return {"name": doc.name, "report_date": str(doc.report_date), "status": doc.status,
             "total_minutes": doc.total_minutes, "manager_comment": doc.manager_comment,
             "can_review": review and doc.status in {"Submitted", "Under Review"}, "own": own,
+            "can_write": own and can(company, "ASOUD Work Report", "write") and doc.has_permission("write"),
             "activities": [{key: row.get(key) for key in ("title", "description", "duration_minutes",
                            "progress", "output", "blocker")} for row in doc.activities]}
 

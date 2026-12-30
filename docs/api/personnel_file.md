@@ -128,6 +128,40 @@ It returns `{removed: true, profile_id: ...}` and refuses to clear a different
 portrait if the photo has changed. Only the current attachment is detached;
 the private File and personnel history remain. This action is online-only.
 
+### Daily work compatibility
+
+`get_my_home(company)` resolves the active Employee only in the selected office.
+`profile_id` may be a standard Employee ID; legacy Party Profile/admin identities
+remain supported by the existing read-only dossier endpoint. `daily_links` includes
+`profile`, `attendance`, `attendance_create`, `report`, `requests`, and
+`communications`, `report_create`, and `report_write`; these are affordances only
+and never replace endpoint checks. Work report reads/writes and check-in capture
+(including offline replay) use the existing office-scoped native HR grants.
+The existing work-report detail adds `can_write` for the submit control; the
+server still checks ownership, office, document permissions and report status.
+`pending_requests` is the exact `meta.total` of `list_my_requests` with
+`workspace=1,status_group=processing`, including authorized Form Entries and the
+existing workflow status/deduplication rules. Failure remains null with `requests`
+in `section_errors`, not zero. `attendance_reviews` contains up to 50 of today's existing
+check-in receipts (pending_review/approved/rejected), independently of the
+confirmed `attendance_today` section; failures use `attendance_reviews` in
+`section_errors`. Device queue state is supplied by the existing scoped client
+outbox. No unapproved receipt is counted as a confirmed check-in.
+
+The own-admin dossier resolver is shared with daily links and checks the dossier's
+own office access, even when another authorized office is selected. It stays read-only.
+The personnel-file counter retains owner + requester_employee + office + pending
+filters; only the daily-work counter uses the processing workspace total.
+`section_denied` lists sections rejected by permissions and must clear cached values.
+Other failed sections may retain prior authorized values with a stale label, only
+within the same session and office and while the corresponding daily link is allowed.
+`hr_self_service.list_my_checkin_reviews` accepts optional `request_ids` (1–100 strings),
+with existing pagination and the same authenticated Employee/office checks. This
+lets the scoped device queue reconcile older receipts without loading unrelated history.
+`day_start` (inclusive) and `day_end` (exclusive) are UTC ISO timestamps for the
+office's current calendar day, including timezone transitions. Compare queued
+`occurred_at` against these boundaries; never discard older queued records.
+
 ### File object
 
 The optional header keys `designation_persian_label` and

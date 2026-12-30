@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- My Work: share the own-dossier identity checks across authorized office switches; restore the personnel-linked pending counter while retaining the existing processing-workspace count; expose section access denials and UTC office-day bounds, and allow scoped receipt reconciliation by request IDs. No schema migration, core or CI changes. Tests/build/analyzers were not run.
+
+- My work: resolve personal shortcuts by the selected office and native Employee, preserve legacy/admin dossiers and portraits, count the existing personal request workspace, expose check-in review states, and use shared Persian designation labels. Reuse central native HR grants for report and check-in operations. Paired Flutter change required; no schema migration. Validation was limited to static source and diff review; tests, builds and analyze were not run.
+
+
 - Directives: separate office reading from actions, align draft/file grants, validate task recipients and recover deferred manager tasks, acknowledge private recovery receipts, preserve cancelled history, and bound recovery pages. No migration; deploy API before frontend. Static review only; tests not executed.
 
 - Directives: add database-bounded authorized list/counts, actor/office receipt lookup, opt-in action grants using existing assignments, reasoned cancellation/deadline extension and system-admin manager recovery. Preserve original issuer and completed reports; migrate the custom communication DocType for Cancelled status. No ERPNext core or CI changes; local tests not run.

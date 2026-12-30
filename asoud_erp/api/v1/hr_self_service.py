@@ -205,13 +205,21 @@ def _attendance_reader(doctype):
 
 
 @frappe.whitelist()
-def list_my_checkin_reviews(limit_start: int = 0, limit_page_length: int = 20) -> dict:
+def list_my_checkin_reviews(limit_start: int = 0, limit_page_length: int = 20, request_ids=None) -> dict:
     from asoud_erp.services.attendance_capture import list_reviews
 
     employee = _attendance_reader('Employee Checkin')
     start, length = paging(limit_start, limit_page_length, maximum=MY_LIST_LIMIT)
-    rows = list_reviews({"company": employee.company, "employee": employee.name,
-                         "status": ["in", ["pending_review", "rejected", "approved"]]}, start, length)
+    filters = {"company": employee.company, "employee": employee.name,
+               "status": ["in", ["pending_review", "rejected", "approved"]]}
+    if request_ids is not None:
+        request_ids = frappe.parse_json(request_ids) if isinstance(request_ids, str) else request_ids
+        if (not isinstance(request_ids, list) or not 1 <= len(request_ids) <= 100
+                or any(not isinstance(value, str) or not value or len(value) > 140 for value in request_ids)):
+            frappe.throw("شناسه‌های تردد معتبر نیستند.")
+        filters["request_id"] = ["in", request_ids]
+        filters["status"][1].append("accepted")
+    rows = list_reviews(filters, start, length)
     return success(rows, meta=erp_documents.list_meta(start, length, rows))
 
 
