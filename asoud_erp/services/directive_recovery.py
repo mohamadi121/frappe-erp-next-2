@@ -6,9 +6,14 @@ the current manager (communication.sender) changes. No report is auto-approved.
 
 import frappe
 
-from asoud_erp.services.directive_access import COMMUNICATION, can_read, has_execution_grant, selected_file_office
-from asoud_erp.services.directive_management import reason_text
+from asoud_erp.services.directive_access import (
+    COMMUNICATION,
+    can_read,
+    has_execution_grant,
+    selected_file_office,
+)
 from asoud_erp.services.directive_action_grants import task_kinds
+from asoud_erp.services.directive_management import reason_text
 from asoud_erp.services.directive_paging import matching_revision
 from asoud_erp.services.system_admin import is_system_admin
 

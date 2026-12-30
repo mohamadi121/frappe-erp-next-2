@@ -5,8 +5,9 @@ import re
 from contextlib import contextmanager
 from hashlib import sha256
 
+from asoud_erp.services.directive_action_grants import CONTROL
+from asoud_erp.services.directive_action_grants import GRANTABLE as DIRECTIVE_ACTIONS
 from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS
-from asoud_erp.services.directive_action_grants import CONTROL, GRANTABLE as DIRECTIVE_ACTIONS
 
 OMITTED = object()
 FIELD = 'action_permissions_json'

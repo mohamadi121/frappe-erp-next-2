@@ -193,8 +193,11 @@ def actionable_rows(rows, user):
                     result.append(row)
                 continue
             if instance.get("reference_doctype") == "ASOUD Internal Communication":
-                from asoud_erp.services.directive_access import action_task_allowed, directive_for, has_execution_grant
-
+                from asoud_erp.services.directive_access import (
+                    action_task_allowed,
+                    directive_for,
+                    has_execution_grant,
+                )
                 from asoud_erp.services.directive_action_grants import task_kinds
 
                 directive = directive_for(instance)

@@ -28,6 +28,7 @@ TASK_ACTION = {'Report': 'report', 'Review': 'review', 'Close': 'close'}
 def allowed(user, company):
     """Return None for legacy/native-only mode; an explicit set otherwise."""
     import frappe
+
     from asoud_erp.services import action_permissions
     from asoud_erp.services.office_permission_scope import action_assignment
     from asoud_erp.services.system_admin import is_system_admin

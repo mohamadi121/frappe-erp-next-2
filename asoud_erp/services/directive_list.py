@@ -33,7 +33,10 @@ def _task(where):
 def page(companies, *, start, size, cursor=None, query="", view=None, filters=None,
          sort_order="newest", box=None, directive_state=None):
     from asoud_erp.api.v1.workflow_runtime import (
-        _cartable_filters, _cartable_view, _normalized_search_sql, _workflow_query,
+        _cartable_filters,
+        _cartable_view,
+        _normalized_search_sql,
+        _workflow_query,
     )
 
     actor = frappe.session.user

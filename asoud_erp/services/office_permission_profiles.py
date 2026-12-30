@@ -160,9 +160,9 @@ def list_profiles(company):
         'select a.managed_role, count(distinct a.user) as user_count from `tabASOUD Access Assignment` a '
         'join tabEmployee e on e.name=a.employee and e.company=a.company and e.user_id=a.user '
         'where a.company=%s group by a.managed_role', (company,), as_dict=True)}
+    from asoud_erp.services.directive_action_grants import groups as directive_groups
     from asoud_erp.services.office_permission_templates import accountant_example, examples
     from asoud_erp.services.secretariat_permission_contract import profile_groups
-    from asoud_erp.services.directive_action_grants import groups as directive_groups
 
     available = catalog()
     example = accountant_example(available)
@@ -345,10 +345,10 @@ def get_account(company, employee, profile_operation=None, profile=None, history
                                as_dict=True) if doc.user_id else None
     enabled = bool(user and user.enabled)
     pending = bool(doc.user_id and enabled and account_state.get(doc.user_id)['activation_pending'])
+    from asoud_erp.services.directive_action_grants import groups as directive_groups
     from asoud_erp.services.office_account_lifecycle import can_manage
     from asoud_erp.services.office_permission_scope import action_assignment, native_roles
     from asoud_erp.services.secretariat_permission_contract import profile_groups
-    from asoud_erp.services.directive_action_grants import groups as directive_groups
 
     live = action_assignment(doc.user_id, company) if row and doc.user_id else None
     native_live = bool(row and enabled and row.native_role == account_role(doc.user_id, company)
