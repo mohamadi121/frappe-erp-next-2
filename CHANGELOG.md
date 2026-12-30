@@ -6,6 +6,13 @@
 
 - My work: resolve personal shortcuts by the selected office and native Employee, preserve legacy/admin dossiers and portraits, count the existing personal request workspace, expose check-in review states, and use shared Persian designation labels. Reuse central native HR grants for report and check-in operations. Paired Flutter change required; no schema migration. Validation was limited to static source and diff review; tests, builds and analyze were not run.
 
+
+- Directives: separate office reading from actions, align draft/file grants, validate task recipients and recover deferred manager tasks, acknowledge private recovery receipts, preserve cancelled history, and bound recovery pages. No migration; deploy API before frontend. Static review only; tests not executed.
+
+- Directives: add database-bounded authorized list/counts, actor/office receipt lookup, opt-in action grants using existing assignments, reasoned cancellation/deadline extension and system-admin manager recovery. Preserve original issuer and completed reports; migrate the custom communication DocType for Cancelled status. No ERPNext core or CI changes; local tests not run.
+
+- Directives: enforce active office execution grants and issuer-only native raw records, use server task-state deadlines/counts, keep writes online with legacy receipt-only replay, recover/retire private staged attachments, expose executor timestamps and return reasons, and separate mixed cartable results. No ERPNext core or schema changes; paired Flutter deployment required. Tests authored, not executed.
+
 - CI: complete the isolated private-file download fixture with the storage controller's `cint` and `related_file` imports. Existing download assertions are unchanged; no deployment migration or local test run.
 
 - Secretariat: distinguish directive attachments from correspondence storage when binding execution-report files to workflow tasks; retain protection for reserved paths and correspondence aliases. Correct CI import ordering. No local tests were run.

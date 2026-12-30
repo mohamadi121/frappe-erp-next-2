@@ -10,6 +10,11 @@ from .responses import failure, success
 
 _ALLOWED_PREFIX = "asoud_erp.api.v1."
 _DIRECTIVES_PREFIX = _ALLOWED_PREFIX + "directives."
+# Only historically queued methods may look up a completed legacy receipt.
+# No new directive mutation may be executed by the shared outbox.
+_LEGACY_DIRECTIVE_WRITES = frozenset(_DIRECTIVES_PREFIX + action for action in (
+    'save_draft', 'issue', 'start', 'report', 'review', 'transfer', 'close', 'upload_attachment',
+))
 _PARTY_SAVE = _ALLOWED_PREFIX + "party.save_party"
 _REGISTER_ONLINE_ONLY = {
     "asoud_erp.api.v1.secretariat_registers.create_secretariat_register",
@@ -118,7 +123,8 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
         return failure('METHOD_NOT_ALLOWED', 'تنظیم ارتباط گردش کار فقط در حالت برخط مجاز است.')
     if method == 'asoud_erp.api.v1.hr.create_communication':
         return failure('METHOD_NOT_ALLOWED', 'ارسال مکاتبه فقط در حالت برخط و در دفتر جاری مجاز است.')
-    if not method.startswith(_ALLOWED_PREFIX) or not _is_mutation(method):
+    legacy_directive = method in _LEGACY_DIRECTIVE_WRITES and policy is None
+    if not method.startswith(_ALLOWED_PREFIX) or (not legacy_directive and not _is_mutation(method)):
         return failure("METHOD_NOT_ALLOWED", "این متد برای همگام‌سازی مجاز نیست.")
     if method == "asoud_erp.api.v1.sync.execute_mutation":
         return failure("METHOD_NOT_ALLOWED", "فراخوانی بازگشتی مجاز نیست.")
@@ -189,6 +195,9 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
         return _completed_response(method, values, existing)
     if existing:
         return failure("REQUEST_IN_PROGRESS", "این درخواست در حال پردازش است.")
+
+    if legacy_directive:
+        return failure('METHOD_NOT_ALLOWED', 'درخواست آفلاین دستور اجرا نشد؛ وضعیت را در کارتابل بررسی و اقدام را برخط ثبت کنید.')
 
     if policy is not None and policy.before_write is not None:
         policy.before_write(values)

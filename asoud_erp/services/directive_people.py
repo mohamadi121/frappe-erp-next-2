@@ -2,6 +2,8 @@
 
 import frappe
 
+from asoud_erp.services.directive_access import has_execution_grant
+from asoud_erp.services.directive_action_grants import permits
 from asoud_erp.services.form_execution.exit import ended_employees
 
 
@@ -22,6 +24,7 @@ def page(company, *, sender, manager=None, excluded=(), query='', start=0, page_
         conditions.append("CONCAT_WS(' ',e.employee_name,e.department,e.designation) LIKE %s")
         values.append('%' + query.strip() + '%')
     result = []
+    grants = {}
     while True:
         # A scan chunk is not an output cap: keep scanning until the authorized
         # page is full plus a lookahead, or the source is exhausted.
@@ -34,6 +37,11 @@ def page(company, *, sender, manager=None, excluded=(), query='', start=0, page_
         ended = ended_employees(company, [row.name for row in rows])
         for row in rows:
             if row.name not in ended and row.user_id not in blocked:
+                if row.user_id not in grants:
+                    grants[row.user_id] = has_execution_grant(row.user_id, company) and permits(row.user_id, company, 'report')
+                if not grants[row.user_id]:
+                    offset += 1
+                    continue
                 if len(result) == size:
                     return {'items': result, 'next_cursor': str(offset)}
                 result.append({'id': row.user_id, 'name': row.employee_name,

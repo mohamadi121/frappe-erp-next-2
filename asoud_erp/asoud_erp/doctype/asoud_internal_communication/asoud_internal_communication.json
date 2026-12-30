@@ -11,7 +11,7 @@
     {"fieldname":"confidential","label":"Confidential","fieldtype":"Check","default":0},
     {"fieldname":"due_date","label":"Due Date","fieldtype":"Date"},
     {"fieldname":"reminder_at","label":"Directive Reminder At","fieldtype":"Datetime","read_only":1},
-    {"fieldname":"status","label":"Status","fieldtype":"Select","options":"Draft\nSent\nClosed\nArchived","default":"Draft","in_list_view":1},
+    {"fieldname":"status","label":"Status","fieldtype":"Select","options":"Draft\nSent\nClosed\nArchived\nCancelled","default":"Draft","in_list_view":1},
     {"fieldname":"recipients","label":"Recipients","fieldtype":"Table","options":"ASOUD Communication Recipient","reqd":1},
     {"fieldname":"directive_version","label":"Directive Version","fieldtype":"Int","read_only":1,"default":"0"},
     {"fieldname":"primary_executor","label":"Primary Executor","fieldtype":"Link","options":"User","read_only":1},

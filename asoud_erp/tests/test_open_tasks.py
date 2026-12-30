@@ -205,9 +205,17 @@ def test_directive_parallel_task_uses_its_native_adapter(monkeypatch):
              current_stage=None, reference_doctype="ASOUD Internal Communication")
     site.add("ASOUD Workflow Stage", "REPORT", config_json="{}")
     access = sys.modules["asoud_erp.services.directive_access"]
-    monkeypatch.setattr(access, "directive_for", lambda instance: True, raising=False)
+    directive = fake.Dict(company="Tabaan", status="Sent", sender="issuer", recipients=[])
+    site.add("ASOUD Workflow Task", "T", workflow_instance="I", workflow_stage="REPORT", directive_kind="Report")
+    from asoud_erp.services import directive_action_grants
+    monkeypatch.setattr(directive_action_grants, "task_kinds", lambda *a: {"Report"})
+    monkeypatch.setattr(access, "directive_for", lambda instance: directive, raising=False)
+    monkeypatch.setattr(access, "has_execution_grant", lambda *a: True, raising=False)
+    monkeypatch.setattr(access, "action_task_allowed", lambda *a: True, raising=False)
     row = fake.Dict(name="T", workflow_instance="I", workflow_stage="REPORT")
     assert open_tasks.actionable_rows([row], "u") == [row]
+    monkeypatch.setattr(access, "has_execution_grant", lambda *a: False)
+    assert open_tasks.actionable_rows([row], "u") == []
     monkeypatch.setattr(access, "directive_for", lambda instance: None)
     assert open_tasks.actionable_rows([row], "u") == []
 
