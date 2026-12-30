@@ -6,6 +6,10 @@ All responses use the existing v1 envelope. Every route checks the current
 actor and company. No role, profile name, client flag or first login confers
 site authority. All changes to the office matrix are online.
 
+- A delegated editor needs the office's existing `ASOUD Role Assigner`
+  authority or the explicit `access.manage` action for the current office.
+  Neither permits editing one's own account, changing a site administrator,
+  administering specialist permissions or exceeding the editor's live native rights.
 - `list_profiles(company)` adds `admin_profile`, separate from assignable
   `profiles`. For an authorized site administrator it is a computed object
   with `name="__site_admin__"`, `title="مدیر کل سیستم"`, `description`,
@@ -14,13 +18,20 @@ site authority. All changes to the office matrix are online.
   is null. It reflects the current site's supported catalogue, excluding
   inactive features. It cannot be assigned, saved, imported, disabled or
   deleted. The live record, confidentiality and workflow rules still apply.
+  Non-grantable site descriptors are included only in the site administrator's
+  view of this matrix. They cannot enter ordinary profile or account grants.
 - `list_profiles` and `get_account` expose `can_edit_actions`,
   `native_inactive` (Persian titles) and the same combined specialist groups
   in `secretariat_permissions`. For a new right, dependencies in `requires`
   (keys) and `requires_grants` (document → actions) must be satisfied.
+  An inactive document has `inactive=true,editable_actions=[]`. Existing
+  rights can be preserved but it cannot receive any new grants. For
+  delegates, `editable_actions` restricts both additions and removals. When
+  absent, the full `actions` list applies subject to the actor's authority.
   Excel `import_rows` may include an `action_permissions` array per template.
   Preview and commit use the same validation, office and revision checks.
-- `list_profiles.departments` lists actual company departments as
+- `list_profiles.personnel_count` includes people without a department.
+  `list_profiles.departments` lists actual company departments as
   `[{name, title, count}]`. `list_accounts` accepts optional `department`
   (Department name). The office, unit, profile, search and status predicates
   run before pagination. Status `review` returns inconsistent profile links.
@@ -73,7 +84,8 @@ previously copied user permissions. Profile lists expose `user_count`, counting
 distinct linked accounts in the requested company, and exclude technical role
 definitions that are not access templates. `list_accounts` accepts optional
 `start` (default 0), `page_length` (1–100, default 50), `search`, `status`
-(`active`, `pending`, `disabled`, `no_account`, `inactive_personnel`) and `profile`.
+(`active`, `pending`, `disabled`, `no_account`, `inactive_personnel`, `review`),
+`department` and `profile`.
 It still returns an array; filters run before pagination, ordered by employee name
 and id. An empty status includes inactive personnel. Profile/account writes and
 their strict audit records share a transaction; disabled or companyless templates
@@ -118,7 +130,8 @@ the legacy review endpoint, outside the assignable profile directory.
 `user_access.editor` remains available for inspection; the old companyless
 `user_access.apply` mutation now rejects new global grants explicitly.
 
-Only built-in `Administrator` has an unconditional office-membership bypass.
+The technical `Administrator` and active designated site administrators
+have site-wide office membership.
 `System Manager` by itself no longer establishes membership of every office.
 Existing explicit Company User Permissions, office role assignments, active
 Employee membership and the existing restricted service-identity policy remain.
@@ -127,7 +140,7 @@ The native last-named-admin protection is unchanged.
 ## Common contract
 
 Prefix: `asoud_erp.api.v1.access_profiles.`. All methods are authenticated and
-require an existing `company`, office membership and either `Administrator` or
+require an existing `company`, office membership and either site administrator authority or
 the existing `ASOUD Role Assigner` delegation (global or assigned in that office).
 No Employee record is required for the administrator/delegate. Every specific
 Employee or profile is checked against the requested office before use.
@@ -138,20 +151,24 @@ return the normal Persian validation/conflict error. No offline queued grant wri
 
 | Method | Arguments | `data` |
 | --- | --- | --- |
-| `list_profiles` | company | profiles, catalog, examples |
+| `list_profiles` | company | profiles, catalog, examples, admin_profile, departments, personnel_count, can_edit_actions, native_inactive, secretariat_permissions |
 | `get_profile` | company, name | profile |
 | `save_profile` | company, title, grants; optional description, name, modified, enabled | saved profile |
 | `delete_profile` | company, name, modified | deleted template name |
-| `list_accounts` | company; optional start, page_length, search, status, profile | paginated Employee rows, including personnel_status, department, account_status and contact_methods (not contact values) |
+| `list_accounts` | company, optional start, page_length, search, status, profile, kind, department | paginated Employee rows, including personnel_status, department, account_status, profile_mismatch and contact_methods (not contact values) |
 | `get_account` | company, employee | employee, title, designation, company, user, legacy, profile, token, grants, catalog |
-| `create_account` | company, employee; optional contact; method=mobile/email, invite=0, delivery=manual_code | account; optional activation |
-| `save_account_access` | company, employee, grants, token; optional profile | account |
+| `create_account` | company and employee, plus contact or username/channels with optional profile, grants, action_permissions and profile_revision, or existing_user, or adoption_token | account and optional activation |
+| `save_account_access` | company, employee, grants, token, optional profile, profile_operation, profile_revision, action_permissions and action_request_key | account |
 | `invite_account` | company, employee; optional registered=1 or delivery=manual_code | activation-service response |
 | `get_legacy_report` | company | assignments, profiles, notice |
 
 Profile shape: `name,title,description,company,modified,readonly,enabled,grants`;
 list entries additionally include `user_count`.
-`grants` is a map of actual DocType to arrays of `read/create/write/delete`.
+`grants` is a map of actual DocType to arrays of supported actions.
+These include `read/create/write/delete`, `submit` for eligible Attendance,
+Full and Final Statement, Shift Assignment and employee-linked Contract,
+`cancel` on Attendance and Full and Final Statement, and GL Entry `report`
+when the site's native permissions support them.
 A manual save replaces this account/office matrix. Missing actions remove the
 corresponding stored rights; use `profile_operation=revoke` to remove copied sources
 while retaining independent rights. No rights in another company are removed.
@@ -166,8 +183,8 @@ account updates require the assignment `token`. Company and User row locks
 serialize competing changes. Native unique role/template keys prevent duplicates.
 
 Deletion is restricted to an unused template in the same office. Legacy/global
-profiles and templates referenced by accounts cannot be deleted. Detaching a
-template in account access can retain its already-copied grants.
+profiles and templates referenced by accounts cannot be deleted. Revoking a
+template removes its copy while retaining independently granted overlaps.
 
 ### Adding modules and documents
 
@@ -222,11 +239,11 @@ are displayed once, never persisted by Flutter, and must be changed before norma
 API use. No SMS delivery is invented. Without outgoing email, invite returns the
 existing explanatory error. Creating without immediately inviting remains supported.
 
-Home/settings replaces the roles tile at its existing location with
-`پروفایل‌های دسترسی` → `AccessProfilesPage(company)`. User management remains a
-separate tile → `OfficeUsersPage(company)`. Profile selection exists only in the
-account details Access tab. Selection previews a union with manual selections;
-only explicit Save writes it. Editing a template does not change any user grant.
+Home/settings opens `AccessProfilesPage(company)`. User management remains a
+separate tile opening `OfficeUsersPage(company)`. Select a template during
+creation or in the access tab. The latter previews a union with current
+personal rights. Only explicit confirmation writes it. Editing a template
+does not change any user grant.
 
 ## Server office boundary and supported matrix
 
@@ -248,9 +265,9 @@ grant side effect and parent rows never cascade rights.
   detail permissions are not exposed as fake selectable controls. Native field
   readers currently combine roles globally; office-scoped field controls need
   full reader coverage before exposure.
-- Existing role-gated ASOUD business APIs and capability navigation still use
-  their technical role policies. A native DocPerm alone does not yet unlock every
-  specialist app API. No broad base role is inferred to conceal this gap.
+- Application actions use the relevant specialist gate as well as native
+  prerequisites. A document grant alone does not authorize an independent
+  specialist operation. Existing unconverted accounts retain their native roles.
 - The accountant example is an optional, unsaved preview limited to installed,
   genuinely supported catalogue rights. It never overwrites an existing accountant
   profile and never assigns rights to users automatically. Reports not enforceable
@@ -284,7 +301,7 @@ Examples reuse existing presets, excluding owner-only/field-level grants and
 technical/system delegation. They are previews, never workflow responsibilities.
 
 `POST create_account(company, employee, existing_user)` links an existing enabled
-System User only for Administrator, when the account already belongs to that
+System User only for a site administrator, when the account already belongs to that
 company and has no active Employee link. Self, service, Administrator, Guest and
 protected manager accounts are rejected. Roles and User Permissions remain
 unchanged. This is an identity link, not an automatic conversion of global grants;
@@ -309,7 +326,7 @@ and workflow rules are still evaluated on every operation. They are not a promis
 of access to every record. Legacy global grants are explicitly identified as requiring
 native administrator review rather than silently attributed to an office.
 
-`get_legacy_report` is Administrator-only because legacy ownership is unknown.
+`get_legacy_report` is site-administrator-only because legacy ownership is unknown.
 `auth.current_user` returns `permissions` with `access.scope_checked` and, when
 authorized for the selected company, `access.manage`. Menus refresh on company
 change, return from management and application resume; the server remains authoritative.

@@ -35,3 +35,30 @@ managers only. No account is elected by first login or by migration. A designati
 requires a trusted existing administrator, a reason and a native System Manager
 account. Do not copy technical roles into human profiles. Existing User Permissions,
 workflow eligibility, document state and record restrictions remain authoritative.
+
+### Check before release
+
+1. Deploy the backend to a test site, migrate, then use the matching client. Verify
+   `auth.current_user` reports the correct office and `site.admin` for the designated
+   account. A named manager must be explicitly designated. The existing recovery
+   identity can use the trusted designation process. Never elect the first login.
+2. Confirm the administrator profile lists live native and application actions,
+   is checked and locked, and cannot be copied, imported over, deleted or demoted
+   in either mobile editor. A raw role name must not create that view. Site operations
+   are explanatory rows and are excluded from the ordinary assignment allowlist.
+3. Create two matched test employees. Create the first account with a profile and
+   apply it to the second account. Verify document and action sets match, then
+   add an independent right, refresh and revoke the template. The separate right
+   must survive. Check a stale token, a removed membership and a different office.
+4. Use an operator with registration read only. Test content, attachments, download,
+   registration and export separately, including a direct request after revocation.
+   Keep the member, active register, recipient, confidentiality and frozen workflow
+   rules. Dormant task recovery is excluded from active grants.
+5. For managed accounts, chart lookups do not expose global floating-detail setup.
+   Creation, editing and deletion are separate checks. Document-template delegation
+   permits accounting drafts only. Test every specialty designer without publication,
+   including Excel. Check that a user cannot dispatch a form merely by designing it.
+
+See the [source inventory](access-surface.md) for all application modules and
+technical exceptions. Its name matches are a review aid and cannot replace
+a Frappe integration run or device acceptance tests.

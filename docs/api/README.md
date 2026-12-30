@@ -2,7 +2,7 @@
 
 [ASOUD-ARCH-01](arch01.md)
 
-[Office permissions and mobile navigation](operational-access.md) · [Access profiles](access-profiles.md)
+[Office permissions and mobile navigation](operational-access.md) · [Access inventory](access-surface.md) · [Access profiles](access-profiles.md)
 
 Personal calendar, display holidays, import preview and source coverage: [calendar](calendar.md).
 
