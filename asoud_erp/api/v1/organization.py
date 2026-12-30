@@ -5,6 +5,7 @@ import frappe
 from frappe.utils import now_datetime
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services import security_audit
 from asoud_erp.services.organization_contract import validate_rows
 from asoud_erp.services.organization_employees import normalize_assignments
@@ -30,9 +31,7 @@ def _access(company, write=False):
 
     require_company(company)
     frappe.get_doc("Company", company).check_permission("read")
-    allowed = {"System Manager", "HR Manager"} if write else {"System Manager", "HR Manager", "HR User"}
-    if not allowed.intersection(_office_roles(company)):
-        frappe.throw("Not permitted", frappe.PermissionError)
+    business.require(company, 'organization.manage' if write else 'organization.read')
 
 
 def _snapshot(doc):
@@ -164,7 +163,7 @@ def list_designations(company):
     from asoud_erp.services.organization_designations import TEMPLATES, legacy_review, options
 
     _access(company)
-    can_add = (bool({"System Manager", "HR Manager"}.intersection(_office_roles(company)))
+    can_add = (business.allowed(company, 'organization.manage')
                and frappe.has_permission("Designation", "create")
                and frappe.get_meta("ASOUD Company Setup").has_field("designation_ids"))
     return success({"designations": options(company), "can_add": can_add,
@@ -208,6 +207,21 @@ def list_employees(company):
 
 @frappe.whitelist()
 def list_units(company):
+    from asoud_erp.services.office_permission_scope import has_action_permission, has_grant
+    from asoud_erp.services.request_access import require_company
+    from asoud_erp.services.secretariat_routing import office_matches
+
+    require_company(company)
+    user = frappe.session.user
+    if not business.allowed(company, 'organization.read'):
+        if (not office_matches(company, user) or not has_grant(user, company, 'Department', 'read')
+                or not any(has_action_permission(user, company, key)
+                           for key in ('secretariat.settings.create', 'secretariat.coverage.manage'))):
+            frappe.throw('مجوز مشاهده واحدهای دفتر وجود ندارد.', frappe.PermissionError)
+        rows = frappe.get_list('Department', filters={'company': company, 'disabled': 0},
+            fields=['name', 'department_name', 'parent_department', 'is_group'], order_by='lft asc', limit_page_length=0)
+        return success({'units': [{**r, 'display_name': organization_label(r.department_name), 'disabled': 0,
+            'description': ''} for r in rows], 'can_manage': False})
     _access(company)
     from asoud_erp.services.organization_metadata import DESCRIPTION_FIELD
 
@@ -220,7 +234,7 @@ def list_units(company):
         order_by="lft asc", limit_page_length=0)
     return success({"units": [{**row, "display_name": organization_label(row.department_name),
         "description": row.get(DESCRIPTION_FIELD) or ""} for row in rows], "can_manage":
-        bool({"System Manager", "HR Manager"}.intersection(_office_roles(company)))
+        business.allowed(company, 'organization.manage')
         and frappe.has_permission("Department", "write")})
 
 

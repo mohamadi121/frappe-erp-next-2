@@ -3,7 +3,7 @@ import frappe
 from frappe.utils import cint, now_datetime
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services.erp_documents import has_roles, require_roles
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.request_access import require_company
 from asoud_erp.services.workflow_contract import is_system_workflow
 
@@ -42,7 +42,7 @@ def get_versions(definition):
         if row.name == root and row.status == "Active" and not row.published_version:
             row.published_version = 1
     return success({"items": rows, "can_manage": not is_system_workflow(doc.as_dict()) and
-                    has_roles(ROLES, doc.company) and doc.has_permission("write")})
+                    business.allowed(doc.company, 'workflow.design', ROLES) and doc.has_permission("write")})
 
 
 @frappe.whitelist(methods=["POST"])
@@ -55,7 +55,7 @@ def _create_draft(definition, source_modified, request_id, *, copy_maps=None):
     from asoud_erp.services.workflow_templates import create_from_template
 
     doc = _doc(definition, "write")
-    require_roles(ROLES, doc.company)
+    business.require(doc.company, 'workflow.design', ROLES)
     if is_system_workflow(doc.as_dict()) or not isinstance(request_id, str) or not 1 <= len(request_id) <= 100:
         frappe.throw("گردش‌کار یا شناسهٔ درخواست برای ایجاد نسخه معتبر نیست.")
     def mutate():
@@ -82,7 +82,7 @@ def publish_version(definition, version_no):
     from asoud_erp.services.workflow_submission_source import bind
 
     target = _doc(definition, "write")
-    require_roles(ROLES, target.company)
+    business.require(target.company, 'workflow.design', ROLES)
     if not target.version_root or is_system_workflow(target.as_dict()):
         frappe.throw("برای انتشار، ابتدا پیش‌نویس نسخهٔ جدید را بسازید.")
     start_name, raw = frappe.db.get_value("ASOUD Workflow Stage",

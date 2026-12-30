@@ -13,6 +13,7 @@ from frappe import _
 from frappe.utils import cint, getdate, now_datetime, nowdate
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services import personnel_bank
 from asoud_erp.services.employment_contract import (
     ADDENDUM_FIELDS,
@@ -35,7 +36,6 @@ from asoud_erp.services.employment_contract import (
     validate_contract_template,
     visible_contract_terms,
 )
-from asoud_erp.services.erp_documents import has_roles, require_roles
 from asoud_erp.services.hr_template_identity import template_name
 from asoud_erp.services.jalali import gregorian_to_jalali
 from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
@@ -137,10 +137,10 @@ def _required_template(company, *, revision=None, version=None):
 def get_contract_template(company: str, template_id: str | None = None,
                           published_only: int = 0, version: int | None = None) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.contract.issue')
 
     name = template_id or _template_name(company)
-    designer = has_roles(TEMPLATE_DESIGNERS, company)
+    designer = business.allowed(company, 'hr.contract.design')
     if cint(published_only):
         if name != _template_name(company):
             frappe.throw(_("دسترسی به قالب این شرکت مجاز نیست."), frappe.PermissionError)
@@ -214,7 +214,7 @@ def save_contract_template(company: str, clauses: Any, salary_rows: Any, title: 
                            expected_version: int = 0, client_id: str | None = None,
                            workflow: str | None = None) -> dict:
     require_company(company)
-    require_roles(TEMPLATE_DESIGNERS, company=company)
+    business.require(company, 'hr.contract.design')
 
     if isinstance(clauses, str):
         try:
@@ -280,7 +280,7 @@ def save_contract_template(company: str, clauses: Any, salary_rows: Any, title: 
 def publish_contract_template(company: str, template_id: str | None = None, expected_version: int = 0,
                               change_note: str = "") -> dict:
     require_company(company)
-    require_roles(TEMPLATE_DESIGNERS, company=company)
+    business.require(company, 'hr.contract.design')
 
     name = template_id or _template_name(company)
     if not frappe.db.exists("ASOUD Form", name):
@@ -329,7 +329,7 @@ def publish_contract_template(company: str, template_id: str | None = None, expe
 @frappe.whitelist()
 def get_contract_field_catalog(company: str) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.contract.issue')
     has_payroll = _has_payroll_permission(company)
     return success(get_field_catalog(has_payroll_permission=has_payroll))
 
@@ -348,7 +348,7 @@ def _employee_for_contract(employee):
 def prepare_contract(company: str, employee: str, template_version: int | None = None,
                      start_date: str | None = None) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.contract.issue')
 
     if not frappe.db.exists("Employee", employee):
         frappe.throw(_("پرسنل مورد نظر در سیستم یافت نشد."))
@@ -415,7 +415,7 @@ def list_contracts(company: str, search: str | None = None, status: str | None =
                    start: int = 0, page_length: int = 20, employee: str | None = None,
                    from_date: str | None = None, to_date: str | None = None) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.contract.issue')
     if employee and not frappe.db.exists("Employee", {"company": company, "name": employee}):
         frappe.throw(_("پرسنل انتخاب‌شده در این شرکت در دسترس نیست."), frappe.PermissionError)
     _require_contract_read(company, employee)
@@ -625,7 +625,7 @@ def save_contract_draft(company: str, employee: str, start_date: str, end_date: 
                         addendum: dict | str | None = None, template_version: int | None = None,
                         overlap_confirmation: str | None = None) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.contract.issue')
     from asoud_erp.services.office_permission_scope import hr_subject_access
 
     if not hr_subject_access(company, employee, "Contract", "write" if contract_id else "create"):
@@ -920,7 +920,7 @@ def finalize_contract(contract_id: str, client_id: str | None = None,
     contract = frappe.get_doc("Contract", contract_id)
     emp_company = frappe.db.get_value("Employee", contract.party_name, "company")
     require_company(emp_company)
-    require_roles(HR_OPERATIONAL_ROLES, company=emp_company)
+    business.require(emp_company, 'hr.contract.issue')
     from asoud_erp.services.office_permission_scope import hr_subject_access
 
     if not hr_subject_access(emp_company, contract.party_name, "Contract", "submit"):
@@ -962,7 +962,7 @@ def get_contract(contract_id: str) -> dict:
         frappe.throw(_("قرارداد پرسنلی معتبر نیست."), frappe.PermissionError)
     emp_company = frappe.db.get_value("Employee", contract.party_name, "company")
     require_company(emp_company)
-    require_roles(HR_OPERATIONAL_ROLES, company=emp_company)
+    business.require(emp_company, 'hr.contract.issue')
     _require_contract_read(emp_company, contract.party_name)
 
     entry = frappe.db.get_value(

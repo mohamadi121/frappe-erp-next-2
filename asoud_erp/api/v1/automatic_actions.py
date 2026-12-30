@@ -6,6 +6,7 @@ import frappe
 from frappe.model.workflow import get_workflow, get_workflow_name
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.automatic_action_metadata import (
     DOCUMENTS,
     RECORDS,
@@ -18,12 +19,11 @@ from asoud_erp.services.automatic_action_metadata import (
 )
 from asoud_erp.services.automatic_action_policy import ACTIONS
 from asoud_erp.services.document_templates import TARGET_FIELDS
-from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.request_access import require_company
 
 
 def _access(definition, stage):
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design')
     workflow = frappe.get_doc("ASOUD Workflow Definition", definition)
     require_company(workflow.company)
     workflow.check_permission('write')

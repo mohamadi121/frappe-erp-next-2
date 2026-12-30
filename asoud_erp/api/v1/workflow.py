@@ -6,6 +6,7 @@ from frappe.model.naming import make_autoname
 from frappe.utils import cint, now_datetime
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.jalali import current_jalali_year
 from asoud_erp.services.modules import MODULE_DOCTYPES, normalize_module_key
@@ -86,7 +87,17 @@ def list_workflows(
     page_length: int = 50,
     paged: bool = False,
 ) -> dict:
-    require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
+    if not company:
+        from asoud_erp.services.office_permission_scope import managed
+
+        if managed(frappe.session.user):
+            company = business.active_office()
+            if not company:
+                frappe.throw('دفتر فعال را انتخاب کنید.', frappe.PermissionError)
+    if company:
+        business.require(company, 'workflow.design', ("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
+    else:
+        require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     if status and status not in ALLOWED_STATUSES:
         frappe.throw(_("وضعیت گردش‌کار نامعتبر است."))
     allowed_order = {
@@ -163,7 +174,7 @@ def list_workflows(
 
 @frappe.whitelist()
 def workflow_form_options() -> dict:
-    require_roles(("System Manager", "Accounts Manager", "HR Manager"))
+    business.require(business.active_office(), 'workflow.design', ("System Manager", "Accounts Manager", "HR Manager"))
     modules = []
     for key, doctypes in MODULE_DOCTYPES.items():
         options = [
@@ -209,7 +220,7 @@ def create_workflow_draft(
 ) -> dict:
     from asoud_erp.api.v1.workflow_operations import run_design
 
-    require_roles(('System Manager', 'Accounts Manager'))
+    business.require(company, 'workflow.design', ('System Manager', 'Accounts Manager'))
     values = (workflow_title, module_key, target_doctype, company, process_description,
               creation_mode, icon_key, color_hex, start_settings)
     return run_design(company, "draft", request_id, values, lambda: _draft_with_start(*values))
@@ -246,7 +257,7 @@ def _create_workflow_draft(
     icon_key: str | None = None,
     color_hex: str | None = None,
 ) -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(company, 'workflow.design', ("System Manager", "Accounts Manager"))
     title = (workflow_title or "").strip()
     if len(title) < 3:
         frappe.throw(_("عنوان گردش‌کار باید دست‌کم ۳ نویسه باشد."))
@@ -308,7 +319,7 @@ def _create_workflow_draft(
 
 @frappe.whitelist()
 def get_workflow_design(definition: str) -> dict:
-    require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     doc = frappe.get_doc("ASOUD Workflow Definition", definition)
     require_company(doc.company)
     return success(_design_payload(definition))
@@ -325,7 +336,7 @@ def save_start_settings(
     validate_only: int | str = 0,
     company: str | None = None,
 ) -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager"))
     if str(validate_only) == '1':
         from asoud_erp.services.workflow_start_settings import validate_selection
 
@@ -374,7 +385,7 @@ def save_start_settings(
 
 @frappe.whitelist(methods=["POST"])
 def add_workflow_stage(definition: str, stage_type: str, after_stage: str) -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager"))
     if stage_type not in STAGE_TITLES:
         frappe.throw(_("نوع مرحلهٔ گردش‌کار نامعتبر است."))
     frappe.db.sql(
@@ -452,7 +463,7 @@ def _touch_workflow(definition: str) -> None:
 @frappe.whitelist(methods=["POST"])
 def update_stage_positions(definition: str, positions: str | dict) -> dict:
     """Persist designer coordinates without changing workflow semantics."""
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager"))
     owner = frappe.get_doc("ASOUD Workflow Definition", definition)
     require_company(owner.company)
     owner.check_permission("write")
@@ -487,7 +498,7 @@ def connect_workflow_stages(
     condition: str | dict | None = None,
 ) -> dict:
     """Create a named route; backward routes are deliberately supported."""
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager"))
     action = (action or "").strip()
     if not action or len(action) > 140 or from_stage == to_stage:
         frappe.throw(_("مسیر (ترنزیشن) گردش‌کار نامعتبر است."))
@@ -571,7 +582,7 @@ def insert_workflow_stage(
     definition: str, transition: str, stage_type: str, draft_edit: int = 0
 ) -> dict:
     """Split one existing route into source -> new stage -> old destination."""
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager"))
     if str(draft_edit) == '1':
         from asoud_erp.api.v1.workflow_paths import editable
 
@@ -652,7 +663,7 @@ def insert_workflow_stage(
 def workflow_condition_fields(definition: str, stage: str | None = None,
         value_field: str | None = None, value_source_kind: str = 'Original',
         value_source_stage: str = '', query: str = '') -> dict:
-    require_roles(("System Manager", "Accounts Manager", "HR Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager", "HR Manager"))
     company = frappe.db.get_value("ASOUD Workflow Definition", definition, "company")
     require_company(company)
     target_doctype = frappe.db.get_value("ASOUD Workflow Definition", definition, "target_doctype")
@@ -715,7 +726,7 @@ def workflow_condition_fields(definition: str, stage: str | None = None,
 @frappe.whitelist(methods=["POST"])
 def test_workflow_condition(definition: str, stage: str, config: str | dict, samples: str | dict) -> dict:
     """Evaluate a condition with caller-supplied sample values; it never writes anything."""
-    require_roles(("System Manager", "Accounts Manager", "HR Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager", "HR Manager"))
     if not frappe.db.exists('ASOUD Workflow Definition', definition):
         frappe.throw('گردش‌کار انتخاب‌شده پیدا نشد؛ صفحه را دوباره دریافت کنید.')
     company = frappe.db.get_value("ASOUD Workflow Definition", definition, "company")
@@ -772,7 +783,7 @@ def add_condition_branch(
     stage_type: str,
     result: int | bool | str,
 ) -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager"))
     if stage_type not in STAGE_TITLES:
         frappe.throw(_("نوع مرحلهٔ گردش‌کار نامعتبر است."))
     truthy = result is True or str(result).lower() in {"1", "true"}
@@ -868,7 +879,7 @@ def _validate_supplementary_binding(definition: str, raw: dict, *, company=None)
 
 @frappe.whitelist(methods=["POST"])
 def save_stage_settings(definition: str, stage: str, config: str | dict) -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager"))
     frappe.db.sql('select name from `tabASOUD Workflow Definition` where name=%s for update', (definition,))
     # Saving any stage design must never mutate a live execution: recheck
     # editability under the definition lock (PA-015).
@@ -1072,7 +1083,7 @@ def save_stage_routes(definition: str, stage: str, routes: str | dict) -> dict:
     Setting the main route (Approve/Complete/Success) replaces the unlabeled
     default route the designer created.
     """
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager"))
     owner = frappe.get_doc('ASOUD Workflow Definition', definition)
     require_company(owner.company)
     owner.check_permission('write')
@@ -1174,7 +1185,7 @@ def update_request_type_info(
     allow_user_submission: int | str = 1,
     module_key: str | None = None,
 ) -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(name), 'workflow.design', ("System Manager", "Accounts Manager"))
     doc = frappe.get_doc("ASOUD Workflow Definition", name)
     require_company(doc.company)
     doc.check_permission("write")
@@ -1206,7 +1217,7 @@ def update_request_type_info(
 
 @frappe.whitelist(methods=["POST"])
 def set_workflow_status(name: str, status: str) -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(name), 'workflow.design', ("System Manager", "Accounts Manager"))
     if not isinstance(status, str) or status not in ALLOWED_STATUSES:
         frappe.throw('وضعیت انتخاب‌شده برای گردش‌کار معتبر نیست.')
     if not isinstance(name, str) or not name.strip() or len(name) > 140:
@@ -1228,7 +1239,7 @@ def set_workflow_status(name: str, status: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def delete_workflow(name=None) -> dict:
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(business.workflow_office(name), 'workflow.design', ("System Manager", "Accounts Manager"))
     if not isinstance(name, str) or not name.strip() or len(name) > 140:
         frappe.throw('شناسهٔ گردش‌کار معتبر نیست.')
     if not frappe.db.exists("ASOUD Workflow Definition", name):
@@ -1305,7 +1316,7 @@ def _graph_rows(definition: str):
 
 @frappe.whitelist()
 def validate_workflow(definition: str) -> dict:
-    require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     doc = frappe.get_doc("ASOUD Workflow Definition", definition)
     require_company(doc.company)
     from asoud_erp.services.workflow_check import validate_workflow as check
@@ -1318,7 +1329,7 @@ def validate_workflow(definition: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def simulate_workflow(definition: str, decisions: str | list | None = None) -> dict:
-    require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
+    business.require(business.workflow_office(definition), 'workflow.design', ("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
     doc = frappe.get_doc("ASOUD Workflow Definition", definition)
     require_company(doc.company)
     from asoud_erp.services.workflow_simulation import simulate_workflow as walk

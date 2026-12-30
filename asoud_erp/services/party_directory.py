@@ -82,7 +82,7 @@ def search_terms(value):
     return list(dict.fromkeys((clean, clean.replace("ی", "ي").replace("ک", "ك"))))
 
 
-def actions(company, doc=None):
+def actions(company, doc=None, *, writable=None):
     from asoud_erp.services.office_permission_scope import has_grant, managed
 
     user = frappe.session.user
@@ -92,6 +92,12 @@ def actions(company, doc=None):
             frappe.has_permission(PARTY, action, doc=None if action == "create" else doc)
             and (not managed(user) or has_grant(user, company, PARTY, action))
         )
+    if writable is None:
+        from asoud_erp.services.business_permissions import allowed
+
+        writable = allowed(company, 'party.manage')
+    if not writable:
+        result.update(create=False, write=False, share=False, **{'import': False})
     result["change_status"] = result["write"] and bool(
         {"System Manager", "Accounts Manager"}.intersection(frappe.get_roles()))
     result["read_codes"] = bool(frappe.has_permission("ASOUD Floating Detail", "read"))

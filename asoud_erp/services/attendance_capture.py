@@ -132,10 +132,10 @@ def capture(log_type, latitude, longitude, device_id, request_id, occurred_at, o
 
 
 def review_access(company):
-    from asoud_erp.services.erp_documents import require_roles
+    from asoud_erp.services import business_permissions
     from asoud_erp.services.request_access import require_company
 
-    require_roles(("System Manager", "HR Manager"), company=company)
+    business_permissions.require(company, 'hr.checkin.review')
     require_company(company)
     from asoud_erp.services.hr_operations import require
 

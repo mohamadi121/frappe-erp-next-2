@@ -5,7 +5,7 @@ import frappe
 from frappe.model.naming import make_autoname
 from frappe.utils import cint
 
-from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.jalali import current_jalali_year
 from asoud_erp.services.request_access import require_company
 from asoud_erp.services.workflow_contract import serialize_workflow
@@ -17,7 +17,7 @@ TRANSITION = "ASOUD Workflow Transition"
 
 
 def access(company):
-    require_roles(("System Manager", "Accounts Manager"))
+    business.require(company, 'workflow.design')
     if not isinstance(company, str) or not company.strip():
         frappe.throw("دفتر کار را انتخاب کنید.")
     require_company(company)

@@ -3,6 +3,7 @@ import json
 import frappe
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.digits import normalize_numeric_text
 from asoud_erp.services.employment_periods import collaboration_status
 from asoud_erp.services.geo import countries, country_label
@@ -39,13 +40,11 @@ def _normalize_numeric(data: dict) -> dict:
 
 
 def _manager(company=None, operation="write"):
+    if company:
+        key = 'hr.personnel.view' if operation == 'read' else 'hr.personnel.edit'
+        return business.allowed(company, key)
     if not {"System Manager", "HR Manager"}.intersection(frappe.get_roles()):
         return False
-    if company and frappe.session.user != "Administrator":
-        from asoud_erp.services.office_permission_scope import has_grant, managed
-
-        if managed(frappe.session.user):
-            return has_grant(frappe.session.user, company, "ASOUD Party Profile", operation)
     return True
 
 
@@ -560,7 +559,9 @@ def update_personnel(name, values, revision, request_id=None):
         frappe.throw("اطلاعات ویرایش پرونده معتبر نیست.")
     if isinstance(data, dict):
         _normalize_numeric(data)
-    allowed = PERSONAL_FIELDS | {"operational_roles"} | (FINANCIAL_FIELDS if _manager(person.company) else set())
+    allowed = PERSONAL_FIELDS | {"operational_roles"}
+    if _manager(person.company) and _financial_manager(person.company):
+        allowed |= FINANCIAL_FIELDS
     if not isinstance(data, dict) or set(data) - allowed:
         frappe.throw("فقط فیلدهای مجاز پروندهٔ پرسنلی قابل ویرایش است.")
     validate_financial(data)

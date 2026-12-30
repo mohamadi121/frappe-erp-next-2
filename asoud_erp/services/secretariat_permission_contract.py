@@ -57,6 +57,7 @@ def requirements(action):
             grants['Employee'] = ['read']
         elif action == 'workflow.configure':
             grants['ASOUD Workflow Definition'] = ['read', 'write']
+            grants['ASOUD Workflow Stage'] = ['read', 'write']
         return ['secretariat.settings.read'], grants
     requires = []
     if action != 'registration.read':

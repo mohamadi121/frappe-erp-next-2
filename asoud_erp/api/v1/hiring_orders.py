@@ -8,6 +8,7 @@ from frappe import _
 from frappe.utils import getdate, now_datetime, nowdate
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services import erp_documents
 from asoud_erp.services.hiring_orders import (
     default_template,
@@ -28,14 +29,14 @@ PAYROLL_ROLES = ("System Manager", "Payroll Manager", "Accounts Manager")
 
 def _require_template_designer(company: str) -> None:
     try:
-        erp_documents.require_roles(TEMPLATE_DESIGNERS, company)
+        business.require(company, 'hr.hiring.design')
     except frappe.PermissionError:
         frappe.throw(_("شما اجازهٔ ویرایش یا انتشار قالب حکم استخدام را ندارید."), frappe.PermissionError)
 
 
 def _require_hr_issuer(company: str) -> None:
     try:
-        erp_documents.require_roles(HR_OPERATIONAL_ROLES, company)
+        business.require(company, 'hr.hiring.issue')
     except frappe.PermissionError:
         frappe.throw(_("شما اجازهٔ صدور یا مدیریت احکام استخدام را ندارید."), frappe.PermissionError)
 

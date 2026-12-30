@@ -6,6 +6,7 @@ import string
 import frappe
 
 from asoud_erp.services import account_recovery, account_state, person_identity, security_audit
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.credential_policy import (
     clean_name,
     normalize_email,
@@ -61,7 +62,7 @@ def _register_gate(company: str) -> None:
 def search_verified_personnel(company, search):
     from asoud_erp.services.office_permission_scope import has_grant, managed
 
-    _register_gate(company)
+    business.require(company, "hr.personnel.create")
     user = frappe.session.user
     if managed(user) and not has_grant(user, company, PROFILE, "read"):
         frappe.throw("مجوز جست‌وجوی پروندهٔ شخص در این دفتر وجود ندارد.", frappe.PermissionError)
@@ -158,7 +159,7 @@ def register(company, first_name=None, last_name=None, mobile=None, email=None, 
     from asoud_erp.services.role_assignment import _lock_definitions
     from asoud_erp.services.role_assignment_service import assign, precheck
 
-    _register_gate(company)
+    business.require(company, "hr.personnel.create")
     actor = frappe.session.user
     admin = is_system_admin(actor)
     if hr_lead and not admin:
@@ -178,6 +179,8 @@ def register(company, first_name=None, last_name=None, mobile=None, email=None, 
     if account_mode not in ("none", "create"):
         frappe.throw("روش ثبت حساب کاربری معتبر نیست.")
     with_account = account_mode == "create"
+    if with_account or roles or hr_lead:
+        _register_gate(company)  # Personal registration alone never delegates user provisioning.
     if with_account and not mail:
         frappe.throw("ایمیل ورود پرسنل الزامی است (نام کاربری حساب).")
     if new_employment and (not profile_id or with_account):

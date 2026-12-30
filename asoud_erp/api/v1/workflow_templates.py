@@ -4,6 +4,7 @@ import json
 import frappe
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services import workflow_templates as service
 
 
@@ -17,9 +18,8 @@ def create_from_template(company, source, source_modified, workflow_title,
                          process_description="", icon_key="hub", color_hex="#315CF5", start_settings=None,
                          request_id=None):
     from asoud_erp.api.v1.workflow_operations import run_design
-    from asoud_erp.services.erp_documents import require_roles
 
-    require_roles(('System Manager', 'Accounts Manager'))
+    business.require(company, 'workflow.design')
     values = (company, source, source_modified, workflow_title, process_description, icon_key, color_hex, start_settings)
     return run_design(company, "template", request_id, values, lambda: _copy_with_start(*values))
 

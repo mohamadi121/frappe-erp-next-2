@@ -8,7 +8,7 @@ import frappe
 from frappe.utils import now_datetime
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services.erp_documents import has_roles, require_roles
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.form_schema import (
     FETCH_ATTRIBUTES,
     LINK_FILTERS,
@@ -25,7 +25,7 @@ from asoud_erp.services.form_schema import (
     validate_schema,
     validate_values,
 )
-from asoud_erp.services.hr_template_identity import SPECIALTY_MODULES, template_family
+from asoud_erp.services.hr_template_identity import SPECIALTY_MODULES, design_permission, template_family
 from asoud_erp.services.record_labels import LABELS
 from asoud_erp.services.request_access import require_company
 
@@ -50,8 +50,8 @@ def _ambiguous_hr_templates(company):
     return {SPECIALTY_MODULES[row.module_key] for row in groups if row.total > 1}
 
 
-def designer():
-    return frappe.session.user == 'Administrator' or bool(set(frappe.get_roles()) & set(DESIGNERS))
+def designer(company=None):
+    return business.allowed(company or business.active_office(), 'forms.design')
 
 
 def store(doc):
@@ -64,7 +64,10 @@ def load(name, edit=False, lock=False):
     doc = frappe.get_doc('ASOUD Form', name, for_update=lock)
     require_company(doc.company)
     if edit:
-        require_roles(DESIGNERS)
+        business.require(doc.company, 'forms.design')
+        family = template_family(doc.company, doc.name, doc.module_key)
+        if family:
+            business.require(doc.company, design_permission(family))
     return doc
 
 
@@ -124,15 +127,15 @@ def _special_documents(company):
 
     return [
         (contracts._template_name(company), 'contract', 'صدور قرارداد کار', 'HR',
-         has_roles(contracts.HR_OPERATIONAL_ROLES, company) and hr_subject_access(company, None, 'Contract', 'create')),
+         business.allowed(company, 'hr.contract.issue') and hr_subject_access(company, None, 'Contract', 'create')),
         (certificates._template_name(company), 'certificate', 'صدور گواهی اشتغال به کار', 'HR',
-         has_roles(certificates.HR_OPERATIONAL_ROLES, company)),
+         business.allowed(company, 'hr.certificate.issue')),
         (letters._template_name(company), 'introduction', 'صدور معرفی‌نامه', 'HR',
-         has_roles(letters.HR_OPERATIONAL_ROLES, company)),
+         business.allowed(company, 'hr.introduction.issue')),
         (hiring._template_form_name(company), 'hiring', 'صدور حکم استخدام', 'HR',
-         has_roles(hiring.HR_OPERATIONAL_ROLES, company)),
+         business.allowed(company, 'hr.hiring.issue')),
         (salary._template_form_name(company), 'salary', 'صدور حکم تغییر حقوق و مزایا', 'HR',
-         has_roles(salary.HR_ROLES, company)),
+         business.allowed(company, 'salary.orders.issue')),
     ]
 
 
@@ -206,7 +209,7 @@ def list_forms(company, kind='Request', manage=0):
     require_company(company)
     manage = bool(int(manage))
     if manage:
-        require_roles(DESIGNERS)
+        business.require(company, 'forms.design')
     ambiguous_hr = _ambiguous_hr_templates(company) if manage and kind == 'Document' else ()
     result = []
     defaults = []
@@ -239,6 +242,9 @@ def list_forms(company, kind='Request', manage=0):
         if key and doc.disabled:
             continue
         if manage:
+            family = template_family(doc.company, doc.name, doc.module_key)
+            if family and not business.allowed(company, design_permission(family)):
+                continue
             result.append(row(doc, schema=True, ambiguous_hr=ambiguous_hr))
         elif not doc.disabled and doc.active_revision:
             rev = revision(doc)
@@ -278,7 +284,7 @@ def list_forms(company, kind='Request', manage=0):
 def open_builtin(company, key, manage=0):
     require_company(company)
     if int(manage):
-        require_roles(DESIGNERS)
+        business.require(company, 'forms.design')
     from asoud_erp.services import stage_form_catalog
     from asoud_erp.services.hr_form_catalog import catalog as hr_catalog
     from asoud_erp.services.hr_form_catalog import ensure_builtin as hr_ensure
@@ -294,7 +300,7 @@ def open_builtin(company, key, manage=0):
 
 @frappe.whitelist(methods=['POST'])
 def remove_builtin(company, key):
-    require_roles(('System Manager',))
+    business.require(company, 'forms.lifecycle')
     require_company(company)
     from asoud_erp.services.hr_form_catalog import ensure_builtin
     doc = ensure_builtin(company, key)
@@ -309,7 +315,7 @@ def remove_builtin(company, key):
 @frappe.whitelist(methods=['POST'])
 def copy_form(company, name, title=None):
     """Copy a published form (any kind) into a new company-owned form of the same kind; the source is never changed."""
-    require_roles(DESIGNERS)
+    business.require(company, 'forms.design')
     require_company(company)
     source = load(name, edit=True, lock=True)
     if source.company != company:
@@ -369,7 +375,7 @@ def get_form(name, manage=0, revision_name=None):
 
 @frappe.whitelist(methods=['POST'])
 def save_form(company, schema, name=None, expected_version=0, client_id=None):
-    require_roles(DESIGNERS)
+    business.require(company, 'forms.design')
     require_company(company)
     schema = parse(schema)
     _generic_template(company, name, schema.get('module'))
@@ -539,7 +545,7 @@ def _transition(name, action, expected_version, note=''):
         validate_schema(doc.draft_json)
         doc.pending_review = 1
     elif action == 'publish':
-        require_roles(('System Manager',))
+        business.require(doc.company, 'forms.publish')
         schema = validate_schema(doc.draft_json)
         for department in schema.get('access', {}).get('departments', []):
             if frappe.db.get_value('Department', department, 'company') != doc.company:
@@ -570,7 +576,7 @@ def _transition(name, action, expected_version, note=''):
                 store(doc)
                 publish_revision(doc, rev, previous_revision)
     elif action in {'disable', 'enable'}:
-        require_roles(('System Manager',))
+        business.require(doc.company, 'forms.lifecycle')
         if not doc.active_revision:
             fail('فرم هنوز منتشر نشده است.')
         doc.disabled = int(action == 'disable')
@@ -594,7 +600,7 @@ def get_validation(company, schema=None, values=None, form=None, revision_name=N
     require_company(company)
     if revision_name is not None:
         return _validate_published_request(company, form, revision_name, subject, values, request_key, attendance_date)
-    require_roles(DESIGNERS)
+    business.require(company, 'forms.design')
     form_doc = load(form, edit=True) if form else None
     if form_doc and form_doc.company != company:
         fail('فرم متعلق به همین دفتر نیست.')
@@ -683,7 +689,7 @@ def _validate_published_request(company, form, revision_name, subject, values, r
 @frappe.whitelist()
 def get_options(company, form=None, kind=None):
     require_company(company)
-    require_roles(DESIGNERS)
+    business.require(company, 'forms.design')
     form_doc = load(form, edit=True) if form else None
     if form_doc and form_doc.company != company:
         fail('فرم متعلق به همین دفتر نیست.')
@@ -723,7 +729,7 @@ def get_options(company, form=None, kind=None):
     return success({'roles': frappe.get_all('Role', filters={'disabled': 0}, pluck='name', limit_page_length=500), 'workflows': workflows,
         'departments': frappe.get_list('Department', filters={'company': company}, pluck='name', limit_page_length=500) if may_read_departments else [],
         'department_notice': '' if may_read_departments else 'مجوز مشاهدهٔ واحدهای سازمانی را ندارید؛ فهرست گردش‌کارهای مجاز در دسترس است.',
-        'can_publish': 'System Manager' in frappe.get_roles() or frappe.session.user == 'Administrator',
+        'can_publish': business.allowed(company, 'forms.publish'),
         'targets': list(NATIVE), 'sources': sorted(SOURCES)})
 
 
@@ -732,7 +738,7 @@ def get_link_options(company, source, query='', form=None, filter_field=None, fi
     require_company(company)
     if source not in SOURCES:
         fail('منبع اطلاعات مجاز نیست.')
-    if not designer():
+    if not designer(company):
         doc = load(form)
         if task:
             from asoud_erp.services.workflow_user_action import link_schema
@@ -1399,7 +1405,7 @@ def _entry_attachments(entry, schema, values, request, instance, *, request_file
 
 @frappe.whitelist()
 def execution_kinds():
-    require_roles(DESIGNERS)
+    business.require(business.active_office(), 'forms.design')
     from asoud_erp.services.form_execution import EXECUTORS
 
     return success([{'kind': kind, 'label': executor.LABEL, 'parameters': executor.PARAMETERS}

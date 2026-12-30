@@ -33,7 +33,7 @@ def current_user() -> dict:
     from asoud_erp.services.system_admin import is_system_admin
 
     site_admin = is_system_admin(user_id)
-    permissions = ['access.scope_checked', 'reports.scope_checked', *(['site.admin'] if site_admin else [])]
+    permissions = ['business.scope_checked', 'access.scope_checked', 'reports.scope_checked', *(['site.admin'] if site_admin else [])]
     from asoud_erp.services.delegation import OFFICE_CREATOR_ROLE
 
     if site_admin or OFFICE_CREATOR_ROLE in roles:
@@ -42,7 +42,22 @@ def current_user() -> dict:
     from asoud_erp.services.office_access import effective_roles
     from asoud_erp.services.request_access import company_access
 
-    if company and company_access(company, user_id):
+    scoped_company = company if company and company_access(company, user_id) else None
+    if scoped_company:
+        from asoud_erp.services import business_permissions, secretariat_scope
+        from asoud_erp.services.office_permission_scope import managed
+
+        if managed(user_id):
+            permissions.append('business.assigned')
+            from asoud_erp.services.office_permission_scope import native_roles
+
+            linked = native_roles(user_id, company)
+            if linked and frappe.db.exists('Custom DocPerm', {'role': ['in', linked], 'read': 1,
+                    'parent': ['in', ['Employee Checkin', 'Shift Assignment', 'Leave Allocation',
+                                       'ASOUD Internal Communication', 'Attendance', 'ASOUD Work Report']]}):
+                permissions.append('hr.office.open')
+        permissions.extend(business_permissions.navigation(company))
+        permissions.extend(secretariat_scope.navigation(company))
         if site_admin or 'ASOUD Role Assigner' in effective_roles(user_id, company):
             permissions.append('access.manage')
         from asoud_erp.api.v1.salary_change_orders import office_salary_permission_keys
@@ -58,7 +73,8 @@ def current_user() -> dict:
             "user_id": user_id,
             "full_name": user.full_name,
             "roles": roles,
-            "permissions": permissions,
+            "permissions": sorted(set(permissions)),
+            "permission_company": scoped_company,
             "is_system_admin": site_admin,
             "employee": _employee_context(user_id),
         }

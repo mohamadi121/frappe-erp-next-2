@@ -29,9 +29,9 @@ def access(company):
     employee = can(company, "Employee")
     shift = employee and can(company, "Shift Type") and can(company, "Shift Assignment")
     leave = employee and all(can(company, dt) for dt in ("Leave Type", "Leave Allocation", "Leave Application"))
-    from asoud_erp.services.erp_documents import has_roles
+    from asoud_erp.services.business_permissions import allowed
     checkin = (employee and can(company, "Employee Checkin") and can(company, "Employee Checkin", "write")
-               and has_roles(("System Manager", "HR Manager"), company=company))
+               and allowed(company, 'hr.checkin.review'))
     report = (can(company, "ASOUD Work Report") and can(company, "ASOUD Work Report", "write")
               and (reviewer_pool(company) or bool(direct_reports(company))))
     return {"hr.shifts": shift, "hr.leave_balances": leave, "hr.checkin_reviews": checkin,

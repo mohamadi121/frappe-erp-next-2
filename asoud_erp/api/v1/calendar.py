@@ -45,11 +45,10 @@ def title(value):
 
 
 def manager(company):
-    from asoud_erp.services.office_permission_scope import has_grant
-    from asoud_erp.services.system_admin import is_system_admin
+    from asoud_erp.services.business_permissions import allowed
 
     return bool(not getattr(frappe.local, 'asoud_personnel_representation', None)
-                and (is_system_admin() or has_grant(frappe.session.user, company, 'Holiday List', 'write')))
+                and allowed(company, 'calendar.holidays'))
 
 
 def store(doc):

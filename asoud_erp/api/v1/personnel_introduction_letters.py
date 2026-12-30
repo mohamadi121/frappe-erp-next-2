@@ -13,7 +13,7 @@ from frappe.model.naming import make_autoname
 from frappe.utils import getdate, now_datetime
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.hr_template_identity import template_name
 from asoud_erp.services.jalali import gregorian_to_jalali
 from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
@@ -30,12 +30,6 @@ from asoud_erp.services.request_access import require_company
 TEMPLATE_DESIGNERS = ("System Manager", "HR Manager")
 HR_OPERATIONAL_ROLES = ("System Manager", "HR Manager", "HR User")
 INTRO_DOCTYPE = "ASOUD Personnel Introduction Letter"
-
-
-def _is_designer() -> bool:
-    if frappe.session.user == "Administrator":
-        return True
-    return bool(set(frappe.get_roles()) & set(TEMPLATE_DESIGNERS))
 
 
 def _template_name(company: str) -> str:
@@ -136,14 +130,14 @@ def _get_active_template_data(company: str) -> dict[str, Any]:
 @frappe.whitelist()
 def get_template(company: str) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.introduction.issue')
 
     name = _ensure_template(company)
     doc = frappe.get_doc("ASOUD Form", name)
     if doc.company != company:
         frappe.throw(_("دسترسی به قالب این شرکت مجاز نیست."), frappe.PermissionError)
 
-    designer = _is_designer()
+    designer = business.allowed(company, 'hr.introduction.design')
     if designer and doc.draft_json:
         try:
             data = json.loads(doc.draft_json)
@@ -206,7 +200,7 @@ def save_template_draft(
     workflow: str | None = None,
 ) -> dict:
     require_company(company)
-    require_roles(TEMPLATE_DESIGNERS, company=company)
+    business.require(company, 'hr.introduction.design')
 
     if isinstance(clauses, str):
         try:
@@ -269,7 +263,7 @@ def save_template_draft(
 @frappe.whitelist()
 def publish_template(company: str, revision: int = 0) -> dict:
     require_company(company)
-    require_roles(TEMPLATE_DESIGNERS, company=company)
+    business.require(company, 'hr.introduction.design')
 
     name = _ensure_template(company)
     doc = frappe.get_doc("ASOUD Form", name)
@@ -349,7 +343,7 @@ def _get_employee_extra(emp_name: str) -> tuple[str, str]:
 @frappe.whitelist()
 def get_employee_options(company: str) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.introduction.issue')
 
     employees = frappe.get_all(
         "Employee",
@@ -384,7 +378,7 @@ def list_letters(
     page_length: int = 20,
 ) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.introduction.issue')
 
     entries = frappe.get_all(
         "ASOUD Form Entry",
@@ -473,7 +467,7 @@ def get_letter(name: str) -> dict:
 
     entry = entries[0]
     require_company(entry.company)
-    require_roles(HR_OPERATIONAL_ROLES, company=entry.company)
+    business.require(entry.company, 'hr.introduction.issue')
 
     try:
         data = json.loads(entry.values_json)
@@ -513,7 +507,7 @@ def save_draft(
     name: str = "",
 ) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.introduction.issue')
 
     if not employee:
         frappe.throw(_("انتخاب پرسنل الزامی است."))
@@ -722,7 +716,7 @@ def finalize_letter(name: str, revision: int = 0, request_key: str = "") -> dict
 
     entry_row = entries[0]
     require_company(entry_row.company)
-    require_roles(HR_OPERATIONAL_ROLES, company=entry_row.company)
+    business.require(entry_row.company, 'hr.introduction.issue')
 
     from asoud_erp.services.personnel_introduction_letter_workflow import submit
 

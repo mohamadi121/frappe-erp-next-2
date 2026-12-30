@@ -5,7 +5,7 @@ import json
 import frappe
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.request_access import require_company
 from asoud_erp.services.workflow_start_policy import validate_request_id
 from asoud_erp.services.workflow_task_completion import payload_fingerprint
@@ -58,7 +58,7 @@ def run_design(company, operation, request_id, payload, mutate):
     if request_id is None or request_id == "":
         return mutate()
     _validate(request_id)
-    require_roles(DESIGN_ROLES, company=company)
+    business.require(company, 'workflow.design', DESIGN_ROLES)
     require_company(company)
     # Serialize retries for draft creation and template copies before their first write.
     if not frappe.db.get_value("Company", company, "name", for_update=True):
@@ -126,7 +126,7 @@ def get_receipt(company: str, operation: str, request_id: str, target: str | Non
     _validate(request_id)
     require_company(company)
     if operation in DESIGN_OPERATIONS:
-        require_roles(DESIGN_ROLES, company=company)
+        business.require(company, 'workflow.design', DESIGN_ROLES)
         receipt = _design_receipt(company, operation, request_id)
         result = _design_result(receipt, operation, company)["data"] if receipt else None
     elif operation in ("start", "task"):

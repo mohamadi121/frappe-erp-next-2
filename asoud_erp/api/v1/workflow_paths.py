@@ -4,13 +4,13 @@ import json
 import frappe
 
 from asoud_erp.api.v1.responses import success
-from asoud_erp.services.erp_documents import require_roles
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.request_access import require_company
 from asoud_erp.services.workflow_paths import references_any, removal_plan
 
 
 def editable(definition, *, lock=False):
-    require_roles(('System Manager', 'Accounts Manager'))
+    business.require(business.workflow_office(definition), 'workflow.design')
     doc = frappe.get_doc('ASOUD Workflow Definition', definition)
     require_company(doc.company)
     doc.check_permission('write')

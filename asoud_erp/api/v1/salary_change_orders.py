@@ -8,6 +8,7 @@ from frappe import _
 from frappe.utils import cint, getdate, now_datetime, nowdate
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services import erp_documents
 from asoud_erp.services.jalali import gregorian_to_jalali
 from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
@@ -35,13 +36,14 @@ REASONS_MAP = {
 
 
 def _permissions(company, order=None):
-    hr = erp_documents.has_roles(HR_ROLES, company)
+    issue = business.allowed(company, 'salary.orders.issue')
+    review = business.allowed(company, 'salary.orders.review')
     from asoud_erp.services.salary_setup_templates import permitted
 
     return {'view': erp_documents.has_roles(VIEW_ROLES, company) or permitted(company, 'Salary Structure Assignment', 'read'),
-            'issue': hr, 'edit': hr, 'design': hr,
-            'approve': hr and not (order or {}).get('workflow_instance'),
-            'reject': hr, 'apply_financial': _can_apply(company)}
+            'issue': issue, 'edit': issue, 'design': business.allowed(company, 'salary.orders.design'),
+            'approve': review and not (order or {}).get('workflow_instance'),
+            'reject': review, 'apply_financial': _can_apply(company)}
 
 
 def office_salary_permission_keys(company):
@@ -113,7 +115,8 @@ def _letterhead(company: str) -> str | None:
 
 @frappe.whitelist()
 def get_salary_change_order_template(company: str, draft: int = 0) -> dict:
-    erp_documents.require_roles(HR_ROLES, company)
+    if draft or not business.allowed(company, 'salary.orders.issue'):
+        business.require(company, 'salary.orders.design')
     require_company(company)
     name = _template_form_name(company)
     if not name or not frappe.db.exists("ASOUD Form", name):
@@ -138,7 +141,7 @@ def get_salary_change_order_template(company: str, draft: int = 0) -> dict:
 def save_salary_change_order_template(
     company: str, revision: int = 0, template: Any = None
 ) -> dict:
-    erp_documents.require_roles(HR_ROLES, company)
+    business.require(company, 'salary.orders.design')
     require_company(company)
     if isinstance(template, str):
         try:
@@ -185,7 +188,7 @@ def save_salary_change_order_template(
 
 @frappe.whitelist()
 def publish_salary_change_order_template(company: str, revision: int = 0) -> dict:
-    erp_documents.require_roles(HR_ROLES, company)
+    business.require(company, 'salary.orders.design')
     require_company(company)
     name = _template_form_name(company)
     if not name or not frappe.db.exists("ASOUD Form", name):
@@ -226,7 +229,7 @@ def list_salary_change_order_people(
     limit_start: int = 0,
     limit_page_length: int = 20,
 ) -> dict:
-    erp_documents.require_roles(HR_ROLES, company)
+    business.require(company, 'salary.orders.issue')
     require_company(company)
     start, length = paging(limit_start, limit_page_length, maximum=100)
     rows = frappe.get_list(
@@ -475,7 +478,7 @@ def save_salary_change_order(
     scope_employee: str | None = None,
     amends: str | None = None,
 ) -> dict:
-    erp_documents.require_roles(HR_ROLES, company)
+    business.require(company, 'salary.orders.issue')
     require_company(company)
     if scope_employee:
         _require_order_employee(company, scope_employee)
@@ -730,7 +733,7 @@ def send_salary_change_order_for_review(
         frappe.throw(_("حکم مورد نظر یافت نشد."), frappe.DoesNotExistError)
     entry = frappe.get_doc("ASOUD Form Entry", name)
     require_company(entry.company)
-    erp_documents.require_roles(HR_ROLES, entry.company)
+    business.require(entry.company, 'salary.orders.issue')
 
     from asoud_erp.services.salary_change_order_workflow import submit
 
@@ -744,7 +747,7 @@ def approve_salary_change_order(name: str, revision: int, request_id: str) -> di
         frappe.throw(_("حکم مورد نظر یافت نشد."), frappe.DoesNotExistError)
     entry = frappe.get_doc("ASOUD Form Entry", name)
     require_company(entry.company)
-    erp_documents.require_roles(HR_ROLES, entry.company)
+    business.require(entry.company, 'salary.orders.review')
     data = json.loads(entry.values_json or "{}")
 
     if not revision or int(revision) <= 0 or data.get("revision") != int(revision):
@@ -773,7 +776,7 @@ def reject_salary_change_order(name: str, revision: int, reason: str = "") -> di
         frappe.throw(_("حکم مورد نظر یافت نشد."), frappe.DoesNotExistError)
     entry = frappe.get_doc("ASOUD Form Entry", name)
     require_company(entry.company)
-    erp_documents.require_roles(HR_ROLES, entry.company)
+    business.require(entry.company, 'salary.orders.review')
     data = json.loads(entry.values_json or "{}")
 
     if not revision or int(revision) <= 0 or data.get("revision") != int(revision):

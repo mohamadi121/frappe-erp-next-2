@@ -5,6 +5,7 @@ import re
 from contextlib import contextmanager
 from hashlib import sha256
 
+from asoud_erp.services.business_permissions import KEYS as BUSINESS_ACTIONS
 from asoud_erp.services.directive_action_grants import CONTROL
 from asoud_erp.services.directive_action_grants import GRANTABLE as DIRECTIVE_ACTIONS
 from asoud_erp.services.secretariat_permission_contract import GRANTABLE_ACTIONS
@@ -17,7 +18,8 @@ FORM_ACTION = re.compile(r'form\.([0-9a-f]{32})\.(read|submit)\Z')
 
 def keys(value):
     if (not isinstance(value, list) or len(value) > 4096
-            or any(not isinstance(item, str) or (item not in GRANTABLE_ACTIONS and item not in DIRECTIVE_ACTIONS and not FORM_ACTION.fullmatch(item)) for item in value)
+            or any(not isinstance(item, str) or (item not in GRANTABLE_ACTIONS and item not in DIRECTIVE_ACTIONS
+                and item not in BUSINESS_ACTIONS and not FORM_ACTION.fullmatch(item)) for item in value)
             or len(set(value)) != len(value)):
         raise ValueError('فهرست مجوزهای تخصصی نامعتبر، ناشناخته یا تکراری است.')
     if set(value) & DIRECTIVE_ACTIONS and CONTROL not in value:
@@ -30,11 +32,11 @@ def operational(company, action):
     import frappe
 
     if action.startswith('secretariat.'):
-        from asoud_erp.services.secretariat_letter_access import ACTIONS, ready
+        from asoud_erp.services.secretariat_letter_access import action_ready
 
-        return action in ACTIONS and ready() and bool(frappe.db.exists(
+        return action_ready(action) and bool(frappe.db.exists(
             'ASOUD Company Setup', {'name': company, 'office_saved': 1}))
-    if action in DIRECTIVE_ACTIONS:
+    if action in DIRECTIVE_ACTIONS or action in BUSINESS_ACTIONS:
         return frappe.db.has_column(ASSIGNMENT, FIELD) and bool(frappe.db.exists(
             'ASOUD Company Setup', {'name': company, 'office_saved': 1}))
     match = FORM_ACTION.fullmatch(action)
@@ -80,7 +82,8 @@ def form_groups(company, can_edit=False):
     for row in rows:
         active = bool(row.active_revision and not row.disabled)
         for group, operation, label in [('access', 'read', 'مشاهده فرم'), ('operations', 'submit', 'ارسال فرم')]:
-            item = dict(title=label, action_keys=[f'form.{row.name}.{operation}'], grantable=active,
+            item = dict(title=f'{row.title} · {label}', action_keys=[f'form.{row.name}.{operation}'], grantable=active,
+                requires=[f'form.{row.name}.read'] if operation == 'submit' else [],
                 revocable=can_edit,
                 editable=active and can_edit, operational=active, state='operational' if active else 'inactive',
                 status='تابع شرایط فرم، سند و گردش کار' if active else 'فرم منتشر نشده یا غیرفعال است.')

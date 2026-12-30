@@ -6,6 +6,7 @@ from frappe.utils import getdate, nowdate
 
 from asoud_erp.api.v1.responses import success
 from asoud_erp.services import bank_validation as bank_rules
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services import party_directory, person_identity
 from asoud_erp.services.detail_code_service import next_detail_code
 from asoud_erp.services.erp_documents import require_roles
@@ -284,9 +285,18 @@ def _require_personnel_master() -> None:
         frappe.throw(_("Personnel records can only be edited by an HR manager"), frappe.PermissionError)
 
 
+def _registration_options(company):
+    # Reuse the common field sources without granting party lists or financial data.
+    personnel = (business.allowed(company, 'hr.personnel.create')
+                 or business.allowed(company, 'hr.personnel.edit'))
+    if not personnel:
+        business.require(company, 'party.read', business.ACCOUNTS + ('HR Manager',))
+    return personnel
+
+
 @frappe.whitelist()
 def get_form_options(company):
-    require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
+    personnel = _registration_options(company)
     require_company(company)
     from asoud_erp.services.person_policy import load
 
@@ -295,7 +305,7 @@ def get_form_options(company):
     from asoud_erp.services.organization_designations import options as designation_options
     from asoud_erp.services.personnel_employee import assignable_departments, chart_jobs
 
-    may_see_chart = bool({"System Manager", "HR Manager", "HR User"}.intersection(frappe.get_roles()))
+    may_see_chart = personnel or business.allowed(company, 'organization.read')
     jobs = chart_jobs(company) if may_see_chart else []
     result["chart_jobs"] = jobs
     result["chart_jobs_state"] = "not_permitted" if not may_see_chart else "ok" if jobs else "empty"
@@ -333,13 +343,13 @@ def get_form_options(company):
 @frappe.whitelist()
 def get_geo_options() -> dict:
     """Iranian provinces and their cities for the address pickers."""
-    require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
+    _registration_options(business.active_office())
     return success(iran_geo())
 
 
 def _party_page(company, search=None, role=None, start=0, page_length=30,
                 status="active", kind=None, review=None, name=None):
-    require_roles(("System Manager", "Accounts Manager", "Accounts User"))
+    business.require(company, 'party.read')
     require_company(company)
     start, page_length = party_directory.page_bounds(start, page_length)
     if role and role not in ALLOWED_ROLES:
@@ -480,12 +490,13 @@ def _party_page(company, search=None, role=None, start=0, page_length=30,
         details_by_party.setdefault(profile_id, []).append(detail)
     for row in rows:
         row.pop("user", None)
+    writable = business.allowed(company, 'party.manage')
     for row in rows:
         permission_doc = frappe.get_doc({"doctype": "ASOUD Party Profile", **row})
         # This is an unchanged DB projection, not a submitted write. Supply
         # its stored snapshot so central write-capability checks stay batched.
         permission_doc._doc_before_save = frappe.get_doc(permission_doc.as_dict())
-        row["allowed_actions"] = party_directory.actions(company, permission_doc)
+        row["allowed_actions"] = party_directory.actions(company, permission_doc, writable=writable)
         row.pop("owner", None)
         if not may_read_bank:
             for field in party_directory.FINANCE_FIELDS:
@@ -619,7 +630,10 @@ def save_party(
     mobile, email, address_line, birth_date, employee_gender = (
         None if value is _UNSENT else value for value in (mobile, email, address_line, birth_date, employee_gender)
     )
-    require_roles(("System Manager", "Accounts Manager", "Accounts User"))
+    if company:
+        business.require(company, 'party.manage')
+    else:
+        require_roles(business.ACCOUNTS)
     if manual_person_code is not None and (party_type != "Individual" or not company
                                            or not isinstance(manual_person_code, str)):
         frappe.throw("کد دستی فقط برای شخص حقیقی در دفتر مشخص مجاز است.")
@@ -1084,7 +1098,7 @@ def replay_person_registration(values, result):
     name = result.get("name") if isinstance(result, dict) else None
     if not name or not company or not request_id:
         return None
-    require_roles(("System Manager", "Accounts Manager", "Accounts User"))
+    business.require(company, 'party.manage')
     require_company(company)
     if not frappe.db.exists("ASOUD Party Profile", {
         "name": name, "company": company,
@@ -1152,7 +1166,7 @@ def set_party_status(company, name, disabled, reason, revision):
 
 @frappe.whitelist(methods=["POST"])
 def import_party_rows(company, rows, preview=1):
-    require_roles(("System Manager", "Accounts Manager", "Accounts User"))
+    business.require(company, 'party.manage')
     from asoud_erp.services.party_workbook import import_rows
 
     return success(import_rows(company, rows, preview))
@@ -1161,7 +1175,7 @@ def import_party_rows(company, rows, preview=1):
 @frappe.whitelist()
 def export_party_page(company, search=None, role=None, start=0, page_length=30,
                       status="all", kind=None, review=None):
-    require_roles(("System Manager", "Accounts Manager", "Accounts User"))
+    business.require(company, 'party.read')
     from asoud_erp.services.party_workbook import export_page
 
     return success(export_page(company, search=search, role=role, start=start, page_length=page_length,

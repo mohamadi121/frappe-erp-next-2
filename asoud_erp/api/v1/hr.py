@@ -7,6 +7,7 @@ from frappe import _
 from frappe.utils import getdate, nowdate
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.hr_contract import normalize_communication_payload, normalize_report_payload
 from asoud_erp.services.request_access import company_access, require_company
 
@@ -85,7 +86,7 @@ def _dashboard_context(company):
     can_manage = _manager(selected_company, 'read')
     access = {
         'personnel': can_manage or len(rows) == 1,
-        'organization': bool(roles.intersection({'System Manager', 'HR Manager', 'HR User'}))
+        'organization': business.allowed(selected_company, 'organization.read')
             and frappe.has_permission('Company', 'read', doc=selected_company),
         'attendance': can_manage and all(hr_subject_access(selected_company, None, dt)
             and frappe.has_permission(dt, 'read') for dt in ('Employee', 'Attendance', 'Employee Checkin')),
@@ -93,7 +94,15 @@ def _dashboard_context(company):
         'leave_requests': bool(roles.intersection({'System Manager', 'HR Manager', 'HR User'})),
     }
     from asoud_erp.api.v1.salary_change_orders import office_salary_permission_keys
+    from asoud_erp.services.system_admin import is_system_admin
 
+    actions = business.navigation(selected_company)
+    access['business.scope_checked'] = True
+    if is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        access['site.admin'] = True
+    if managed(user):
+        access['business.assigned'] = True
+    access.update(dict.fromkeys(actions, True))
     access.update(dict.fromkeys(office_salary_permission_keys(selected_company), True))
     from asoud_erp.services.hr_operations import access as operations_access
 
@@ -103,7 +112,8 @@ def _dashboard_context(company):
     represented = bool(getattr(frappe.local, "asoud_personnel_representation", None))
     access["hr.work_calendar"] = not represented and native_can(selected_company, "Holiday List")
     access["hr.management_reports"] = not represented and can_manage and native_can(selected_company, "Employee")
-    manager_access = can_manage or access['organization'] or any(access.get(key) for key in (
+    manager_access = can_manage or access['organization'] or any(
+        key.startswith(('hr.', 'salary.', 'correspondence.')) for key in actions) or any(access.get(key) for key in (
         'hr.shifts', 'hr.leave_balances', 'hr.checkin_reviews', 'hr.report_reviews', 'hr.work_calendar'))
     employee = frappe.get_doc('Employee', rows[0].name) if len(rows) == 1 else None
     if employee:

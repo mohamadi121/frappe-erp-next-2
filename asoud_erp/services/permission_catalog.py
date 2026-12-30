@@ -36,6 +36,12 @@ PROTECTED_HR_DOCTYPES = frozenset({
 })
 
 MODULES: dict[str, tuple[tuple[str, str], ...]] = {
+    "دبیرخانه": (("ASOUD Secretariat", "مشخصات و تنظیمات دبیرخانه"),),
+    "گردش کار": (("ASOUD Workflow Definition", "تعریف گردش کار"),
+                ("ASOUD Workflow Stage", "ایستگاه گردش کار"),
+                ("ASOUD Workflow Transition", "مسیر بین ایستگاه‌ها"),
+                ("ASOUD Document Template", "قالب سند")),
+    "ساختار سازمانی": (("ASOUD Organization Chart", "چارت سازمانی"),),
     "حسابداری": (("Journal Entry", "سند حسابداری"), ("Payment Entry", "دریافت و پرداخت"), ("Account", "حساب‌ها"),
                  ("GL Entry", "دفتر کل و تراز آزمایشی")),
     "اشخاص و شرکت‌ها": (("Customer", "مشتریان"), ("Supplier", "تأمین‌کنندگان"), ("Contact", "مخاطبان"),
@@ -45,7 +51,10 @@ MODULES: dict[str, tuple[tuple[str, str], ...]] = {
     "فروش": (("Quotation", "پیش‌فاکتور"), ("Sales Order", "سفارش فروش"), ("Sales Invoice", "فاکتور فروش")),
     "منابع انسانی": (
         ("Employee", "پرسنل (پرونده پرسنلی)"),
+        ("Contract", "قراردادهای پرسنلی"),
         ("ASOUD Party Profile", "اشخاص و پرونده‌های شخصی"),
+        ("ASOUD Personnel Catalog Option", "فهرست‌های پایه پرسنلی"),
+        ("ASOUD Office Insurance Provider", "مراکز بیمه دفتر"),
         ("ASOUD Personnel Record", "مدارک و سوابق پرسنلی"),
         ("Department", "واحدهای سازمانی"),
         ("Designation", "سمت‌ها"),

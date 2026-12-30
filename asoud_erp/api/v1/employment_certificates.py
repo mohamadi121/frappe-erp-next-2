@@ -12,6 +12,7 @@ from frappe.model.naming import make_autoname
 from frappe.utils import getdate, now_datetime, nowdate
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.employment_certificate_workflow import submit, validate_workflow
 from asoud_erp.services.employment_certificates import (
     DEFAULT_TEMPLATE,
@@ -20,7 +21,6 @@ from asoud_erp.services.employment_certificates import (
     render_snapshot,
     validate_template,
 )
-from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.hr_template_identity import template_name
 from asoud_erp.services.jalali import gregorian_to_jalali
 from asoud_erp.services.person_identity import MISSING_CODE, employee_code, employee_codes
@@ -31,12 +31,6 @@ HR_OPERATIONAL_ROLES = ("System Manager", "HR Manager", "HR User")
 PAYROLL_ROLES = ("System Manager", "Payroll Manager", "Accounts Manager")
 CERT_DOCTYPE = "ASOUD Employment Certificate"
 SERIES = "CERT-.YYYY.-.#####"
-
-
-def _is_designer() -> bool:
-    if frappe.session.user == "Administrator":
-        return True
-    return bool(set(frappe.get_roles()) & set(TEMPLATE_DESIGNERS))
 
 
 def _has_payroll_permission(company: str) -> bool:
@@ -147,14 +141,14 @@ def _get_active_template_data(company: str) -> dict[str, Any]:
 @frappe.whitelist()
 def get_template(company: str) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.certificate.issue')
 
     name = _ensure_template(company)
     doc = frappe.get_doc("ASOUD Form", name)
     if doc.company != company:
         frappe.throw(_("دسترسی به قالب این شرکت مجاز نیست."), frappe.PermissionError)
 
-    designer = _is_designer()
+    designer = business.allowed(company, 'hr.certificate.design')
     if designer and doc.draft_json:
         try:
             data = json.loads(doc.draft_json)
@@ -208,7 +202,7 @@ def save_template_draft(
     workflow: str = "",
 ) -> dict:
     require_company(company)
-    require_roles(TEMPLATE_DESIGNERS, company=company)
+    business.require(company, 'hr.certificate.design')
 
     if isinstance(clauses, str):
         clauses = json.loads(clauses)
@@ -254,7 +248,7 @@ def save_template_draft(
 @frappe.whitelist()
 def publish_template(company: str, revision: int = 0) -> dict:
     require_company(company)
-    require_roles(TEMPLATE_DESIGNERS, company=company)
+    business.require(company, 'hr.certificate.design')
 
     name = _ensure_template(company)
     doc = frappe.get_doc("ASOUD Form", name)
@@ -309,7 +303,7 @@ def publish_template(company: str, revision: int = 0) -> dict:
 @frappe.whitelist()
 def get_employee_options(company: str) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.certificate.issue')
 
     employees = frappe.get_all(
         "Employee",
@@ -333,7 +327,7 @@ def list_certificates(
     search: str = "",
 ) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.certificate.issue')
 
     entries = frappe.get_all(
         "ASOUD Form Entry",
@@ -419,7 +413,7 @@ def get_certificate(name: str) -> dict:
 
     entry = entries[0]
     require_company(entry.company)
-    require_roles(HR_OPERATIONAL_ROLES, company=entry.company)
+    business.require(entry.company, 'hr.certificate.issue')
 
     try:
         data = json.loads(entry.values_json)
@@ -472,7 +466,7 @@ def save_draft(
     location: str = "",
 ) -> dict:
     require_company(company)
-    require_roles(HR_OPERATIONAL_ROLES, company=company)
+    business.require(company, 'hr.certificate.issue')
 
     if not request_key:
         frappe.throw(_("شناسه یکتای درخواست (request_key) الزامی است."))
@@ -686,7 +680,7 @@ def finalize_certificate(name: str, revision: int = 0, request_key: str = "") ->
 
     entry_row = entries[0]
     require_company(entry_row.company)
-    require_roles(HR_OPERATIONAL_ROLES, company=entry_row.company)
+    business.require(entry_row.company, 'hr.certificate.issue')
 
     data = submit(entry_row.name, revision=revision, request_key=request_key)
     return _certificate_response(data, entry_row.company)

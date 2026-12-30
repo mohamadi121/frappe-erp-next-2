@@ -6,6 +6,7 @@ from uuid import UUID
 
 import frappe
 
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.party_directory import PARTY, page_bounds
 from asoud_erp.services.request_access import require_company
@@ -20,7 +21,8 @@ SECTIONS = {
 
 
 def party(company, name, action="read", lock=False):
-    require_roles(("System Manager", "Accounts Manager", "Accounts User", "HR Manager"))
+    business.require(company, 'party.read' if action == 'read' else 'party.manage',
+                     business.ACCOUNTS + ('HR Manager',))
     require_company(company)
     doc = frappe.get_doc(PARTY, name)
     if not company or doc.company != company:

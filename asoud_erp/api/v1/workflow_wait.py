@@ -2,13 +2,13 @@
 import frappe
 
 from asoud_erp.api.v1.responses import success
+from asoud_erp.services import business_permissions as business
 from asoud_erp.services import workflow_wait as waits
-from asoud_erp.services.erp_documents import require_roles
 from asoud_erp.services.request_access import require_company
 
 
 def access(definition, stage):
-    require_roles(('System Manager', 'Accounts Manager'))
+    business.require(business.workflow_office(definition), 'workflow.design')
     company = frappe.db.get_value('ASOUD Workflow Definition', definition, 'company')
     if not company:
         frappe.throw('گردش‌کار موردنظر پیدا نشد.')
