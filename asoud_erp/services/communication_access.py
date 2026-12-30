@@ -35,6 +35,12 @@ def participant(doc, user, action='read'):
     if (doc.communication_type not in KINDS or office(user, confidential=bool(doc.confidential)) != doc.company
             or not doc.company or not has_grant(user, doc.company, COMMUNICATION, action)):
         return False
+    from asoud_erp.services.system_admin import is_system_admin
+    if action == 'read' and is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        if doc.confidential:
+            from asoud_erp.services.security_audit import admin_read
+            admin_read(COMMUNICATION, doc.name, company=doc.company, user=user)
+        return True
     return doc.sender == user or (action == 'read' and doc.status in SENT and any(
         row.user == user for row in doc.recipients))
 
@@ -75,6 +81,11 @@ def query(user):
     ordinary = ','.join(frappe.db.escape(kind) for kind in sorted(KINDS))
     confidential = '' if office(user, confidential=True) == company else f' AND COALESCE({TABLE}.confidential,0)=0'
     internal = f" AND COALESCE({TABLE}.letter_direction,'')=''" if frappe.db.has_column(COMMUNICATION, 'letter_direction') else ''
+    from asoud_erp.services.system_admin import is_system_admin
+    if is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        from asoud_erp.services.security_audit import admin_read
+        admin_read(COMMUNICATION, company=company, user=user)
+        return f"({TABLE}.company={safe_company} AND {TABLE}.communication_type IN ({ordinary}){internal})"
     return (f"({TABLE}.company={safe_company} AND {TABLE}.communication_type IN ({ordinary}){confidential}{internal} AND "
             f"({TABLE}.sender={safe_user} OR ({TABLE}.status IN ('Sent','Closed','Archived') AND EXISTS "
             f"(SELECT 1 FROM `tabASOUD Communication Recipient` cr WHERE cr.parent={TABLE}.name "
@@ -101,6 +112,11 @@ def file_access(file, user=None, action=None):
         return action in (None, 'read', 'select') and file.is_private and letters.file_access(file, doc, user)
     if action not in (None, 'read', 'select') or not file.is_private or not participant(doc, user):
         return False
+    from asoud_erp.services.system_admin import is_system_admin
+    if is_system_admin(user) and has_grant(user, doc.company, 'File', 'read'):
+        from asoud_erp.services.security_audit import admin_read
+        admin_read('File', file.name, company=doc.company, user=user, category='corporate_attachment')
+        return True
     # A safe parent grants no implicit attachment right. Use the existing
     # File owner or individual native File share; no share is generated here.
     return file.owner == user or bool(frappe.db.exists('DocShare', {
@@ -117,10 +133,12 @@ def file_query(user):
     scope = query(user)
     if letters.ready() and letters.allowed(company, 'attachments.read', user):
         scope = f'({scope}) OR ({letters.query(user)})'
+    from asoud_erp.services.system_admin import is_system_admin
+    overseer = is_system_admin(user) and has_grant(user, company, 'File', 'read') and not getattr(frappe.local, 'asoud_personnel_representation', None)
     return (f"(COALESCE({file}.attached_to_doctype,'')!='{COMMUNICATION}' OR "
             f"{file}.attached_to_name IN (SELECT name FROM {TABLE} WHERE communication_type='Directive') OR "
             f"({file}.is_private=1 AND {file}.attached_to_name IN (SELECT name FROM {TABLE} WHERE {scope}) AND "
-            f"({file}.owner={uid} OR EXISTS (SELECT 1 FROM `tabDocShare` sh WHERE "
+            f"({int(overseer)}=1 OR {file}.owner={uid} OR EXISTS (SELECT 1 FROM `tabDocShare` sh WHERE "
             f"sh.share_doctype='File' AND sh.share_name={file}.name AND sh.user={uid} AND sh.read=1 AND sh.everyone=0))))")
 
 

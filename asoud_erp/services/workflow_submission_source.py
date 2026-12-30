@@ -650,6 +650,12 @@ def submission_level(instance, user, *, raw=False):
     entry = entry_for_instance(instance)
     if not entry or not company_access(entry.company, user):
         return policy.NONE
+    from asoud_erp.services.request_access import admin_oversight
+    if admin_oversight(entry.company, 'ASOUD Form Entry', user):
+        from asoud_erp.services.security_audit import admin_read
+
+        admin_read('ASOUD Form Entry', entry.name, company=entry.company, user=user, category='submitted_form')
+        return policy.FULL
     tasks = [{"status": row.status, "acted": row.status == 'Completed'}
              for row in frappe.get_all('ASOUD Workflow Task',
                  filters={'workflow_instance': instance.name, 'assigned_to': user},
@@ -701,6 +707,12 @@ def instance_clause(user=None):
     people = (f"e.owner={actor} OR EXISTS (SELECT name FROM `tabASOUD Workflow Task` t "
         f"WHERE t.workflow_instance=`tabASOUD Workflow Instance`.name AND t.assigned_to={actor} "
         "AND t.status='Open')")
+    from asoud_erp.services.request_access import admin_oversight
+    if all(admin_oversight(company, 'ASOUD Form Entry', user) for company in companies):
+        from asoud_erp.services.security_audit import admin_read
+
+        admin_read('ASOUD Form Entry', user=user, category='submitted_form')
+        people = '1=1'
     return ("(COALESCE(`tabASOUD Workflow Instance`.`reference_doctype`, '') != 'ASOUD Form Entry' OR "
         "`tabASOUD Workflow Instance`.`reference_name` IN (SELECT e.name FROM `tabASOUD Form Entry` e "
         f"WHERE e.company IN ({scope}) AND ({people})))")

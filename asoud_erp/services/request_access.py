@@ -57,6 +57,16 @@ def company_access(company, user=None):
     return bool(employees - ended_employees(company, employees))
 
 
+def admin_oversight(company, doctype, user=None):
+    """Explicit site designation plus actual native read rights, without action authority."""
+    from asoud_erp.services.system_admin import is_system_admin
+    from asoud_erp.services.office_permission_scope import has_grant
+
+    user = user or frappe.session.user
+    return bool(is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None)
+        and company_access(company, user) and has_grant(user, company, doctype, 'read'))
+
+
 def require_company(company):
     if not company_access(company):
         frappe.throw("شما به اطلاعات این شرکت دسترسی ندارید.", frappe.PermissionError,
@@ -106,6 +116,11 @@ def request_level(doc, user=None, raw=False):
     user = user or frappe.session.user
     if not company_access(doc.company, user):
         return policy.NONE
+    if admin_oversight(doc.company, 'ASOUD Workflow Request', user):
+        from asoud_erp.services.security_audit import admin_read
+
+        admin_read(doc.doctype, doc.name, company=doc.company, user=user, category='workflow_request')
+        return policy.FULL
     instance = doc.get("workflow_instance")
     # The requester's own submission (completing the request's form stage as the submitter)
     # is not an assignee decision (PA-055 P1 vs P3). Only that submission is excluded: a
@@ -172,6 +187,11 @@ def request_query(user=None):
     if not allowed:
         return "1=0"
     allowed_sql = ",".join(frappe.db.escape(company) for company in allowed)
+    if all(admin_oversight(company, 'ASOUD Workflow Request', user) for company in allowed):
+        from asoud_erp.services.security_audit import admin_read
+
+        admin_read('ASOUD Workflow Request', user=user, category='workflow_request')
+        return "`tabASOUD Workflow Request`.`company` IN (" + allowed_sql + ")"
     if RAW_PRIVILEGED_ROLES.intersection(frappe.get_roles(user)):
         return "`tabASOUD Workflow Request`.`company` IN (" + allowed_sql + ")"
     # FULL only (PA-055): the owner, the current assignee (a task still Open for them), or a
@@ -235,7 +255,9 @@ def hr_file_denied(doc, user=None):
     user = user or frappe.session.user
     # Party Profile has accounting readers who are not authorized personnel
     # readers. Serve these portraits only through personnel.get_record.
-    if user != 'Administrator':
+    from asoud_erp.services.system_admin import is_system_admin
+
+    if not is_system_admin(user) or getattr(frappe.local, 'asoud_personnel_representation', None):
         from asoud_erp.services.personnel_contract import PARTY_PORTRAIT_FIELD
 
         if (doc.attached_to_doctype == 'ASOUD Party Profile'
@@ -340,6 +362,11 @@ def form_entry_permission(doc, user=None, permission_type=None, ptype=None):
     user = user or frappe.session.user
     if user == "Administrator":
         return None
+    if admin_oversight(doc.company, FORM_ENTRY, user):
+        from asoud_erp.services.security_audit import admin_read
+
+        admin_read(FORM_ENTRY, doc.name, company=doc.company, user=user, category='submitted_form')
+        return None
     if doc.owner == user and company_access(doc.company, user):
         return None
     frappe.throw(DENIED, frappe.PermissionError)
@@ -355,6 +382,11 @@ def form_entry_query(user=None):
     allowed = [company for company in frappe.get_all("Company", pluck="name") if company_access(company, user)]
     actor = frappe.db.escape(user)
     offices = ",".join(frappe.db.escape(company) for company in allowed) or "''"
+    if allowed and all(admin_oversight(company, FORM_ENTRY, user) for company in allowed):
+        from asoud_erp.services.security_audit import admin_read
+
+        admin_read(FORM_ENTRY, user=user, category='submitted_form')
+        return f"`tab{FORM_ENTRY}`.`company` IN ({offices})"
     # The share guard uses the same escaped scope as the filter: a share of one's own
     # in-scope entry stays allowed, a share of a foreign row or another office fails closed.
     _deny_shared_protected_list(FORM_ENTRY, user, (
@@ -548,6 +580,11 @@ def instance_level(instance, user=None, raw=False):
     user = user or frappe.session.user
     if not company_access(instance_company(instance), user):
         return policy.NONE
+    if admin_oversight(instance_company(instance), 'ASOUD Workflow Instance', user):
+        from asoud_erp.services.security_audit import admin_read
+
+        admin_read(instance.doctype, instance.name, company=instance_company(instance), user=user, category='workflow')
+        return policy.FULL
     task_rows = [{"status": row.status, "acted": row.status == "Completed"}
                  for row in frappe.get_all(TASK, filters={"workflow_instance": instance.name, "assigned_to": user},
                                            fields=["status"], limit_page_length=0)]
@@ -608,6 +645,10 @@ def workflow_record_permission(doc, user=None, permission_type=None, ptype=None)
     """
     user = user or frappe.session.user
     reading = (permission_type or ptype) in READ_ACTIONS
+    if not reading:
+        # Runtime actions already use their validated service transactions. Native
+        # raw writes must never turn a broad role into task approval authority.
+        return False
     decision, request = _workflow_read_base(doc, user, permission_type, raw=reading)
     if request is None:
         # A manual instance follows the same FULL-only raw rule; before PA-055 reached it,
@@ -716,6 +757,11 @@ def unlinked_instance_query(user=None):
     office = ("`tabASOUD Workflow Instance`.`workflow_definition` IN (SELECT `name` FROM "
               "`tabASOUD Workflow Definition` WHERE `company` IN ("
               + ",".join(frappe.db.escape(company) for company in allowed) + "))")
+    if allowed and all(admin_oversight(company, 'ASOUD Workflow Instance', user) for company in allowed):
+        from asoud_erp.services.security_audit import admin_read
+
+        admin_read('ASOUD Workflow Instance', user=user, category='workflow')
+        return office
     if RAW_PRIVILEGED_ROLES.intersection(frappe.get_roles(user)):
         return office
     actor = frappe.db.escape(user)

@@ -353,6 +353,9 @@ def personnel_detail(doc, profile=None):
     from asoud_erp.services.personnel_employee import EMPLOYEE_FIELDS, can_link_employee
     from asoud_erp.services.personnel_native import NATIVE_TYPES, external_records, read_record, record_access
 
+    from asoud_erp.services.security_audit import admin_read
+
+    admin_read(doc.doctype, doc.name, company=doc.company, category='personnel_file')
     records = []
     linked = set()
     visibility = {}

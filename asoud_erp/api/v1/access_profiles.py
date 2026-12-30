@@ -70,8 +70,8 @@ def list_accounts(company, start=0, page_length=50, search='', status='', profil
 
 
 @frappe.whitelist()
-def get_account(company, employee, profile_operation=None, profile=None, history_start=0):
-    return success(service.get_account(company, employee, profile_operation, profile, history_start))
+def get_account(company, employee=None, profile_operation=None, profile=None, history_start=0, user=None):
+    return success(service.get_account(company, employee, profile_operation, profile, history_start, user))
 
 
 @frappe.whitelist(methods=['POST'])
@@ -152,3 +152,75 @@ def invite_account(company, employee, registered=0, delivery=None, channels=None
 @frappe.whitelist()
 def get_legacy_report(company):
     return success(service.legacy_report(company))
+
+
+@frappe.whitelist()
+def get_system_administration(start=0, query=''):
+    from asoud_erp.services.system_admin import administration
+    return success(administration(start, query))
+
+
+@frappe.whitelist(methods=['POST'])
+def set_system_admin(user, enabled, reason):
+    from asoud_erp.services.system_admin import set_designation
+    if str(enabled) not in ('0', '1', 'True', 'False'):
+        frappe.throw('وضعیت تعیین مدیر کل معتبر نیست.')
+    return success(set_designation(user, str(enabled) in ('1', 'True'), reason))
+
+
+@frappe.whitelist(methods=['POST'])
+def transfer_system_owner(user, reason, expected_owner=None):
+    from asoud_erp.services.system_admin import transfer_ownership
+    return success(transfer_ownership(user, reason, expected_owner))
+
+
+@frappe.whitelist(methods=['POST'])
+def sync_system_admin_permissions(user):
+    from asoud_erp.services.site_operational_grants import ensure_user_grants
+    return success(ensure_user_grants(user))
+
+
+from asoud_erp.services.site_operational_grants import _guard_permission_manager, _guard_permission_user
+
+
+@frappe.whitelist(methods=['POST'])
+def native_permission_add(parent, role, permlevel):
+    from frappe.core.page.permission_manager.permission_manager import add
+    _guard_permission_manager(role=role)
+    return add(parent, role, permlevel)
+
+
+@frappe.whitelist(methods=['POST'])
+def native_permission_update(doctype, role, permlevel, ptype, value=None, if_owner=0):
+    from frappe.core.page.permission_manager.permission_manager import update
+    _guard_permission_manager(role=role)
+    return update(doctype, role, permlevel, ptype, value, if_owner)
+
+
+@frappe.whitelist(methods=['POST'])
+def native_permission_remove(doctype, role, permlevel, if_owner=0):
+    from frappe.core.page.permission_manager.permission_manager import remove
+    _guard_permission_manager(role=role)
+    return remove(doctype, role, permlevel, if_owner)
+
+
+@frappe.whitelist(methods=['POST'])
+def native_permission_reset(doctype):
+    from frappe.core.page.permission_manager.permission_manager import reset
+    _guard_permission_manager(doctype=doctype)
+    return reset(doctype)
+
+
+@frappe.whitelist(methods=['POST'])
+def native_clear_user_permissions(user, for_doctype):
+    from frappe.core.doctype.user_permission.user_permission import clear_user_permissions
+    _guard_permission_user(user)
+    return clear_user_permissions(user, for_doctype)
+
+
+@frappe.whitelist(methods=['POST'])
+def native_add_user_permissions(data):
+    from frappe.core.doctype.user_permission.user_permission import add_user_permissions
+    parsed = frappe.parse_json(data) if isinstance(data, str) else data
+    _guard_permission_user(parsed.get('user') if isinstance(parsed, dict) else None)
+    return add_user_permissions(data)

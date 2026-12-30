@@ -99,3 +99,40 @@ def record(action, *, result="success", actor=None, target_type="", target="", c
         if strict:
             raise
         frappe.log_error(title="ASOUD Security Audit write failed")
+
+
+def admin_read(doctype, name='', *, company='', user=None, category='confidential'):
+    """Record authorized site-manager oversight, without committing mid-transaction."""
+    import frappe
+    from asoud_erp.services.system_admin import is_system_admin
+
+    user = user or frappe.session.user
+    if (user != frappe.session.user or not is_system_admin(user)
+            or getattr(frappe.local, 'asoud_personnel_representation', None)):
+        return
+    seen = frappe.flags.setdefault('asoud_admin_read_audits', set())
+    key = (doctype, name or '', company or '', category)
+    if key in seen:
+        return
+    record('system_admin.sensitive_read', actor=user, target_type=doctype, target=name or '',
+           company=company or '', details={'category': category, 'access': 'record' if name else 'collection'}, strict=True)
+    seen.add(key)
+    # Native Frappe v15 sync_database commits successful GETs only with this flag.
+    # Failed requests still roll back; there is no independent commit here.
+    request = getattr(frappe.local, 'request', None)
+    if request and request.method in ('GET', 'HEAD'):
+        frappe.local.flags.commit = True
+
+
+def sensitive_document_read(doc, method=None, *args, **kwargs):
+    """Audit authorized native sensitive-document reads without copying their content."""
+    import frappe
+
+    doctype = doc.get('doctype')
+    if doctype not in {'Employee', 'ASOUD Party Profile', 'Salary Slip', 'Salary Structure Assignment',
+                       'Bank Account', 'Bank Transaction', 'Payment Entry', 'Payment Request'}:
+        return
+    company = doc.get('company')
+    if not company and doc.get('employee'):
+        company = frappe.db.get_value('Employee', doc.get('employee'), 'company')
+    admin_read(doctype, doc.get('name'), company=company, category='personnel_or_financial')

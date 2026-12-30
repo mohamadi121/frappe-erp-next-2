@@ -6,8 +6,9 @@ ACCOUNTANT_MASTERS = frozenset({'Account', 'Fiscal Year'})
 
 
 def administrator_matrix(catalog, groups):
-    """Derive the read-only view from exactly the available permission descriptors."""
-    grants = {row['doctype']: list(row['actions']) for row in catalog if row['actions'] and not row.get('inactive')}
+    """Expected operational rights, to be compared with the account's actual grants."""
+    grants = {row['doctype']: sorted(set(row['actions']) | set(row.get('advanced_actions', ())))
+              for row in catalog if row['actions'] and not row.get('inactive')}
     for row in catalog:
         if row.get('inactive'):
             continue

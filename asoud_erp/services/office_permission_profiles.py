@@ -22,6 +22,7 @@ from asoud_erp.services.office_permission_templates import (
     reconcile_sources,
 )
 from asoud_erp.services.permission_catalog import (
+    ALL_ACTIONS,
     MEDIUM_ACTIONS,
     PROTECTED_HR_DOCTYPES,
     catalog_rows,
@@ -38,7 +39,7 @@ OFFICE_HR_NATIVE_ACTIONS = {
     'Contract': ('submit',),
 }
 OFFICE_REPORT_ACTIONS = {'GL Entry': ('report',)}
-ACCOUNT_ACTIONS = (*MEDIUM_ACTIONS, 'submit', 'cancel', 'report')
+ACCOUNT_ACTIONS = ALL_ACTIONS
 ADMIN_PROFILE = '__site_admin__'
 ADMIN_TITLE = 'مدیر کل سیستم'
 
@@ -65,7 +66,12 @@ def gate(company):
     if getattr(frappe.local, 'asoud_personnel_representation', None):
         frappe.throw('مدیریت دسترسی در حالت نمایندگی مجاز نیست.', frappe.PermissionError)
     require_company(company)
-    if not is_system_admin():
+    if is_system_admin():
+        from asoud_erp.services.business_permissions import require_site
+        from asoud_erp.services.site_operational_grants import ensure_user_grants
+        ensure_user_grants(frappe.session.user)
+        require_site(company, 'admin.actions')
+    else:
         from asoud_erp.services import business_permissions
         from asoud_erp.services.office_access import effective_roles
 
@@ -84,16 +90,64 @@ def _check_target(user):
         frappe.throw('تغییر دسترسی خود یا مدیر کل از این مسیر مجاز نیست.', frappe.PermissionError)
 
 
-def _administrator(company, available, groups, count):
-    grants, specialized = administrator_matrix(available, groups)
-    return {'name': ADMIN_PROFILE, 'title': ADMIN_TITLE, 'company': company,
-            'description': 'همه قابلیت‌های عملیاتی سایت، با رعایت قواعد هر سند و محرمانگی',
-            'grants': grants, 'action_permissions': specialized, 'user_count': count,
+def _administrator(company, available, groups, count, user=None):
+    """Measure the protected account, never turn a catalog row into a grant."""
+    from asoud_erp.services import business_permissions
+    from asoud_erp.services.office_permission_scope import has_grant
+    from asoud_erp.services.site_operational_grants import ensure_user_grants
+
+    user = user or frappe.session.user
+    if is_system_admin() or user == frappe.session.user:
+        ensure_user_grants(user)
+    expected, specialized = administrator_matrix(available, groups)
+    grants, gaps = {}, []
+    for key, wanted in expected.items():
+        doctype, _, raw_level = key.partition('::')
+        level = int(raw_level or 0)
+        granted = [action for action in wanted if has_grant(user, company, doctype, action, level)
+            and frappe.has_permission(doctype, action, user=user)]
+        if granted:
+            grants[key] = granted
+        missing = sorted(set(wanted) - set(granted))
+        if missing:
+            gaps.append(dict(doctype=doctype, level=level, actions=missing))
+    # Use runtime form eligibility for the selected identity, without changing
+    # the session or inferring rights from the existence of a published form.
+    from asoud_erp.api.v1 import forms
+    forms_by_name = {}
+    eligible = []
+    for key in specialized:
+        if key.startswith('form.'):
+            name, operation = key.removeprefix('form.').rsplit('.', 1)
+            if name not in forms_by_name:
+                form = frappe.get_doc('ASOUD Form', name)
+                schema = forms.migrate_schema(json.loads(forms.revision(form).schema_json))
+                forms_by_name[name] = (form, schema)
+            form, schema = forms_by_name[name]
+            if not forms._register_allowed(form, schema, action=operation, user=user):
+                continue
+        if key == 'secretariat.attachments.download' and 'read' not in grants.get('File', ()):
+            continue
+        eligible.append(key)
+    effective = effective_actions(groups, grants, eligible)
+    effective = [key for key in effective if key not in business_permissions.SITE_ACTIONS
+                 or business_permissions.site_allowed(company, key, user=user)]
+    for group in groups:
+        for item in group['permissions']:
+            if any(key in business_permissions.SITE_ACTIONS for key in item['action_keys']):
+                item['effective'] = all(key in effective for key in item['action_keys'])
+    missing_actions = sorted(set(specialized) - set(effective))
+    return {'name': ADMIN_PROFILE, 'title': ADMIN_TITLE, 'company': company, 'user': user,
+            'description': 'مجوزهای مؤثر همین مدیر کل؛ قواعد هر سند همچنان برقرار است.',
+            'grants': grants, 'effective_grants': grants, 'action_permissions': effective,
+            'effective_actions': effective, 'permission_gaps': gaps, 'action_gaps': missing_actions,
+            'access_consistent': not gaps and not missing_actions, 'user_count': count,
             'catalog_layout': {'modules': [], 'editable': False},
-            'enabled': True, 'site_admin': True, 'protected': True, 'readonly': True}
+            'enabled': True, 'site_admin': True, 'protected': True, 'readonly': True,
+            'catalog': available, 'secretariat_permissions': groups}
 
 
-def groups(company, can_edit, available=None):
+def groups(company, can_edit, available=None, *, site=False):
     """Same live descriptors for profile, account, import, dependency checks and the site view."""
     from asoud_erp.services import business_permissions
     from asoud_erp.services.directive_action_grants import groups as directive_groups
@@ -102,11 +156,19 @@ def groups(company, can_edit, available=None):
     if available is None:
         available = catalog()
     result = [*profile_groups(can_edit, runtime=actions.operational(company, 'secretariat.registration.read')),
-              *actions.form_groups(company, can_edit), *directive_groups(company, can_edit),
+              *actions.form_groups(company, can_edit, include_legacy=site), *directive_groups(company, can_edit),
               *business_permissions.groups(company, can_edit, available=available)]
     native = {row['doctype']: set(row['actions']) for row in available if not row.get('inactive')}
     for group in result:
         for item in group['permissions']:
+            for key in item['action_keys']:
+                if key.startswith('directives.'):
+                    rights = ['read']
+                    if key not in ('directives.restrict', 'directives.read_receipt'):
+                        rights.append('write')
+                    if key in ('directives.draft', 'directives.issue'):
+                        rights.append('create')
+                    item['requires_grants'] = {'ASOUD Internal Communication': rights}
             if any(not set(required).issubset(native.get(dt, ()))
                    for dt, required in item.get('requires_grants', {}).items()):
                 item.update(operational=False, editable=False, grantable=False, state='inactive',
@@ -127,10 +189,10 @@ def _validate_dependencies(company, old_grants, before, grants, after, descripto
         frappe.throw('مجوزهای مرتبط با این اقدام را هم انتخاب کنید یا ابتدا تیک اقدام وابسته را بردارید.')
 
 
-def catalog():
+def catalog(*, site=False):
     from asoud_erp.services.office_permission_scope import WORKFLOW_LINKS
 
-    rows = catalog_rows(lambda dt: frappe.db.exists('DocType', dt), lambda dt: frappe.get_meta(dt).is_submittable)
+    rows = catalog_rows(lambda dt: frappe.db.exists('DocType', dt), lambda dt: frappe.get_meta(dt).is_submittable, site=site)
     known = {row['doctype'] for row in rows}
     for provider in frappe.get_hooks('asoud_office_permission_catalog'):
         for row in frappe.get_attr(provider)():
@@ -145,11 +207,19 @@ def catalog():
         scoped_link = ((row['doctype'] == 'Employee Checkin' and employee_link and employee_link.options == 'Employee')
                        or (row['doctype'] in WORKFLOW_LINKS and meta.has_field('workflow_definition'))
                        or (row['doctype'] == 'Contract' and meta.has_field('party_type') and meta.has_field('party_name')))
-        if not meta.has_field('company') and not scoped_link:
+        scoped = bool(meta.has_field('company') or scoped_link)
+        if not scoped and not site:
             continue
-        candidates = [*row['actions'], *(OFFICE_HR_NATIVE_ACTIONS.get(row['doctype'], ()) if meta.is_submittable else ())]
+        candidates = [*row['actions'], *row.get('advanced_actions', ()),
+                      *(OFFICE_HR_NATIVE_ACTIONS.get(row['doctype'], ()) if meta.is_submittable else ())]
+        if site and row['doctype'] in {'User', 'System Settings', 'Salary Component'}:
+            candidates = list(ALL_ACTIONS if meta.is_submittable else [action for action in ALL_ACTIONS if action not in ('submit', 'cancel', 'amend')])
+        # Workflow execution records are changed through guarded engine actions,
+        # never advertised/provisioned as raw administrator write permissions.
+        if row['doctype'] in {'ASOUD Workflow Instance', 'ASOUD Workflow Task'}:
+            candidates = ['read']
         candidates.extend(OFFICE_REPORT_ACTIONS.get(row['doctype'], ()))
-        supported = [a for a in candidates if any(not p.get('permlevel') and p.get(a) for p in meta.permissions)]
+        supported = sorted({a for a in candidates if any(not p.get('permlevel') and p.get(a) for p in meta.permissions)})
         if not supported:
             continue
         # Retain old ERPNext rights for explicit review. Availability of a raw
@@ -159,11 +229,27 @@ def catalog():
         finance = financial_group(row['doctype'])
         group = finance or row.get('group', '')
         row = {**row, 'module': 'مالی' if finance else row['module'],
-            'actions': supported, 'group': group, 'details': []}
-        # Field-level readers currently combine roles site-wide. Do not advertise
-        # office-specific field controls until every reader can enforce them.
+            'actions': supported, 'advanced_actions': [a for a in supported if a not in MEDIUM_ACTIONS],
+            'levels': {key: [a for a in values if a in supported] for key, values in row.get('levels', {}).items()},
+            'scope': 'company' if scoped else 'site', 'group': group, 'details': []}
+        if site and row['doctype'] in {'User', 'System Settings', 'Salary Component'}:
+            row['levels'] = {'simple': [a for a in supported if a == 'read'],
+                             'medium': [a for a in supported if a in MEDIUM_ACTIONS],
+                             'advanced': supported}
+        # Site-admin rights use native level permissions; shared level grants are
+        # deliberately not assignable through ordinary office templates.
+        if site:
+            for level in sorted({int(field.permlevel) for field in meta.fields if field.permlevel}):
+                rights = [action for action in ('read', 'write') if any(int(p.permlevel or 0) == level and p.get(action) for p in meta.permissions)]
+                if rights:
+                    row['details'].append(dict(level=level, title='اطلاعات سطح ' + str(level), actions=rights))
         result.append(row)
     return result
+
+
+def site_catalog():
+    """Same operational registry, including shared documents and native field levels."""
+    return catalog(site=True)
 
 
 def _catalog_for_actor(company):
@@ -315,19 +401,24 @@ def list_profiles(company):
     if site_admin:
         # Site-only descriptors must never enter groups() used for validation
         # of ordinary templates, Excel imports and account assignments.
-        permissions.extend(business_permissions.site_groups())
+        permissions.extend(business_permissions.site_groups(company))
     assignable = [{**item, 'actions': item.get('editable_actions', item['actions'])}
                   for item in available if not item.get('inactive')]
     example = accountant_example(assignable)
     example['action_permissions'] = suggested_actions('ACCOUNTANT', example['grants'], permissions)
     presets = examples(assignable, lambda dt: frappe.get_meta(dt).permissions, permissions)
     presets = [example, *[item for item in presets if item['title'] != example['title']]]
+    admin_catalog = site_catalog() if site_admin else []
+    admin_groups = [*groups(company, False, admin_catalog, site=True), *business_permissions.site_groups(company)] if site_admin else []
     return {'profiles': [{**profile_row(row), 'user_count': counts.get(row.name, (0, 0))[0],
                          'review_count': counts.get(row.name, (0, 0))[1]} for row in rows],
         'departments': departments, 'personnel_count': frappe.db.count('Employee', {'company': company}),
         'catalog': available, 'native_inactive': business_permissions.inactive_modules(),
         'can_edit_actions': editable, 'secretariat_permissions': permissions,
-        'admin_profile': _administrator(company, available, permissions, len(site_admins)) if site_admin else None,
+        'admin_profile': _administrator(company, admin_catalog, admin_groups, len(site_admins)) if site_admin else None,
+        'admin_catalog': admin_catalog,
+        'all_offices': [dict(name=row.name, title=row.company_name or row.name) for row in frappe.get_all('Company',
+            fields=['name', 'company_name'], order_by='company_name,name', limit_page_length=0)] if site_admin else [],
         'catalog_layout': access_catalog_layout.read(available),
         'examples': [item for item in presets if item['grants'] and not any(row.title == item['title'] for row in rows)]}
 
@@ -489,11 +580,20 @@ def assignment(company, employee):
     return doc, row
 
 
-def get_account(company, employee, profile_operation=None, profile=None, history_start=0):
+def get_account(company, employee=None, profile_operation=None, profile=None, history_start=0, user=None):
     from asoud_erp.services import business_permissions
     from asoud_erp.services.person_identity import MISSING_CODE, employee_code
 
+    if user is not None:
+        gate(company)
+        if not isinstance(user, str) or not is_system_admin(user) or employee or profile_operation or profile:
+            frappe.throw('نمای حساب محافظت‌شده باید با هویت معتبر مدیر کل و بدون عملیات پروفایل باز شود.', frappe.PermissionError)
+        return _administrator_account(company, user, history_start=history_start)
     doc = person(company, employee, active=False)
+    if doc.user_id and is_system_admin(doc.user_id):
+        if profile_operation or profile:
+            _reject_admin_profile(ADMIN_PROFILE)
+        return _administrator_account(company, doc.user_id, employee=doc.name, history_start=history_start)
     administrator = bool(doc.user_id and is_system_admin(doc.user_id))
     protected = administrator or doc.user_id == frappe.session.user
     if profile_operation and protected:
@@ -507,8 +607,7 @@ def get_account(company, employee, profile_operation=None, profile=None, history
         for p in frappe.get_all('Custom DocPerm', filters={'role': row.native_role},
                 fields=['parent', 'permlevel', *ACCOUNT_ACTIONS], limit_page_length=0):
             key = p.parent + (f'::{p.permlevel}' if p.permlevel else '')
-            allowed = (*MEDIUM_ACTIONS, *OFFICE_HR_NATIVE_ACTIONS.get(p.parent, ()),
-                       *OFFICE_REPORT_ACTIONS.get(p.parent, ()))
+            allowed = ACCOUNT_ACTIONS
             grants[key] = [a for a in allowed if p.get(a) and not (a == 'delete' and p.parent in PROTECTED_HR_DOCTYPES)]
     raw_login = doc.user_id or ''
     suffix = '@users.asoud.invalid'
@@ -538,7 +637,7 @@ def get_account(company, employee, profile_operation=None, profile=None, history
     available = _catalog_for_actor(company)
     permissions = groups(company, can_edit, available)
     if administrator and is_system_admin():
-        permissions.extend(business_permissions.site_groups())
+        permissions.extend(business_permissions.site_groups(company))
     history = frappe.get_all('ASOUD Security Audit', filters={
         'company': company, 'target_type': 'User', 'target': doc.user_id,
         'action': ['in', ['access.account_create', 'account.office_disable', 'account.office_enable',
@@ -597,11 +696,6 @@ def get_account(company, employee, profile_operation=None, profile=None, history
     from asoud_erp.services.office_permission_scope import has_grant
     from asoud_erp.services.request_access import company_access
 
-    if administrator:
-        grants, specialized = administrator_matrix(available, permissions)
-        result.update(grants=grants, action_permissions=specialized, profile=ADMIN_PROFILE,
-                      readonly=True, protected=True, catalog_layout={'modules': [], 'editable': False},
-                      scope_notice='مدیر کل تعیین‌شدهٔ سایت، با دسترسی‌های عملیاتی محافظت‌شده.')
     executable = bool((administrator or native_live) and company_access(company, doc.user_id))
     result['effective_grants'] = {
         key: [action for action in chosen if has_grant(doc.user_id, company,
@@ -632,6 +726,37 @@ def get_account(company, employee, profile_operation=None, profile=None, history
         _validate_delegation(company, grants, result['proposed_grants'], available)
         _validate_dependencies(company, grants, specialized, result['proposed_grants'], result['proposed_actions'], permissions)
     return result
+
+
+def _administrator_account(company, user, employee=None, history_start=0):
+    from asoud_erp.services import business_permissions
+
+    available = site_catalog()
+    permissions = [*groups(company, False, available, site=True), *business_permissions.site_groups(company, user=user)]
+    profile = _administrator(company, available, permissions, len(active_named_admins()), user=user)
+    account = frappe.db.get_value('User', user, ['full_name', 'enabled', 'creation', 'last_login', 'modified'], as_dict=True)
+    try:
+        history_start = int(history_start)
+        if history_start < 0:
+            raise ValueError
+    except (ValueError, TypeError):
+        frappe.throw('صفحه سوابق معتبر نیست.')
+    audit_filters = {'target_type': 'User', 'target': user,
+                     'action': ['like', 'system_admin.%']}
+    # Global authority events are visible only to another official administrator.
+    if not is_system_admin():
+        audit_filters['company'] = company
+    history = frappe.get_all('ASOUD Security Audit', filters=audit_filters,
+        fields=['occurred_on', 'actor', 'action', 'result', 'details'],
+        order_by='occurred_on desc, name desc', limit_start=history_start, limit_page_length=30)
+    return {**profile, 'employee': employee, 'title': account.full_name or ADMIN_TITLE,
+        'profile': ADMIN_PROFILE, 'catalog': available, 'secretariat_permissions': permissions,
+        'login': user, 'account_history': history[:15], 'access_history': history,
+        'account_status': 'active' if account.enabled else 'disabled', 'created_on': account.creation,
+        'last_login': account.last_login, 'account_modified_on': account.modified, 'can_edit_actions': False,
+        'can_manage_state': False, 'can_adopt': False, 'can_link_account': False, 'legacy': False,
+        'activation_pending': False, 'token': None, 'permission_sources': {}, 'user_restrictions': [],
+        'scope_notice': 'مجوزهای واقعی مدیر کل در دفتر انتخاب‌شده؛ تغییر این حساب فقط از مدیریت رسمی مدیران سایت مجاز است.'}
 
 
 def _profile_warning(company, name, source):
@@ -964,6 +1089,11 @@ def registered_contact(doc, method):
 
 
 def link_account(company, employee, user):
+    if is_system_admin():
+        from asoud_erp.services.business_permissions import require_site
+        from asoud_erp.services.site_operational_grants import ensure_user_grants
+        ensure_user_grants(frappe.session.user)
+        require_site(company, 'admin.accounts')
     from asoud_erp.services.office_account_lifecycle import can_manage
     from asoud_erp.services.request_access import company_access
 
@@ -1038,6 +1168,11 @@ def _attach_assignment(company, employee, user, role):
 
 
 def adopt_account(company, employee, adoption_token):
+    if is_system_admin():
+        from asoud_erp.services.business_permissions import require_site
+        from asoud_erp.services.site_operational_grants import ensure_user_grants
+        ensure_user_grants(frappe.session.user)
+        require_site(company, 'admin.accounts')
     doc = person(company, employee)
     if not is_system_admin() or not doc.user_id or not isinstance(adoption_token, str) or not adoption_token:
         frappe.throw('ابتدا اتصال و دسترسی حساب را با اختیار مدیر کل بازبینی کنید.', frappe.PermissionError)
@@ -1064,6 +1199,11 @@ def adopt_account(company, employee, adoption_token):
 def create_account(company, employee, contact=None, method='email', invite=False, delivery=None,
                    *, username=None, channels=None, profile=None, grants=None, profile_revision=None,
                    action_permissions=actions.OMITTED):
+    if is_system_admin():
+        from asoud_erp.services.business_permissions import require_site
+        from asoud_erp.services.site_operational_grants import ensure_user_grants
+        ensure_user_grants(frappe.session.user)
+        require_site(company, 'admin.accounts')
     from asoud_erp.services.credential_policy import normalize_email, normalize_mobile
 
     doc = person(company, employee)
@@ -1189,6 +1329,11 @@ def create_account(company, employee, contact=None, method='email', invite=False
 
 
 def invite_account(company, employee, registered=False, delivery=None):
+    if is_system_admin():
+        from asoud_erp.services.business_permissions import require_site
+        from asoud_erp.services.site_operational_grants import ensure_user_grants
+        ensure_user_grants(frappe.session.user)
+        require_site(company, 'admin.accounts')
     from asoud_erp.services import account_recovery
     from asoud_erp.services.hr_onboarding import _activate
 

@@ -53,12 +53,14 @@ def page(companies, *, start, size, cursor=None, query="", view=None, filters=No
     if sort_order not in ('newest', 'oldest', 'due', 'priority'):
         frappe.throw("ترتیب کارتابل معتبر نیست.")
 
+    from asoud_erp.services.directive_access import oversight
+    params['oversight'] = int(bool(companies) and all(oversight(company, actor) for company in companies))
     member = _member("r.user=%(actor)s", parent=COMM + ".name")
     # Broad communication ACL includes non-directives; retain explicit membership.
     eligible = (f"SELECT name, company, sender, subject, status, priority, creation, due_date, workflow_instance "
                 f"FROM {COMM} WHERE company IN %(companies)s AND communication_type='Directive' "
                 f"AND COALESCE(directive_discarded,0)=0 AND ({communication_query(actor, enforce_share=False)}) "
-                f"AND (sender=%(actor)s OR (status!='Draft' AND {member}))")
+                f"AND (%(oversight)s=1 OR sender=%(actor)s OR (status!='Draft' AND {member}))")
     execution = {c: task_kinds(actor, c) for c in companies if has_execution_grant(actor, c)}
     params['execution'] = tuple(execution) or ('',)
     for kind in ('Report', 'Review', 'Close'):
@@ -101,7 +103,7 @@ def page(companies, *, start, size, cursor=None, query="", view=None, filters=No
         visible_names = (f"(SELECT GROUP_CONCAT(COALESCE(u.full_name,'') ORDER BY r.idx SEPARATOR ' ') "
                          f"FROM {RECIPIENT} r LEFT JOIN `tabUser` u ON u.name=r.user "
                          f"WHERE r.parent=d.name AND r.parenttype='{COMMUNICATION}' "
-                         f"AND (d.sender=%(actor)s OR r.user=%(actor)s))")
+                         f"AND (%(oversight)s=1 OR d.sender=%(actor)s OR r.user=%(actor)s))")
         search = _normalized_search_sql(f"CONCAT_WS(' ',d.name,d.subject,{sender_name},{visible_names})")
         conditions.append(f"LOCATE(%(query)s,{search})>0")
     if directive_state:
@@ -110,7 +112,7 @@ def page(companies, *, start, size, cursor=None, query="", view=None, filters=No
             conditions.append("d.status=%(directive_state)s")
         else:
             conditions.append("d.status='Sent' AND " + _member(
-                "r.recipient_type='To' AND r.directive_state=%(directive_state)s AND (d.sender=%(actor)s OR r.user=%(actor)s)"))
+                "r.recipient_type='To' AND r.directive_state=%(directive_state)s AND (%(oversight)s=1 OR d.sender=%(actor)s OR r.user=%(actor)s)"))
     if filters.get("priority"):
         conditions.append("d.priority_rank=%(priority_filter)s")
     if filters.get("status"):

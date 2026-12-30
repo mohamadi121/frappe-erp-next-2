@@ -81,10 +81,17 @@ def revision(doc, name=None):
     return rev
 
 
-def allowed(schema, company):
+def allowed(schema, company, user=None):
     require_company(company)
-    department = frappe.db.get_value('Employee', {'user_id': frappe.session.user, 'company': company, 'status': 'Active'}, 'department')
-    return matches_access(schema, frappe.get_roles(), department)
+    from asoud_erp.services.system_admin import is_system_admin
+
+    # Site authority is independent of department/Employee membership. Posting,
+    # publication and workflow eligibility retain their separate native gates.
+    user = user or frappe.session.user
+    if is_system_admin(user):
+        return bool(frappe.has_permission('ASOUD Form', 'read', user=user))
+    department = frappe.db.get_value('Employee', {'user_id': user, 'company': company, 'status': 'Active'}, 'department')
+    return matches_access(schema, frappe.get_roles(user), department)
 
 
 def matches_access(schema, user_roles, department):
@@ -96,14 +103,14 @@ def matches_access(schema, user_roles, department):
     return {'all': True, 'roles': roles, 'departments': unit, 'and': roles and unit, 'or': roles or unit}.get(mode, False)
 
 
-def _native_create(target, company):
+def _native_create(target, company, user=None):
     if target not in NATIVE:
         return False
     from asoud_erp.services.office_permission_scope import has_grant, managed
 
-    user = frappe.session.user
+    user = user or frappe.session.user
     return (not managed(user) or has_grant(user, company, target, 'create')) and frappe.has_permission(
-        target, 'create', doc=frappe.get_doc({'doctype': target, 'company': company}))
+        target, 'create', doc=frappe.get_doc({'doctype': target, 'company': company}), user=user)
 
 
 def _special_documents(company):
@@ -139,15 +146,16 @@ def _special_documents(company):
     ]
 
 
-def _register_allowed(doc, schema, *, explain_unavailable=False, action='read'):
+def _register_allowed(doc, schema, *, explain_unavailable=False, action='read', user=None):
     from asoud_erp.services.action_permissions import form_allowed
 
-    if not form_allowed(doc, action):
+    user = user or frappe.session.user
+    if not form_allowed(doc, action, user=user):
         return False
-    if schema.get('kind') != doc.kind or not allowed(schema, doc.company):
+    if schema.get('kind') != doc.kind or not allowed(schema, doc.company, user=user):
         return False
     if doc.kind == 'Document':
-        return _native_create(schema.get('target'), doc.company)
+        return _native_create(schema.get('target'), doc.company, user=user)
     if doc.kind == 'Request' and schema.get('workflow') and schema.get('workflow_mode') not in {'Conditional', 'RecordOnly'}:
         from asoud_erp.api.v1.workflow_request import _may_submit
         from asoud_erp.services.workflow_submission_source import fixed_start_error
@@ -157,7 +165,7 @@ def _register_allowed(doc, schema, *, explain_unavailable=False, action='read'):
              'source_form', 'source_revision'], as_dict=True)
         if (not workflow or workflow.company != doc.company or workflow.target_doctype != 'ASOUD Workflow Request'
                 or fixed_start_error(workflow, doc)
-                or not (workflow.source_form or _may_submit(workflow.name, frappe.get_roles()))):
+                or not (workflow.source_form or _may_submit(workflow.name, frappe.get_roles(user)))):
             return False
         if workflow.status != 'Active' or workflow.readiness_status != 'Ready':
             if explain_unavailable and schema.get('workflow_mode') == 'Fixed':

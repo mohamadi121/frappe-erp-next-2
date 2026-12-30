@@ -6,8 +6,10 @@ from asoud_erp.services.directive_progress import average_progress, progress_for
 
 
 def progress(doc, user):
+    from asoud_erp.services.directive_access import oversight
+    observer = oversight(doc.company, user)
     active = [r for r in doc.recipients if r.recipient_type == 'To' and r.directive_state != 'Transferred']
-    visible = [r for r in doc.recipients if r.recipient_type == 'To' and (user == doc.sender or r.user == user)]
+    visible = [r for r in doc.recipients if r.recipient_type == 'To' and (user == doc.sender or observer or r.user == user)]
     rows = frappe.db.sql("""
         SELECT assigned_to, response_json, completed_on FROM (
             SELECT assigned_to, response_json, completed_on,
@@ -41,5 +43,5 @@ def progress(doc, user):
     activity = {row.user: {'started_at': start_times.get(row.user),
         'last_report_at': latest[row.user].completed_on if row.user in latest else None,
         'review_note': notes.get(row.user) or ''} for row in visible}
-    overall = average_progress(values.get(row.user) for row in active) if user == doc.sender else None
+    overall = average_progress(values.get(row.user) for row in active) if user == doc.sender or observer else None
     return values, overall, activity

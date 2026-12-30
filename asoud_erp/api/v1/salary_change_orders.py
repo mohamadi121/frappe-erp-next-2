@@ -62,7 +62,8 @@ def office_salary_permission_keys(company):
 def _can_apply(company):
     from asoud_erp.services.salary_setup_templates import permitted
 
-    return all(permitted(company, 'Salary Structure Assignment', action) for action in ('read', 'create', 'submit'))
+    return business.allowed(company, 'salary.orders.apply_financial') and all(
+        permitted(company, 'Salary Structure Assignment', action) for action in ('read', 'create', 'submit'))
 
 
 def _template_form_name(company: str) -> str | None:
@@ -812,6 +813,7 @@ def _apply_salary_change_order(name, operation_id):
         frappe.throw(_("حکم مورد نظر یافت نشد."), frappe.DoesNotExistError)
     entry = frappe.get_doc("ASOUD Form Entry", name)
     require_company(entry.company)
+    business.require(entry.company, 'salary.orders.apply_financial')
 
     from asoud_erp.services.personnel_compensation import _subject
     from asoud_erp.services.salary_setup_templates import require

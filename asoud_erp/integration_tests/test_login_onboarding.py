@@ -123,14 +123,14 @@ class LoginOnboardingBase(APITestCase):
                 frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 0}).insert()
         fresh_user(ADMIN, ["System Manager"])
         fresh_user(ADMIN2, ["System Manager"])
-        system_admin.bootstrap(ADMIN, "Explicit integration fixture")
-        system_admin.bootstrap(ADMIN2, "Explicit integration fixture")
         from frappe.permissions import add_user_permission
 
-        # A named System Manager is not a global office owner. These legacy
-        # administrative scenarios now declare their actual fixture office.
+        # Preserve existing personal restrictions before explicit site designation;
+        # designation suspends them reversibly rather than limiting the site owner.
         add_user_permission('Company', cls.company, ADMIN, ignore_permissions=True)
         add_user_permission('Company', cls.company, ADMIN2, ignore_permissions=True)
+        system_admin.bootstrap(ADMIN, "Explicit integration fixture")
+        system_admin.bootstrap(ADMIN2, "Explicit integration fixture")
         # ERPNext strips the Employee role from accounts without a personnel file, so the plain accounts
         # carry another desk role; the HR lead is a real employee of the office.
         fresh_user(HR_USER, ["HR Manager"])
@@ -412,7 +412,7 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         self.assertEqual(frappe.db.get_value("ASOUD Company Setup", company, "office_admin"), ADMIN)
         state = session.login_state()["data"]
         self.assertTrue(state["first_office_exists"])
-        self.assertEqual(state["next"]["route"], "complete-admin-profile")
+        self.assertEqual(state["next"]["route"], "home")
         self.assertIn(company, [o["id"] for o in state["offices"]])
         self.assertEqual(len(audit("office.create_first", result="success", target=company)), 1)
 
@@ -453,13 +453,13 @@ class TestLoginStateAndFirstRun(LoginOnboardingBase):
         first_office_setup.complete(company)
         self.assertEqual(session.login_state()["data"]["next"]["route"], "home")
 
-    def test_profile_precedes_office_and_setup(self):
+    def test_optional_admin_profile_does_not_block_office_and_setup(self):
         self.login(ADMIN)
-        self.assertEqual(session.login_state()["data"]["next"]["route"], "complete-admin-profile")
+        self.assertEqual(session.login_state()["data"]["next"]["route"], "create-first-office")
         company = onboarding.create_first_office(
             office_type="Legal", company_name="ASOUD Profile First LO " + frappe.generate_hash(length=5)
         )["data"]["office"]["company"]
-        self.assertEqual(session.login_state()["data"]["next"]["route"], "complete-admin-profile")
+        self.assertEqual(session.login_state()["data"]["next"]["route"], "home")
         onboarding.save_admin_profile(first_name="علی", last_name="رضایی", mobile="09123456789")
         self.assertEqual(session.login_state()["data"]["next"], {
             "route": "home", "office": company, "message": None})
@@ -666,14 +666,56 @@ class TestSystemAdminRules(LoginOnboardingBase):
             doc.save(ignore_permissions=True)
         doc = frappe.get_doc("User", ADMIN)
         doc.set("roles", [r for r in doc.roles if r.role != "System Manager"])
-        with self.assertRaises(frappe.PermissionError):
-            doc.save(ignore_permissions=True)
+        doc.save(ignore_permissions=True)
+        self.assertTrue(system_admin.is_system_admin(ADMIN))
+        self.assertIn('System Manager', frappe.get_roles(ADMIN))
         with self.assertRaises(frappe.PermissionError):
             frappe.delete_doc("User", ADMIN, ignore_permissions=True, force=True)
         frappe.db.set_value("User", ADMIN2, "enabled", 1)
         doc = frappe.get_doc("User", ADMIN)
         doc.enabled = 0
+        with self.assertRaises(frappe.PermissionError):
+            doc.save(ignore_permissions=True)
+        system_admin.set_designation(ADMIN, False, 'Explicit revocation before account deactivation')
+        doc = frappe.get_doc('User', ADMIN)
+        doc.enabled = 0
         doc.save(ignore_permissions=True)
+
+    def test_primary_owner_requires_explicit_transfer_and_rejects_stale_owner(self):
+        self.login('Administrator')
+        current = system_admin.primary_user()
+        first = system_admin.transfer_ownership(ADMIN, 'Explicit owner fixture', current)
+        self.assertEqual(first['primary_user'], ADMIN)
+        self.login(ADMIN)
+        with self.assertRaises(frappe.PermissionError):
+            system_admin.set_designation(ADMIN, False, 'Owner cannot be revoked')
+        doc = frappe.get_doc('User', ADMIN)
+        doc.enabled = 0
+        with self.assertRaises(frappe.PermissionError):
+            doc.save(ignore_permissions=True)
+        with self.assertRaises(frappe.TimestampMismatchError):
+            system_admin.transfer_ownership(ADMIN2, 'Stale ownership transfer', 'not-the-owner')
+        result = system_admin.transfer_ownership(ADMIN2, 'Explicit ownership transfer', ADMIN)
+        self.assertEqual(result['previous_owner'], ADMIN)
+        self.assertEqual(system_admin.primary_user(), ADMIN2)
+        self.assertTrue(audit('system_admin.ownership_transfer', target=ADMIN2))
+
+    def test_native_scope_snapshot_restores_restrictions_after_explicit_revoke(self):
+        from frappe.permissions import add_user_permission
+        from asoud_erp.services.site_operational_grants import ROLE
+        self.login('Administrator')
+        add_user_permission('Company', self.company, PLAIN, ignore_permissions=True)
+        system_admin.set_designation(PLAIN, True, 'Grant isolated full site authority')
+        self.assertTrue(system_admin.is_system_admin(PLAIN))
+        self.assertIn(ROLE, frappe.get_roles(PLAIN))
+        self.assertFalse(frappe.db.exists('User Permission', {'user': PLAIN}))
+        with self.assertRaises(frappe.PermissionError):
+            add_user_permission('Company', self.company, PLAIN, ignore_permissions=True)
+        system_admin.set_designation(PLAIN, False, 'Revoke isolated authority and restore prior scope')
+        self.assertFalse(system_admin.is_system_admin(PLAIN))
+        self.assertNotIn(ROLE, frappe.get_roles(PLAIN))
+        self.assertNotIn('System Manager', frappe.get_roles(PLAIN))
+        self.assertTrue(frappe.db.exists('User Permission', {'user': PLAIN, 'allow': 'Company', 'for_value': self.company}))
 
     def test_role_changes_are_audited_with_actor(self):
         self.login(ADMIN)

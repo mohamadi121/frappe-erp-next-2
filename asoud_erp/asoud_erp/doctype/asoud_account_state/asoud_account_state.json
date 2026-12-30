@@ -13,7 +13,9 @@
     "mobile_verified",
     "email_verified",
     "activation_pending",
-    "site_admin_designated"
+    "site_admin_designated",
+    "site_admin_primary",
+    "site_admin_native_snapshot"
   ],
   "fields": [
     {
@@ -72,6 +74,25 @@
       "label": "Designated Site Administrator",
       "fieldtype": "Check",
       "default": "0",
+      "read_only": 1,
+      "hidden": 1,
+      "permlevel": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "site_admin_primary",
+      "label": "Primary Site Administrator",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "hidden": 1,
+      "permlevel": 1,
+      "no_copy": 1,
+      "default": "0"
+    },
+    {
+      "fieldname": "site_admin_native_snapshot",
+      "label": "Site Administrator Native Permission Snapshot",
+      "fieldtype": "Long Text",
       "read_only": 1,
       "hidden": 1,
       "permlevel": 1,

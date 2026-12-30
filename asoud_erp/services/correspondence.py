@@ -54,6 +54,9 @@ def listing(company, box='inbox', search='', start=0):
         'drafts': f"{table}.sender=%(user)s AND {table}.status='Draft'",
         'archive': f"{table}.status='Archived'",
     }
+    from asoud_erp.services.system_admin import is_system_admin
+    if is_system_admin(user):
+        clauses.update(inbox=f"{table}.status='Sent'", sent=f"{table}.status IN ('Sent','Closed')", drafts=f"{table}.status='Draft'")
     where = f"({clause}) AND ({clauses[box]}) AND LOCATE(%(search)s,{table}.subject)>0"
     values = dict(user=user, doctype=DOCTYPE, search=search, start=start, size=PAGE)
     total = frappe.db.sql(f'SELECT COUNT(*) FROM {table} WHERE {where}', values)[0][0]

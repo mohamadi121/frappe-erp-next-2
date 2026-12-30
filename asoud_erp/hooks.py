@@ -8,6 +8,14 @@ app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
 doc_events = {
+    "User Permission": {"validate": "asoud_erp.services.site_operational_grants.guard_user_permission",
+                        "on_trash": "asoud_erp.services.site_operational_grants.guard_user_permission"},
+    "Role": {"validate": "asoud_erp.services.site_operational_grants.guard_native_role",
+             "on_trash": "asoud_erp.services.site_operational_grants.guard_native_role",
+             "before_rename": "asoud_erp.services.site_operational_grants.guard_native_role"},
+    "Custom DocPerm": {"validate": "asoud_erp.services.site_operational_grants.guard_native_role",
+                       "on_trash": "asoud_erp.services.site_operational_grants.guard_native_role",
+                       "before_rename": "asoud_erp.services.site_operational_grants.guard_native_role"},
     "Contact": {"before_validate": "asoud_erp.services.party_related.guard_primary"},
     "Address": {"before_validate": "asoud_erp.services.party_related.guard_primary"},
     "Event": {"validate": "asoud_erp.services.calendar_access.guard_event",
@@ -33,7 +41,8 @@ doc_events = {
         "before_cancel": "asoud_erp.services.office_permission_scope.guard_write",
     },
     "Branch": {"validate": "asoud_erp.services.office_structure.validate_branch"},
-    "Employee": {"validate": ["asoud_erp.services.office_structure.validate_employee_branch",
+    "Employee": {"validate": ["asoud_erp.services.site_operational_grants.prevent_auto_user_restriction",
+                              "asoud_erp.services.office_structure.validate_employee_branch",
                               "asoud_erp.services.person_policy.check_employee_number",
                               "asoud_erp.services.personnel_employee.validate_employee_profile",
                               "asoud_erp.services.personnel_insurer_scope.validate_employee_insurers"],
@@ -170,6 +179,12 @@ override_doctype_class = {
     "Report": "asoud_erp.services.native_bank_reports.ASOUDPayrollBankReport",
 }
 override_whitelisted_methods = {
+    "frappe.core.page.permission_manager.permission_manager.add": "asoud_erp.api.v1.access_profiles.native_permission_add",
+    "frappe.core.page.permission_manager.permission_manager.update": "asoud_erp.api.v1.access_profiles.native_permission_update",
+    "frappe.core.page.permission_manager.permission_manager.remove": "asoud_erp.api.v1.access_profiles.native_permission_remove",
+    "frappe.core.page.permission_manager.permission_manager.reset": "asoud_erp.api.v1.access_profiles.native_permission_reset",
+    "frappe.core.doctype.user_permission.user_permission.clear_user_permissions": "asoud_erp.api.v1.access_profiles.native_clear_user_permissions",
+    "frappe.core.doctype.user_permission.user_permission.add_user_permissions": "asoud_erp.api.v1.access_profiles.native_add_user_permissions",
     "frappe.client.get": "asoud_erp.services.native_bank_access.get_document",
     "frappe.desk.form.load.getdoc": "asoud_erp.services.desk_attachment_access.getdoc",
     "frappe.desk.form.load.get_docinfo": "asoud_erp.services.desk_attachment_access.get_docinfo",

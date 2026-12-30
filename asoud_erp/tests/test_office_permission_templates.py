@@ -30,3 +30,19 @@ def test_suggested_accounting_access_never_invents_missing_native_rights():
     assert suggested_actions('ACCOUNTANT', {'Account': ['read', 'create']}, groups) == ['accounting.chart.read']
     groups[0]['permissions'][0]['editable'] = False
     assert suggested_actions('FINANCE_MANAGER', {'Account': ['read', 'create']}, groups) == []
+
+
+def test_expected_admin_rights_keep_advanced_and_field_levels_without_activating_dormant_rows():
+    from asoud_erp.services.office_permission_templates import administrator_matrix, effective_actions
+
+    catalog = [dict(doctype='Journal Entry', actions=['read', 'create'], advanced_actions=['submit', 'cancel'],
+        details=[dict(level=1, actions=['read', 'write'])]),
+        dict(doctype='Dormant', actions=['read'], advanced_actions=['submit'], inactive=True)]
+    groups = [dict(permissions=[dict(action_keys=['post'], operational=True,
+        requires_grants={'Journal Entry': ['read', 'submit']})])]
+    desired, selected = administrator_matrix(catalog, groups)
+    assert desired['Journal Entry'] == ['cancel', 'create', 'read', 'submit']
+    assert desired['Journal Entry::1'] == ['read', 'write']
+    assert 'Dormant' not in desired
+    assert effective_actions(groups, {'Journal Entry': ['read']}, selected) == []
+    assert effective_actions(groups, desired, selected) == ['post']

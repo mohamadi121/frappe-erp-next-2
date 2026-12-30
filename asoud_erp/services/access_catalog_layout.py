@@ -44,9 +44,10 @@ def _visible(state, catalog):
 
 
 def read(catalog):
+    from asoud_erp.services.system_admin import is_system_admin
     state, version = _state()
     return {'modules': _visible(state, catalog), 'version': _version(version, catalog),
-            'editable': frappe.session.user == 'Administrator'}
+            'editable': is_system_admin()}
 
 
 def _checked_tree(tree, native, previous):
@@ -84,8 +85,8 @@ def save(company, tree, version):
     from asoud_erp.services import office_permission_profiles, security_audit
 
     office_permission_profiles.gate(company)
-    if frappe.session.user != 'Administrator':
-        frappe.throw('فقط مدیر اصلی سیستم می‌تواند کاتالوگ مشترک را تغییر دهد.', frappe.PermissionError)
+    from asoud_erp.services.business_permissions import require_site
+    require_site(company, 'admin.actions')
     if not frappe.get_meta(SETTINGS).has_field(FIELD):
         frappe.throw('نسخه تنظیمات سرور هنوز به‌روزرسانی نشده است.')
     if len(json.dumps(tree, ensure_ascii=False)) > 500_000:

@@ -46,12 +46,16 @@ def require(company, action, user=None):
 
 
 def readable(doc, user=None, content=True):
-    return bool(formal(doc) and allowed(doc.company, 'registration.read', user)
+    visible = bool(formal(doc) and allowed(doc.company, 'registration.read', user)
         and (not content or allowed(doc.company, 'correspondence.read', user))
         and (allowed(doc.company, 'correspondence.confidential.read', user) or (
             not doc.confidential and (not doc.get('reply_to') or not frappe.db.exists(COMMUNICATION, {
                 'name': doc.reply_to, 'company': doc.company, 'letter_direction': 'Incoming', 'confidential': 1,
             })))))
+    if visible and content and doc.confidential:
+        from asoud_erp.services.security_audit import admin_read
+        admin_read(COMMUNICATION, doc.name, company=doc.company, user=user)
+    return visible
 
 
 def member(company, secretariat, user=None):
@@ -110,6 +114,9 @@ def query(user=None, content=True, *, table=TABLE):
     if not company or not allowed(company, 'registration.read', user) or (
             content and not allowed(company, 'correspondence.read', user)):
         return '1=0'
+    from asoud_erp.services.security_audit import admin_read
+    if content:
+        admin_read(COMMUNICATION, company=company, user=user)
     confidential = ''
     if not allowed(company, 'correspondence.confidential.read', user):
         # A reply identifies its original letter, including through native document reads.
@@ -196,6 +203,12 @@ def file_access(file, source, user):
 
 
 def file_visible(file, user):
+    if is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        company = office(user, confidential=True)
+        if company and has_grant(user, company, 'File', 'read'):
+            from asoud_erp.services.security_audit import admin_read
+            admin_read('File', file.name, company=company, user=user, category='corporate_attachment')
+            return True
     return (
         file.owner == user or bool(frappe.db.exists('DocShare', {
             'share_doctype': 'File', 'share_name': file.name, 'user': user, 'read': 1, 'everyone': 0})))

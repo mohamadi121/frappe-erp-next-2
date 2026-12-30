@@ -5,7 +5,7 @@ import frappe
 from asoud_erp.services import account_state, office_access, post_login
 from asoud_erp.services.delegation import DELEGATE_ROLE, OFFICE_CREATOR_ROLE
 from asoud_erp.services.request_access import company_access
-from asoud_erp.services.system_admin import is_system_admin, roles_of
+from asoud_erp.services.system_admin import is_system_admin, roles_of, primary_user
 
 
 def saved_offices() -> list[dict]:
@@ -70,9 +70,10 @@ def build(user: str | None = None) -> dict:
     complete = admin_profile_complete(user) if admin else True
     nxt = post_login.resolve_next_route(
         active=active, must_change_password=must_change or expired, is_system_admin=admin,
-        first_office_exists=exists, admin_profile_complete=complete,
+        first_office_exists=exists, admin_profile_complete=True,
         office_ids=office_ids, selected_office=selected)
     held = set(roles)
+    owner = primary_user()
     return {
         "user": {"id": user, "full_name": (row and row.full_name) or "", "first_name": (row and row.first_name) or "",
                  "last_name": (row and row.last_name) or "", "mobile": (row and row.mobile_no) or "",
@@ -81,6 +82,8 @@ def build(user: str | None = None) -> dict:
                     "temporary_password_expired": expired},
         "roles": roles,
         "is_system_admin": admin,
+        "is_primary_system_admin": admin and user == owner,
+        "system_owner_configured": bool(owner),
         "role_title": "مدیر کل سیستم" if admin else "",
         "scope": "global" if admin else "office",
         "capabilities": {

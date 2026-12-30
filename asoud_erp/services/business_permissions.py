@@ -73,26 +73,54 @@ ACTIONS = (
         {**PERSON, 'Salary Structure Assignment': READ}),
     ('salary.orders.review', 'احکام حقوق و مزایا', 'بررسی و تصمیم‌گیری درباره حکم مجاز', HR, (),
         {**PERSON, 'Salary Structure Assignment': READ}),
+    ('salary.orders.apply_financial', 'احکام حقوق و مزایا', 'ثبت قطعی حکم تأییدشده در حقوق و مزایا', HR, (),
+        {**PERSON, 'Salary Structure Assignment': ['read', 'create', 'write', 'submit'],
+         'Salary Structure': ['read', 'submit']}),
 )
 BY_KEY = {row[0]: row for row in ACTIONS}
 KEYS = frozenset(BY_KEY)
 
 
-def site_groups():
-    # Informational only: these keys never enter the assignment allowlist.
-    labels = {
-        'office.create': 'راه‌اندازی دفتر و انتخاب دفاتر سایت',
-        'setup.structure': 'تنظیم ساختار دفتر و شعبه',
-        'setup.accounting': 'تنظیمات مالی و سال مالی',
-        'setup.first_hr': 'تعیین مسئول اولیه منابع انسانی',
-        'admin.accounts': 'اتصال و مدیریت حساب‌های مجاز سایت',
-        'admin.actions': 'تخصیص مجوزهای تخصصی و بررسی دسترسی‌های قدیمی',
-    }
+SITE_ACTIONS = {
+    'office.create': ('راه‌اندازی دفتر و انتخاب دفاتر سایت', {'Company': ['read', 'create']}, 'setup.save_office'),
+    'setup.structure': ('تنظیم ساختار دفتر و شعبه', {'Company': ['read', 'write'], 'Department': ['read', 'create', 'write'], 'Branch': ['read', 'create', 'write']}, 'setup.create_branch / setup.save_person_code_policy / setup.save_office'),
+    'setup.accounting': ('تنظیمات مالی و سال مالی', {'Company': ['read', 'write'], 'Account': ['read', 'create', 'write'], 'Fiscal Year': ['read', 'create', 'write']}, 'setup.update_company_settings / setup.create_fiscal_year / setup.update_account_code_settings'),
+    'setup.first_hr': ('تعیین مسئول اولیه منابع انسانی', {'User': ['read', 'write'], 'Employee': ['read']}, 'first_office_setup.create_hr_lead / first_office_setup.complete'),
+    'admin.accounts': ('اتصال و مدیریت حساب‌های مجاز سایت', {'User': ['read', 'create', 'write']}, 'access_profiles.create_account'),
+    'admin.actions': ('تخصیص مجوزهای تخصصی و کاتالوگ مشترک', {'User': ['read', 'write']}, 'access_profiles.save_account_access'),
+}
+
+
+def site_allowed(company, key, user=None):
+    """The real site authority gate; these rights are never ordinary profile grants."""
+    import frappe
+    from asoud_erp.services.system_admin import is_system_admin
+    from asoud_erp.services.request_access import company_access
+    from asoud_erp.services.office_permission_scope import has_grant
+
+    user = user or frappe.session.user
+    if key not in SITE_ACTIONS or not is_system_admin(user) or getattr(frappe.local, 'asoud_personnel_representation', None):
+        return False
+    if company and not company_access(company, user):
+        return False
+    return all(frappe.db.exists('DocType', doctype) and all(
+        frappe.has_permission(doctype, action, user=user) and (not company or has_grant(user, company, doctype, action))
+        for action in rights) for doctype, rights in SITE_ACTIONS[key][1].items())
+
+
+def require_site(company, key):
+    import frappe
+    if not site_allowed(company, key):
+        frappe.throw('اختیار مدیریتی معتبر و مجوز بومی لازم برای این عملیات برقرار نیست.', frappe.PermissionError)
+
+
+def site_groups(company=None, user=None):
     return [dict(key='site.operations', title='اختیارات مدیر کل سایت', site_only=True,
-        group='management', scope='site', status='محافظت‌شده', items=list(labels.values()),
-        permissions=[dict(title=title, action_keys=[key], grantable=False, editable=False, revocable=False,
-            operational=True, state='operational', status='فقط از راه تعیین رسمی مدیر سایت')
-            for key, title in labels.items()])]
+        group='management', scope='site', status='محافظت‌شده', items=[value[0] for value in SITE_ACTIONS.values()],
+        permissions=[dict(title=value[0], action_keys=[key], requires_grants=value[1], gate=value[2],
+            grantable=False, editable=False, revocable=False, operational=True, state='operational',
+            effective=site_allowed(company, key, user=user), status='تابع تعیین معتبر مدیر و مجوزهای واقعی بومی')
+            for key, value in SITE_ACTIONS.items()])]
 
 
 def inactive_modules():
@@ -166,9 +194,10 @@ def _allows(context, key, legacy_roles=None):
     if not context or key not in BY_KEY:
         return False
     mode, rights, source = context
-    if mode == 'site':
-        return True
     _, _, _, roles, required, grants = BY_KEY[key]
+    if mode == 'site':
+        return all(frappe.db.exists('DocType', dt) and all(frappe.has_permission(dt, action)
+            for action in actions) for dt, actions in grants.items())
     if mode == 'role':
         if key == 'calendar.holidays':
             from asoud_erp.services.office_permission_scope import has_grant
@@ -190,7 +219,8 @@ def allowed(company, key, legacy_roles=None):
 
         from asoud_erp.services.system_admin import is_system_admin
 
-        return is_system_admin() and not getattr(getattr(frappe, 'local', None), 'asoud_personnel_representation', None)
+        return (is_system_admin() and not getattr(getattr(frappe, 'local', None), 'asoud_personnel_representation', None)
+                and _allows(('site', set(), None), key))
     return _allows(_context(company), key, legacy_roles)
 
 

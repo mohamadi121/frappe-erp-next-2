@@ -85,3 +85,12 @@ def test_salary_assignment_scope_and_global_component_read_only():
 
 def test_ledger_catalog_does_not_offer_mutations():
     assert levels_for('GL Entry') == {'simple': ['read'], 'medium': ['read'], 'advanced': ['read', 'report']}
+
+
+def test_site_catalog_discovers_existing_shared_services_without_office_grants():
+    ordinary = {row['doctype'] for row in catalog_rows(lambda dt: True, lambda dt: False)}
+    site = {row['doctype'] for row in catalog_rows(lambda dt: True, lambda dt: False, site=True)}
+    assert {'Company', 'Fiscal Year', 'File', 'Event', 'Project', 'ASOUD Form'} <= site
+    assert not {'Company', 'Fiscal Year', 'File', 'Event', 'Project', 'ASOUD Form'} & ordinary
+    missing = {row['doctype'] for row in catalog_rows(lambda dt: dt != 'Project', lambda dt: False, site=True)}
+    assert 'Project' not in missing

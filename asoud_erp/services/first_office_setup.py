@@ -109,6 +109,9 @@ def _setup(company, *, lock=False):
     if not is_system_admin():
         frappe.throw("این مرحله فقط برای مدیر سیستم مجاز است.", frappe.PermissionError)
     require_company(company)
+    from asoud_erp.services.business_permissions import require_site
+
+    require_site(company, 'setup.first_hr')
     if company != frappe.db.get_single_value("ASOUD Settings", "first_office_company"):
         frappe.throw("این مسیر فقط برای راه‌اندازی اولین دفتر است.", frappe.PermissionError)
     if lock:

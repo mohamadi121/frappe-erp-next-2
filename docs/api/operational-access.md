@@ -77,8 +77,8 @@ does not select or mutate an actual production account during development.
 
 The existing protected `admin_profile` becomes account-specific effective data,
 not an assumed matrix. Additive fields include `user`, `effective_grants`,
-`effective_actions`, `permission_gaps`, `action_gaps`, `access_consistent` and
-`all_offices`. Native supported document actions, advanced actions, field levels,
+`effective_actions`, `permission_gaps`, `action_gaps` and `access_consistent`.
+The directory response supplies `all_offices` and a separate `admin_catalog`. Native supported document actions, advanced actions, field levels,
 shared documents and published form actions are measured against the designated
 account. Only actually available powers are selected; the view remains locked.
 Native-role reconciliation repairs missing supported rights without granting any
@@ -103,3 +103,59 @@ are synchronized in the addon; no core edit, general bypass or identity spoofing
 All verification for this correction is static. Tests, build, analyzer, lint and
 CI are not run; CI configuration remains unchanged. Deploy backend/migrations and
 explicitly establish the primary owner before deploying the matching client.
+
+
+### Implementation and rollout (2026-12-30)
+
+- Identity: `is_system_admin` requires an enabled internal designated User;
+  System Manager alone and first login never elect an administrator. Login no
+  longer treats a personal Party Profile as a prerequisite for site authority.
+- Ownership: `access_profiles.get_system_administration`, `set_system_admin` and
+  `transfer_system_owner` use the existing management surface. Transfer accepts
+  `expected_owner`, validates the active target and records the reason atomically.
+  The stable role/account lock protects concurrent transfers and last-admin changes.
+- Native rights: the reserved operational role is an exact projection of the
+  supported central catalog, including advanced and field-level rights. Management
+  repair (`sync_system_admin_permissions`) and migration reconcile drift. Native
+  User Permissions are preserved in protected Account State provenance, suspended
+  through native controllers and restored on revocation. A missing referenced
+  record or changed restore scope aborts revocation instead of guessing.
+- Native entry points: protected Role/Custom DocPerm/User Permission document hooks
+  and narrow permission-manager RPC overrides protect the reserved projection.
+  Ordinary targets still delegate to the original Frappe handlers. No session
+  impersonation, core edits or global permission bypass was added.
+- Effective presentation: `get_account(company, user=...)` identifies the actual
+  designated account, even without Employee. Ordinary account/profile flows keep
+  their existing parameters. Protected templates cannot be copied, assigned,
+  imported or edited. Published form actions use actual schema/native/workflow
+  eligibility; unavailable actions remain unselected with gaps, not fake grants.
+- Site actions: the six site keys are emitted from their actual native gates in
+  `auth.current_user` and are enforced in setup/account-management services.
+  Salary financial application uses the existing business action contract and
+  retains final-approval, assignment, native submit and idempotency checks.
+- Confidential oversight: request/form/directive/correspondence/file and personnel
+  reads use existing services and scope rules. Sensitive access records only
+  identifiers/category in append-only audit. Successful GET audits use the native
+  Frappe transaction commit flag; no midway commit is introduced. Native workflow
+  execution writes are denied; validated engine services retain their action rules.
+- Office/session behavior: directory enumerates all offices; selecting one reloads
+  its catalog and forms. Responses from a previous user/office/permission generation
+  are rejected; protected routes discard displayed content when authority changes.
+
+Deploy the backend and run the site's normal `bench --site <site> migrate` before
+updating the client. The additive `v0_22.site_admin_ownership` patch adds protected
+owner/provenance fields and reconciles **already designated** accounts. It does
+not choose a primary owner. An authorized site operator must explicitly designate
+an eligible named account if needed, then select that designated account as the
+primary owner through the existing management panel, supplying a reason. No live
+account was designated or ownership transferred during this source-only work.
+
+Dormant modules/stages remain inactive; workflow eligibility, record ownership for
+mutations, no-self-approval, submitted financial lifecycle and immutable histories
+remain authoritative. A native role does not grant these business exceptions.
+The protected projection can honestly show unavailable form/workflow actions when
+its prerequisites are not ready. Existing plain users receive no new assignment.
+
+Validation here consists of source/diff review, Python AST/JSON parsing, generated
+API manifest and graph refresh. No tests, builds, analyzer, lint, migration or CI
+run was performed; deployment and device/runtime results are not certified.

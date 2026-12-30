@@ -333,6 +333,11 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
         return None
     if (company or doc.doctype in PERSONNEL_SCOPE) and not company_access(company, user):
         return _scope_denied(doc.doctype)
+    if action in {'read', 'select', 'print', 'export', 'report'} and company and has_grant(user, company, doc.doctype, 'read'):
+        from asoud_erp.services.security_audit import sensitive_document_read
+
+        if user == frappe.session.user:
+            sensitive_document_read(doc)
     if not managed(user) or not company:
         return None
     if action == 'delete' and doc.doctype in PROTECTED_HR_DOCTYPES:
@@ -406,6 +411,11 @@ def query(user=None, doctype=None):
         if doctype in PERSONNEL_SCOPE | PAYMENT_SCOPE:
             _deny_shared_protected_list(doctype, user, '1=1')
         return '1=0'
+    if doctype in PERSONNEL_SCOPE | PAYMENT_SCOPE | {'Salary Slip', 'Salary Structure Assignment'}:
+        from asoud_erp.services.security_audit import admin_read
+
+        if all(has_grant(user, company, doctype, 'read') for company in companies):
+            admin_read(doctype, user=user, category='personnel_or_financial')
     if linked_employee and not meta.has_field('company'):
         clauses = [f"(`company`={frappe.db.escape(c)}" + (
             ')' if not managed(user) or has_grant(user, c, doctype, 'read')

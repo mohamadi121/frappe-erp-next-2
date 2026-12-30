@@ -96,6 +96,24 @@ MODULES: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
+# Additional records already used by the public product services. These are
+# site-manager native rights, not safe office-template grants for shared data.
+SITE_MODULES = {
+    'دفاتر و تنظیمات پایه': (('Company', 'دفاتر و شرکت‌ها'), ('Fiscal Year', 'سال مالی'),
+        ('Cost Center', 'مراکز هزینه'), ('Currency', 'ارزها')),
+    'خزانه‌داری و بانک': (('Bank', 'بانک‌ها'), ('Bank Account', 'حساب‌های بانکی'),
+        ('Bank Transaction', 'تراکنش بانکی'), ('Mode of Payment', 'روش‌های دریافت و پرداخت')),
+    'اشخاص و شرکت‌ها': (('Customer Group', 'گروه مشتریان'), ('Supplier Group', 'گروه تأمین‌کنندگان'),
+        ('Territory', 'مناطق طرف‌حساب'), ('ASOUD Floating Detail', 'تفصیلی شناور'), ('ASOUD Detail Group', 'گروه تفصیلی')),
+    'فرم‌ها و اسناد': (('ASOUD Form', 'فرم‌ها و قالب اسناد'), ('ASOUD Form Entry', 'فرم‌ها و اسناد ثبت‌شده')),
+    'گردش کار و کارتابل': (('ASOUD Workflow Request', 'درخواست‌ها'), ('ASOUD Workflow Instance', 'گردش‌های در حال اجرا'),
+        ('ASOUD Workflow Task', 'وظایف کارتابل')),
+    'پروژه‌ها و وظایف': (('Project', 'پروژه‌ها'), ('Task', 'وظایف'), ('ToDo', 'ارجاع کار'), ('Timesheet', 'زمان‌کار پروژه')),
+    'تقویم و فایل‌ها': (('Event', 'رویدادها و جلسات'), ('File', 'فایل‌ها و پیوست‌ها')),
+    'پشتیبانی': (('Issue', 'درخواست پشتیبانی'), ('Asset', 'دارایی‌ها')),
+}
+
+
 def levels_for(doctype: str, is_submittable: bool = False) -> dict[str, list[str]]:
     """The actions each level offers for one document type."""
     if doctype == 'GL Entry':
@@ -121,10 +139,14 @@ def validate_grant(values, allowed: set[str]) -> str | None:
     return None
 
 
-def catalog_rows(exists, submittable) -> list[dict]:
+def catalog_rows(exists, submittable, *, site=False) -> list[dict]:
     """Rows of the matrix; ``exists(doctype)``/``submittable(doctype)`` come from the site."""
     rows = []
-    for module, items in MODULES.items():
+    modules = {key: list(value) for key, value in MODULES.items()}
+    if site:
+        for module, items in SITE_MODULES.items():
+            modules.setdefault(module, []).extend(items)
+    for module, items in modules.items():
         for doctype, title in items:
             if not exists(doctype):
                 continue

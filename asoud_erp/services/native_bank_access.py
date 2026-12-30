@@ -160,7 +160,11 @@ def get_document(doctype, name=None, filters=None, parent=None):
 
     if not name and filters:
         require_bank_filter_permissions(doctype, frappe.session.user, filters)
-    return get(doctype, name=name, filters=filters, parent=parent)
+    result = get(doctype, name=name, filters=filters, parent=parent)
+    from asoud_erp.services.security_audit import sensitive_document_read
+
+    sensitive_document_read(result)
+    return result
 
 
 @frappe.whitelist()
@@ -176,6 +180,9 @@ def get_bank_account_details(bank_account):
         # Native handler reads columns straight from the DB, so honor the field boundary here.
         if not account.get("bank_account_no"):
             return {"account": account.account, "bank": account.bank, "bank_account_no": None}
+    from asoud_erp.services.security_audit import sensitive_document_read
+
+    sensitive_document_read(account)
     return native_details(bank_account)
 
 
@@ -229,6 +236,10 @@ def redact_bank_print(doc, method=None, *args, **kwargs):
             df = doc.meta.get_field(field)
             if df and not doc.has_permlevel_access_to(field, df):
                 doc.set(field, None)
+    from asoud_erp.services.security_audit import sensitive_document_read
+
+    sensitive_document_read(doc)
+
 
 
 def redact_versions(docinfo):

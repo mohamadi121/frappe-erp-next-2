@@ -31,6 +31,14 @@ def _admin_in_company(user, company):
     return is_system_admin(user) and company_access(company, user)
 
 
+def oversight(company, user=None):
+    """Corporate read oversight only; this never assigns or approves a task."""
+    from asoud_erp.services.office_permission_scope import has_grant
+    user = user or frappe.session.user
+    return (not getattr(frappe.local, 'asoud_personnel_representation', None)
+            and _admin_in_company(user, company) and has_grant(user, company, COMMUNICATION, 'read'))
+
+
 def has_execution_grant(user, company):
     """Assignments require both native read and write in the source office."""
     from asoud_erp.services.office_permission_scope import has_grant
@@ -61,8 +69,7 @@ def action_task_allowed(status, sender, members, task, user):
 
 
 def can_read(doc, user=None):
-    """Sender or recipient with an active personnel file in the company; a system administrator
-    needs no personnel file (still only for directives they sent or received)."""
+    """Participant reading, or audited site oversight with actual native read rights."""
     user = user or frappe.session.user
     from asoud_erp.services.form_execution.exit import ended_employees
     from asoud_erp.services.office_permission_scope import has_grant
@@ -71,6 +78,11 @@ def can_read(doc, user=None):
     if (not active_user(user) or not company_access(doc.company, user)
             or not has_grant(user, doc.company, COMMUNICATION, 'read')):
         return False
+    if oversight(doc.company, user):
+        if doc.confidential:
+            from asoud_erp.services.security_audit import admin_read
+            admin_read(COMMUNICATION, doc.name, company=doc.company, user=user)
+        return True
     employees = set(frappe.get_all('Employee', filters={
         'user_id': user, 'company': doc.company, 'status': 'Active'}, pluck='name'))
     if not (employees - ended_employees(doc.company, employees) or _admin_in_company(user, doc.company)):
@@ -101,7 +113,7 @@ def communication_permission(doc, user=None, permission_type=None):
     # The native document serializes the whole recipient child table and
     # primary_executor. Recipients must use the dedicated projected API.
     if (permission_type not in (None, "read", "select") or not can_read(doc, user)
-            or doc.sender != (user or frappe.session.user)):
+            or (doc.sender != (user or frappe.session.user) and not oversight(doc.company, user))):
         frappe.throw('اجازه دسترسی به این دستور را ندارید.', frappe.PermissionError)
     return True
 
@@ -131,6 +143,8 @@ def workflow_permission(doc, user=None, permission_type=None):
     user = user or frappe.session.user
     if permission_type not in (None, "read", "select") or not can_read(directive, user):
         return False
+    if oversight(directive.company, user):
+        return True
     if doc.doctype == "ASOUD Workflow Task":
         return user in (directive.sender, doc.assigned_to)
     if doc.doctype == "ASOUD Workflow Activity":
@@ -149,6 +163,9 @@ def file_permission(doc, user=None, permission_type=None):
 
     if not company_access(directive.company, user) or not selected_file_office(directive.company, user):
         return False
+    if oversight(directive.company, user) and doc.attached_to_field not in ('directive_pending', 'directive_retired'):
+        from asoud_erp.services.security_audit import admin_read
+        admin_read('File', doc.name, company=directive.company, user=user, category='corporate_attachment')
     if doc.attached_to_doctype == "ASOUD Workflow Task":
         return workflow_permission(frappe.get_doc(doc.attached_to_doctype, doc.attached_to_name), user, "read")
     if doc.attached_to_field == "directive":
@@ -223,6 +240,10 @@ def communication_query(user=None, *, enforce_share=True):
                 and (is_system_admin(raw_user) or employees - ended_employees(company, employees))):
             visible.append(frappe.db.escape(company))
     employee_clause = f"{table}.company IN ({','.join(visible) or 'NULL'})"
+    if is_system_admin(raw_user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        from asoud_erp.services.security_audit import admin_read
+        admin_read(COMMUNICATION, user=raw_user, category='corporate_directives')
+        return f"({query(raw_user)} OR ({letter_query(raw_user)}) OR ({table}.communication_type='Directive' AND {employee_clause}))"
     clause = (f"({query(raw_user)} OR ({letter_query(raw_user)}) OR ({table}.communication_type='Directive' AND "
         f"EXISTS (SELECT 1 FROM `tabUser` du WHERE du.name={user} AND du.enabled=1) AND "
         f"{employee_clause} AND "
@@ -239,6 +260,9 @@ def raw_communication_query(user=None):
     """Native list/export must not expose recipient rows or the primary executor."""
     actor = user or frappe.session.user
     table = "`tabASOUD Internal Communication`"
+    from asoud_erp.services.system_admin import is_system_admin
+    if is_system_admin(actor) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        return communication_query(actor)
     issuer_only = f"({table}.communication_type!='Directive' OR {table}.sender={frappe.db.escape(actor)})"
     from asoud_erp.services.request_access import _deny_shared_protected_list
 
@@ -263,6 +287,9 @@ def recipient_query(user=None):
     table = '`tabASOUD Communication Recipient`'
     parent = '`tabASOUD Internal Communication`'
     allowed = communication_query(actor, enforce_share=False)
+    from asoud_erp.services.system_admin import is_system_admin
+    if is_system_admin(actor) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        return f"({table}.parenttype!='{COMMUNICATION}' OR {table}.parent IN (SELECT name FROM {parent} WHERE {allowed}))"
     denied = (f"{table}.parenttype='{COMMUNICATION}' AND {table}.parent IN "
               f"(SELECT name FROM {parent} WHERE communication_type='Directive' AND "
               f"(sender!={frappe.db.escape(actor)} OR NOT ({allowed})))")
@@ -279,7 +306,13 @@ def instance_clause(user=None):
 
 
 def task_clause(user=None):
-    user = frappe.db.escape(user or frappe.session.user)
+    from asoud_erp.services.system_admin import is_system_admin
+    actor = user or frappe.session.user
+    if is_system_admin(actor) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        return ("(COALESCE(`tabASOUD Workflow Task`.directive_kind,'')='' OR `tabASOUD Workflow Task`.workflow_instance IN "
+                "(SELECT workflow_instance FROM `tabASOUD Internal Communication` WHERE communication_type='Directive' AND "
+                + communication_query(actor) + "))")
+    user = frappe.db.escape(actor)
     return ("(COALESCE(`tabASOUD Workflow Task`.directive_kind,'')='' OR "
         f"`tabASOUD Workflow Task`.assigned_to={user} OR `tabASOUD Workflow Task`.workflow_instance IN "
         "(SELECT workflow_instance FROM `tabASOUD Internal Communication` WHERE communication_type='Directive' "

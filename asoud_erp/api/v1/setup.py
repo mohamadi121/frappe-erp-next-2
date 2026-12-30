@@ -23,6 +23,14 @@ from asoud_erp.services.setup_service import (
 )
 
 
+def _require_site_action(company, action):
+    from asoud_erp.services.system_admin import is_system_admin
+    from asoud_erp.services.business_permissions import require_site
+
+    if is_system_admin():
+        require_site(company, action)
+
+
 def _setup(company: str):
     if not company or not frappe.db.exists("Company", company):
         frappe.throw(_("Company does not exist"))
@@ -126,6 +134,7 @@ def list_offices() -> dict:
 @frappe.whitelist(methods=["POST"])
 def save_person_code_policy(company: str, revision: str, policy) -> dict:
     require_roles(("System Manager",))
+    _require_site_action(company, "setup.structure")
     if not isinstance(company, str) or not company.strip():
         frappe.throw("شرکت معتبر را انتخاب کنید.")
     require_company(company)
@@ -138,6 +147,7 @@ def save_person_code_policy(company: str, revision: str, policy) -> dict:
 def create_branch(company: str, branch: str, name: str | None = None, workshop_code: str | None = None,
                   insurance_branch_code: str | None = None) -> dict:
     require_roles(("System Manager",))
+    _require_site_action(company, "setup.structure")
     if not isinstance(company, str) or not company.strip():
         frappe.throw("شرکت معتبر را انتخاب کنید.")
     require_company(company)
@@ -244,6 +254,7 @@ def save_office(
                                   commit=True)
             frappe.throw(_("You do not have the permission to create an office"), frappe.PermissionError)
         creator_only = not frappe.has_permission("Company", ptype="create")
+    _require_site_action(company, "setup.structure" if company else "office.create")
     from asoud_erp.services.office_structure import apply_workplace_codes, create_native_branch
 
     parent_was_supplied = parent_company is not None
@@ -384,13 +395,9 @@ def save_office(
         company_doc.insert(ignore_permissions=True)
         from asoud_erp.services.system_admin import is_system_admin
 
-        # A designated administrator can still carry native Company User
-        # Permissions. Extend that existing scope only to the office just
-        # authorised and created, without narrowing an unrestricted admin.
+        # Site administrators retain site-wide native scope for future offices.
         actor = frappe.session.user
-        scoped_admin = actor != 'Administrator' and frappe.db.exists(
-            'User Permission', {'user': actor, 'allow': 'Company'})
-        if not is_system_admin() or scoped_admin:
+        if not is_system_admin():
             from frappe.permissions import add_user_permission
 
             add_user_permission('Company', company_doc.name, actor, ignore_permissions=True)
@@ -471,6 +478,7 @@ def update_company_settings(
     auto_generate_detail_code: int | bool = 1,
 ) -> dict:
     require_roles(("System Manager", "Accounts Manager"))
+    _require_site_action(company, "setup.accounting")
     if display_currency not in ALLOWED_DISPLAY_CURRENCIES:
         frappe.throw(_("Display currency must be Rial or Toman"))
     if chart_template not in ALLOWED_CHART_TEMPLATES:
@@ -527,6 +535,7 @@ def create_fiscal_year(
     start_day: int,
 ) -> dict:
     require_roles(("System Manager", "Accounts Manager"))
+    _require_site_action(company, "setup.accounting")
     _setup(company)
     year = int(normalize_numeric_text(fiscal_year))
     if not 1300 <= year <= 1600:
@@ -675,6 +684,7 @@ def update_account_code_settings(
     ledger_code_digits: int = 2,
 ) -> dict:
     require_roles(("System Manager", "Accounts Manager"))
+    _require_site_action(company, "setup.accounting")
     setup = _setup(company)
     values = [
         int(normalize_numeric_text(group_code_digits)),

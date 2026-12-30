@@ -183,6 +183,11 @@ def backfill_versions() -> None:
 def require_document_read(doc, person) -> None:
     if doc.kind == "document" and doc.get("document_category") == FINANCIAL and not can_see_financial(person.company):
         frappe.throw(DENIED, frappe.PermissionError)
+    if doc.kind == 'document' and doc.get('document_category') == FINANCIAL:
+        from asoud_erp.services.security_audit import admin_read
+
+        admin_read(RECORD, doc.name, company=person.company, category='personnel_financial')
+
 
 
 def _financial_records(employee: str) -> list:
@@ -211,9 +216,14 @@ def file_denied(file_doc, user: str | None = None) -> bool:
     for doctype, employee, name in attached:
         if doctype != "Employee" or not employee:
             continue
-        if any(name in _record_files(record) and not can_see_financial(record.company, user)
-               for record in _financial_records(employee)):
-            return True
+        for record in _financial_records(employee):
+            if name not in _record_files(record):
+                continue
+            if not can_see_financial(record.company, user):
+                return True
+            from asoud_erp.services.security_audit import admin_read
+
+            admin_read('File', file_doc.name, company=record.company, user=user, category='personnel_financial')
     return False
 
 

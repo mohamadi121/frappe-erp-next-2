@@ -92,6 +92,40 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         with self.assertRaises(frappe.PermissionError):
             assignment.save(ignore_permissions=True)
 
+    def test_named_admin_without_employee_has_measured_advanced_rights_and_repairs_drift(self):
+        from asoud_erp.services import system_admin, site_operational_grants
+
+        self.select_action_office()
+        user = frappe.get_doc(dict(doctype='User', email='site.admin.' + frappe.generate_hash(length=12) + '@example.com',
+            first_name='Site owner without Employee', user_type='System User', send_welcome_email=0)).insert(ignore_permissions=True)
+        system_admin.set_designation(user.name, 1, 'تعیین رسمی مدیر برای بررسی مجوز مؤثر')
+        self.assertFalse(frappe.db.exists('Employee', {'user_id': user.name}))
+        detail = access.get_account(self.company, user=user.name)
+        self.assertEqual(detail['user'], user.name)
+        self.assertIsNone(detail['employee'])
+        self.assertTrue(detail['protected'] and detail['readonly'])
+        self.assertIn('submit', detail['grants']['Journal Entry'])
+        self.assertEqual(detail['grants'], detail['effective_grants'])
+        self.assertTrue(frappe.has_permission('Journal Entry', 'submit', user=user.name))
+        from asoud_erp.api.v1 import forms
+        previous = frappe.session.user
+        try:
+            frappe.set_user(user.name)
+            self.assertTrue(forms.allowed({'access': {'mode': 'departments', 'departments': ['unrelated-unit']}}, self.company))
+            self.assertFalse(forms.matches_access({'access': {'mode': 'departments', 'departments': ['unrelated-unit']}},
+                                                 frappe.get_roles(), None))
+        finally:
+            frappe.set_user(previous)
+        frappe.db.set_value('Custom DocPerm', {'parent': 'Journal Entry', 'role': site_operational_grants.ROLE,
+            'permlevel': 0}, 'submit', 0)
+        frappe.clear_cache(doctype='Journal Entry')
+        repaired = access.get_account(self.company, user=user.name)
+        self.assertIn('submit', repaired['effective_grants']['Journal Entry'])
+        self.assertEqual(frappe.db.get_value('Custom DocPerm', {'parent': 'Journal Entry',
+            'role': site_operational_grants.ROLE, 'permlevel': 0}, 'submit'), 1)
+        with self.assertRaises(frappe.PermissionError):
+            access.get_account(self.company, user=user.name, profile_operation='apply', profile=access.ADMIN_PROFILE)
+
     def test_scoped_access_manager_has_no_site_or_specialist_authority(self):
         self.select_action_office()
         employee, delegate = self.account()

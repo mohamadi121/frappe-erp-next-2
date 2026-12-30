@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Access: unify designated administrator identity, explicit primary ownership and
+  protected native grant reconciliation. Show account-specific effective grants,
+  real site actions and per-office forms; audit sensitive oversight and retain
+  validated workflow/financial transitions. Add the site_admin_ownership migration
+  without choosing a live owner. Deploy API/migration before the matching client.
+  Static review only; tests, build, analyzer and CI were not run.
+
 - Access: Enforce office-specific access for protected administrators, profile copies, HR, forms, workflow and secretariats. Run bench migrate on deployment to synchronise the protected native role before updating mobile. Review existing assignments explicitly. No ERPNext core changes.
 
 - Directives: separate office reading from actions, align draft/file grants, validate task recipients and recover deferred manager tasks, acknowledge private recovery receipts, preserve cancelled history, and bound recovery pages. No migration; deploy API before frontend. Static review only; tests not executed.

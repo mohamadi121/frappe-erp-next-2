@@ -63,6 +63,10 @@ def getdoc(doctype, name):
     if frappe.response.get('docs') is None:
         frappe.response['docs'] = []
     result = load.getdoc(doctype, name)
+    from asoud_erp.services.security_audit import sensitive_document_read
+
+    for document in frappe.response.get('docs', []):
+        sensitive_document_read(document)
     _filter_attachments()
     return result
 

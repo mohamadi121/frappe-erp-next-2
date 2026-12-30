@@ -30,13 +30,15 @@ def current_user() -> dict:
     if not user.enabled:
         frappe.throw('حساب غیرفعال است.', frappe.AuthenticationError)
     roles = sorted(role for role in frappe.get_roles(user_id) if role not in {"All", "Guest"})
-    from asoud_erp.services.system_admin import is_system_admin
+    from asoud_erp.services.system_admin import is_system_admin, primary_user
 
     site_admin = is_system_admin(user_id)
+    owner = primary_user()
     permissions = ['business.scope_checked', 'access.scope_checked', 'reports.scope_checked', *(['site.admin'] if site_admin else [])]
     from asoud_erp.services.delegation import OFFICE_CREATOR_ROLE
+    from asoud_erp.services import business_permissions
 
-    if site_admin or OFFICE_CREATOR_ROLE in roles:
+    if business_permissions.site_allowed(None, 'office.create', user=user_id) or (not site_admin and OFFICE_CREATOR_ROLE in roles):
         permissions.append('office.create')
     company = frappe.defaults.get_user_default('company', user=user_id)
     from asoud_erp.services.office_access import effective_roles
@@ -47,8 +49,17 @@ def current_user() -> dict:
     if has_assignment:
         permissions.append('business.assigned')
     scoped_company = company if company and company_access(company, user_id) else None
+    if not scoped_company and site_admin:
+        for key in ('admin.accounts', 'admin.actions'):
+            if business_permissions.site_allowed(None, key, user=user_id):
+                permissions.append(key)
+        if 'admin.actions' in permissions:
+            permissions.append('access.manage')
     if scoped_company:
-        from asoud_erp.services import business_permissions, secretariat_scope
+        from asoud_erp.services import secretariat_scope
+
+        permissions.extend(key for key in business_permissions.SITE_ACTIONS
+                           if key != 'office.create' and business_permissions.site_allowed(company, key, user=user_id))
 
         if has_assignment:
             linked = native_roles(user_id, company)
@@ -76,6 +87,8 @@ def current_user() -> dict:
             "permissions": sorted(set(permissions)),
             "permission_company": scoped_company,
             "is_system_admin": site_admin,
+            "is_primary_system_admin": site_admin and user_id == owner,
+            "system_owner_configured": bool(owner),
             "employee": _employee_context(user_id),
         }
     )

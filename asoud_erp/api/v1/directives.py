@@ -173,6 +173,8 @@ def _native_actions(doc):
     if not has_grant(frappe.session.user, doc.company, COMMUNICATION, 'write'):
         return read_action
     issuer = doc.sender == frappe.session.user
+    from asoud_erp.services.directive_access import oversight
+    observer = oversight(doc.company)
     if doc.get('directive_discarded'):
         return []
     if doc.status == "Draft":
@@ -298,7 +300,7 @@ def _view(doc, *, summary=False, paged_choices=False):
             review_note=activity.get(r.user, {}).get('review_note', ''),
             is_primary=r.user == doc.primary_executor,
             overdue=r.user in overdue_users)
-            for r in doc.recipients if issuer or r.user == frappe.session.user],
+            for r in doc.recipients if issuer or observer or r.user == frappe.session.user],
         attachments=[] if summary else _files(COMMUNICATION, doc.name, "directive"),
         staged_attachments=[] if summary or not set(actions).intersection({'save_draft', 'report'}) else
             _files(COMMUNICATION, doc.name, 'directive_pending'), file_policy=None if summary else _policy(),
@@ -903,7 +905,8 @@ def reports(company,directive,start=0,author=None):
 
     can_review = has_grant(frappe.session.user, doc.company, COMMUNICATION, 'write') and permits_action(frappe.session.user, doc.company, 'review')
     filters={'workflow_instance':doc.workflow_instance or '', 'directive_kind':'Report', 'action':['in',['Report','Progress']]}
-    if doc.sender != frappe.session.user:
+    from asoud_erp.services.directive_access import oversight
+    if doc.sender != frappe.session.user and not oversight(doc.company):
         if author and author != frappe.session.user:
             frappe.throw('اجازه مشاهده گزارش این مجری را ندارید.', frappe.PermissionError)
         filters['assigned_to']=frappe.session.user
@@ -946,10 +949,11 @@ def reports(company,directive,start=0,author=None):
 @frappe.whitelist()
 def history(company,directive,start=0):
     doc=_get(directive,company)
+    from asoud_erp.services.directive_access import oversight
     offset=max(0,int(start))
     # Access scope is applied inside each UNION branch, before its LIMIT. Every value
     # is a bound parameter; see HISTORY_SQL for the index-friendly ORDER BY.
-    rows=frappe.db.sql(HISTORY_SQL,dict(instance=doc.workflow_instance or '',issuer=int(doc.sender==frappe.session.user),
+    rows=frappe.db.sql(HISTORY_SQL,dict(instance=doc.workflow_instance or '',issuer=int(doc.sender==frappe.session.user or oversight(doc.company)),
         user=frappe.session.user,doctype=COMMUNICATION,name=doc.name,**history_limits(offset)),as_dict=True)
     entries=[dict(action=r.action,actor=get_fullname(r.actor),created_at=str(r.created_at),
         description=html.unescape(strip_html(r.description or '')),reference=r.reference or '') for r in rows[:50]]

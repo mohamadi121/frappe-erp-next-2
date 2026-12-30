@@ -76,10 +76,20 @@ def test_office_checks_require_both_checkbox_and_live_native_membership(monkeypa
 
 
 def test_checks_do_not_turn_a_label_into_site_authority(monkeypatch):
-    monkeypatch.setitem(sys.modules, 'frappe', SimpleNamespace())
+    fake = SimpleNamespace(db=SimpleNamespace(exists=lambda doctype, name: True),
+                           has_permission=lambda doctype, action: True)
+    monkeypatch.setitem(sys.modules, 'frappe', fake)
     allows = business_permissions._allows
     assert all(allows(('site', set(), None), key) for key in business_permissions.KEYS)
     assert not allows(('assignment', {'System Manager'}, 'local'), 'access.manage')
     assert not allows(('assignment', {'forms.publish'}, 'local'), 'forms.publish')
     assert allows(('assignment', {'forms.publish', 'forms.design'}, 'local'), 'forms.publish')
     assert not allows(('site', set(), None), 'unknown.permission')
+
+
+def test_site_actions_keep_real_native_prerequisites(monkeypatch):
+    fake = SimpleNamespace(db=SimpleNamespace(exists=lambda doctype, name: True),
+                           has_permission=lambda doctype, action: action != 'submit')
+    monkeypatch.setitem(sys.modules, 'frappe', fake)
+    assert not business_permissions._allows(('site', set(), None), 'salary.orders.apply_financial')
+    assert business_permissions._allows(('site', set(), None), 'salary.orders.issue')

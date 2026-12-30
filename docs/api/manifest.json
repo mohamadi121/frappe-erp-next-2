@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 533,
+  "method_count": 543,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -184,7 +184,7 @@
         "employee": {
           "default": null,
           "name": "employee",
-          "required": true,
+          "required": false,
           "type": null
         },
         "history_start": {
@@ -202,6 +202,12 @@
         "profile_operation": {
           "default": null,
           "name": "profile_operation",
+          "required": false,
+          "type": null
+        },
+        "user": {
+          "default": null,
+          "name": "user",
           "required": false,
           "type": null
         }
@@ -247,6 +253,31 @@
           "default": null,
           "name": "name",
           "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.access_profiles.get_system_administration": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.access_profiles.get_system_administration",
+      "parameters": {
+        "query": {
+          "default": "",
+          "name": "query",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
           "type": null
         }
       },
@@ -369,6 +400,180 @@
           "default": null,
           "name": "company",
           "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.access_profiles.native_add_user_permissions": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.access_profiles.native_add_user_permissions",
+      "parameters": {
+        "data": {
+          "default": null,
+          "name": "data",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.access_profiles.native_clear_user_permissions": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.access_profiles.native_clear_user_permissions",
+      "parameters": {
+        "for_doctype": {
+          "default": null,
+          "name": "for_doctype",
+          "required": true,
+          "type": null
+        },
+        "user": {
+          "default": null,
+          "name": "user",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.access_profiles.native_permission_add": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.access_profiles.native_permission_add",
+      "parameters": {
+        "parent": {
+          "default": null,
+          "name": "parent",
+          "required": true,
+          "type": null
+        },
+        "permlevel": {
+          "default": null,
+          "name": "permlevel",
+          "required": true,
+          "type": null
+        },
+        "role": {
+          "default": null,
+          "name": "role",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.access_profiles.native_permission_remove": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.access_profiles.native_permission_remove",
+      "parameters": {
+        "doctype": {
+          "default": null,
+          "name": "doctype",
+          "required": true,
+          "type": null
+        },
+        "if_owner": {
+          "default": 0,
+          "name": "if_owner",
+          "required": false,
+          "type": null
+        },
+        "permlevel": {
+          "default": null,
+          "name": "permlevel",
+          "required": true,
+          "type": null
+        },
+        "role": {
+          "default": null,
+          "name": "role",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.access_profiles.native_permission_reset": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.access_profiles.native_permission_reset",
+      "parameters": {
+        "doctype": {
+          "default": null,
+          "name": "doctype",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.access_profiles.native_permission_update": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.access_profiles.native_permission_update",
+      "parameters": {
+        "doctype": {
+          "default": null,
+          "name": "doctype",
+          "required": true,
+          "type": null
+        },
+        "if_owner": {
+          "default": 0,
+          "name": "if_owner",
+          "required": false,
+          "type": null
+        },
+        "permlevel": {
+          "default": null,
+          "name": "permlevel",
+          "required": true,
+          "type": null
+        },
+        "ptype": {
+          "default": null,
+          "name": "ptype",
+          "required": true,
+          "type": null
+        },
+        "role": {
+          "default": null,
+          "name": "role",
+          "required": true,
+          "type": null
+        },
+        "value": {
+          "default": null,
+          "name": "value",
+          "required": false,
           "type": null
         }
       },
@@ -549,6 +754,84 @@
           "default": null,
           "name": "title",
           "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.access_profiles.set_system_admin": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.access_profiles.set_system_admin",
+      "parameters": {
+        "enabled": {
+          "default": null,
+          "name": "enabled",
+          "required": true,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        },
+        "user": {
+          "default": null,
+          "name": "user",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.access_profiles.sync_system_admin_permissions": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.access_profiles.sync_system_admin_permissions",
+      "parameters": {
+        "user": {
+          "default": null,
+          "name": "user",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.access_profiles.transfer_system_owner": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.access_profiles.transfer_system_owner",
+      "parameters": {
+        "expected_owner": {
+          "default": null,
+          "name": "expected_owner",
+          "required": false,
+          "type": null
+        },
+        "reason": {
+          "default": null,
+          "name": "reason",
+          "required": true,
+          "type": null
+        },
+        "user": {
+          "default": null,
+          "name": "user",
+          "required": true,
           "type": null
         }
       },

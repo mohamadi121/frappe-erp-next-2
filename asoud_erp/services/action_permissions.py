@@ -62,7 +62,7 @@ def validate_additions(company, before, after):
                 frappe.throw('مجوز ارسال فرم به مجوز مشاهده همان فرم نیاز دارد.', frappe.PermissionError)
 
 
-def form_allowed(doc, action='read'):
+def form_allowed(doc, action='read', user=None):
     """New custom forms require an explicit account grant in the existing store.
 
     Existing forms retain their original schema ACL; publication never migrates
@@ -74,27 +74,32 @@ def form_allowed(doc, action='read'):
 
     if not doc.get('explicit_access'):
         return True
+    user = user or frappe.session.user
     prefix = f'form.{doc.name}'
-    return has_action_permission(frappe.session.user, doc.company, f'{prefix}.{action}') and (
-        action != 'submit' or has_action_permission(frappe.session.user, doc.company, f'{prefix}.read'))
+    return has_action_permission(user, doc.company, f'{prefix}.{action}') and (
+        action != 'submit' or has_action_permission(user, doc.company, f'{prefix}.read'))
 
 
-def form_groups(company, can_edit=False):
+def form_groups(company, can_edit=False, *, include_legacy=False):
     import frappe
 
     if not frappe.db.has_column('ASOUD Form', 'explicit_access'):
         return []
-    rows = frappe.get_all('ASOUD Form', filters={'company': company, 'explicit_access': 1,
-        'kind': ['in', ['Request', 'Document']]},
-        fields=['name', 'title', 'module_key', 'active_revision', 'disabled'], order_by='title', limit_page_length=0)
+    filters = {'company': company, 'kind': ['in', ['Request', 'Document']]}
+    if not include_legacy:
+        filters['explicit_access'] = 1
+    rows = frappe.get_all('ASOUD Form', filters=filters,
+        fields=['name', 'title', 'module_key', 'active_revision', 'disabled', 'explicit_access'], order_by='title', limit_page_length=0)
     groups = []
     for row in rows:
         active = bool(row.active_revision and not row.disabled)
         for group, operation, label in [('access', 'read', 'مشاهده فرم'), ('operations', 'submit', 'ارسال فرم')]:
-            item = dict(title=f'{row.title} · {label}', action_keys=[f'form.{row.name}.{operation}'], grantable=active,
+            item = dict(title=f'{row.title} · {label}', action_keys=[f'form.{row.name}.{operation}'], grantable=active and bool(row.explicit_access),
+                legacy=not bool(row.explicit_access),
+                requires_grants={'ASOUD Form': ['read']} if include_legacy else {},
                 requires=[f'form.{row.name}.read'] if operation == 'submit' else [],
                 revocable=can_edit,
-                editable=active and can_edit, operational=active, state='operational' if active else 'inactive',
+                editable=active and can_edit and bool(row.explicit_access), operational=active, state='operational' if active else 'inactive',
                 status='تابع شرایط فرم، سند و گردش کار' if active else 'فرم منتشر نشده یا غیرفعال است.')
             groups.append(dict(key=f'form.{row.name}.{group}', title=f'{row.title} — {label}',
                 module=row.module_key, group=group, scope='company', status=item['status'],
