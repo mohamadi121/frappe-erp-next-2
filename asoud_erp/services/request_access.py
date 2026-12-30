@@ -222,6 +222,9 @@ def guarded_file_denied(doc, user=None, permission_type='read'):
 
 
 def file_document_permission(doc, user=None, permission_type=None, ptype=None):
+    from asoud_erp.services.calendar_access import file_permission as calendar_file_permission
+    if calendar_file_permission(doc, user, permission_type or ptype) is False:
+        frappe.throw('پیوست تقویم در محدوده دسترسی شما نیست.', frappe.PermissionError)
     # A Boolean denial alone lets native Frappe try DocShare again.
     action = permission_type or ptype
     if action in (None, 'read', 'select') and (guarded_file_denied(doc, user, action) or hr_file_denied(doc, user)):
@@ -278,6 +281,9 @@ def hr_file_denied(doc, user=None):
 
 
 def file_permission(doc, user=None, permission_type=None, ptype=None):
+    from asoud_erp.services.calendar_access import file_permission as calendar_file_permission
+    if calendar_file_permission(doc, user, permission_type) is False:
+        return False
     from asoud_erp.services.communication_access import file_access
     from asoud_erp.services.directive_access import file_permission as directive_file_permission
     result = file_access(doc, user, permission_type)
@@ -376,6 +382,7 @@ def certificate_permission(request, user=None) -> bool:
 
 
 def file_query(user=None):
+    from asoud_erp.services.calendar_access import file_query as calendar_file_query
     from asoud_erp.services.communication_access import file_query as ordinary_file_query
     from asoud_erp.services.directive_access import file_clause
     user = user or frappe.session.user
@@ -396,7 +403,7 @@ def file_query(user=None):
     return ("(COALESCE(`tabFile`.`attached_to_doctype`, '') != 'ASOUD Workflow Request'"
             " OR `tabFile`.`attached_to_name` IN (SELECT `name` FROM `tabASOUD Workflow Request` WHERE "
             + request_query(user) + ")) AND (" + file_clause(user) + ")" + certificate
-            + " AND " + ordinary_file_query(user)
+            + " AND " + ordinary_file_query(user) + " AND " + calendar_file_query(user)
             + " AND NOT " + protected + (" AND NOT " + hr_denied if hr_denied else "")
             + (" AND NOT " + financial if financial else ""))
 

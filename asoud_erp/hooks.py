@@ -8,6 +8,13 @@ app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
 doc_events = {
+    "Shift Assignment": {"validate": "asoud_erp.services.working_calendar.lock_schedule",
+                         "before_cancel": "asoud_erp.services.working_calendar.lock_schedule",
+                         "on_trash": "asoud_erp.services.working_calendar.lock_schedule"},
+    "Shift Type": {"validate": "asoud_erp.services.working_calendar.guard_assignment"},
+    "Holiday List": {"validate": "asoud_erp.services.working_calendar.guard_native",
+                     "on_trash": "asoud_erp.services.working_calendar.guard_native",
+                     "before_rename": "asoud_erp.services.working_calendar.guard_native"},
     "Contact": {"before_validate": "asoud_erp.services.party_related.guard_primary"},
     "Address": {"before_validate": "asoud_erp.services.party_related.guard_primary"},
     "Event": {"validate": "asoud_erp.services.calendar_access.guard_event",
@@ -17,8 +24,8 @@ doc_events = {
                 "on_trash": "asoud_erp.services.correspondence_history.guard"},
     "Note": {"validate": "asoud_erp.services.announcement_access.validate"},
     "ASOUD Internal Communication": {"on_update": "asoud_erp.services.communication_access.notify_communication"},
-    "File": {"validate": "asoud_erp.services.communication_access.guard_file",
-             "on_trash": "asoud_erp.services.communication_access.guard_file"},
+    "File": {"validate": ["asoud_erp.services.communication_access.guard_file", "asoud_erp.services.calendar_access.guard_event_file"],
+             "on_trash": ["asoud_erp.services.communication_access.guard_file", "asoud_erp.services.calendar_access.guard_event_file"]},
     "DocShare": {"validate": ["asoud_erp.services.communication_access.guard_share",
                               "asoud_erp.services.calendar_access.guard_share",
                               "asoud_erp.services.security_record_access.guard_share",
@@ -33,7 +40,7 @@ doc_events = {
         "before_cancel": "asoud_erp.services.office_permission_scope.guard_write",
     },
     "Branch": {"validate": "asoud_erp.services.office_structure.validate_branch"},
-    "Employee": {"validate": ["asoud_erp.services.office_structure.validate_employee_branch",
+    "Employee": {"validate": ["asoud_erp.services.working_calendar.guard_assignment", "asoud_erp.services.office_structure.validate_employee_branch",
                               "asoud_erp.services.person_policy.check_employee_number",
                               "asoud_erp.services.personnel_employee.validate_employee_profile",
                               "asoud_erp.services.personnel_insurer_scope.validate_employee_insurers"],
@@ -66,7 +73,7 @@ doc_events = {
     "Company": {
         "after_insert": ["asoud_erp.services.request_templates.seed.on_company_insert",
                          "asoud_erp.services.personnel_insurer_scope.initialize_office"],
-        "validate": "asoud_erp.services.personnel_insurer_scope.protect_office_mode",
+        "validate": ["asoud_erp.services.personnel_insurer_scope.protect_office_mode", "asoud_erp.services.working_calendar.guard_assignment"],
     },
     "Employee Health Insurance": {"validate": "asoud_erp.services.personnel_insurer_scope.validate_provider"},
     "ASOUD Office Insurance Provider": {"validate": "asoud_erp.services.personnel_insurer_scope.validate_office_link"},
@@ -109,6 +116,7 @@ scheduler_events = {
 }
 
 has_permission = {
+    "Holiday List": "asoud_erp.services.working_calendar.holiday_permission",
     "Event": "asoud_erp.services.calendar_access.event_permission",
     "ASOUD Calendar Scope": "asoud_erp.services.calendar_access.technical_permission",
     "ASOUD Calendar Holiday": "asoud_erp.services.calendar_access.technical_permission",
@@ -135,6 +143,7 @@ has_permission = {
     "Comment": "asoud_erp.services.directive_history_access.comment_permission",
 }
 permission_query_conditions = {
+    "Holiday List": "asoud_erp.services.working_calendar.holiday_query",
     "Event": "asoud_erp.services.calendar_access.event_query",
     "ASOUD Calendar Scope": "asoud_erp.services.calendar_access.technical_query",
     "ASOUD Calendar Holiday": "asoud_erp.services.calendar_access.technical_query",
@@ -168,6 +177,8 @@ override_doctype_class = {
     "Report": "asoud_erp.services.native_bank_reports.ASOUDPayrollBankReport",
 }
 override_whitelisted_methods = {
+    "frappe.desk.doctype.event.event.get_events": "asoud_erp.services.calendar_access.get_events",
+    "frappe.desk.doctype.event.event.update_attending_status": "asoud_erp.services.calendar_access.update_attending_status",
     "frappe.client.get": "asoud_erp.services.native_bank_access.get_document",
     "frappe.desk.form.load.getdoc": "asoud_erp.services.desk_attachment_access.getdoc",
     "frappe.desk.form.load.get_docinfo": "asoud_erp.services.desk_attachment_access.get_docinfo",

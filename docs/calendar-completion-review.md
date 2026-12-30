@@ -1,0 +1,29 @@
+# Calendar completion — 2026-12-30
+
+Scope: the 13 remaining requests, on existing fix/calendar-completion (backend #125, Flutter #141), audited bases af9a724e / dc2e6cbe. Implemented below means code and contract reviewed, not execution approval. No tests, builds, analyze, lint, migration, CI or UI rendering were run.
+
+| # | Requirement | Status and code evidence |
+|---|---|---|
+| 01 | Mandatory effect preview | Implemented: working_calendar.change/_impact binds exact nonempty revision to input, native versions, employment and effective assignments; processed Attendance, Leave/hourly ledger and Salary checks repeat before save; strict audit. WorkingCalendarPage always previews. |
+| 02 | Central permissions | Implemented: action_permissions.CALENDAR_ACTIONS, permission_catalog.calendar_groups, office_permission_profiles and calendar API enforce assignable independent actions; native grants/active office/ownership remain additional requirements. No production role grants are added. |
+| 03 | Direct paths | Implemented: calendar_access, working_calendar, private_file, request_access and hooks deny scoped Event/Holiday List/File/DocShare bypass; native calendar and RSVP HTTP overrides recheck authority; unmanaged native records retain native behavior. Runtime interoperability remains unverified. |
+| 04 | Conflict resolution | Implemented: CalendarRepository.resolveConflict atomically updates device preferences for edited mutations, preserves preferences on server acceptance, removes deleted records/reminders, preserves exact uncertain mutation and newer queued work. Calendar page exposes delete-conflict resolution. |
+| 05 | Official holidays | Manual/bulk path implemented: Jalali year selection, reviewed JSON/manual dates, preview/revision/removal confirmation and day-level audit coverage including empty dates. Complete/partial/stale/unknown are distinct. Live provider integration remains a deployment dependency; no dates were invented or fetched. |
+| 06 | Meetings | Implemented on native Event/Participants: existing calendar API/page adds create/read/edit/cancel/independent participants/RSVP, inclusive dates, time/recurrence, bounded private conflict check, native shares, existing notifications/reminder dispatcher and exact receipt retries. Official Frappe v15 schema/controller/calendar.js inspected. Delivery and site behavior not executed. |
+| 07 | Sources | Implemented: get_calendar(source=...) returns only that status; repository/cache retain healthy omitted sources, track range-specific coverage/time, clear denied sources globally and do not retry unavailable optional sources. |
+| 08 | Intervals | Implemented: inclusive native all-day ends, recurring overlap across month boundaries, existing personal exclusive-midnight conversion preserved. Work Schedule retains next-day night-shift display and original work_date; hourly/site-timezone contracts retained without attendance formula changes. |
+| 09 | Backend batching | Implemented targeted batching: Workflow Instance, directive headers and Event participants; actual priority filters before pagination; summary only on request. Reference ACL remains authoritative. No measured performance improvement claimed. |
+| 10 | Directives/tasks | Implemented: original directive priority/id/kind/status on dated and undated tasks; existing DirectiveDetailPage and task routes, cursor pagination and confidential header-only masking. No copied tasks or fabricated dates. |
+| 11 | Working calendar creation/assignment | Implemented: working_calendar.manage + existing WorkingCalendarPage create native lists with weekly/custom/working exceptions, assign Company/Shift/Employee/Department with exact preview, period/shared/history checks and audit. Paged effective employee calendar/source shown. Limits: 500 employees per department batch, three-year list period, combined history <=six years; larger cases fail explicitly for specialist review. |
+| 12 | UI/UX | Code completed using existing header/colors/Jalali/RTL and scrolling dialogs; server-gated operations, busy/uncertain-write guards and scope invalidation. Static structural review only: widths 320/390/430/desktop and large-text rendering are not certified. |
+| 13 | Sync/reset | Existing dedicated personal queue retained, no generic calendar replay. Reset policy 6 inventories native Event/Holiday List plus files/notices and provides original-record paths and reasons. Shared/operational/calendar history is deliberately blocked, not automatically deleted; existing legal reset order and confirmed scoped cache/notification cleanup remain. |
+
+## Preserved paths and deployment
+
+Offline secure cache, personal server reminders, privacy/office isolation, organizational-overlap confirmation and original-record links remain in their existing implementations. No core Frappe/ERPNext/HRMS edits, parallel business DocTypes, new dependencies or CI changes.
+
+Backend first, normal bench migrate (the existing Calendar Scope reminder-fields patch is retained; no additional schema migration in this completion), restart workers/scheduler and clear metadata cache. Allocate calendar and native permissions explicitly, then deploy frontend. New final writes require preview revisions, so coordinate the client rollout. A lawful trusted official-holiday provider must be configured and verified separately; reviewed manual/bulk entry is available.
+
+## Verification limits
+
+Static API/signature/envelope, hook, field, lifecycle and diff inspection; Python source AST parsing without imports/execution; git diff --check; source manifest and dependency graph regeneration. Regression cases were authored/adjusted but never run, so they are not passing evidence. Existing CI configuration is unchanged; the calendar integration module is not explicitly listed in its current loop. No runtime, delivery, rendering, performance or CI success claim is made.

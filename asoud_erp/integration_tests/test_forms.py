@@ -806,7 +806,11 @@ class TestForms(APITestCase):
         my_entries = [e["name"] for e in forms.list_my_entries(company=self.company)["data"]]
         self.assertIn(entry["name"], my_entries)
 
-        # c) CAN use the personal calendar
+        # c) CAN use the personal calendar with the explicit office action.
+        from asoud_erp.integration_tests.test_calendar import grant_personal_calendar
+
+        frappe.db.savepoint('form_calendar_grant')
+        grant_personal_calendar(self.company, emp_user)
         frappe.defaults.set_user_default('company', self.company)
         cal_res = calendar.save_personal(
             company=self.company,
@@ -818,6 +822,9 @@ class TestForms(APITestCase):
         self.assertTrue(cal_res["data"]["saved"])
         cal_items = calendar.get_calendar(company=self.company, start="2026-10-22", end="2026-10-22")["data"]["items"]
         self.assertTrue(any(item["id"] == "1" * 24 for item in cal_items))
+
+        frappe.db.rollback(save_point='form_calendar_grant')
+        frappe.clear_cache(user=emp_user)
 
         # d) CANNOT call designer/management operations
         with self.assertRaises(frappe.PermissionError):
@@ -1019,6 +1026,9 @@ class TestCalendarCompanyScope(APITestCase):
         cls.second = setup_tenancy()["second"]
 
     def test_personal_scope_is_private_and_second_company_is_refused(self):
+        from asoud_erp.integration_tests.test_calendar import grant_personal_calendar
+
+        grant_personal_calendar(self.company, MANAGER_USER)
         frappe.defaults.set_user_default('company', self.company, user=MANAGER_USER)
         frappe.set_user(MANAGER_USER)
         calendar.save_personal(company=self.company, payload={

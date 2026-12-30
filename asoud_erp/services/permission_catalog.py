@@ -130,6 +130,16 @@ def catalog_rows(exists, submittable) -> list[dict]:
     return rows
 
 
+def calendar_groups(can_edit=False):
+    from asoud_erp.services.action_permissions import CALENDAR_ACTIONS
+
+    return [dict(key=key, title=label, module='تقویم', group='access', scope='company',
+        status='همراه با مجوز بومی، مالکیت و دفتر فعال', items=[label],
+        permissions=[dict(title=label, action_keys=[key], grantable=True, editable=can_edit,
+            revocable=can_edit, operational=True, state='operational',
+            status='همراه با مجوز بومی و کنترل رکورد')]) for key, label in CALENDAR_ACTIONS.items()]
+
+
 # --- ASOUD capabilities (the «what can this role do» layer on top of DocType rights) -----------------
 #
 # Each capability names the real server gate that enforces it. The system administrator holds

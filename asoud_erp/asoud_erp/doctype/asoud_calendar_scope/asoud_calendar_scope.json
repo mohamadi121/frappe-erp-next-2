@@ -13,7 +13,9 @@
     "active",
     "last_mutation",
     "fingerprint",
-    "notified_version"
+    "notified_version",
+    "reminder_minutes",
+    "advance_notified_version"
   ],
   "fields": [
     {
@@ -64,6 +66,17 @@
       "fieldname": "notified_version",
       "fieldtype": "Datetime",
       "label": "notified version"
+    },
+    {
+      "fieldname": "reminder_minutes",
+      "fieldtype": "Int",
+      "label": "Advance reminder minutes",
+      "default": "0"
+    },
+    {
+      "fieldname": "advance_notified_version",
+      "fieldtype": "Datetime",
+      "label": "Advance notified version"
     }
   ],
   "permissions": [

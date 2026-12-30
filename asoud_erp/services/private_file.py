@@ -7,6 +7,8 @@ import frappe
 from frappe.core.doctype.file.file import File
 from frappe.utils import cint
 
+from asoud_erp.services.calendar_access import file_permission as calendar_file_permission
+from asoud_erp.services.calendar_access import guard_event_file
 from asoud_erp.services.communication_access import COMMUNICATION, file_access, guard_file, related_file
 from asoud_erp.services.directive_access import file_permission as directive_file_permission
 from asoud_erp.services.native_bank_reports import bank_report_file_denied
@@ -44,6 +46,7 @@ class ASOUDPrivateFile(File):
         if permtype in ("read", "select") and not self.flags.ignore_permissions:
             if (file_access(self, user, permtype) is False
                     or directive_file_permission(self, user, permtype) is False
+                    or calendar_file_permission(self, user, permtype) is False
                     or hr_file_denied(self, user) or bank_report_file_denied(self, user)):
                 return False
         return super().has_permission(permtype, debug=debug, user=user)
@@ -51,6 +54,7 @@ class ASOUDPrivateFile(File):
     def before_insert(self):
         # Frappe's File.before_insert can write the blob before validate runs.
         guard_file(self, 'before_insert')
+        guard_event_file(self, 'before_insert')
         target = related_file(self)
         if target and not cint(self.is_private):
             frappe.throw("پیوست مکاتبه باید خصوصی باشد.", frappe.PermissionError)
@@ -223,14 +227,14 @@ class ASOUDPrivateFile(File):
             rows = frappe.get_all("File", filters={
                 "file_url": self.file_url,
                 "name": ["!=", self.name],
-                "attached_to_doctype": ["in", [COMMUNICATION, "ASOUD Workflow Task"]],
+                "attached_to_doctype": ["in", [COMMUNICATION, "ASOUD Workflow Task", "Event"]],
             }, fields=["name", "owner", "is_private", "attached_to_doctype",
                        "attached_to_name", "attached_to_field"], limit_page_length=0)
             # Frappe resolves a storage URL through every alias. The same bytes
             # must remain protected even when a different File row is selected.
             for row in rows:
                 row.doctype = "File"
-                if directive_file_permission(row, permission_type="read") is False:
+                if directive_file_permission(row, permission_type="read") is False or calendar_file_permission(row) is False:
                     return False
         permission = file_permission(self, permission_type="read")
         if permission is False:
@@ -248,12 +252,12 @@ class ASOUDPrivateFile(File):
         # alias may not grant access to the protected attachment's bytes.
         if self.file_url and self.is_private:
             linked = frappe.get_all('File', filters={'file_url': self.file_url,
-                'attached_to_doctype': ['in', [COMMUNICATION, "ASOUD Workflow Task"]], 'name': ['!=', self.name]},
+                'attached_to_doctype': ['in', [COMMUNICATION, "ASOUD Workflow Task", "Event"]], 'name': ['!=', self.name]},
                 pluck='name', limit_page_length=0)
             for name in linked:
                 row = frappe.get_doc("File", name)
                 if (file_access(row) is False
-                        or directive_file_permission(row, permission_type="read") is False):
+                        or directive_file_permission(row, permission_type="read") is False or calendar_file_permission(row) is False):
                     return False
         if permission is not None:
             return permission

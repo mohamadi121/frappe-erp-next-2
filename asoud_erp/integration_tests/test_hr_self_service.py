@@ -152,11 +152,13 @@ class TestHRSelfService(APITestCase):
         frappe.set_user("Administrator")
         frappe.get_doc({"doctype": "Attendance", "employee": me, "attendance_date": day, "status": "Present",
                         "company": self.company}).submit()
-        holidays = frappe.get_doc("Holiday List", frappe.db.get_value("Employee", me, "holiday_list"))
         holiday_date = getdate(next_weekday(20))
-        holidays.to_date = max(getdate(holidays.to_date), holiday_date)
-        holidays.append("holidays", {"holiday_date": holiday_date, "description": "تعطیل آزمایشی"})
-        holidays.save()
+        holidays = frappe.get_doc({
+            "doctype": "Holiday List", "holiday_list_name": "HR self-service " + frappe.generate_hash(length=8),
+            "from_date": nowdate(), "to_date": holiday_date,
+            "holidays": [{"holiday_date": holiday_date, "description": "تعطیل آزمایشی"}],
+        }).insert()
+        frappe.db.set_value("Employee", me, "holiday_list", holidays.name)
         frappe.set_user(EMPLOYEE_USER)
         rows = hr.list_my_attendance(add_days(day, -1), add_days(day, 1))["data"]
         self.assertEqual([(str(row.attendance_date), row.status) for row in rows], [(day, "Present")])

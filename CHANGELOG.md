@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Calendar completion: enforce central action/native permissions and mandatory effect
+  revisions; finish native meetings/RSVP/reminders, reviewed official-date coverage,
+  native working-calendar creation/assignment/effective calendars, source-only retry,
+  atomic conflict preferences, directive links/priority and scoped reset dependency
+  inventory. No core/CI changes. Backend first, retain existing reminder migration,
+  restart workers, explicitly assign grants, then deploy frontend. Live official
+  provider remains external; tests/build/analyze/CI and UI rendering were not run.
+
+- Calendar: add native working-holiday effect previews and direct-write guards,
+  personal conflict lookup, independent source statuses, organization overlap
+  confirmation, advance/due reminder receipts and overnight display intervals.
+  Expose existing calendar gates in the permission catalog without granting new
+  rights; count calendar reset dependencies and block unsafe deletion. Deploy
+  backend first and run `bench migrate` for two additive Calendar Scope fields,
+  restart workers, then deploy the paired Flutter change. Full meeting lifecycle,
+  independent grants, working-calendar assignments and reset deletion remain
+  incomplete. Local tests/build/lint were not run; CI files are unchanged.
+
 - CI: complete the isolated private-file download fixture with the storage controller's `cint` and `related_file` imports. Existing download assertions are unchanged; no deployment migration or local test run.
 
 - Secretariat: distinguish directive attachments from correspondence storage when binding execution-report files to workflow tasks; retain protection for reserved paths and correspondence aliases. Correct CI import ordering. No local tests were run.

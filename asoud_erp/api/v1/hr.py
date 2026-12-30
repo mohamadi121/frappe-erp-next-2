@@ -101,7 +101,8 @@ def _dashboard_context(company):
     from asoud_erp.services.hr_operations import can as native_can
 
     represented = bool(getattr(frappe.local, "asoud_personnel_representation", None))
-    access["hr.work_calendar"] = not represented and native_can(selected_company, "Holiday List")
+    from asoud_erp.services.calendar_access import allowed as calendar_allowed
+    access["hr.work_calendar"] = not represented and calendar_allowed(selected_company, "working.read") and native_can(selected_company, "Holiday List")
     access["hr.management_reports"] = not represented and can_manage and native_can(selected_company, "Employee")
     manager_access = can_manage or access['organization'] or any(access.get(key) for key in (
         'hr.shifts', 'hr.leave_balances', 'hr.checkin_reviews', 'hr.report_reviews', 'hr.work_calendar'))

@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 526,
+  "method_count": 531,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -1541,6 +1541,12 @@
           "required": true,
           "type": null
         },
+        "source": {
+          "default": null,
+          "name": "source",
+          "required": false,
+          "type": null
+        },
         "start": {
           "default": null,
           "name": "start",
@@ -1551,6 +1557,87 @@
           "default": 0,
           "name": "summary_only",
           "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.calendar.get_meeting": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.calendar.get_meeting",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.calendar.get_meeting_people": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.calendar.get_meeting_people",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "query": {
+          "default": "",
+          "name": "query",
+          "required": false,
+          "type": null
+        },
+        "start": {
+          "default": 0,
+          "name": "start",
+          "required": false,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.calendar.get_personal": {
+      "description": "Authoritative conflict lookup, including a moved or deleted personal row.",
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.calendar.get_personal",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "id": {
+          "default": null,
+          "name": "id",
+          "required": true,
           "type": null
         }
       },
@@ -1588,6 +1675,12 @@
           "default": null,
           "name": "start",
           "required": true,
+          "type": null
+        },
+        "target_start": {
+          "default": 0,
+          "name": "target_start",
+          "required": false,
           "type": null
         }
       },
@@ -1659,6 +1752,30 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.calendar.save_meeting": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.calendar.save_meeting",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "payload": {
+          "default": null,
+          "name": "payload",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.calendar.save_personal": {
       "description": null,
       "effectful": false,
@@ -1667,6 +1784,30 @@
       ],
       "kind": "write",
       "name": "asoud_erp.api.v1.calendar.save_personal",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "payload": {
+          "default": null,
+          "name": "payload",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.calendar.save_work_calendar": {
+      "description": null,
+      "effectful": true,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.calendar.save_work_calendar",
       "parameters": {
         "company": {
           "default": null,
@@ -1722,9 +1863,21 @@
           "required": true,
           "type": null
         },
+        "preview": {
+          "default": 0,
+          "name": "preview",
+          "required": false,
+          "type": null
+        },
         "remove": {
           "default": 0,
           "name": "remove",
+          "required": false,
+          "type": null
+        },
+        "revision": {
+          "default": null,
+          "name": "revision",
           "required": false,
           "type": null
         }

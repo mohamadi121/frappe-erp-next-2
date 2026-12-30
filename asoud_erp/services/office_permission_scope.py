@@ -411,5 +411,16 @@ def guard_write(doc, method=None):
             # submit_form already validates schema, registration and native
             # target permissions. The private snapshot is not a native grant.
             return
+    if (method == 'validate' and action in {'create', 'write'}
+            and doc.doctype in {'ASOUD Calendar Scope', 'ASOUD Calendar Holiday'}
+            and doc.flags.get('calendar_service')):
+        from asoud_erp.services.calendar_access import require_action
+
+        if doc.doctype == 'ASOUD Calendar Scope' and doc.user == frappe.session.user:
+            require_action(company, 'personal.read')
+            return
+        if doc.doctype == 'ASOUD Calendar Holiday' and doc.kind == 'Organization':
+            require_action(company, 'organization.manage')
+            return
     if permission(doc, ptype=action) is False:
         frappe.throw('مجوز این عملیات را در دفتر این سند ندارید.', frappe.PermissionError)

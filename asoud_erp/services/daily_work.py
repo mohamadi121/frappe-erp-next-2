@@ -213,6 +213,12 @@ def notification_target(row, user, company=None):
                 return None
             return {"doctype": target.doctype, "name": target.name, "company": company, "full": False}
     elif target.doctype == "Event":
+        if target.get('reference_doctype') == 'Company':
+            from asoud_erp.services.calendar_access import allowed, meeting_member
+            if (target.reference_docname == company and allowed(company, 'meeting.read', user)
+                    and meeting_member(target, user) and frappe.has_permission('Event', 'read', target, user=user)):
+                return {'doctype': 'Event', 'name': target.name, 'company': company, 'full': True}
+            return None
         if target.status == "Cancelled" or not frappe.db.exists("ASOUD Calendar Scope", {
                 "event": target.name, "user": user, "company": company, "active": 1}):
             return None
@@ -285,9 +291,11 @@ def insert_notification(values, *, explicit_channels=False):
     doc = frappe.get_doc(values)
     message_count = len(frappe.local.message_log)
     try:
+        from asoud_erp.services.calendar_access import notification_creation_target as calendar_target
         from asoud_erp.services.directive_access import notification_creation_target
 
-        target = notification_creation_target(doc, doc.for_user) or notification_target(doc, doc.for_user)
+        target = (calendar_target(doc, doc.for_user) or notification_creation_target(doc, doc.for_user)
+                  or notification_target(doc, doc.for_user))
     except (frappe.DoesNotExistError, frappe.PermissionError):
         del frappe.local.message_log[message_count:]
         return None
@@ -353,6 +361,15 @@ def _notification_batch(rows, user, company):
                     result.update({("Event", event.name): {"doctype": "Event", "name": event.name,
                         "company": company, "full": True, "calendar_id": clients[event.name], "date": str(event.starts_on)}
                         for event in events})
+                from asoud_erp.services.calendar_access import allowed as calendar_allowed
+                if calendar_allowed(company, 'meeting.read', user):
+                    try:
+                        meetings = frappe.get_list('Event', filters={'name': ['in', names], 'reference_doctype': 'Company',
+                            'reference_docname': company}, fields=['name', 'starts_on'], user=user, limit_page_length=200)
+                    except frappe.PermissionError:
+                        meetings = []
+                    result.update({('Event', event.name): {'doctype': 'Event', 'name': event.name,
+                        'company': company, 'full': True, 'date': str(event.starts_on)} for event in meetings})
     return result
 
 
