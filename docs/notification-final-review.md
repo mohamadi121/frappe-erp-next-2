@@ -48,3 +48,14 @@ Diff، قرارداد endpointها، importها، مدل مقصد، مجوزها
 فهرست دقیق فایل‌ها در `notification-final-files.md` قرار دارد؛ فایل‌های
 Graphify تولیدشده و مستندات نیز در همان فهرست آمده‌اند. این گزارش همراه
 هر دو PR پیش‌نویس است. وابستگی شاخهٔ دسترسی باید پیش از ادغام نهایی بررسی شود.
+
+
+## Follow-up correction (same PR pair)
+
+Source-office formal-workflow creation, effective managed roles, pending reminder retry
+state, overdue task destinations, audience changes and equal-timestamp refresh boundaries
+are corrected on the existing branches. The ordinary workflow inbox batch path is added;
+guarded/secretariat/directive/native-referenced targets retain exact record-specific ACLs
+and audit writes. This is a partial optimization, not a proof of elimination of every N+1.
+The Task retry migration initializes metadata and lookup indexes without replaying successes.
+No CI, main, site migration, integration tests, Flutter test or analyzer was run.

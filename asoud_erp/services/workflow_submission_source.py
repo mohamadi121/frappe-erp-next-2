@@ -645,7 +645,7 @@ def submission_level(instance, user, *, raw=False):
     layer (``raw=True``) requires exactly FULL: owner or current Open holder.
     """
     from asoud_erp.services import request_access_policy as policy
-    from asoud_erp.services.request_access import DECISION_ACTIONS, company_access
+    from asoud_erp.services.request_access import DECISION_ACTIONS, company_access, effective_roles
 
     entry = entry_for_instance(instance)
     if not entry or not company_access(entry.company, user):
@@ -665,7 +665,7 @@ def submission_level(instance, user, *, raw=False):
     level = policy.classify(entry.owner == user, False, tasks, acted)
     # A role-only manager has no run participation: they get the masked inbox level, never
     # FULL and never raw. The raw layer stays owner-or-current-holder only.
-    if level == policy.NONE and not raw and MANAGER_ROLES & set(frappe.get_roles(user)):
+    if level == policy.NONE and not raw and MANAGER_ROLES & effective_roles(user, entry.company):
         return policy.MASKED
     return level
 

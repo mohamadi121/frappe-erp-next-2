@@ -1547,7 +1547,7 @@ def _announcements(limit=ANNOUNCEMENT_LIMIT, company=None, start=0):
 
 @frappe.whitelist()
 def list_announcements(company: str | None = None, start: int = 0, management: int = 0,
-                       search: str = "", option_start: int = 0) -> dict:
+                       search: str = "", option_start: int = 0, audience_scope: str = "Company") -> dict:
     """Public company announcements (Frappe Note), newest first, not expired."""
     if frappe.session.user == "Guest":
         frappe.throw(_("Sign in required"), frappe.PermissionError)
@@ -1557,7 +1557,7 @@ def list_announcements(company: str | None = None, start: int = 0, management: i
         require_company(company)
     if str(management) == "1":
         from asoud_erp.services.announcement_access import management as editor
-        return success(editor(company, start, search, option_start))
+        return success(editor(company, start, search, option_start, audience_scope))
     return success(_announcements(limit=50, company=company, start=start))
 
 

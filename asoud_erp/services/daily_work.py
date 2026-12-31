@@ -130,7 +130,7 @@ def _approved_travel(company, employee, day):
     ).limit(1).run())
 
 
-def workflow_notification_instance(row, user, company=None):
+def workflow_notification_instance(row, user, company=None, *, for_creation=False):
     """Apply the same current office and document checks for reads and replay."""
     from asoud_erp.services.open_tasks import instance_office_clause
     from asoud_erp.services.request_access import workflow_read_allowed
@@ -144,7 +144,7 @@ def workflow_notification_instance(row, user, company=None):
     ):
         return None
     instance = frappe.get_doc("ASOUD Workflow Instance", row.document_name)
-    decision = workflow_read_allowed(instance, user, "read")
+    decision = workflow_read_allowed(instance, user, "read", for_creation=for_creation)
     if decision is False or (decision is None and not frappe.has_permission(
             instance.doctype, "read", instance, user=user)):
         return None
@@ -213,7 +213,7 @@ def notification_target(row, user, company=None, *, for_creation=False):
     if not company or not company_access(company, user):
         return None
     if row.document_type == "ASOUD Workflow Instance":
-        instance = workflow_notification_instance(row, user, company)
+        instance = workflow_notification_instance(row, user, company, for_creation=for_creation)
         if not instance:
             return None
         from asoud_erp.services.directive_access import directive_for
@@ -240,12 +240,12 @@ def notification_target(row, user, company=None, *, for_creation=False):
     elif target.doctype == "ASOUD Workflow Task":
         proxy = frappe._dict(for_user=user, document_type="ASOUD Workflow Instance",
                              document_name=target.workflow_instance)
-        instance = workflow_notification_instance(proxy, user, company)
+        instance = workflow_notification_instance(proxy, user, company, for_creation=for_creation)
         if not instance:
             return None
         from asoud_erp.services.request_access import workflow_read_allowed
 
-        if workflow_read_allowed(target, user, "read") is not True:
+        if workflow_read_allowed(target, user, "read", for_creation=for_creation) is not True:
             return None
         return {"doctype": target.doctype, "name": target.name, "company": company,
                 "full": _notification_instance_level(instance, user) == FULL}
@@ -254,10 +254,10 @@ def notification_target(row, user, company=None, *, for_creation=False):
         return None
     if target.doctype == "ASOUD Form Entry":
         instance_name = frappe.db.get_value("ASOUD Workflow Instance", {
-            "reference_doctype": target.doctype, "reference_name": target.name}, "name", order_by="creation desc")
+            "reference_doctype": target.doctype, "reference_name": target.name}, "name", order_by="creation desc,name desc")
         if instance_name:
             proxy = frappe._dict(for_user=user, document_type="ASOUD Workflow Instance", document_name=instance_name)
-            instance = workflow_notification_instance(proxy, user, company)
+            instance = workflow_notification_instance(proxy, user, company, for_creation=for_creation)
             if not instance:
                 return None
             full = _notification_instance_level(instance, user) == FULL
@@ -324,13 +324,105 @@ def insert_notification(values, *, explicit_channels=False):
     return doc.insert(ignore_permissions=True)
 
 
+
+def _workflow_notification_batch(groups, user, company):
+    """Resolve ordinary workflow destinations in batches with the central PA-055 policy.
+
+    Guarded/secretariat/directive and native-reference records deliberately keep the
+    exact single-document adapters rather than weakening their record-specific ACL.
+    """
+    from asoud_erp.services import request_access, workflow_graph_snapshot
+    from asoud_erp.services.open_tasks import instance_office_clause
+    from asoud_erp.services.request_access_policy import FULL, NONE
+    from asoud_erp.services.workflow_secretariat_members import KEY, _snapshot_marked
+
+    task_type, run_type = "ASOUD Workflow Task", "ASOUD Workflow Instance"
+    request_type, form_type = "ASOUD Workflow Request", "ASOUD Form Entry"
+    types = (task_type, run_type, request_type, form_type)
+    if not any(groups.get(kind) for kind in types):
+        return {}
+    if user == (getattr(frappe, "conf", None) or {}).get("asoud_workflow_service_user"):
+        return {}
+    if not company or not request_access.company_access(company, user):
+        return {(kind, name): None for kind in types for name in groups.get(kind, ())}
+
+    def records(kind, names, fields):
+        return {row.name: row for row in frappe.get_all(kind, filters={"name": ["in", list(names)]},
+                         fields=fields, limit_page_length=0)} if names else {}
+
+    task_names, run_names, request_names, form_names = (set(groups.get(kind, ())) for kind in types)
+    tasks = records(task_type, task_names, ["name", "workflow_instance"])
+    run_ids = run_names | {row.workflow_instance for row in tasks.values() if row.workflow_instance}
+    latest = {}
+    if form_names:
+        # Only the one newest run per form is needed (same order as single-target resolution).
+        latest = {row.name: row.run for row in frappe.db.sql(
+            "SELECT e.name, (SELECT i.name FROM `tabASOUD Workflow Instance` i "
+            "WHERE i.reference_doctype='ASOUD Form Entry' AND i.reference_name=e.name "
+            "ORDER BY i.creation DESC,i.name DESC LIMIT 1) AS run FROM `tabASOUD Form Entry` e "
+            "WHERE e.name IN %s AND e.company=%s", (tuple(form_names), company), as_dict=True)}
+        run_ids.update(run for run in latest.values() if run)
+
+    scoped, ordinary = {}, {}
+    if run_ids:
+        params = {"names": tuple(run_ids)}
+        scope = instance_office_clause(user, params, company)
+        snapshot = ",graph_snapshot_json" if workflow_graph_snapshot.ready() else ""
+        scoped = {row.name: row for row in frappe.db.sql(
+            "SELECT name,workflow_definition,started_by,reference_doctype,reference_name" + snapshot
+            + " FROM `tabASOUD Workflow Instance` WHERE name IN %(names)s AND " + scope,
+            params, as_dict=True)}
+        definitions = tuple({row.workflow_definition for row in scoped.values() if row.workflow_definition})
+        guarded = set(frappe.db.sql(
+            "SELECT DISTINCT workflow_definition FROM `tabASOUD Workflow Stage` "
+            "WHERE workflow_definition IN %s AND LOCATE(CONCAT(CHAR(34),%s,CHAR(34)),config_json)>0",
+            (definitions, KEY), pluck=True)) if definitions else set()
+        for name, row in scoped.items():
+            if row.reference_doctype not in (None, "", request_type, form_type):
+                continue
+            if row.workflow_definition in guarded or _snapshot_marked(row):
+                continue
+            ordinary[name] = row
+
+    requests = records(request_type, request_names | {row.reference_name for row in ordinary.values()
+        if row.reference_doctype == request_type}, ["name", "company", "owner", "workflow_definition", "workflow_instance"])
+    entries = records(form_type, {row.reference_name for row in ordinary.values()
+        if row.reference_doctype == form_type}, ["name", "company", "owner", "reference_doctype", "reference_name"])
+    request_levels, run_levels = request_access.notification_levels(requests, ordinary, entries, user, company)
+    result = {}
+
+    def target(kind, name, level, **extra):
+        return None if level == NONE else {"doctype": kind, "name": name, "company": company,
+                                          "full": level == FULL, **extra}
+
+    for name in request_names:
+        result[(request_type, name)] = target(request_type, name, request_levels.get(name, NONE))
+    for name in run_names:
+        if name not in scoped or name in run_levels:
+            result[(run_type, name)] = target(run_type, name, run_levels.get(name, NONE))
+    for name in task_names:
+        run = tasks[name].workflow_instance if name in tasks else None
+        if run not in scoped or run in run_levels:
+            result[(task_type, name)] = target(task_type, name, run_levels.get(run, NONE))
+    for name in form_names:
+        if name not in latest:
+            result[(form_type, name)] = None
+        elif latest[name] and (latest[name] not in scoped or latest[name] in run_levels):
+            run = latest[name]
+            level = run_levels.get(run, NONE)
+            result[(form_type, name)] = target(form_type, name, level, **(
+                {} if level == FULL else {"route_type": run_type, "route_name": run}))
+    return result
+
+
 def _notification_batch(rows, user, company):
     """Batch the existing SQL audience rules; workflow adapters retain their central policy."""
     from asoud_erp.services import announcement_access, communication_access
 
     result, groups = {}, {}
     for row in rows:
-        if row.document_type in {"Note", "Event", "ASOUD Internal Communication"}:
+        if row.document_type in {"Note", "Event", "ASOUD Internal Communication", "ASOUD Workflow Task",
+                "ASOUD Workflow Instance", "ASOUD Workflow Request", "ASOUD Form Entry"}:
             groups.setdefault(row.document_type, set()).add(row.document_name)
     if not groups:
         return result
@@ -338,6 +430,7 @@ def _notification_batch(rows, user, company):
     if not communication_access.active_user(user) or (company and selected != company):
         return {(row.document_type, row.document_name): None for row in rows}
     company = company or selected
+    result.update(_workflow_notification_batch(groups, user, company))
     names = tuple(groups.get("Note", ()))
     if names:
         result.update({("Note", name): None for name in names})
@@ -352,8 +445,13 @@ def _notification_batch(rows, user, company):
             "AND COALESCE(communication_type,'')!='Directive'", (names,), pluck=True)
         result.update({("ASOUD Internal Communication", name): None for name in ordinary})
         if ordinary:
-            allowed = frappe.db.sql("SELECT name FROM `tabASOUD Internal Communication` WHERE name IN %s AND "
-                + communication_access.query(user), (tuple(ordinary),), pluck=True)
+            from asoud_erp.services.secretariat_letter_access import query as letter_query, ready as letters_ready
+
+            clause = communication_access.query(user)
+            if letters_ready():
+                clause = "(" + clause + " OR " + letter_query(user) + ")"
+            allowed = frappe.db.sql("SELECT name FROM `tabASOUD Internal Communication` WHERE name IN %s AND ("
+                + clause + ")", (tuple(ordinary),), pluck=True)
             result.update({("ASOUD Internal Communication", name): {
                 "doctype": "ASOUD Internal Communication", "name": name, "company": company, "full": False}
                 for name in allowed})
@@ -412,7 +510,8 @@ def notifications(company, user, *, limit=3, unread_only=False, before=None, off
         )
         if len(access) > 1000:
             access.clear()  # Request-local bounded reuse, never a persistent ACL cache.
-        access.update(_notification_batch(rows, user, company))
+        access.update(_notification_batch(
+            [row for row in rows if (row.document_type, row.document_name) not in access], user, company))
         for row in rows:
             key = (row.document_type, row.document_name)
             if key not in access:

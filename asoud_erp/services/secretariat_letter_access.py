@@ -263,14 +263,14 @@ def workflow_source(doc):
     return (source, instance) if formal(source) else (None, None)
 
 
-def workflow_permission(doc, user, raw=False):
+def workflow_permission(doc, user, raw=False, *, for_creation=False):
     source, instance = workflow_source(doc)
     if source is None:
         return None
     from asoud_erp.services import request_access, request_access_policy
 
     levels = (request_access_policy.FULL,) if raw else (request_access_policy.FULL, request_access_policy.MASKED)
-    return readable(source, user) and request_access.instance_level(instance, user, raw=raw) in levels
+    return readable(source, user, for_creation=for_creation) and request_access.instance_level(instance, user, raw=raw) in levels
 
 
 def workflow_clause(user):

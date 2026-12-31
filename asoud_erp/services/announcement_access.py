@@ -100,7 +100,18 @@ def validate(doc, method=None):
             valid = set(frappe.get_all(doctype, filters=filters, pluck="name", limit_page_length=201))
             if set(rows) != valid or "Guest" in rows:
                 frappe.throw("یکی از مخاطبان یا نقش‌های اطلاعیه معتبر و فعال نیست.")
+            if kind == "users" and scope == "Company":
+                from asoud_erp.services.request_access import company_access
+
+                if any(not company_access(company, user) for user in rows):
+                    frappe.throw("یکی از مخاطبان به دفتر اطلاعیه دسترسی ندارد.")
         doc.set(FIELDS[kind], json.dumps(rows, ensure_ascii=False))
+    if previous and previous.get(PREFIX) and state == "Published" and (
+            previous.get(FIELDS["status"]) != "Published" or _audience_signature(previous) != _audience_signature(doc)):
+        doc.set(DELIVERY, "Pending")
+        doc.set(CURSOR, None)
+        doc.set(ATTEMPTS, 0)
+        doc.set(RETRY_AFTER, None)
     start = doc.get(FIELDS["start"])
     if start and doc.expire_notification_on and get_datetime(start).date() > getdate(doc.expire_notification_on):
         frappe.throw("پایان نمایش اطلاعیه نباید قبل از شروع باشد.")
@@ -207,6 +218,11 @@ def listing(limit=50, start=0, company=None):
              "important": bool(row.get(FIELDS["important"])), "read": row.name in read} for row in rows]
 
 
+def _audience_signature(doc):
+    return (doc.get(FIELDS["scope"]) or "", doc.get(FIELDS["company"]) or "", doc.get(FIELDS["department"]) or "",
+            tuple(_members(doc.get(FIELDS["roles"]))), tuple(_members(doc.get(FIELDS["users"]))))
+
+
 def apply(doc, payload):
     import html
 
@@ -220,6 +236,8 @@ def apply(doc, payload):
     if not isinstance(payload, dict) or set(payload) - allowed:
         frappe.throw("اطلاعات اطلاعیه معتبر نیست.")
     creating = doc.is_new()
+    prior_audience = _audience_signature(doc)
+    prior_status = doc.get(FIELDS["status"])
     doc.flags.asoud_announcement_edit = True
     if "title" in payload:
         title = payload['title']
@@ -232,13 +250,6 @@ def apply(doc, payload):
             frappe.throw("متن اطلاعیه معتبر نیست یا بیش از حد طولانی است.")
         doc.content = html.escape(content.strip()).replace("\n", "<br>")
     doc.set(PREFIX, 1)
-    # Opt in new publications only. Migration and edits to old published notes
-    # must never cause an unsolicited historical broadcast.
-    if creating or (payload.get("status") == "Published" and doc.get(FIELDS["status"]) != "Published"):
-        doc.set(DELIVERY, "Pending")
-        doc.set(CURSOR, None)
-        doc.set(ATTEMPTS, 0)
-        doc.set(RETRY_AFTER, None)
     defaults = {"scope": "Company", "company": office(frappe.session.user), "status": "Published", "important": 0}
     for key in ("scope", "company", "department", "status", "important"):
         if key in payload or creating:
@@ -260,6 +271,14 @@ def apply(doc, payload):
             doc.expire_notification_on = getdate(payload['expire_on']) if payload['expire_on'] else None
     except (ValueError, TypeError, OverflowError):
         frappe.throw("تاریخ شروع یا پایان اطلاعیه معتبر نیست.")
+    # Audience changes in a published Note restart candidate scanning; existing logs
+    # remain the idempotency record. A content-only edit or migration never broadcasts.
+    if creating or (doc.get(FIELDS["status"]) == "Published" and (
+            prior_status != "Published" or prior_audience != _audience_signature(doc))):
+        doc.set(DELIVERY, "Pending")
+        doc.set(CURSOR, None)
+        doc.set(ATTEMPTS, 0)
+        doc.set(RETRY_AFTER, None)
     return doc
 
 
@@ -297,7 +316,7 @@ def mark_read(name, *, notifications=True):
     return {"name": name, "read": True}
 
 
-def management(company=None, start=0, search="", option_start=0):
+def management(company=None, start=0, search="", option_start=0, audience_scope="Company"):
     """Existing Note grants authorize both the editor and its scoped audience picker."""
     from asoud_erp.services.communication_access import office
     from asoud_erp.services.request_access import company_access
@@ -305,6 +324,9 @@ def management(company=None, start=0, search="", option_start=0):
 
     user = frappe.session.user
     company = company or office(user)
+    if audience_scope not in {"Company", "Global"} or (audience_scope == "Global" and not is_system_admin(user)):
+        frappe.throw("محدوده مخاطبان اطلاعیه مجاز نیست.", frappe.PermissionError)
+    audience_company = company if audience_scope == "Company" else None
     probe = frappe._dict({FIELDS["scope"]: "Company", FIELDS["company"]: company})
     create, write = can_manage(probe, "create"), can_manage(probe, "write")
     capabilities = {"can_create": create, "can_write": write, "can_publish": can_manage(probe, "share"),
@@ -319,9 +341,9 @@ def management(company=None, start=0, search="", option_start=0):
         + " ORDER BY modified DESC,name DESC LIMIT 50 OFFSET %s", (*params, max(0, int(start))), as_dict=True) if write else []
     needle = "%" + str(search or "")[:100] + "%"
     offset = max(0, int(option_start))
-    departments = frappe.get_all("Department", filters={"company": company, "disabled": 0,
+    departments = frappe.get_all("Department", filters={"company": audience_company, "disabled": 0,
         "department_name": ["like", needle]}, fields=["name", "department_name as label"],
-        order_by="name asc", limit_start=offset, limit_page_length=50) if company else []
+        order_by="name asc", limit_start=offset, limit_page_length=50) if audience_company else []
     roles = frappe.get_all("Role", filters={"disabled": 0, "name": ["like", needle]},
         fields=["name", "name as label"], order_by="name asc", limit_start=offset, limit_page_length=50)
     # Limit after company eligibility; candidates are fetched in bounded pages.
@@ -331,7 +353,7 @@ def management(company=None, start=0, search="", option_start=0):
         candidates = frappe.get_all("User", filters={"enabled": 1, "name": [">", cursor],
             "full_name": ["like", needle]}, fields=["name", "full_name as label"], order_by="name asc", limit_page_length=200)
         for row in candidates:
-            if row.name == "Guest" or (company and not company_access(company, row.name)):
+            if row.name == "Guest" or (audience_company and not company_access(audience_company, row.name)):
                 continue
             if skipped < offset:
                 skipped += 1

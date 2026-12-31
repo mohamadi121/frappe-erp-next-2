@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Notifications follow-up: resolve source-office formal workflow delivery and office-
+  effective role privileges, retry workflow reminders at most five times, target the exact
+  overdue task, restart published audience delivery without duplicate logs, and batch
+  ordinary PA-055 notification checks. Migrate Task retry fields and workflow target/participant indexes before enabling runtime.
+  Specialized source ACLs retain per-record checks; no executable verification performed.
+
 - Notifications: separate source-office creation/transport from selected-office reads,
   resolve managed recipients through effective native roles, record workflow reminder
   success only after insertion, and retain exact task/request destinations. Bound

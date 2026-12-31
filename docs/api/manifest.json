@@ -11208,6 +11208,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.personnel_file.list_announcements",
       "parameters": {
+        "audience_scope": {
+          "default": "Company",
+          "name": "audience_scope",
+          "required": false,
+          "type": "str"
+        },
         "company": {
           "default": null,
           "name": "company",

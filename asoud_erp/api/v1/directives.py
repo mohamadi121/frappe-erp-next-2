@@ -1117,33 +1117,41 @@ def _reminder_time(value):
 
 def notify_reminder(task):
     """Use the issuer-selected site-local datetime; serialize against actions."""
+    from asoud_erp.services import workflow_reminder_delivery as retry
     instance=frappe.get_doc('ASOUD Workflow Instance',task.workflow_instance)
     doc=frappe.get_doc(COMMUNICATION,instance.reference_name,for_update=True)
     task=frappe.get_doc('ASOUD Workflow Task',task.name,for_update=True)
     current=now_datetime()
-    if (not action_task_allowed(doc.status, doc.sender, doc.recipients, task, task.assigned_to) or task.reminder_sent_on
-            or not task.reminder_on or get_datetime(task.reminder_on)>current
-            or not task.due_on or get_datetime(task.due_on)<=current):
+    if not retry.ready(task, current) or not action_task_allowed(doc.status, doc.sender, doc.recipients, task, task.assigned_to):
         return
     if not can_read(doc,task.assigned_to):
+        retry.failure(task, current)
         return
     with service_write():
         if not _notify(doc,task.assigned_to,'یادآوری انجام دستور: '+doc.subject):
+            retry.failure(task, current)
             return
         task.reminder_sent_on=current
+        task.reminder_attempts=0
+        task.reminder_retry_after=None
         task.save(ignore_permissions=True)
 
 
 def dispatch_reminders():
     """Minute scheduler; no dependency on the general hourly workflow tick."""
+    from asoud_erp.services import workflow_reminder_delivery as retry
+    from asoud_erp.api.v1.workflow_runtime import _deadline_task_names
+
     current=now_datetime()
-    names=frappe.get_all('ASOUD Workflow Task',filters={
+    attempt_filter, retry_filter = retry.filters(current)
+    names=_deadline_task_names({
         'directive_kind':'Report','status':'Open','reminder_on':['<=',current],
-        'due_on':['>',current],'reminder_sent_on':['is','not set']},pluck='name',limit_page_length=0)
+        'due_on':['>',current],'reminder_sent_on':['is','not set'], **attempt_filter}, or_filters=retry_filter)
     for name in names:
         frappe.db.savepoint('directive_reminder')
         try:
             notify_reminder(frappe.get_doc('ASOUD Workflow Task',name))
         except Exception:
             frappe.db.rollback(save_point='directive_reminder')
+            retry.failure_after_rollback(name)
             frappe.log_error(title='خطا در ارسال یادآوری دستور: '+str(name))

@@ -2529,7 +2529,7 @@ def next_keyset_cursor(names, page_size: int):
     return names[-1]
 
 
-def _deadline_task_names(filters):
+def _deadline_task_names(filters, *, or_filters=None):
     """Yield due task names in bounded keyset pages, ordered by name.
 
     One scheduler run must never load every open task into memory. Each page
@@ -2547,6 +2547,7 @@ def _deadline_task_names(filters):
         page = frappe.get_all(
             "ASOUD Workflow Task",
             filters=page_filters,
+            or_filters=or_filters,
             pluck="name",
             order_by="name asc",
             limit_page_length=DEADLINE_BATCH,
@@ -2564,23 +2565,24 @@ def process_workflow_deadlines() -> None:
     from frappe.utils import get_datetime
 
     from asoud_erp.services.workflow_secretariat_members import marked_instance
+    from asoud_erp.services import workflow_reminder_delivery as retry
 
     current = now_datetime()
+    attempt_filter, retry_filter = retry.filters(current)
     for name in _deadline_task_names({
         "status": "Open",
         "reminder_on": ["<=", current],
         "due_on": [">", current],
         "reminder_sent_on": ["is", "not set"],
-    }):
+        **attempt_filter,
+    }, or_filters=retry_filter):
         frappe.db.savepoint("asoud_deadline_reminder")
         try:
             instance_name = frappe.db.get_value('ASOUD Workflow Task', name, 'workflow_instance')
             instance = frappe.get_doc('ASOUD Workflow Instance', instance_name, for_update=True)
             task = frappe.get_doc('ASOUD Workflow Task', name, for_update=True)
             current = now_datetime()
-            if task.status != 'Open' or task.reminder_sent_on or not task.reminder_on or not task.due_on:
-                continue
-            if get_datetime(task.reminder_on) > current or get_datetime(task.due_on) <= current:
+            if not retry.ready(task, current):
                 continue
             if marked_instance(instance):
                 continue
@@ -2597,11 +2599,15 @@ def process_workflow_deadlines() -> None:
                 message=task.task_title, task=task, include_self=True,
             )
             if notice is None:
+                retry.failure(task, current)
                 continue
             task.reminder_sent_on = current
+            task.reminder_attempts = 0
+            task.reminder_retry_after = None
             task.save(ignore_permissions=True)
         except Exception:
             frappe.db.rollback(save_point="asoud_deadline_reminder")
+            retry.failure_after_rollback(name)
             frappe.log_error(title=f"Workflow deadline reminder failed for task {name}")
 
     for name in _deadline_task_names({
@@ -2636,7 +2642,7 @@ def process_workflow_deadlines() -> None:
                 task.assigned_to,
                 _("Workflow task is overdue"),
                 instance,
-                message=task.task_title,
+                message=task.task_title, task=task, include_self=True,
             )
             escalation_users = _scoped_role_users(config.get("escalation_roles") or [], instance)
             for user in escalation_users:
@@ -2644,7 +2650,7 @@ def process_workflow_deadlines() -> None:
                     user,
                     _("Workflow task requires escalation"),
                     instance,
-                    message=f"{task.task_title}: {task.assigned_to}",
+                    message=f"{task.task_title}: {task.assigned_to}", task=task, include_self=True,
                 )
             if config.get("reassign_on_overdue") and escalation_users:
                 previous = task.assigned_to

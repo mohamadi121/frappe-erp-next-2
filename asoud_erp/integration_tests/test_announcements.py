@@ -42,6 +42,71 @@ class TestAnnouncements(APITestCase):
         api.mark_announcement_read(name)
         self.assertEqual(frappe.db.get_value("Notification Log", filters, "read"), 1)
 
+    def test_published_audience_edit_restarts_without_replaying_existing_logs(self):
+        from frappe.desk.doctype.notification_settings.notification_settings import create_notification_settings
+
+        for user in (EMPLOYEE_USER, ACCOUNTANT_USER):
+            create_notification_settings(user)
+            frappe.db.set_value("Notification Settings", user, "enabled", 1)
+        name = self.note(users=[EMPLOYEE_USER])
+        frappe.db.set_value("Note", name, access.CURSOR, EMPLOYEE_USER[:-1])
+        access._dispatch_note(name)
+        frappe.db.set_value("Note", name, {access.DELIVERY: "Complete", access.CURSOR: EMPLOYEE_USER})
+        revision = str(frappe.db.get_value("Note", name, "modified"))
+        api.update_announcement(name, {"users": [EMPLOYEE_USER, ACCOUNTANT_USER]}, revision)
+        self.assertEqual(frappe.db.get_value("Note", name, access.DELIVERY), "Pending")
+        self.assertFalse(frappe.db.get_value("Note", name, access.CURSOR))
+        for user in (ACCOUNTANT_USER, EMPLOYEE_USER):
+            frappe.db.set_value("Note", name, {access.DELIVERY: "Pending", access.CURSOR: user[:-1]})
+            access._dispatch_note(name)
+            self.assertEqual(frappe.db.count("Notification Log", {"document_type": "Note",
+                "document_name": name, "for_user": user}), 1)
+
+    def test_batch_ordinary_workflow_targets_match_single_access(self):
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+        from asoud_erp.services.daily_work import _notification_batch, notification_target
+
+        definition, stages = make_definition(self.company, approvals=0, fields=[])
+        stage = next(row.name for row in stages.values() if row.stage_type == "User Task")
+        rows = []
+        for status in ("Open", "Completed", "Cancelled"):
+            run = _row("ASOUD Workflow Instance", workflow_definition=definition.name, subject=self.marker,
+                started_by=ACCOUNTANT_USER, status="Running", current_stage=stage)
+            task = _row("ASOUD Workflow Task", workflow_instance=run.name, workflow_stage=stage,
+                assigned_to=EMPLOYEE_USER, task_title=self.marker, status=status)
+            for doc in (run, task):
+                rows.append(frappe._dict(for_user=EMPLOYEE_USER, document_type=doc.doctype, document_name=doc.name))
+        frappe.set_user(EMPLOYEE_USER)
+        batch = _notification_batch(rows, EMPLOYEE_USER, self.company)
+        for row in rows:
+            key = row.document_type, row.document_name
+            self.assertIn(key, batch)
+            self.assertEqual(batch[key], notification_target(row, EMPLOYEE_USER, self.company))
+
+    def test_workflow_reminder_retry_does_not_mark_delivery(self):
+        from datetime import timedelta
+        from frappe.utils import get_datetime, now_datetime
+        from asoud_erp.services import workflow_reminder_delivery as retry
+
+        current = now_datetime()
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+        definition, stages = make_definition(self.company, approvals=0, fields=[])
+        stage = next(row.name for row in stages.values() if row.stage_type == "User Task")
+        run = _row("ASOUD Workflow Instance", workflow_definition=definition.name, subject=self.marker,
+            started_by=EMPLOYEE_USER, status="Running", current_stage=stage)
+        task = _row("ASOUD Workflow Task", workflow_instance=run.name, workflow_stage=stage,
+            assigned_to=EMPLOYEE_USER, task_title=self.marker, status="Open", reminder_attempts=0,
+            reminder_on=current - timedelta(minutes=1), due_on=current + timedelta(days=1))
+        for attempts in range(1, retry.MAX_ATTEMPTS + 1):
+            task.reload()
+            self.assertTrue(retry.ready(task, current))
+            retry.failure(task, current)
+            self.assertEqual(task.reminder_attempts, attempts)
+            self.assertFalse(task.reminder_sent_on)
+            self.assertFalse(retry.ready(task, current))
+            current = get_datetime(task.reminder_retry_after)
+        self.assertFalse(retry.ready(task, current + timedelta(minutes=1)))
+
     def test_draft_management_does_not_make_draft_reader_visible(self):
         name = self.note(status="Draft")
         self.assertEqual(api.get_announcement(name, management=1)["data"]["status"], "Draft")

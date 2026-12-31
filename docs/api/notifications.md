@@ -136,3 +136,30 @@ including reassignment; it is not an email-delivery receipt.
 Run the normal site migration before enabling the matching frontend. No core framework
 or CI changes are included. These changes have static review and unexecuted regression
 sources only; no local test/build/analyze/lint/bench success is claimed.
+
+### Follow-up: effective access, reminder attempts, audience edits
+
+- `personnel_file.list_announcements(management=1, audience_scope="Company"|"Global")`
+  accepts an optional scope for the existing audience picker. Global options are available only
+  to the designated site administrator; Company options and submitted explicit users must
+  be eligible for that office. The response shape is unchanged.
+- Published audience changes restart the existing Note recipient cursor, preserving existing
+  Notification Log deduplication. Content-only edits and migration do not replay publication.
+- Workflow reminders use two hidden Task fields, `reminder_attempts` and `reminder_retry_after`;
+  both workflow/directive scheduler paths respect five attempts, exponential delay and the
+  original deadline. A successful insert alone sets `reminder_sent_on`. Editing the assignee
+  or deadline resets failed-attempt bookkeeping. Existing success markers remain untouched.
+- The current-office notification list batches ordinary request, unlinked-run, task and
+  unreferenced submitted-form PA-055 projections. Guarded, formal, directive and native-document
+  source rules remain on their authoritative record checks; audit writes and rare submitter
+  history checks remain record-specific. No persistent authorization cache is introduced.
+- Source-office creation for formal-letter workflows uses the same content, membership,
+  company and action checks; the read/list path stays selected-office scoped. Managed role
+  privileges use the existing effective native roles of that company. Old unmanaged accounts
+  retain the existing legacy role policy.
+- Overdue task notices point to the task, with recipient authorization revalidated.
+- The Flutter refresh window compares the exact `(creation, name)` order rather than
+  only the timestamp, and the publication editor supplies the selected audience scope.
+
+Migration: sync Task fields and apply `asoud_erp.patches.v0_22.workflow_reminder_retry`
+before using the new schedulers; the patch initializes old retry counters and adds participant/source lookup indexes. No migration or application tests were run for this follow-up.

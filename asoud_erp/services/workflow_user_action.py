@@ -387,8 +387,8 @@ def escalate(task_name, current):
     # document access. Role membership alone must not grant access to this run.
     for user in sorted(set(esc_users) - {None, '', 'Guest', 'Administrator'}):
         _notify_user(user, 'اقدام نیازمند ارجاع است', instance,
-            message=f"{task.task_title}: {previous_assignee}")
-    _notify_user(task.assigned_to, 'مهلت انجام اقدام پایان یافته است.', instance, message=task.task_title, task=task)
+            message=f"{task.task_title}: {previous_assignee}", task=task, include_self=True)
+    _notify_user(task.assigned_to, 'مهلت انجام اقدام پایان یافته است.', instance, message=task.task_title, task=task, include_self=True)
 
 
 def link_schema(task_name, form_name, company):
