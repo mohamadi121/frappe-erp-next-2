@@ -51,8 +51,8 @@ honors its configured channels: an in-app receipt does not also trigger implicit
 email. Explicit email is queued once under its Action Execution receipt; queued does
 not mean delivered. Native queue status remains the delivery audit.
 
-Immediately before transport, notification mail rechecks enabled recipient, selected
-office and current FULL source access. A revoked recipient leaves an Error queue row
+Immediately before transport, notification mail rechecks enabled recipient, source
+office access and current FULL source access. A revoked recipient leaves an Error queue row
 with a generic explanation. Retry rechecks access; no protected content is logged.
 Native after-commit realtime callbacks and transaction rollback behavior are preserved.
 
@@ -67,3 +67,13 @@ source ACLs still perform record-specific checks for distinct workflow targets; 
 is not a claim that all source-specific permission queries are fully batched. Removing
 those queries requires a shared batch projection in the existing access services,
 with parity coverage for secretariat and masked-history rules.
+
+## Final notification corrections
+
+Creation and transport resolve the source office independently of the recipient's
+selected office. Read/list/count/read-replay remain selected-office scoped. Managed
+role recipients must hold the requested effective native role in the source office.
+Task assignment/deadline notices reference the actual task; request events reference
+the actual request. A reminder success timestamp requires a persisted notification.
+Background mobile refresh revalidates the loaded window without discarding pagination.
+`hr.list_notifications` accepts optional `company`; the existing response is unchanged.
