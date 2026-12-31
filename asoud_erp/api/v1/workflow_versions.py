@@ -39,8 +39,7 @@ def get_versions(definition):
         order_by="published_version desc, name asc", limit_page_length=0)
     for row in rows:
         row.modified = str(row.modified)
-        if row.name == root and row.status == "Active" and not row.published_version:
-            row.published_version = 1
+        # Only persisted versions are published; migration repairs old roots.
     return success({"items": rows, "can_manage": not is_system_workflow(doc.as_dict()) and
                     has_roles(ROLES, doc.company) and doc.has_permission("write")})
 
@@ -111,16 +110,20 @@ def publish_version(definition, version_no):
     siblings = _family(target.version_root, target.company)
     frappe.db.savepoint("workflow_version_publication")
     try:
-        version = max((cint(row.published_version) or int(row.status == "Active") for row in siblings), default=0) + 1
+        # Never assign a publication number to a never-published root merely
+        # because a draft was copied from it. Legacy active roots are version 1.
+        version = max((cint(row.published_version) or int(row.status == "Active")
+                       for row in siblings), default=0) + 1
         for row in siblings:
-            if row.status == "Archived" or (row.status != "Active" and row.name != target.version_root
-                                           and not row.published_version):
+            if row.name == target.name or row.status == "Archived" or (
+                    row.status != "Active" and row.name != target.version_root and not row.published_version):
                 continue
             previous = _doc(row.name, "write", lock=True)
             if previous.source_form and previous.source_form != source:
                 frappe.throw("نسخهٔ جدید باید با فرم متصل به نسخهٔ فعلی سازگار باشد.")
             previous.flags.workflow_version_service = True
-            previous.published_version = cint(previous.published_version) or 1
+            if previous.status == "Active" and not previous.published_version:
+                previous.published_version = 1
             previous.status, previous.archived_on = "Archived", now_datetime()
             previous.save()
         if source:

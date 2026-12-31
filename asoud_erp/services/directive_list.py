@@ -73,12 +73,6 @@ def page(companies, *, start, size, cursor=None, query="", view=None, filters=No
            f"{referred} AS referred, "
            f"CASE d.priority WHEN 'Low' THEN 1 WHEN 'High' THEN 3 WHEN 'Urgent' THEN 4 ELSE 2 END AS priority_rank "
            f"FROM eligible d)")
-    # Counts describe the whole authorized cartable, not the current view/filter.
-    counts = frappe.db.sql(cte + """
-        SELECT COALESCE(SUM(status='Sent'),0) AS open_count,
-               COALESCE(SUM(action_flag),0) AS action_count,
-               COALESCE(SUM(overdue_flag),0) AS overdue_count
-        FROM projected""", params, as_dict=True)[0]
     conditions = []
     views = {"active": "d.status='Sent'", "archive": "d.status IN ('Archived','Cancelled')",
              "mine": "d.action_flag=1", "others": "d.status='Sent' AND d.action_flag=0",
@@ -94,6 +88,7 @@ def page(companies, *, start, size, cursor=None, query="", view=None, filters=No
             "sent": "(d.sender=%(actor)s OR d.referred=1) AND d.status NOT IN ('Archived','Cancelled')",
             "inprogress": "d.status='Sent'", "archive": "d.status IN ('Archived','Cancelled')",
         }[box])
+    view_conditions, conditions = conditions, []
     params["query"] = _workflow_query(query)
     if params["query"]:
         # Search only visible labels, never any other recipient or document body.
@@ -122,10 +117,18 @@ def page(companies, *, start, size, cursor=None, query="", view=None, filters=No
             conditions.append(f"DATE(d.{column}) {'>=' if key.endswith('from') else '<='} %({key})s")
     if filters.get("module") and filters["module"] != "HR":
         conditions.append("1=0")
+    # Counts share search/filters but do not change when selecting a tab or metric.
+    count_filter = "FROM projected d WHERE " + " AND ".join(f"({condition})" for condition in conditions or ["1=1"])
+    counts = frappe.db.sql(cte + """
+        SELECT COALESCE(SUM(status='Sent'),0) AS open_count,
+               COALESCE(SUM(action_flag),0) AS action_count,
+               COALESCE(SUM(overdue_flag),0) AS overdue_count
+        """ + count_filter, params, as_dict=True)[0]
+    conditions.extend(view_conditions)
     filtered = "FROM projected d WHERE " + " AND ".join(f"({condition})" for condition in conditions or ["1=1"])
-    order = {"newest": "creation DESC, name DESC", "oldest": "creation ASC, name ASC",
-             "due": "due_date IS NULL, due_date ASC, creation DESC, name DESC",
-             "priority": "priority_rank DESC, due_date IS NULL, due_date ASC, creation DESC, name DESC"}[sort_order]
+    order = {"newest": "creation DESC, name ASC", "oldest": "creation ASC, name ASC",
+             "due": "due_date IS NULL, due_date ASC, creation DESC, name ASC",
+             "priority": "priority_rank DESC, due_date IS NULL, due_date ASC, creation DESC, name ASC"}[sort_order]
     total = int(frappe.db.sql(cte + " SELECT COUNT(*) " + filtered, params)[0][0])
     if cursor is not None:
         if not isinstance(cursor, str) or not cursor.startswith("after:") or len(cursor) > 146:

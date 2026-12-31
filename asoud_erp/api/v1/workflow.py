@@ -1213,13 +1213,31 @@ def set_workflow_status(name: str, status: str) -> dict:
         frappe.throw('گردش‌کار انتخاب‌شده معتبر نیست.')
     if not frappe.db.exists('ASOUD Workflow Definition', name):
         frappe.throw('گردش‌کار انتخاب‌شده دیگر در دسترس نیست.')
-    doc = frappe.get_doc("ASOUD Workflow Definition", name, for_update=True)
-    require_company(doc.company)
-    doc.check_permission('write')
+    from asoud_erp.api.v1.workflow_versions import _doc, _family
+    from asoud_erp.services.workflow_contract import is_system_workflow
+
+    doc = _doc(name, "write")
+    root = doc.version_root or doc.name
+    source = doc.get('source_form')
+    if status == "Active" and source:
+        # Same order as form routing/publication: form, root, family member.
+        frappe.get_doc("ASOUD Form", source, for_update=True)
+    # Match the publication service lock order: root, then family member.
+    family_root = _doc(root, "write", lock=True)
+    if family_root.company != doc.company:
+        frappe.throw("خانوادهٔ گردش‌کار به دفتر دیگری تعلق دارد.", frappe.PermissionError)
+    doc = _doc(name, "write", lock=True)
+    if status == "Active" and doc.get('source_form') != source:
+        frappe.throw("اتصال فرم تغییر کرده است؛ گردش‌کار را دوباره بارگیری کنید.", frappe.TimestampMismatchError)
+    if status == "Active" and doc.status == "Inactive" and doc.published_version:
+        siblings = _family(root, doc.company)
+        if any(row.name != doc.name and (row.status == "Active" or
+                int(row.published_version or 0) >= int(doc.published_version)) for row in siblings):
+            frappe.throw("فقط آخرین نسخهٔ منتشرشده و بدون نسخهٔ فعال دیگر قابل فعال‌سازی است.")
+        doc.flags.workflow_status_service = True
     doc.status = status
     doc.archived_on = now_datetime() if status == "Archived" else None
     doc.save()
-    from asoud_erp.services.workflow_contract import is_system_workflow
 
     row = doc.as_dict()
     row['can_delete'] = bool(doc.has_permission('delete')) and not is_system_workflow(row)

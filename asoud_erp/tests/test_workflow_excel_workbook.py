@@ -45,3 +45,30 @@ def test_workflow_workbook_reuses_formula_rejection_and_checks_headers():
         codec.read(raw.getvalue())
     assert error.value.details["sheet"] == "Routes"
     assert error.value.details["row"] == 1
+
+
+def test_simple_cells_override_advanced_settings_and_validate_choices():
+    row = {"_sheet": "StageSettings", "_row": 4,
+           "settings": '{"assignment_type":"Employee","allow_reject":false}',
+           "assignment_type": "Role", "assignee_roles": "HR Manager\nSystem Manager"}
+    assert codec.object_value(row, "settings") == {
+        "assignment_type": "Role", "allow_reject": False,
+        "assignee_roles": ["HR Manager", "System Manager"],
+    }
+    row["assignment_type"] = "unknown"
+    with pytest.raises(WorkbookError) as error:
+        codec.object_value(row, "settings")
+    assert error.value.details["column"] == "assignment_type"
+    assert error.value.details["row"] == 4
+
+
+def test_legacy_and_current_workbook_headers_are_supported():
+    book = load_workbook(BytesIO(codec.write("signed-origin")))
+    for name, old in codec.LEGACY_TABLES.items():
+        sheet = book[name]
+        sheet.delete_cols(len(old) + 1, sheet.max_column - len(old))
+    book["Start"].append(["w001", '{"trigger_type":"Manual","initiator_roles":["HR Manager"]}'])
+    raw = BytesIO()
+    book.save(raw)
+    _, sheets = codec.read(raw.getvalue())
+    assert codec.object_value(sheets["Start"][0], "settings")["trigger_type"] == "Manual"

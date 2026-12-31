@@ -28,21 +28,23 @@ def blocked_message():
     return None
 
 
-def office_zone(definition):
+def office_zone(definition, *, company=None):
     from frappe.utils import get_system_timezone
 
-    company = frappe.db.get_value('ASOUD Workflow Definition', definition, 'company')
+    company = company or frappe.db.get_value('ASOUD Workflow Definition', definition, 'company')
     value = frappe.db.get_value('Company', company, 'time_zone') if frappe.get_meta('Company').has_field('time_zone') else None
     result = value or get_system_timezone()
     zone(result)
     return result, 'Company' if value else 'System'
 
 
-def fields(definition, stage, *, instance=None):
+def fields(definition, stage, *, instance=None, planned=None):
     from asoud_erp.services.workflow_condition_binding import catalog
 
-    return [row for row in catalog(definition, stage, stage_types=('Wait',), instance=instance)
-        if row['source_kind'] in {'Original', 'Stage'} and row['field_type'] in {'Date', 'DateTime'}]
+    available = (catalog(definition, stage, stage_types=('Wait',), planned=planned) if planned is not None
+                 else catalog(definition, stage, stage_types=('Wait',), instance=instance))
+    return [row for row in available
+            if row['source_kind'] in {'Original', 'Stage'} and row['field_type'] in {'Date', 'DateTime'}]
 
 
 def binding(config, available):
@@ -54,31 +56,41 @@ def binding(config, available):
         raise ValueError('فیلد تاریخ مبدأ حذف، مخفی یا تغییرنوع داده است؛ دوباره فیلد معتبر انتخاب کنید.')
 
 
-def destination(definition, stage, *, instance=None):
-    rows = transitions_for(instance, stage) if instance is not None else frappe.get_all(
+def destination(definition, stage, *, instance=None, planned=None):
+    if planned is not None:
+        rows = [frappe._dict(row) for row in planned['transitions'] if row['from_stage'] == stage]
+    else:
+        rows = transitions_for(instance, stage) if instance is not None else frappe.get_all(
         'ASOUD Workflow Transition', filters={'workflow_definition': definition,
         'from_stage': stage}, fields=['to_stage', 'condition_json'], limit_page_length=3)
     if len(rows) != 1 or json.loads(rows[0].condition_json or '{}'):
         raise ValueError('مرحلهٔ انتظار باید دقیقاً یک اتصال خروجی عادی در نمودار داشته باشد.')
-    if instance is None and not frappe.db.exists('ASOUD Workflow Stage', rows[0].to_stage):
+    if planned is None and instance is None and not frappe.db.exists('ASOUD Workflow Stage', rows[0].to_stage):
         raise ValueError('مقصد خروجی انتظار حذف شده است؛ اتصال نمودار را اصلاح کنید.')
-    target = require_stage(instance, rows[0].to_stage) if instance is not None else frappe.get_doc('ASOUD Workflow Stage', rows[0].to_stage)
-    if target.workflow_definition != definition or target.stage_type == 'Start' or target.name == stage:
+    if planned is not None:
+        target = planned['stages'].get(rows[0].to_stage)
+    else:
+        target = require_stage(instance, rows[0].to_stage) if instance is not None else frappe.get_doc('ASOUD Workflow Stage', rows[0].to_stage)
+    if not target or target.workflow_definition != definition or target.stage_type == 'Start' or target.name == stage:
         raise ValueError('مقصد خروجی انتظار معتبر نیست؛ اتصال نمودار را اصلاح کنید.')
     return target
 
 
-def validate_design(definition, stage, config, *, instance=None):
+def validate_design(definition, stage, config, *, instance=None, planned=None):
     config = normalize(config)
     blocked = blocked_message()
     if blocked:
         raise ValueError(blocked)
-    tz, _ = office_zone(definition)
+    tz, _ = office_zone(definition, company=planned['workflow'].company) if planned is not None else office_zone(definition)
     if config['wait_type'] == 'FormDate':
-        binding(config, fields(definition, stage, instance=instance))
+        available = fields(definition, stage, planned=planned) if planned is not None else fields(definition, stage, instance=instance)
+        binding(config, available)
     elif config['wait_type'] == 'Date':
         due_time(config, utc_now(), tz)
-    destination(definition, stage, instance=instance)
+    if planned is not None:
+        destination(definition, stage, planned=planned)
+    else:
+        destination(definition, stage, instance=instance)
     return config
 
 

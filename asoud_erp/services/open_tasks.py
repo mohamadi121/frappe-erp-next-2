@@ -142,11 +142,12 @@ def _held_by_transfer(task_name, user):
         return False
 
 
-def visible_rows(rows, user):
+def visible_rows(rows, user, *, instances=None):
     """Recheck authoritative record access before counting or slicing candidates."""
     from asoud_erp.services.request_access import company_access, instance_company, workflow_read_allowed
 
     checked = {}
+    instances = {} if instances is None else instances
     result = []
     for row in rows:
         name = row.get("workflow_instance")
@@ -156,7 +157,9 @@ def visible_rows(rows, user):
                 result.append(row)
             continue
         if name not in checked:
-            instance = frappe.get_doc("ASOUD Workflow Instance", name)
+            if name not in instances:
+                instances[name] = frappe.get_doc("ASOUD Workflow Instance", name)
+            instance = instances[name]
             allowed = company_access(instance_company(instance), user)
             if allowed:
                 decision = workflow_read_allowed(instance, user)
@@ -176,7 +179,7 @@ def actionable_rows(rows, user):
     checked = {}
     result = []
     instances = {}
-    for row in visible_rows(rows, user):
+    for row in visible_rows(rows, user, instances=instances):
         if row.workflow_instance:
             if row.workflow_instance not in instances:
                 instances[row.workflow_instance] = frappe.get_doc("ASOUD Workflow Instance", row.workflow_instance)
@@ -235,39 +238,45 @@ def count(user, company=None):
     return len(actionable_rows(rows, user))
 
 
-def cartable_counts(user, company=None):
-    """Distinct workflow-card totals, independent of the loaded page.
-
-    Directive cards are counted by their existing dedicated list, never twice.
-    Reuse the exact task visibility and assignee rules used by the inbox.
-    """
+def cartable_counts(user, company=None, *, query="", document_type=None, filters=None):
+    """Distinct authorized cards across tabs, matching the current search and filters."""
     from frappe.utils import get_datetime, now_datetime
 
+    from asoud_erp.api.v1.workflow_runtime import (
+        _CARTABLE_NOT_DIRECTIVE_TASK, _CARTABLE_NOT_DIRECTIVE_INSTANCE,
+        _cartable_task_where, _cartable_instance_where, _cartable_module_rows,
+    )
     from asoud_erp.services.directive_access import instance_clause
     from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
 
     where, params = where_clause(user, company=company)
-    ordinary = ("(COALESCE(workflow_instance,'')='' OR workflow_instance IN "
-                "(SELECT name FROM " + INSTANCE_TABLE + " WHERE "
-                "COALESCE(reference_doctype,'') != 'ASOUD Internal Communication'))")
+    where = _cartable_task_where(where + _CARTABLE_NOT_DIRECTIVE_TASK,
+                                  params, query, document_type, filters)
     rows = frappe.db.sql("SELECT name, workflow_instance, workflow_stage, due_on FROM "
-        + TASK_TABLE + " WHERE " + where + " AND " + ordinary, params, as_dict=True)
-    actionable = actionable_rows(rows, user)
+        + TASK_TABLE + " WHERE " + where, params, as_dict=True)
+    actionable = _cartable_module_rows(actionable_rows(rows, user), filters)
+
     def key(row):
         return row.workflow_instance or 'task:' + row.name
+
     actions = {key(row) for row in actionable}
     related_tasks = where.replace("status=%(status)s",
-        "status IN ('Completed','Rejected','Cancelled')")
-    params['action_instances'] = tuple({row.workflow_instance for row in actionable if row.workflow_instance}) or ('',)
+        "status IN ('Completed','Rejected','Cancelled')", 1)
+    related = frappe.db.sql("SELECT name, workflow_instance FROM " + TASK_TABLE
+        + " WHERE " + related_tasks, params, as_dict=True)
+    related = _cartable_module_rows(visible_rows(related, user), filters)
+    instance_params = {"user": user}
     own = "started_by=%(user)s AND " + instance_clause(user) + " AND (" + guarded_instance_clause() + ")"
-    own += " AND " + instance_office_clause(user, params, company)
+    own += " AND " + instance_office_clause(user, instance_params, company)
+    own = _cartable_instance_where(own + _CARTABLE_NOT_DIRECTIVE_INSTANCE,
+                                    instance_params, query, document_type, filters)
+    own_rows = frappe.db.sql("SELECT name, name AS workflow_instance FROM " + INSTANCE_TABLE
+        + " WHERE status='Running' AND " + own, instance_params, as_dict=True)
+    own_rows = _cartable_module_rows(visible_rows(own_rows, user), filters)
+    related_ids = tuple({row.workflow_instance for row in related if row.workflow_instance})
     running = set(frappe.db.sql_list("SELECT name FROM " + INSTANCE_TABLE
-        + " WHERE status='Running' AND COALESCE(reference_doctype,'') != 'ASOUD Internal Communication'"
-        + " AND (name IN (SELECT workflow_instance FROM " + TASK_TABLE + " WHERE "
-        + related_tasks + ") OR name IN %(action_instances)s OR (" + own + "))", params))
-    running = {row.name for row in visible_rows(
-        [frappe._dict(name=name, workflow_instance=name) for name in running], user)}
+        + " WHERE status='Running' AND name IN %(names)s", {"names": related_ids})) if related_ids else set()
+    running.update(row.name for row in own_rows)
     current = now_datetime()
     overdue = {key(row) for row in actionable if row.due_on and get_datetime(row.due_on) < current}
-    return {'open': len(running | actions),
-            'action': len(actions), 'overdue': len(overdue)}
+    return {'open': len(running | actions), 'action': len(actions), 'overdue': len(overdue)}

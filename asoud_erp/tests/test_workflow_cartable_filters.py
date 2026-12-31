@@ -31,3 +31,16 @@ def test_filter_values_are_bound_not_interpolated(runtime):
     assert "%(instance_status)s" in sql and "%(priority_filter)s" in sql
     with pytest.raises(Exception, match="فیلترهای کارتابل"):
         runtime._cartable_filters({"unknown": "value"}, {})
+
+
+def test_count_and_list_can_share_bound_filters(runtime):
+    task_params, instance_params = {}, {}
+    filters = {"priority": "Urgent", "status": "Running"}
+    task = runtime._cartable_task_where("1=1", task_params, "کد ۱۲۳", "ASOUD Workflow Request", filters)
+    instance = runtime._cartable_instance_where("1=1", instance_params, "کد ۱۲۳", "ASOUD Workflow Request", filters)
+    assert task_params == instance_params
+    assert task_params["query"] == "%کد 123%"
+    assert task_params["document_type"] == "ASOUD Workflow Request"
+    assert "%(query)s" in task and "%(query)s" in instance
+    assert "communication_type='Directive'" in runtime._CARTABLE_NOT_DIRECTIVE_TASK
+    assert "communication_type='Directive'" in runtime._CARTABLE_NOT_DIRECTIVE_INSTANCE

@@ -40,9 +40,9 @@ def assert_editable(definition):
     workflow = frappe.get_doc('ASOUD Workflow Definition', definition)
     require_company(workflow.company)
     workflow.check_permission('write')
-    if workflow.get('published_version') or workflow.status == 'Active' or frappe.db.exists('ASOUD Workflow Instance',
+    if workflow.get('published_version') or workflow.status in {'Active', 'Archived'} or frappe.db.exists('ASOUD Workflow Instance',
             {'workflow_definition': definition, 'status': 'Running'}):
-        frappe.throw('برای حفظ اجراها، گردش کار را غیرفعال کنید و تا پایان اجراهای جاری منتظر بمانید؛ یا یک کپی مستقل برای طراحی بسازید.')
+        frappe.throw('برای حفظ نسخه‌های منتشرشده و اجراها، پیش‌نویس نسخهٔ جدید بسازید یا یک کپی مستقل طراحی کنید.')
 
 
 def assert_design_editable(doc):
@@ -70,11 +70,11 @@ def assert_design_editable(doc):
     definition = doc.workflow_definition
     if frappe.db.exists('ASOUD Workflow Instance',
             {'workflow_definition': definition, 'status': 'Running'}):
-        frappe.throw('برای حفظ اجراها، گردش کار را غیرفعال کنید و تا پایان اجراهای جاری منتظر بمانید؛ یا یک کپی مستقل برای طراحی بسازید.')
+        frappe.throw('برای حفظ نسخه‌های منتشرشده و اجراها، پیش‌نویس نسخهٔ جدید بسازید یا یک کپی مستقل طراحی کنید.')
     status, published = frappe.db.get_value('ASOUD Workflow Definition', definition,
         ['status', 'published_version']) or (None, None)
-    if status == 'Active' or published:
-        frappe.throw('برای حفظ اجراها، گردش کار را غیرفعال کنید و تا پایان اجراهای جاری منتظر بمانید؛ یا یک کپی مستقل برای طراحی بسازید.')
+    if status in {'Active', 'Archived'} or published:
+        frappe.throw('برای حفظ نسخه‌های منتشرشده و اجراها، پیش‌نویس نسخهٔ جدید بسازید یا یک کپی مستقل طراحی کنید.')
 
 
 def _is_money(field):
@@ -131,16 +131,21 @@ def _fields(fields, source, stage='', stage_title='', currency=None):
     return result
 
 
-def catalog(definition, stage, *, stage_types=('Condition',), instance=None):
+def catalog(definition, stage, *, stage_types=('Condition',), instance=None, planned=None):
     from asoud_erp.services.form_schema import fields
     from asoud_erp.services.workflow_graph_snapshot import load
 
-    workflow = frappe.get_doc('ASOUD Workflow Definition', definition)
-    snapshot = load(instance) if instance is not None else None
-    stages = [frappe._dict(row) for row in snapshot['stages']] if snapshot is not None else frappe.get_all('ASOUD Workflow Stage', filters={'workflow_definition': definition},
-        fields=['name', 'stage_type', 'stage_title', 'config_json'], limit_page_length=201)
-    edges = [frappe._dict(row) for row in snapshot['transitions']] if snapshot is not None else frappe.get_all('ASOUD Workflow Transition', filters={'workflow_definition': definition},
-        fields=['from_stage', 'to_stage'], limit_page_length=1001)
+    if planned is not None:
+        workflow = planned['workflow']
+        stages = list(planned['stages'].values())
+        edges = [frappe._dict(row) for row in planned['transitions']]
+    else:
+        workflow = frappe.get_doc('ASOUD Workflow Definition', definition)
+        snapshot = load(instance) if instance is not None else None
+        stages = [frappe._dict(row) for row in snapshot['stages']] if snapshot is not None else frappe.get_all('ASOUD Workflow Stage', filters={'workflow_definition': definition},
+            fields=['name', 'stage_type', 'stage_title', 'config_json'], limit_page_length=201)
+        edges = [frappe._dict(row) for row in snapshot['transitions']] if snapshot is not None else frappe.get_all('ASOUD Workflow Transition', filters={'workflow_definition': definition},
+            fields=['from_stage', 'to_stage'], limit_page_length=1001)
     if len(stages) > 200 or len(edges) > 1000:
         frappe.throw('اندازهٔ طراحی گردش کار بیش از حد مجاز است.')
     current = next((row for row in stages if row.name == stage and row.stage_type in stage_types), None)
@@ -156,7 +161,8 @@ def catalog(definition, stage, *, stage_types=('Condition',), instance=None):
         # Legacy request fields are owned by the existing first form task.
         # Keep its original field keys/options, rather than guessing from labels.
         if workflow.target_doctype == 'ASOUD Workflow Request':
-            legacy = _fields(original_request_fields(definition, instance=instance), 'Original', currency=currency)
+            legacy = _fields(planned['request_fields'] if planned is not None else
+                original_request_fields(definition, instance=instance), 'Original', currency=currency)
             result = list({row['source_field']: row for row in [*result, *legacy]}.values())
     prior = guaranteed_predecessors(stages, edges, stage)
     for row in stages:
@@ -185,7 +191,8 @@ def catalog(definition, stage, *, stage_types=('Condition',), instance=None):
     for field in result:
         if field.get('link_doctype'):
             field['company'] = workflow.company
-    _reference_labels(result, json.loads(current.config_json or '{}'))
+    if planned is None:
+        _reference_labels(result, json.loads(current.config_json or '{}'))
     return result
 
 

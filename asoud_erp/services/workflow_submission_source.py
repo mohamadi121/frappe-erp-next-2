@@ -77,6 +77,31 @@ def fixed_start_error(workflow, form=None, *, start=False, legacy_form=False):
     return ''
 
 
+def competing_definitions(form, definition=None, *, current=False):
+    """Same family/draft exclusion in preflight and locked writes."""
+    name = definition.name if definition else ''
+    family = (definition.get('version_root') or definition.name) if definition else None
+    if current:
+        rows = frappe.db.sql('select name, version_root, published_version, status '
+            'from `tabASOUD Workflow Definition` where source_form=%s and name!=%s '
+            'and status!=%s limit 201 for update', (form, name, 'Archived'), as_dict=True)
+    else:
+        rows = frappe.get_all(DEFINITION, filters={'source_form': form, 'name': ['!=', name],
+            'status': ['!=', 'Archived']}, fields=['name', 'version_root', 'published_version', 'status'],
+            limit_page_length=201)
+    if len(rows) > 200:
+        frappe.throw('تعداد گردش‌کارهای مرتبط بیش از حد مجاز است.')
+    return [row.name for row in rows
+            if not (row.version_root and not row.published_version)
+            and (not family or family != (row.version_root or row.name))]
+
+
+def check_default_route(schema, others, *, current=False):
+    if (bool(schema.get('workflow')) and request_mode(schema) is None) or any(
+            row['mode'] == 'Default' for row in routing_configs(others, current=current).values()):
+        frappe.throw('این فرم گردش‌کار پیش‌فرض دیگری دارد؛ اتصال مجاز است، اما فقط یک مسیر می‌تواند پیش‌فرض باشد.')
+
+
 def bind(definition, stage, config, *, revision_configs=None):
     from asoud_erp.api.v1 import forms
 
@@ -127,23 +152,17 @@ def bind(definition, stage, config, *, revision_configs=None):
             forms.native_mapping(schema)
         # Current reads after the shared Form lock: repeatable-read snapshots must
         # not let two concurrently-created definitions both become the default.
-        others = [row.name for row in frappe.db.sql('select name, version_root, published_version, status '
-            'from `tabASOUD Workflow Definition` '
-            'where source_form=%s and name!=%s and status!=%s limit 201 for update',
-            (form.name, definition, 'Archived'), as_dict=True)
-            if not (row.version_root and not row.published_version)
-            and not (definition_doc.version_root and not definition_doc.published_version and
-                     definition_doc.version_root == (row.version_root or row.name))]
-        if len(others) > 200:
-            frappe.throw('تعداد گردش‌کارهای مرتبط بیش از حد مجاز است.')
+        others = competing_definitions(form.name, definition_doc, current=True)
         previous = json.loads(frappe.db.get_value('ASOUD Workflow Stage', stage, 'config_json') or '{}')
         mode = config.get('source_route', previous.get('source_route', 'Default' if old_source == form.name else 'Available'))
         legacy_default = bool(schema.get('workflow')) and request_mode(schema) is None
-        if not others and not legacy_default and mode == 'Available' and old_source != form.name:
+        # Compatibility only for old callers without an explicit route. Never
+        # promote a user's "Available" choice (including a version/Excel copy).
+        if ('source_route' not in config and 'source_route' not in previous
+                and not others and not legacy_default and mode == 'Available' and old_source != form.name):
             mode = 'Default'
-        if mode == 'Default' and (legacy_default or any(
-                value['mode'] == 'Default' for value in routing_configs(others, current=True).values())):
-            frappe.throw('این فرم گردش‌کار پیش‌فرض دیگری دارد؛ اتصال مجاز است، اما فقط یک مسیر می‌تواند پیش‌فرض باشد.')
+        if mode == 'Default':
+            check_default_route(schema, others, current=True)
         config['source_route'] = mode
         if source:
             config['submission_source'] = {**chosen, 'title': schema['title'], 'kind': schema['kind']}

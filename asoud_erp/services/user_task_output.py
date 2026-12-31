@@ -27,9 +27,9 @@ def _no_cycle(definition, target):
                 pending.append(config["operation"]["request_type"])
 
 
-def validate_target(definition, config):
+def validate_target(definition, config, *, company=None):
     purpose = config.get("task_purpose", "Existing")
-    company = frappe.db.get_value("ASOUD Workflow Definition", definition, "company")
+    company = company or frappe.db.get_value("ASOUD Workflow Definition", definition, "company")
     require_company(company)
     if purpose == "Create Request":
         from asoud_erp.api.v1.workflow_request import _definition
