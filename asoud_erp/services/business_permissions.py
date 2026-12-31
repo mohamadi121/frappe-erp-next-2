@@ -34,7 +34,7 @@ ACTIONS = (
         ('ASOUD Role Assigner',), (), {}),
     ('accounting.chart.read', 'کدینگ حساب‌ها', 'مشاهده درخت حساب‌ها', ACCOUNTS, (), {'Account': READ}),
     ('accounting.chart.create', 'کدینگ حساب‌ها', 'ایجاد و ورود حساب‌ها', CONFIG,
-        ('accounting.chart.read',), {'Account': ['read', 'create']}),
+        (), {'Account': ['create']}),
     ('accounting.chart.edit', 'کدینگ حساب‌ها', 'ویرایش حساب‌ها', CONFIG,
         ('accounting.chart.read',), {'Account': EDIT}),
     ('accounting.chart.delete', 'کدینگ حساب‌ها', 'حذف حساب مجاز', CONFIG,
@@ -194,7 +194,7 @@ def _allows(context, key, legacy_roles=None):
     if not context or key not in BY_KEY:
         return False
     mode, rights, source = context
-    _, _, _, roles, required, grants = BY_KEY[key]
+    _, _, _, roles, _, grants = BY_KEY[key]
     if mode == 'site':
         return all(frappe.db.exists('DocType', dt) and all(frappe.has_permission(dt, action)
             for action in actions) for dt, actions in grants.items())
@@ -204,12 +204,31 @@ def _allows(context, key, legacy_roles=None):
 
             return has_grant(frappe.session.user, source, 'Holiday List', 'write')
         return bool(rights.intersection(roles if legacy_roles is None else legacy_roles))
-    if key not in rights or not all(_allows(context, dep) for dep in required):
-        return False
-    return all(frappe.db.exists('DocType', dt) and all(
+    def native(dt, action):
+        return frappe.db.exists('DocType', dt) and (
         any(p.role == source and not p.get('if_owner') and not p.get('permlevel') and p.get(action)
-            for p in frappe.get_meta(dt).permissions) and frappe.has_permission(dt, action)
-        for action in actions) for dt, actions in grants.items())
+            for p in frappe.get_meta(dt).permissions) and frappe.has_permission(dt, action))
+    return _requirements_satisfied(key, rights, native)
+
+
+def _requirements_satisfied(key, rights, native, visiting=frozenset()):
+    if key not in BY_KEY or key not in rights or key in visiting:
+        return False
+    _, _, _, _, dependencies, grants = BY_KEY[key]
+    return (all(_requirements_satisfied(dep, rights, native, visiting | {key}) for dep in dependencies)
+            and all(native(dt, action) for dt, actions in grants.items() for action in actions))
+
+
+def project_navigation(native_grants, actions):
+    """Same assignment prerequisites, no session switch and no record operation.
+
+    Callers supply the reviewed effective contribution union after personal denies.
+    This projects business capability keys only; actor/state and other domain gates
+    remain conditional and must be described by the preview caller.
+    """
+    rights = set(actions)
+    return sorted(key for key in BY_KEY if _requirements_satisfied(
+        key, rights, lambda dt, action: action in native_grants.get(dt, ())))
 
 
 def allowed(company, key, legacy_roles=None):

@@ -1,5 +1,18 @@
 # Office permissions used by the app
 
+## Independent accounting entry
+
+`accounting.chart.create` no longer implies `accounting.chart.read`.
+It still requires its own native Account permission. Without chart read, the
+existing create endpoint accepts a blank Group under a server-selected company
+root; it does not accept a guessed parent or expose the chart. The existing
+update/delete endpoints reject such callers: this document has no active,
+operation-specific referral path. Ownership or an identifier is insufficient.
+Native document, company and accounting integrity checks remain. Generic lists remain read-only
+permission surfaces. The mobile create-only entry reuses AccountFormPage without
+loading the account list or shared detail catalogue. No endpoint or grant store
+is duplicated.
+
 The read-only `auth.current_user` call keeps its existing arguments and envelope. Its
 `permissions` array contains `business.scope_checked` for current servers and
 `permission_company` in the same data object identifies the office whose navigation

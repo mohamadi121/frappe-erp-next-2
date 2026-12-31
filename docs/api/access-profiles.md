@@ -74,13 +74,13 @@ accepts optional `profile_operation` (`apply`, `refresh`, `revoke`, `base`) and
 confirmed grants/actions equal the current server preview. Refresh/revoke retain
 independent rights, including overlaps. `base` explicitly clears both matrices in
 this company only. `permission_sources` and `access_history` expose provenance and
-bounded before/after history. Template edits never update assigned copies.
+bounded before/after history. Template edits never update snapshot copies. Explicit live links are updated atomically after reviewed confirmation (below).
 
 ## Directory and profile revisions
 
 `save_profile` additionally accepts optional `enabled` (0/1). Omitting it preserves
 the existing state. Disabling a template prevents new copies; it does not revoke
-previously copied user permissions. Profile lists expose `user_count`, counting
+previously copied snapshot permissions. For live links, disabling removes only the profile contribution and preserves independent grants and personal denies. Profile lists expose `user_count`, counting
 distinct linked accounts in the requested company, and exclude technical role
 definitions that are not access templates. `list_accounts` accepts optional
 `start` (default 0), `page_length` (1–100, default 50), `search`, `status`
@@ -152,8 +152,8 @@ return the normal Persian validation/conflict error. No offline queued grant wri
 | Method | Arguments | `data` |
 | --- | --- | --- |
 | `list_profiles` | company | profiles, catalog, examples, admin_profile, departments, personnel_count, can_edit_actions, native_inactive, secretariat_permissions |
-| `get_profile` | company, name | profile |
-| `save_profile` | company, title, grants; optional description, name, modified, enabled | saved profile |
+| `get_profile` | company; optional name, preview, grants, action_permissions, enabled, title, description, preview_user, history_start | profile; preview and bounded history |
+| `save_profile` | company, title, grants; optional description, name, modified, enabled, action_permissions, action_request_key, preview_confirmation | saved profile |
 | `delete_profile` | company, name, modified | deleted template name |
 | `list_accounts` | company, optional start, page_length, search, status, profile, kind, department | paginated Employee rows, including personnel_status, department, account_status, profile_mismatch and contact_methods (not contact values) |
 | `get_account` | company, employee | employee, title, designation, company, user, legacy, profile, token, grants, catalog |
@@ -172,7 +172,7 @@ when the site's native permissions support them.
 A manual save replaces this account/office matrix. Missing actions remove the
 corresponding stored rights; use `profile_operation=revoke` to remove copied sources
 while retaining independent rights. No rights in another company are removed.
-Read is required for nonempty action selections. Unsupported keys/actions reject,
+Native action selection is independent: create/write/delete do not add read. Native document invariants, specialist prerequisites and record authorization remain mandatory. Account create-only opens a blank Group form; readless edits/deletions are rejected because no active operation-specific referral exists for this document. Other operations expose operation_conditions; a native tick alone does not grant an ASOUD specialist route. Unsupported keys/actions reject,
 never silently disappear. Submit/cancel/amend and other advanced actions are not
 granted by create/write. A non-root delegate cannot grant rights beyond his own
 real permissions in that office.
@@ -382,3 +382,67 @@ Dormant secretariat actions remain parseable historical data but cannot be newly
 allocated or reported as effective. Previously selected inactive rights may be
 revoked. Old custom forms retain their original schema ACL (`explicit_access=0`);
 this change does not guess an equivalent migration of their historical access.
+
+## Explicit live links and preview (2026-12-31)
+
+The existing schema-1 `permission_sources_json` accepts additive `link_mode`
+(`snapshot` by default, or `live`), `denied` and `denied_actions`. Missing metadata
+remains independent. No equality-based inference, database change or migration is
+performed. Existing account review/save accepts `profile_operation=link` to opt in
+and `freeze` to return to a reviewed snapshot. Both use the existing account token,
+profile revision, proposed native/actions and confirmation UI. `apply/refresh/revoke/base`
+remain compatible. An explicit personal removal from a live contribution becomes a
+deny; it survives later profile edits. Independent overlapping rights are preserved.
+
+`get_profile(preview=1, ...)` validates the proposed unsaved matrix and returns
+`preview`: `confirmation`, `affected_users`, `affected_count`, `users_truncated`,
+`snapshot_count`, `dependency_changes`, `can_save`, `added_count`, `removed_count`,
+`effective_grants`, `effective_actions`, `account_eligible`, `navigation`, `scope_notice`.
+Each affected row contains user/employee/title, link mode, added/removed counts,
+personal-deny preservation and dependency blocking. At most 100 affected rows are
+returned; total/truncation remain explicit. `preview_user` may select only an actual
+live-linked user. Preview is a projection of that office contribution after personal
+exceptions, using existing dependency rules; record state, native restrictions,
+membership, confidentiality and workflow actor remain runtime conditions. It never
+switches sessions, executes an operation or loads sensitive record contents.
+
+Saving a profile with live links requires `preview_confirmation`, tied to the whole
+proposal, profile revision, current assignments/provenance and native matrices.
+The company/profile/account locks, native permission updates, source revisions and
+strict audit share one transaction. Failure rolls back all linked updates and clears
+tentative permission caches. Revocation is enforced by subsequent server requests.
+Removing a dependency required by a retained independent specialist grant blocks the
+whole save; preview identifies affected users rather than deleting their grant.
+
+Lists expose `live_user_count` and `snapshot_count` in addition to the compatible
+`user_count`; deletion remains blocked while assignments are attached. `get_profile`
+returns `history` (30 entries) and `history_next`; `history_start` pages the same audit.
+Native catalogue rows include `independent_actions`, `requires_read_actions` and Persian `operation_conditions`.
+No live data or migration was executed. Deploy paired API/client; existing baseline
+schema/ownership migrations are prerequisites, with no new schema migration here.
+
+
+### Final review corrections
+
+All profile/account reads, including `_administrator`, are side-effect-free with
+respect to roles/grants. Missing protected administrator rights remain measured gaps;
+only the existing authorized/audited `sync_system_admin_permissions` mutation repairs
+them. No read, preview or catalogue opening performs repair.
+
+`create_account` additionally accepts optional `profile_operation=apply|link` with a
+profile, revision and complete reviewed matrix. The existing default is `apply`
+(snapshot); explicit `link` invokes the same live-link operation as account editing.
+It never copies users when creating a profile from a template.
+
+Four selections never toggle each other. Unsupported combinations without read are
+disabled with reasons and rejected by normalize/import/save. Current safe create-only
+exceptions are `Account.create` (blank Group) and `ASOUD Internal Communication.create`
+(bounded secretary draft). No active operation-specific referral exists for readless
+chart edit/delete or draft update, so those combinations are not enabled. Existing
+native values are not automatically expanded or migrated; incompatible historical
+matrices require explicit review. Specialist prerequisite selection never silently
+adds a native CRUD tick; the manager selects native prerequisites separately.
+
+Preview also returns `decisions: [{key,title,status,reason,sources}]`; selected rights
+are `conditional`, absent/ineligible rights `denied`. No record-independent claim of
+unconditional authority is made. The same native combination rules filter the projection.

@@ -1,13 +1,70 @@
 import pytest
+import ast
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
 
 from asoud_erp.services import action_permissions as actions
 from asoud_erp.services.secretariat_permission_contract import profile_groups
 
 
+@pytest.mark.parametrize('action, native', [('draft.create', 'create'), ('draft.update', 'write')])
+def test_controlled_draft_native_denial_is_not_bypassed_and_flags_restore(action, native):
+    source = Path(__file__).parents[1] / 'services' / 'secretariat_letter_access.py'
+    function = next(node for node in ast.parse(source.read_text(encoding='utf-8')).body
+                    if isinstance(node, ast.FunctionDef) and node.name == 'check_draft_permission')
+    calls = []
+    flags = SimpleNamespace(ignore_permissions=True)
+    flags.get = lambda name: getattr(flags, name, None)
+
+    @contextmanager
+    def writing(doc):
+        calls.append('bounded-context')
+        yield
+
+    def check_permission(operation):
+        assert flags.ignore_permissions is False
+        calls.append(operation)
+        raise PermissionError('native User Permission denied')
+
+    namespace = {'writing': writing, 'operation': lambda doc, key: calls.append(key)}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), 'exec'), namespace)
+    doc = SimpleNamespace(flags=flags, check_permission=check_permission)
+    with pytest.raises(PermissionError, match='native User Permission denied'):
+        namespace['check_draft_permission'](doc, action)
+    assert calls == [action, 'bounded-context', native]
+    assert flags.ignore_permissions is True
+
+
+@pytest.mark.parametrize('direction, kind, expected', [
+    ('Incoming', 'Received', 'delivery.receive'),
+    ('Outgoing', 'Sent', 'delivery.send'),
+    ('Outgoing', 'Failed', 'delivery.send'),
+    ('Incoming', 'Sent', None), ('Incoming', 'Failed', None),
+    ('Outgoing', 'Received', None), ('Unknown', 'Received', None),
+])
+def test_delivery_proof_uses_event_and_direction_not_available_grants(direction, kind, expected):
+    source = Path(__file__).parents[1] / 'services' / 'secretariat_letter_access.py'
+    function = next(node for node in ast.parse(source.read_text(encoding='utf-8')).body
+                    if isinstance(node, ast.FunctionDef) and node.name == 'delivery_action')
+
+    def deny(message, error):
+        raise error(message)
+
+    namespace = {'frappe': SimpleNamespace(throw=deny, PermissionError=PermissionError)}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), 'exec'), namespace)
+    doc = SimpleNamespace(letter_direction=direction)
+    if expected:
+        assert namespace['delivery_action'](doc, kind) == expected
+    else:
+        with pytest.raises(PermissionError):
+            namespace['delivery_action'](doc, kind)
+
+
 def test_catalog_describes_all_titles_and_independent_actions():
     groups = profile_groups()
     assert [group['key'] for group in groups] == ['management', 'access', 'operations', 'oversight']
-    assert [len(group['permissions']) for group in groups] == [8, 5, 5, 7]
+    assert [len(group['permissions']) for group in groups] == [8, 6, 7, 7]
     actions = []
     for group in groups:
         assert group['items'] == [row['title'] for row in group['permissions']]
@@ -16,7 +73,7 @@ def test_catalog_describes_all_titles_and_independent_actions():
             assert row['grantable'] is False
             assert row['status']
             actions.extend(row['action_keys'])
-    assert len(actions) == len(set(actions)) == 25
+    assert len(actions) == len(set(actions)) == 28
     assert {
         'secretariat.registration.incoming', 'secretariat.registration.outgoing',
         'secretariat.registration.void', 'secretariat.delivery.receive',
@@ -28,7 +85,7 @@ def test_catalog_describes_all_titles_and_independent_actions():
 def test_acl_is_distinct_from_inactive_and_management_controls():
     groups = {group['key']: group['permissions'] for group in profile_groups()}
     assert {row['state'] for row in groups['management']} == {'existing'}
-    assert [row['state'] for row in groups['access']] == ['inactive', 'record_acl', 'record_acl', 'record_acl', 'record_acl']
+    assert [row['state'] for row in groups['access']] == ['inactive'] + ['record_acl'] * 5
     assert {row['state'] for row in groups['operations'] + groups['oversight']} == {'inactive'}
 
 
@@ -97,6 +154,16 @@ def test_each_runtime_secretariat_action_has_one_checkbox_and_valid_prerequisite
     assert 'secretariat.correspondence.report' in by_key['secretariat.correspondence.export']['requires']
     assert 'secretariat.settings.read' in by_key['secretariat.members.manage']['requires']
     assert by_key['secretariat.registration.read']['requires_grants'] == {'ASOUD Internal Communication': ['read']}
+    for action, native in [('draft.create', 'create')]:
+        descriptor = by_key['secretariat.' + action]
+        assert descriptor['requires'] == []
+        assert descriptor['requires_grants'] == {
+            'ASOUD Internal Communication': [native], 'Employee': ['read']}
+    update = by_key['secretariat.draft.update']
+    assert update['requires_grants']['ASOUD Internal Communication'] == ['read', 'write']
+    assert update['requires'] == ['secretariat.registration.read', 'secretariat.correspondence.read']
+    assert by_key['secretariat.correspondence.confidential.read']['sensitive']
+    assert 'secretariat.attachments.read' in by_key['secretariat.attachments.upload']['requires']
     assert by_key['secretariat.settings.create']['requires_grants'] == {
         'ASOUD Secretariat': ['read', 'create'], 'Department': ['read']}
     for action in ('members.manage', 'registration.incoming', 'registration.outgoing'):

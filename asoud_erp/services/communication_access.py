@@ -52,6 +52,10 @@ def permission(doc, user=None, permission_type=None, ptype=None, **kwargs):
     if letters.formal(doc):
         user = user or frappe.session.user
         action = ptype or permission_type or 'read'
+        if action in ('create', 'write') and doc.letter_state == 'Draft' and letters.service_write(doc):
+            letters.operation(doc, 'draft.create' if action == 'create' else 'draft.update', user)
+            # None preserves native role, User Permission and record restrictions.
+            return None
         allowed = letters.readable(doc, user)
         if action in ('write', 'create'):
             allowed = allowed and letters.allowed(doc.company, 'registration.' + doc.letter_direction.lower(), user)

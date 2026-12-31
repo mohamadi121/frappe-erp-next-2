@@ -35,8 +35,12 @@ def formal(doc):
 
 def allowed(company, action, user=None, *, for_creation=False):
     user = user or frappe.session.user
+    native = {'draft.create': 'create', 'draft.update': 'write'}.get(action, 'read')
+    if action == 'draft.update' and not (
+            allowed(company, 'registration.read', user) and allowed(company, 'correspondence.read', user)):
+        return False
     return bool('secretariat.' + action in LETTER_ACTIONS and ready() and active_user(user) and (for_creation or office(user, confidential=True) == company)
-        and company_access(company, user) and has_grant(user, company, COMMUNICATION, 'read')
+        and company_access(company, user) and has_grant(user, company, COMMUNICATION, native)
         and has_action_permission(user, company, 'secretariat.' + action))
 
 
@@ -45,20 +49,34 @@ def require(company, action, user=None):
         frappe.throw(DENIED, frappe.PermissionError)
 
 
+def delivery_action(doc, kind):
+    if doc.letter_direction == 'Incoming' and kind == 'Received':
+        return 'delivery.receive'
+    if doc.letter_direction == 'Outgoing' and kind in ('Sent', 'Failed'):
+        return 'delivery.send'
+    frappe.throw('نوع رویداد تحویل با جهت نامه مطابقت ندارد.', frappe.PermissionError)
+
+
 def readable(doc, user=None, content=True, *, for_creation=False):
     visible = bool(formal(doc) and allowed(doc.company, 'registration.read', user, for_creation=for_creation)
+        and covered(doc)
+        and record_scope(doc, user)
         and (not content or allowed(doc.company, 'correspondence.read', user, for_creation=for_creation))
-        and (allowed(doc.company, 'correspondence.confidential.read', user, for_creation=for_creation) or (
-            not doc.confidential and (not doc.get('reply_to') or not frappe.db.exists(COMMUNICATION, {
-                'name': doc.reply_to, 'company': doc.company, 'letter_direction': 'Incoming', 'confidential': 1,
-            })))))
+        and confidential_allowed(doc, user, for_creation=for_creation))
     if visible and content and doc.confidential:
         from asoud_erp.services.security_audit import admin_read
         admin_read(COMMUNICATION, doc.name, company=doc.company, user=user)
     return visible
 
 
-def member(company, secretariat, user=None):
+def confidential_allowed(doc, user=None, *, for_creation=False):
+    return bool(allowed(doc.company, 'correspondence.confidential.read', user, for_creation=for_creation) or (
+        not doc.confidential and (not doc.get('reply_to') or not frappe.db.exists(COMMUNICATION, {
+            'name': doc.reply_to, 'company': doc.company, 'letter_direction': 'Incoming', 'confidential': 1,
+        }))))
+
+
+def member(company, secretariat=None, user=None):
     from asoud_erp.services.form_execution.exit import ended_employees
 
     user = user or frappe.session.user
@@ -66,9 +84,39 @@ def member(company, secretariat, user=None):
         return not getattr(frappe.local, 'asoud_personnel_representation', None)
     employees = frappe.db.sql(
         "SELECT e.name FROM `tabASOUD Secretariat Member` m JOIN `tabEmployee` e ON e.name=m.employee "
-        "WHERE m.secretariat=%s AND m.status='Active' AND e.company=%s AND e.user_id=%s AND e.status='Active'",
-        (secretariat, company, user), pluck=True)
+        "JOIN `tabASOUD Secretariat` s ON s.name=m.secretariat AND s.company=e.company AND s.active=1 "
+        "WHERE m.status='Active' AND e.company=%s AND e.user_id=%s AND e.status='Active'"
+        + (" AND m.secretariat=%s" if secretariat else ''),
+        (company, user, secretariat) if secretariat else (company, user), pluck=True)
     return bool(set(employees) - ended_employees(company, employees))
+
+
+def record_scope(doc, user=None):
+    """Existing personal recipient/sender scope or active secretariat membership."""
+    user = user or frappe.session.user
+    if is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        return True
+    return bool(doc.sender == user or any(row.user == user for row in doc.get('recipients', []))
+                or member(doc.company, doc.secretariat, user))
+
+
+def scope_clause(company, user, table):
+    if is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
+        return '1=1'
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    candidates = frappe.get_all('Employee', filters={'company': company, 'user_id': user,
+        'status': 'Active'}, pluck='name', limit_page_length=0)
+    eligible = sorted(set(candidates) - ended_employees(company, candidates))
+    employees = ','.join(frappe.db.escape(name) for name in eligible) or "''"
+    actor = frappe.db.escape(user)
+    return (f"({table}.sender={actor} OR EXISTS (SELECT 1 FROM `tabASOUD Communication Recipient` recipient "
+        f"WHERE recipient.parent={table}.name AND recipient.parenttype='{COMMUNICATION}' "
+        f"AND recipient.parentfield='recipients' AND recipient.user={actor}) OR EXISTS "
+        "(SELECT 1 FROM `tabASOUD Secretariat Member` member JOIN `tabASOUD Secretariat` secretary "
+        f"ON secretary.name=member.secretariat WHERE member.secretariat={table}.secretariat "
+        f"AND secretary.company={table}.company AND secretary.active=1 AND member.status='Active' "
+        f"AND member.employee IN ({employees})))")
 
 
 def require_member(doc, user=None):
@@ -76,23 +124,52 @@ def require_member(doc, user=None):
         frappe.throw('عضویت فعال و صلاحیت اقدام در این دبیرخانه احراز نشد.', frappe.PermissionError)
 
 
-def capabilities(company, secretariat):
-    """One live assignment and membership lookup for display. Writes re-evaluate operation()."""
-    from asoud_erp.services.office_permission_scope import assigned_actions
+def coverage_clause(table):
+    # Letters have a Department reference, but no authoritative Branch reference.
+    # Legacy branch coverage cannot be inferred from sender or current employee.
+    return ("EXISTS (SELECT 1 FROM `tabASOUD Secretariat` coverage_secretary "
+        f"WHERE coverage_secretary.name={table}.secretariat AND coverage_secretary.company={table}.company "
+        "AND coverage_secretary.active=1 AND (coverage_secretary.coverage='Company' OR "
+        "(coverage_secretary.coverage='Selected' AND EXISTS (SELECT 1 FROM `tabDepartment` unit "
+        f"WHERE unit.name={table}.letter_unit AND unit.company={table}.company AND unit.disabled=0) "
+        "AND EXISTS (SELECT 1 FROM `tabASOUD Secretariat Coverage` coverage_unit "
+        "WHERE coverage_unit.parent=coverage_secretary.name AND coverage_unit.parenttype='ASOUD Secretariat' "
+        f"AND coverage_unit.department={table}.letter_unit AND COALESCE(coverage_unit.branch,'')=''))))")
 
+
+def scope_issue(company, secretariat):
+    if not secretariat or frappe.db.get_value('ASOUD Secretariat',
+            {'name': secretariat, 'company': company}, 'coverage') != 'Selected':
+        return None
+    rows = frappe.get_all('ASOUD Secretariat Coverage', filters={
+        'parent': secretariat, 'parenttype': 'ASOUD Secretariat'}, fields=['department', 'branch'])
+    if any(row.branch for row in rows) and not any(row.department and not row.branch for row in rows):
+        return 'پوشش این دبیرخانه فقط به شعبه قدیمی وابسته است؛ نامه مرجع شعبه معتبر ندارد و این محدوده نیازمند بررسی است.'
+    return None
+
+
+def covered(doc):
+    # Use the same predicate for unsaved drafts, detail and list/count boundaries.
+    return bool(frappe.db.sql('SELECT 1 FROM (SELECT %s AS company, %s AS secretariat, '
+        '%s AS letter_unit) current_letter WHERE ' + coverage_clause('current_letter'),
+        (doc.company, doc.secretariat, doc.get('letter_unit'))))
+
+
+def capabilities(company, secretariat):
+    """Display requires the same native and action gates as the live operations."""
     user = frappe.session.user
-    checked = assigned_actions(user, company)
-    actions = {key.removeprefix('secretariat.'): (checked is None or key in checked)
+    actions = {key.removeprefix('secretariat.'): allowed(company, key.removeprefix('secretariat.'), user)
                for key in LETTER_ACTIONS}
-    # The caller already checked registration.read; never turn that assumption into authority.
-    if not allowed(company, 'registration.read'):
-        return {}
-    if not actions['correspondence.read']:
-        return {'registration.read': True, 'correspondence.read': False}
-    if not (secretariat and member(company, secretariat, user) and frappe.db.exists(
-            'ASOUD Secretariat', {'name': secretariat, 'company': company, 'active': 1})):
+    if scope_issue(company, secretariat):
+        return {key: False for key in actions}
+    if not allowed(company, 'registration.read') or not allowed(company, 'correspondence.read'):
+        actions = {key: value if key in ('draft.create', 'draft.update') else False for key, value in actions.items()}
+        actions['registration.read'] = allowed(company, 'registration.read')
+    if not (member(company, secretariat, user) and (not secretariat or frappe.db.exists(
+            'ASOUD Secretariat', {'name': secretariat, 'company': company, 'active': 1}))):
         for action in ('registration.incoming', 'registration.outgoing', 'correspondence.route',
-                       'delivery.receive', 'delivery.send', 'registration.void', 'correspondence.archive'):
+                       'delivery.receive', 'delivery.send', 'registration.void', 'correspondence.archive',
+                       'draft.create', 'draft.update', 'attachments.upload'):
             actions[action] = False
     actions['attachments.download'] &= actions['attachments.read']
     actions['correspondence.export'] &= actions['correspondence.report']
@@ -101,7 +178,16 @@ def capabilities(company, secretariat):
 
 def operation(doc, action, user=None):
     require(doc.company, action, user)
-    if not readable(doc, user):
+    if not covered(doc):
+        frappe.throw('حوزه فعالیت معتبر این نامه احراز نشد؛ پوشش شعبه قدیمی نیازمند بررسی است.', frappe.PermissionError)
+    user = user or frappe.session.user
+    draft = action in ('draft.create', 'draft.update')
+    if draft:
+        if (doc.letter_state != 'Draft' or (doc.sender != user and not is_system_admin(user))
+                or (action == 'draft.update' and not readable(doc, user))
+                or not confidential_allowed(doc, user)):
+            frappe.throw(DENIED, frappe.PermissionError)
+    elif not readable(doc, user):
         frappe.throw(DENIED, frappe.PermissionError)
     require_member(doc, user)
     if not frappe.db.exists('ASOUD Secretariat', {'name': doc.secretariat, 'company': doc.company, 'active': 1}):
@@ -124,7 +210,7 @@ def query(user=None, content=True, *, table=TABLE):
                         f'WHERE original.name={table}.reply_to AND original.company={table}.company '
                         "AND original.letter_direction='Incoming' AND original.confidential=1)")
     return (f"({table}.company={frappe.db.escape(company)} AND {table}.letter_direction IN ('Incoming','Outgoing')"
-            + confidential + ')')
+            + confidential + ' AND ' + coverage_clause(table) + ' AND ' + scope_clause(company, user, table) + ')')
 
 
 @contextmanager
@@ -138,6 +224,20 @@ def writing(doc):
 
 def service_write(doc):
     return _writing.get() is doc and formal(doc)
+
+
+def check_draft_permission(doc, action):
+    """Keep Frappe role and record User Permission checks on bounded draft paths."""
+    if action not in ('draft.create', 'draft.update'):
+        frappe.throw(DENIED, frappe.PermissionError)
+    operation(doc, action)
+    previous = doc.flags.get('ignore_permissions')
+    try:
+        doc.flags.ignore_permissions = False
+        with writing(doc):
+            doc.check_permission('create' if action == 'draft.create' else 'write')
+    finally:
+        doc.flags.ignore_permissions = previous
 
 
 def guard(doc, previous, action):

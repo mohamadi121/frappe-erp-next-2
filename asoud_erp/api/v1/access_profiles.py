@@ -27,23 +27,28 @@ def save_catalog_layout(company, modules, version):
 
 
 @frappe.whitelist()
-def get_profile(company, name):
-    return success(service.get_profile(company, name))
+def get_profile(company, name=None, preview=0, grants=None, action_permissions=OMITTED,
+                enabled=None, title=None, description='', preview_user=None, history_start=0):
+    return success(service.get_profile(company, name, preview=bool(frappe.utils.cint(preview)),
+        grants=frappe.parse_json(grants),
+        action_permissions=frappe.parse_json(action_permissions) if action_permissions is not OMITTED else OMITTED,
+        enabled=enabled, title=title, description=description, preview_user=preview_user, history_start=history_start))
 
 
 @frappe.whitelist(methods=['POST'])
 def save_profile(company, title=None, grants=None, description='', name=None, modified=None, action_permissions=OMITTED,
-                 action_request_key=None, enabled=None, import_rows=None, import_confirmation=None):
+                 action_request_key=None, enabled=None, import_rows=None, import_confirmation=None, preview_confirmation=None):
     if import_rows is not None:
         _strict_request({'company', 'import_rows', 'import_confirmation'})
         return success(service.import_profiles(company, frappe.parse_json(import_rows), import_confirmation))
     grants = frappe.parse_json(grants)
     if action_permissions is OMITTED and action_request_key is None:
-        return success(service.save_profile(company, title, description, grants, name, modified, enabled=enabled))
+        return success(service.save_profile(company, title, description, grants, name, modified, enabled=enabled,
+                                            preview_confirmation=preview_confirmation))
     if action_permissions is OMITTED:
         frappe.throw('مجموعه مجوز تخصصی در درخواست مشخص نشده است.')
     _strict_request({'company', 'title', 'grants', 'description', 'name', 'modified',
-                     'action_permissions', 'action_request_key', 'enabled'})
+                     'action_permissions', 'action_request_key', 'enabled', 'preview_confirmation'})
     action_permissions = frappe.parse_json(action_permissions)
 
     def read(saved):
@@ -53,8 +58,9 @@ def save_profile(company, title=None, grants=None, description='', name=None, mo
         return service.profile_row(doc)
 
     result = online_request(company, 'asoud_erp.api.v1.access_profiles.save_profile', action_request_key,
-        [title, grants, description, name, modified, action_permissions, enabled],
-        lambda: service.save_profile(company, title, description, grants, name, modified, action_permissions, enabled),
+        [title, grants, description, name, modified, action_permissions, enabled, preview_confirmation],
+        lambda: service.save_profile(company, title, description, grants, name, modified, action_permissions, enabled,
+                                     preview_confirmation),
         read)
     return success(result)
 
@@ -84,21 +90,22 @@ def change_account_state(company, employee, action, reason):
 @frappe.whitelist(methods=['POST'])
 def create_account(company, employee, contact=None, method='email', invite=0, delivery=None,
                    username=None, channels=None, profile=None, grants=None, profile_revision=None, existing_user=None,
-                   action_permissions=OMITTED, adoption_token=None):
+                   action_permissions=OMITTED, adoption_token=None, profile_operation=None):
     if adoption_token is not None:
         _strict_request({'company', 'employee', 'adoption_token'})
         return success(service.adopt_account(company, employee, adoption_token))
     if existing_user is not None:
         _strict_request({'company', 'employee', 'existing_user'})
         return success(service.link_account(company, employee, existing_user))
-    if action_permissions is OMITTED and all(value is None for value in (username, channels, profile, grants, profile_revision)):
+    if action_permissions is OMITTED and all(value is None for value in (username, channels, profile, grants, profile_revision, profile_operation)):
         return success(service.create_account(company, employee, contact, method, bool(frappe.utils.cint(invite)), delivery))
     _strict_request({'company', 'employee', 'username', 'channels', 'profile', 'grants', 'profile_revision',
-                     'action_permissions'})
+                     'action_permissions', 'profile_operation'})
     return success(service.create_account(
         company, employee, username=username, channels=frappe.parse_json(channels),
         action_permissions=frappe.parse_json(action_permissions) if action_permissions is not OMITTED else OMITTED,
-        profile=profile, grants=frappe.parse_json(grants), profile_revision=profile_revision))
+        profile=profile, grants=frappe.parse_json(grants), profile_revision=profile_revision,
+        profile_operation=profile_operation))
 
 
 @frappe.whitelist(methods=['POST'])

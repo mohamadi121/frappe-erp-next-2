@@ -59,7 +59,7 @@ def navigation(company):
     if (setting_allowed(company) and has_grant(user, company, DOCTYPE, "read")
             and frappe.has_permission(DOCTYPE, "read")):
         permissions.update({"secretariat.open", "secretariat.settings.open"})
-    if allowed(company, "registration.read"):
+    if any(allowed(company, action) for action in ('registration.read', 'draft.create', 'draft.update')):
         permissions.add("secretariat.open")
     return permissions
 

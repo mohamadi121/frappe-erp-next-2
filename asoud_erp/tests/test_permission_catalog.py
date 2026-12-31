@@ -60,9 +60,34 @@ def test_validate_grant():
     allowed = {"read", "create", "write", "delete"}
     assert validate_grant(["read", "write"], allowed) is None
     assert validate_grant([], allowed) is None
-    assert validate_grant(["write"], allowed)  # needs read
+    assert validate_grant(["write"], allowed) is None  # independent selection; native guards still apply
     assert validate_grant(["read", "submit"], allowed)  # not offered
     assert validate_grant("read", allowed)
+
+
+def test_all_sixteen_supported_main_operation_selections_are_independent():
+    import itertools
+
+    actions = ['read', 'create', 'write', 'delete']
+    for selected in itertools.product((False, True), repeat=4):
+        values = [action for action, chosen in zip(actions, selected) if chosen]
+        assert validate_grant(values, set(actions)) is None
+    assert validate_grant(['delete'], set(levels_for('Employee')['medium']))
+
+
+def test_unsupported_readless_combinations_are_rejected_without_changing_input():
+    import itertools
+    from asoud_erp.services.permission_catalog import READLESS_ACTIONS
+
+    actions = ['read', 'create', 'write', 'delete']
+    for document in ('Account', 'ASOUD Internal Communication', 'Employee', 'Journal Entry'):
+        required = set(actions) - {'read'} - READLESS_ACTIONS.get(document, frozenset())
+        for selected in itertools.product((False, True), repeat=4):
+            values = [action for action, chosen in zip(actions, selected) if chosen]
+            before = list(values)
+            invalid = 'read' not in values and bool(set(values) & required)
+            assert bool(validate_grant(values, set(actions), requires_read=required)) == invalid
+            assert values == before
 
 
 def test_admin_holds_every_capability_others_only_through_roles():

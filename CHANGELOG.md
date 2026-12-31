@@ -13,6 +13,8 @@
   Calendar Scope bookkeeping fields before updating the frontend. No CI/core changes.
   Static review only; regression sources added but not executed locally.
 
+- Access: preserve independent native CRUD selection, add reviewed opt-in live profile propagation with personal denies, atomic audit and stale-review protection; separate secretary draft and attachment operations and reject unsupported readless account mutations. Existing snapshots remain unchanged. No new schema migration; static review only, no tests/build/analyzer/CI run.
+
 - Access: unify designated administrator identity, explicit primary ownership and
   protected native grant reconciliation. Show account-specific effective grants,
   real site actions and per-office forms; audit sensitive oversight and retain

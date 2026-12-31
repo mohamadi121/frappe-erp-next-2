@@ -4,6 +4,8 @@ from asoud_erp.services.office_permission_templates import (
     merge_grants,
     permission_sources,
     reconcile_sources,
+    source_actions,
+    source_grants,
 )
 
 
@@ -15,6 +17,49 @@ def test_revoke_keeps_personal_overlap_and_specialized_rights():
     revoked = apply_source_operation(copied, 'revoke')
     assert merge_grants(revoked['personal'], revoked['copied']) == {'A': ['read']}
     assert set(revoked['personal_actions']) | set(revoked['copied_actions']) == {'personal'}
+
+
+def test_live_refresh_preserves_explicit_denies_and_independent_overlaps():
+    source = apply_source_operation(permission_sources(None, {'A': ['read']}, ['independent']), 'link',
+        {'name': 'P', 'modified': '1', 'grants': {'A': ['read', 'write']}, 'action_permissions': ['send']})
+    source = reconcile_sources(source, {'A': ['read']}, ['independent'])
+    refreshed = apply_source_operation(source, 'refresh',
+        {'name': 'P', 'modified': '2', 'grants': {'A': ['read', 'write', 'create']}, 'action_permissions': ['send', 'new']})
+    assert source_grants(refreshed) == {'A': ['create', 'read']}
+    assert source_actions(refreshed) == ['independent', 'new']
+    revoked = apply_source_operation(refreshed, 'revoke')
+    assert source_grants(revoked) == {'A': ['read']}
+    assert source_actions(revoked) == ['independent']
+
+
+def test_live_deny_survives_profile_removal_and_later_readdition():
+    source = apply_source_operation(permission_sources(None, {}, []), 'link',
+        {'name': 'P', 'modified': '1', 'grants': {'A': ['write']}, 'action_permissions': ['send']})
+    source = reconcile_sources(source, {}, [])
+    disabled = {**source, 'copied': {}, 'copied_actions': []}
+    disabled = reconcile_sources(disabled, {}, [])
+    enabled = apply_source_operation(disabled, 'refresh',
+        {'name': 'P', 'modified': '2', 'grants': {'A': ['write']}, 'action_permissions': ['send']})
+    assert source_grants(enabled) == {}
+    assert source_actions(enabled) == []
+
+
+def test_freeze_is_a_lossless_reversible_migration_to_snapshot():
+    source = apply_source_operation(permission_sources(None, {'A': ['read']}, ['own']), 'link',
+        {'name': 'P', 'modified': '1', 'grants': {'A': ['write']}, 'action_permissions': ['send']})
+    source = reconcile_sources(source, {'A': ['read']}, ['own'])
+    frozen = apply_source_operation(source, 'freeze')
+    assert frozen['link_mode'] == 'snapshot'
+    assert source_grants(frozen) == source_grants(source)
+    assert source_actions(frozen) == source_actions(source)
+
+
+def test_legacy_sources_do_not_become_live_without_explicit_operation():
+    source = permission_sources(None, {'A': ['create']}, [])
+    copied = apply_source_operation(source, 'apply',
+        {'name': 'P', 'modified': '1', 'grants': {'A': ['write']}, 'action_permissions': []})
+    assert copied['link_mode'] == 'snapshot'
+    assert 'link_mode' not in source
 
 
 def test_refresh_removes_only_previous_copy_and_keeps_manual_addition():

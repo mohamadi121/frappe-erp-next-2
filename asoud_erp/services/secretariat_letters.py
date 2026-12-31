@@ -21,16 +21,22 @@ PAGE = 30
 STATES = ('Draft', 'Review', 'Approved', 'Registered', 'Voided', 'Archived')
 
 
-def document(company, name, *, lock=False):
-    access.require(company, 'registration.read')
+def document(company, name, *, lock=False, for_edit=False):
+    access.require(company, 'draft.update' if for_edit else 'registration.read')
     if not isinstance(name, str) or not frappe.db.exists(DT, {'name': name, 'company': company}):
         frappe.throw(access.DENIED, frappe.PermissionError)
     doc = frappe.get_doc(DT, name)
-    if not access.readable(doc) or not doc.has_permission('read'):
+    if for_edit:
+        access.check_draft_permission(doc, 'draft.update')
+    elif not access.readable(doc) or not doc.has_permission('read'):
         frappe.throw(access.DENIED, frappe.PermissionError)
     if lock:
         doc = frappe.get_doc(DT, name, for_update=True)
-        if doc.company != company or not access.readable(doc):
+        if doc.company != company:
+            frappe.throw(access.DENIED, frappe.PermissionError)
+        if for_edit:
+            access.check_draft_permission(doc, 'draft.update')
+        elif not access.readable(doc):
             frappe.throw(access.DENIED, frappe.PermissionError)
     return doc
 
@@ -70,11 +76,25 @@ def mutate(company, action, key, payload, perform):
         if receipt:
             if receipt.method != 'secretariat.' + action or receipt.payload_hash != digest:
                 frappe.throw('شناسه درخواست با اطلاعات متفاوت تکرار شده است.')
-            return detail(company, json.loads(receipt.response_json)['id'])
+            return mutation_result(company, json.loads(receipt.response_json)['id'], action)
         doc = perform()
         frappe.get_doc(dict(doctype='ASOUD API Request', request_key=name, method='secretariat.' + action,
             payload_hash=digest, status='Completed', response_json=json.dumps({'id': doc.name}))).insert(ignore_permissions=True)
-        return detail(company, doc.name)
+        return mutation_result(company, doc.name, action)
+
+
+def mutation_result(company, name, action):
+    if action not in ('draft.create', 'draft.update'):
+        return detail(company, name)
+    doc = frappe.get_doc(DT, name)
+    if doc.company != company:
+        frappe.throw(access.DENIED, frappe.PermissionError)
+    access.check_draft_permission(doc, action)
+    if access.readable(doc) and doc.has_permission('read'):
+        return detail(company, name)
+    # A successful controlled write grants no general list/detail access.
+    return dict(company=company, id=doc.name, revision=str(doc.modified),
+                letter_state=doc.letter_state, capabilities={'correspondence.read': False})
 
 
 def _destination(company, secretariat, register, direction, unit=None):
@@ -87,8 +107,10 @@ def _destination(company, secretariat, register, direction, unit=None):
     if unit and (not isinstance(unit, str) or not frappe.get_list('Department', filters={
             'name': unit, 'company': company, 'disabled': 0}, pluck='name')):
         frappe.throw('واحد سازمانی معتبر در همین دفتر انتخاب کنید.')
-    if parent.coverage != 'Company' and (not unit or not frappe.db.exists('ASOUD Secretariat Coverage', {
-            'parent': secretariat, 'parenttype': 'ASOUD Secretariat', 'department': unit})):
+    if parent.coverage != 'Company' and (not unit or not frappe.db.sql(
+            "SELECT name FROM `tabASOUD Secretariat Coverage` WHERE parent=%s "
+            "AND parenttype='ASOUD Secretariat' AND department=%s AND COALESCE(branch,'')='' LIMIT 1",
+            (secretariat, unit))):
         frappe.throw('واحد مسئول در حوزه فعالیت این دبیرخانه نیست.')
 
 
@@ -119,7 +141,7 @@ def save(company, payload, request_key):
     if not isinstance(payload, dict) or payload.get('direction') not in access.DIRECTIONS:
         frappe.throw('جهت نامه معتبر نیست.')
     direction = payload['direction']
-    action = 'registration.' + direction.lower()
+    action = 'draft.update' if payload.get('id') else 'draft.create'
 
     def perform():
         allowed = {'id', 'revision', 'direction', 'subject', 'content', 'secretariat', 'register', 'unit',
@@ -128,7 +150,7 @@ def save(company, payload, request_key):
         if set(payload) - allowed:
             frappe.throw('یکی از فیلدهای نامه مجاز نیست.')
         _destination(company, payload.get('secretariat'), payload.get('register'), direction, payload.get('unit'))
-        doc = document(company, payload['id'], lock=True) if payload.get('id') else frappe.new_doc(DT)
+        doc = document(company, payload['id'], lock=True, for_edit=True) if payload.get('id') else frappe.new_doc(DT)
         if not doc.is_new():
             access.operation(doc, action)  # Check the original secretariat before changing the destination.
             revision(doc, payload.get('revision'))
@@ -180,14 +202,15 @@ def save(company, payload, request_key):
             if original.name == doc.name or original.letter_direction != 'Incoming' or direction != 'Outgoing':
                 frappe.throw('پاسخ باید نامه صادره مرتبط با یک نامه وارده باشد.')
         doc.reply_to = payload.get('reply_to') or None
+        access.check_draft_permission(doc, action)
         _save(doc)
         return doc
 
     return mutate(company, action, request_key, payload, perform)
 
 
-def detail(company, name):
-    doc = document(company, name)
+def detail(company, name, *, for_edit=False):
+    doc = document(company, name, for_edit=for_edit)
     labels = {row.name: row.full_name for row in frappe.get_all('User', filters={
         'name': ['in', list({doc.sender, *(row.user for row in doc.recipients)})]}, fields=['name', 'full_name'])}
     fields = ('subject', 'content', 'priority', 'due_date', 'letter_direction', 'letter_state',
@@ -196,13 +219,20 @@ def detail(company, name):
               'delivery_status', 'delivered_on', 'void_reason', 'workflow_instance', 'reply_to')
     result = {field: doc.get(field) for field in fields}
     capabilities = access.capabilities(company, doc.secretariat)
+    capabilities['delivery.receive'] = bool(capabilities.get('delivery.receive') and doc.letter_direction == 'Incoming')
+    capabilities['delivery.send'] = bool(capabilities.get('delivery.send') and doc.letter_direction == 'Outgoing')
+    capabilities['draft.update'] = bool(capabilities.get('draft.update') and doc.letter_state == 'Draft'
+        and (doc.sender == frappe.session.user or access.is_system_admin()))
     running = bool(doc.workflow_instance and frappe.db.get_value(
         'ASOUD Workflow Instance', doc.workflow_instance, 'status') == 'Running')
     if running:
         for key in ('registration.void', 'correspondence.archive', 'correspondence.route'):
             capabilities[key] = False
-    files = frappe.get_list('File', filters={'attached_to_doctype': DT, 'attached_to_name': name, 'is_private': 1},
-        fields=['name', 'file_name', 'file_size'], limit_page_length=100) if capabilities.get('attachments.read') else []
+    files = []
+    if capabilities.get('attachments.read'):
+        from asoud_erp.services.secretariat_letter_files import metadata
+
+        files = metadata(doc)
     result.update(company=company, id=doc.name, revision=str(doc.modified), confidential=bool(doc.confidential),
         sender=labels.get(doc.sender) or 'فرستنده', content_text=strip_html(doc.content),
         recipients=[dict(user=row.user, title=labels.get(row.user) or 'گیرنده', kind=row.recipient_type,
@@ -218,7 +248,7 @@ def detail(company, name):
         result[field + '_title'] = frappe.db.get_value(doctype, doc.get(field), label) if doc.get(field) else None
     result['party_title'] = frappe.db.get_value(doc.party_type, doc.party_name,
         {'Customer': 'customer_name', 'Supplier': 'supplier_name', 'Contact': 'full_name'}[doc.party_type])
-    result['can_reply'] = doc.letter_direction == 'Incoming' and doc.letter_state == 'Registered' and capabilities.get('registration.outgoing', False)
+    result['can_reply'] = doc.letter_direction == 'Incoming' and doc.letter_state == 'Registered' and capabilities.get('draft.create', False)
     return result
 
 
@@ -284,11 +314,12 @@ def change_state(company, name, expected, action, key, reason=''):
 def delivery(company, name, expected, kind, method, occurred_at, note, proof_file, key):
     if kind not in ('Sent', 'Received', 'Failed'):
         frappe.throw('وضعیت دریافت یا ارسال معتبر نیست.')
-    action = 'delivery.receive' if kind == 'Received' else 'delivery.send'
+    action = access.delivery_action(document(company, name), kind)
 
     def perform():
         doc = document(company, name, lock=True)
         revision(doc, expected)
+        access.delivery_action(doc, kind)
         access.operation(doc, action)
         if doc.letter_state != 'Registered':
             frappe.throw('دریافت و ارسال فقط برای نامه ثبت‌شده مجاز است.')

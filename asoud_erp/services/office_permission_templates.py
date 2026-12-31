@@ -98,12 +98,41 @@ def permission_sources(raw, grants, actions):
             or any(field not in value or (value[field] is not None and not isinstance(value[field], str))
                    for field in ('profile', 'revision'))):
         raise ValueError('منشأ مجوزها معتبر نیست؛ بازبینی مدیر لازم است.')
+    if value.get('link_mode', 'snapshot') not in ('snapshot', 'live'):
+        raise ValueError('نوع اتصال پروفایل معتبر نیست.')
+    denied = value.get('denied', {})
+    denied_actions = value.get('denied_actions', [])
+    if (not isinstance(denied, dict) or any(not isinstance(key, str) or not isinstance(items, list)
+            or any(not isinstance(item, str) for item in items) for key, items in denied.items())
+            or not isinstance(denied_actions, list) or any(not isinstance(item, str) for item in denied_actions)):
+        raise ValueError('منع شخصی پروفایل معتبر نیست.')
     return value
+
+
+def source_grants(source):
+    merged = merge_grants(source['personal'], source['copied'])
+    denied = source.get('denied', {})
+    return {key: sorted(set(values) - set(denied.get(key, ()))) for key, values in merged.items()
+            if set(values) - set(denied.get(key, ()))}
+
+
+def source_actions(source):
+    return sorted((set(source['personal_actions']) | set(source['copied_actions']))
+                  - set(source.get('denied_actions', ())))
 
 
 def reconcile_sources(source, grants, actions):
     result = dict(source)
     result['personal'] = independent_grants(grants, source['copied'], source['personal'])
+    if source.get('link_mode') == 'live':
+        # A manual revocation is an explicit deny, not loss of provenance.
+        previously_denied = merge_grants(source.get('denied', {}), source['copied'])
+        result['denied'] = {key: sorted(set(values) - set(grants.get(key, ())))
+                            for key, values in previously_denied.items() if set(values) - set(grants.get(key, ()))}
+        result['denied_actions'] = sorted((set(source.get('denied_actions', ())) | set(source['copied_actions'])) - set(actions))
+        result['personal_actions'] = sorted((set(actions) - set(source['copied_actions'])) |
+                                           (set(actions) & set(source['personal_actions'])))
+        return result
     result['copied'] = {key: sorted(set(values) & set(grants.get(key, ())))
                         for key, values in source['copied'].items()}
     result['personal_actions'] = sorted((set(actions) - set(source['copied_actions'])) |
@@ -117,10 +146,20 @@ def apply_source_operation(source, operation, profile=None):
     if operation == 'base':
         return permission_sources(None, {}, [])
     if operation == 'revoke':
-        result.update(copied={}, copied_actions=[], profile=None, revision=None)
-    elif operation in ('apply', 'refresh') and profile:
+        result.update(copied={}, copied_actions=[], profile=None, revision=None,
+                      link_mode='snapshot', denied={}, denied_actions=[])
+    elif operation == 'freeze' and source.get('link_mode') == 'live':
+        result['copied'] = {key: sorted(set(values) - set(source.get('denied', {}).get(key, ())))
+                            for key, values in source['copied'].items()}
+        result['copied_actions'] = sorted(set(source['copied_actions']) - set(source.get('denied_actions', ())))
+        result.update(link_mode='snapshot', denied={}, denied_actions=[])
+    elif operation in ('apply', 'refresh', 'link') and profile:
         result.update(copied=profile['grants'], copied_actions=profile['action_permissions'],
                       profile=profile['name'], revision=profile['modified'])
+        if operation == 'link':
+            result['link_mode'] = 'live'
+        elif operation == 'apply':
+            result.update(link_mode='snapshot', denied={}, denied_actions=[])
     else:
         raise ValueError('عملیات پروفایل معتبر نیست.')
     return result

@@ -17,6 +17,9 @@ def filters(company, values, *, content=True):
         access.require(company, 'correspondence.read')
     if not isinstance(values, dict):
         frappe.throw('فیلتر نامه‌ها معتبر نیست.')
+    issue = access.scope_issue(company, values.get('secretariat'))
+    if issue:
+        frappe.throw(issue, frappe.PermissionError)
     where, params = [access.query(content=content)], {}
     table = access.TABLE
     views = {
@@ -100,7 +103,7 @@ def listing(company, values, start=0, report=False):
         f'ORDER BY {table}.modified DESC,{table}.name DESC LIMIT %(size)s OFFSET %(start)s', params, as_dict=True)
     rights = access.capabilities(company, values.get('secretariat'))
     for direction in access.DIRECTIONS:
-        rights[direction] = rights.get('registration.' + direction.lower(), False)
+        rights[direction] = rights.get('draft.create', False)
     return dict(company=company, items=rows, total=total, next_start=start + letters.PAGE if start + letters.PAGE < total else None,
                 capabilities=rights)
 
@@ -127,12 +130,14 @@ def metrics(company, secretariat=None):
 
 
 def options(company, kind, direction='Incoming', secretariat=None, search='', start=0, party_type='Contact'):
-    access.require(company, 'registration.read')
-    access.require(company, 'correspondence.read')
     if direction not in access.DIRECTIONS:
         frappe.throw('جهت نامه معتبر نیست.')
-    access.require(company, 'correspondence.route' if kind == 'workflows' else
-        'registration.' + direction.lower())
+    if kind == 'workflows':
+        access.require(company, 'correspondence.route')
+    elif not (access.allowed(company, 'draft.create') or access.allowed(company, 'draft.update')):
+        frappe.throw(access.DENIED, frappe.PermissionError)
+    if not access.member(company, secretariat):
+        frappe.throw(access.DENIED, frappe.PermissionError)
     if not isinstance(search, str) or len(search) > 120 or not isinstance(start, int) or not 0 <= start <= 1000000:
         frappe.throw('جست‌وجو معتبر نیست.')
     if kind == 'parties':

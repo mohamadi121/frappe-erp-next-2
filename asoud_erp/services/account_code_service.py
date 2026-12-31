@@ -21,12 +21,19 @@ def next_account_code(company: str, level: str, parent_account: str | None = Non
     prefix = ""
     if parent_account:
         prefix = str(frappe.db.get_value("Account", parent_account, "account_number") or "").strip()
-        if not prefix:
+        if not prefix and level != 'Group':
             frappe.throw(_("Parent account must have an account number"))
 
+    # Group codes are company-wide; native root accounts need not carry a code.
+    # Do not allocate an existing group code again under a different root.
+    filters = {"company": company}
+    if level != 'Group':
+        filters['parent_account'] = parent_account or ['is', 'not set']
+    else:
+        prefix = ''
     numbers = frappe.get_all(
         "Account",
-        filters={"company": company, "parent_account": parent_account or ["is", "not set"]},
+        filters=filters,
         pluck="account_number",
         limit_page_length=0,
     )
