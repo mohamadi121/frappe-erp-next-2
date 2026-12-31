@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 527,
+  "method_count": 531,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -4682,6 +4682,25 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.forms.list_temporary_attachments": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.forms.list_temporary_attachments",
+      "parameters": {
+        "form": {
+          "default": null,
+          "name": "form",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
     "asoud_erp.api.v1.forms.open_builtin": {
       "description": null,
       "effectful": false,
@@ -4730,6 +4749,54 @@
         "key": {
           "default": null,
           "name": "key",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.forms.remove_temporary_attachment": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.forms.remove_temporary_attachment",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
+          "required": true,
+          "type": null
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.forms.restore_temporary_attachment": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.forms.restore_temporary_attachment",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
+          "type": null
+        },
+        "name": {
+          "default": null,
+          "name": "name",
           "required": true,
           "type": null
         }
@@ -17657,6 +17724,12 @@
           "required": true,
           "type": "str"
         },
+        "cursor": {
+          "default": null,
+          "name": "cursor",
+          "required": false,
+          "type": "str | None"
+        },
         "date_from": {
           "default": "",
           "name": "date_from",
@@ -17674,6 +17747,12 @@
           "name": "file_type",
           "required": false,
           "type": "str"
+        },
+        "include_summary": {
+          "default": 1,
+          "name": "include_summary",
+          "required": false,
+          "type": "int | str"
         },
         "module": {
           "default": "request",
@@ -17703,6 +17782,25 @@
           "default": "all",
           "name": "status",
           "required": false,
+          "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.workflow_request.get_attachment_usage": {
+      "description": "Explicit, ACL-filtered company report; never sum shared physical paths twice.",
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.workflow_request.get_attachment_usage",
+      "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": true,
           "type": "str"
         }
       },
@@ -17993,6 +18091,12 @@
       "kind": "write",
       "name": "asoud_erp.api.v1.workflow_request.update_request",
       "parameters": {
+        "apply_edits": {
+          "default": 0,
+          "name": "apply_edits",
+          "required": false,
+          "type": "int | str"
+        },
         "attachments": {
           "default": "[]",
           "name": "attachments",
@@ -18011,6 +18115,12 @@
           "required": false,
           "type": "str | list"
         },
+        "restore_attachments": {
+          "default": "[]",
+          "name": "restore_attachments",
+          "required": false,
+          "type": "str | list"
+        },
         "subject": {
           "default": "",
           "name": "subject",
@@ -18022,12 +18132,6 @@
           "name": "values",
           "required": false,
           "type": "str | dict"
-        },
-        "restore_attachments": {
-          "default": "[]",
-          "name": "restore_attachments",
-          "required": false,
-          "type": "str | list"
         }
       },
       "pilot": false

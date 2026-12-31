@@ -182,8 +182,9 @@ def _file_docs(doctype, name, field=None):
         filters["attached_to_field"] = field
     if field == "directive_pending":
         filters["owner"] = frappe.session.user
-    return (frappe.get_doc("File", n) for n in frappe.get_all(
-        "File", filters=filters, pluck="name", limit_page_length=0))
+    return (frappe.get_doc("File", row.name) for row in frappe.get_all(
+        "File", filters=filters, fields=["name", "asoud_attachment_deleted"], limit_page_length=0)
+        if not row.get("asoud_attachment_deleted"))
 
 
 def _files(doctype, name, field=None):
@@ -414,7 +415,7 @@ def _bind(doc, ids, task=None):
         frappe.throw("تعداد پیوست‌ها بیش از حد مجاز است.")
     for name in ids:
         f = frappe.get_doc("File", name, for_update=True)
-        if not f.is_private or f.attached_to_doctype != COMMUNICATION or f.attached_to_name != doc.name:
+        if f.get("asoud_attachment_deleted") or not f.is_private or f.attached_to_doctype != COMMUNICATION or f.attached_to_name != doc.name:
             frappe.throw("پیوست متعلق به این دستور نیست.", frappe.PermissionError)
         if (f.attached_to_field not in {"directive", "directive_pending"}
                 or file_permission(f, permission_type="read") is not True
@@ -435,14 +436,25 @@ def _bind(doc, ids, task=None):
         security_audit.record("file.attach", target_type="File", target=f.name, company=doc.company,
                               details={"parent": f.attached_to_name})
     if not task:
-        # Remove from the form, not from storage: pending files remain owner-only.
+        # Explicit deselection may free the existing capacity without deleting bytes.
+        from asoud_erp.services import attachment_retention as retention
+
         for f in _file_docs(COMMUNICATION, doc.name, "directive"):
             if f.name not in ids:
+                f = frappe.get_doc("File", f.name, for_update=True)
+                if (f.attached_to_doctype != COMMUNICATION or f.attached_to_name != doc.name
+                        or f.attached_to_field != "directive" or not f.is_private):
+                    frappe.throw(retention.DENIED, frappe.PermissionError)
                 f.attached_to_field = "directive_pending"
                 with authorized_binding(f):
                     f.save(ignore_permissions=True)
                 security_audit.record("file.detach", target_type="File", target=f.name, company=doc.company,
                                       details={"parent": doc.name, "reason": "draft_edit"})
+                if (f.owner == frappe.session.user and not retention.has_references(f)
+                        and not frappe.db.exists("File", {"file_url": f.file_url, "name": ["!=", f.name]})):
+                    frappe.db.set_value("File", f.name, retention.DELETED, 1)
+                    security_audit.record("attachment.remove", target_type="File", target=f.name,
+                                          company=doc.company, details={"record": doc.name}, strict=True)
 
 
 @frappe.whitelist()
@@ -927,9 +939,11 @@ def upload_attachment(company,directive,filename,content_base64,request_key):
         safe=Path(str(filename).replace('\\','/')).name
         if not valid_filename(safe) or Path(safe).suffix.lower() not in policy['extensions']:
             frappe.throw('نوع فایل مجاز نیست.')
-        if policy['max_count'] and frappe.db.count('File', {
-                'attached_to_doctype': COMMUNICATION, 'attached_to_name': doc.name,
-        }) >= int(policy['max_count']):
+        attached = frappe.get_all('File', filters={
+            'attached_to_doctype': COMMUNICATION, 'attached_to_name': doc.name,
+        }, fields=['file_size', 'attached_to_field', 'is_private', 'asoud_attachment_deleted'], limit_page_length=0)
+        attached = [row for row in attached if not row.get('asoud_attachment_deleted')]
+        if policy['max_count'] and len(attached) >= int(policy['max_count']):
             frappe.throw('تعداد پیوست‌ها بیش از حد مجاز است.')
         try:
             content=base64.b64decode(content_base64,validate=True)
@@ -939,10 +953,8 @@ def upload_attachment(company,directive,filename,content_base64,request_key):
             frappe.throw('حجم فایل معتبر نیست.')
         from asoud_erp.services.request_attachments import MAX_TOTAL_BYTES
 
-        total = sum(int(row.file_size or 0) for row in frappe.get_all('File', filters={
-            'attached_to_doctype': COMMUNICATION, 'attached_to_name': doc.name,
-            'attached_to_field': ['in', ['directive', 'directive_pending']], 'is_private': 1,
-        }, fields=['file_size'], limit_page_length=0))
+        total = sum(int(row.file_size or 0) for row in attached
+                    if row.is_private and row.attached_to_field in {'directive', 'directive_pending'})
         if total + len(content) > MAX_TOTAL_BYTES:
             frappe.throw('مجموع حجم پیوست‌های دستور بیش از حد مجاز است.')
         from asoud_erp.services.workflow_attachment_content import content_matches_extension

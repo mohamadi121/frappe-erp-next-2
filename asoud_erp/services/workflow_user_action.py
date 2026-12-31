@@ -275,7 +275,9 @@ def prepare(task, config, *, draft=False, values=_PRESENTATION):
     if not isinstance(raw, dict):
         frappe.throw('اطلاعات اقدام معتبر نیست.')
     names = file_names(schema, raw)
-    previous = file_names(schema, json.loads(task.draft_json or '{}')) | file_names(schema, json.loads(task.response_json or '{}'))
+    draft_names = file_names(schema, json.loads(task.draft_json or '{}'))
+    response_names = file_names(schema, json.loads(task.response_json or '{}'))
+    previous = draft_names | response_names
     if not config['allow_add_attachments'] and names - previous:
         frappe.throw('افزودن پیوست جدید برای این اقدام مجاز نیست.')
     known = {field['key'] for field in forms.fields(schema)}
@@ -286,41 +288,61 @@ def prepare(task, config, *, draft=False, values=_PRESENTATION):
         frappe.throw('تعداد پیوست‌ها بیش از حد مجاز است.')
     rows = []
     if names:
-        rows = frappe.get_all('File', filters={'name': ['in', sorted(names)]}, limit_page_length=0,
-            fields=['name', 'owner', 'file_url', 'is_private', 'attached_to_doctype', 'attached_to_name',
-                    'attached_to_field', 'file_size', 'asoud_attachment_policy'])
+        rows = [frappe.get_doc('File', file_name, for_update=True) for file_name in sorted(names)
+                if frappe.db.exists('File', file_name)]
         source_form = forms.load(name) if name else None
         scope = forms._upload_scope(source_form) if source_form else None
-        from asoud_erp.services.attachment_retention import policy as attachment_policy
+        from asoud_erp.services.attachment_retention import DELETED, POLICY, has_references, policy as attachment_policy, valid_temporary
         if len(rows) != len(names) or sum(int(row.file_size or 0) for row in rows) > 25 * 1024 * 1024:
             frappe.throw('حجم یا تعداد پیوست‌ها معتبر نیست.')
         for row in rows:
             attached = row.attached_to_doctype == 'ASOUD Workflow Task' and row.attached_to_name == task.name
             origin = attachment_policy(row)
-            staged = (origin.get('company') == company and origin.get('form') == name
-                      and source_form is not None and origin.get('revision') == source_form.active_revision
-                      and origin.get('owner') == frappe.session.user
-                      and not row.attached_to_doctype and not row.attached_to_name and row.owner == frappe.session.user
-                      and bool(scope) and row.attached_to_field == scope)
-            if (not row.is_private or not str(row.file_url).startswith('/private/files/')
+            staged = (source_form is not None and valid_temporary(
+                row, company, name, source_form.active_revision, frappe.session.user, scope))
+            attached = attached and not origin.get('entry_name') and (
+                not origin.get('task') or origin.get('task') == task.name)
+            if (row.get(DELETED) or origin.get('invalid') or not row.is_private or not str(row.file_url).startswith('/private/files/')
                     or not (attached or staged)):
                 frappe.throw('پیوست متعلق به این اقدام نیست.', frappe.PermissionError)
     if draft:
         for file in names:
             if not frappe.has_permission('File', 'read', file):
                 frappe.throw('دسترسی به یکی از پیوست‌ها مجاز نیست.', frappe.PermissionError)
-        return raw
-    trusted = set(frappe.get_all('File', filters={'name': ['in', list(previous) or ['']],
-        'attached_to_doctype': 'ASOUD Workflow Task', 'attached_to_name': task.name}, pluck='name', limit_page_length=31))
-    checked = forms.validate_values(schema, raw, company, _file_budget={'bytes': 0, 'names': set(), 'trusted_names': trusted})
+        checked = raw
+    else:
+        trusted = {row.name for row in rows if row.attached_to_doctype == 'ASOUD Workflow Task'
+                   and row.attached_to_name == task.name and row.name in previous}
+        checked = forms.validate_values(schema, raw, company,
+            _file_budget={'bytes': 0, 'names': set(), 'trusted_names': trusted})
     for file in rows:
         if file.owner == frappe.session.user and not file.attached_to_doctype and not file.attached_to_name:
-            current = frappe.get_doc('File', file.name, for_update=True)
-            if (current.owner != frappe.session.user or current.attached_to_doctype or current.attached_to_name
-                    or current.attached_to_field != file.attached_to_field or not current.is_private):
+            origin = attachment_policy(file)
+            if not valid_temporary(file, company, name, source_form.active_revision, frappe.session.user, scope):
                 frappe.throw('پیوست تغییر کرده است.', frappe.PermissionError)
+            if has_references(file, exclude_task=task.name):
+                frappe.throw('پیوست در رکورد دیگری استفاده شده است.', frappe.PermissionError)
+            origin.update(temporary=False, task=task.name)
             frappe.db.set_value('File', file.name, {'attached_to_doctype': 'ASOUD Workflow Task',
-                'attached_to_name': task.name, 'attached_to_field': None})
+                'attached_to_name': task.name, 'attached_to_field': None, POLICY: json.dumps(origin)})
+    if draft:
+        from asoud_erp.services import attachment_retention as retention, security_audit
+
+        # Only an explicit change to a previously saved draft proves that the
+        # actor discarded the file. Unreferenced in-flight uploads are retained.
+        for file_name in sorted(draft_names - names - response_names):
+            if not frappe.db.exists('File', file_name):
+                continue
+            file = frappe.get_doc('File', file_name, for_update=True)
+            if (file.owner == frappe.session.user and file.is_private and not file.get(retention.DELETED)
+                    and file.attached_to_doctype == 'ASOUD Workflow Task' and file.attached_to_name == task.name
+                    and file.name not in (task.response_json or '')
+                    and file.file_url not in (task.response_json or '')
+                    and not retention.has_references(file, exclude_task=task.name)
+                    and not frappe.db.exists('File', {'file_url': file.file_url, 'name': ['!=', file.name]})):
+                frappe.db.set_value('File', file.name, retention.DELETED, 1)
+                security_audit.record('attachment.remove', target_type='File', target=file.name,
+                                      company=company, details={'record': task.name}, strict=True)
     return checked
 
 

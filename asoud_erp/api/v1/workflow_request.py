@@ -463,8 +463,8 @@ def _request_file_rows(doc, stored):
     urls = {item["name"]: item["file_url"] for item in stored}
     rows = frappe.get_all("File", filters={"name": ["in", list(urls)], "is_private": 1,
         "attached_to_doctype": REQUEST_DOCTYPE, "attached_to_name": doc.name},
-        fields=["name", "file_url", "file_size", "attached_to_field"], limit_page_length=0)
-    return {row.name: row for row in rows if row.file_url == urls[row.name]
+        fields=["name", "file_url", "file_size", "attached_to_field", attachment_retention.DELETED], limit_page_length=0)
+    return {row.name: row for row in rows if not row.get(attachment_retention.DELETED) and row.file_url == urls[row.name]
             and str(row.file_url).startswith("/private/files/")
             and row.attached_to_field not in {certificate_access.FIELD, "asoud_request_detached"}}
 
@@ -485,7 +485,10 @@ def _detail(doc, *, include_related_files=True) -> dict:
     form_stage = form_stage_name(doc.workflow_definition) if instance else None
     status = _status_fields(doc, instance_status, end_outcome)
     returned = running and status["status_key"] == "returned"
-    can_edit = owner and running and (returned or not _has_acted(instance.name, form_stage))
+    can_edit = owner and running and (
+        bool(frappe.db.exists('ASOUD Workflow Task', {'workflow_instance': instance.name,
+             'workflow_stage': form_stage, 'status': 'Open', 'assigned_to': frappe.session.user}))
+        if returned else not _has_acted(instance.name, form_stage))
     privileged = bool(MANAGER_ROLES & set(frappe.get_roles()))
     # Approved policy (PA-055): only FULL viewers (owner, privileged manager, current
     # assignee) see confidential values and files; a previous assignee who acted (MASKED)
@@ -538,6 +541,34 @@ def _detail(doc, *, include_related_files=True) -> dict:
 
         metadata, incomplete = _entry_attachments(linked_entry, layout, submitted, doc, instance, request_files=entries)
         related = {"request_attachments": metadata, "attachments_incomplete": incomplete or len(actual) != len(stored)}
+    deleted_entries = []
+    if can_edit and can_view:
+        spec = _spec_for(frappe.get_doc('ASOUD Workflow Definition', doc.workflow_definition))
+        limits = files.limits_from(spec.attachments if spec else None)
+        active = [{**item, 'size': actual[item['name']].file_size or item.get('size') or 0}
+                  for item in stored if item['name'] in actual]
+        for row in frappe.get_all('File', filters={
+                'attached_to_doctype': REQUEST_DOCTYPE, 'attached_to_name': doc.name,
+                attachment_retention.DELETED: 1}, fields=['name']):
+            file = frappe.get_doc('File', row.name)
+            entry = attachment_retention.policy(file).get('entry')
+            if not isinstance(entry, dict) or entry.get('name') != file.name:
+                continue
+            messages = list(frappe.local.message_log or [])
+            try:
+                if attachment_retention.aliases_denied(file, api=True, include_deleted=False):
+                    continue
+                actions = []
+                if len(actual) == len(stored):
+                    attachment_retention.restore(doc, [row.name], limits, active, check_only=True)
+                    actions.append('restore')
+            except (frappe.PermissionError, frappe.DoesNotExistError):
+                continue
+            except frappe.ValidationError:
+                actions = []
+            finally:
+                frappe.local.message_log = messages
+            deleted_entries.append({**entry, 'allowed_actions': actions})
     return {
         "name": doc.name, "number": doc.name, "company": doc.company, "template_key": doc.template_key or "",
         **presentation,
@@ -550,11 +581,7 @@ def _detail(doc, *, include_related_files=True) -> dict:
         "workflow_instance": doc.workflow_instance or "", **status,
         "request_id": doc.request_id, "rejection_reason": rejection_reason,
         "return_reason": return_reason,
-        "deleted_attachments": [{**attachment_retention.policy(file).get("entry", {}), "allowed_actions": ["restore"]}
-            for file in (frappe.get_doc("File", row.name) for row in frappe.get_all("File",
-                filters={"attached_to_doctype": REQUEST_DOCTYPE, "attached_to_name": doc.name,
-                         attachment_retention.DELETED: 1}, fields=["name"]))
-            if not attachment_retention.denied(file, include_deleted=False)] if can_edit else [],
+        "deleted_attachments": deleted_entries,
         "can_edit": bool(can_edit), "can_cancel": bool(owner and running),
         "viewer": build_viewer(owner, _own_open_tasks(doc.workflow_instance) if running else []),
         "item_count": request_serializer.item_count(visible_values), "attachment_count": len(entries),
@@ -913,7 +940,8 @@ def _json_list(value, message, code=None):
 
 @frappe.whitelist(methods=["POST"])
 def update_request(name: str, subject: str = "", values: str | dict = "{}", attachments: str | list = "[]",
-                   remove_attachments: str | list = "[]", restore_attachments: str | list = "[]"):
+                   remove_attachments: str | list = "[]", restore_attachments: str | list = "[]",
+                   apply_edits: int | str = 0):
     """The requester edits a request until someone else has acted on it.
 
     `attachments` adds inline files; `remove_attachments` lists File names of this request
@@ -921,7 +949,7 @@ def update_request(name: str, subject: str = "", values: str | dict = "{}", atta
     `values` keeps its stored file. The form stage's response is updated too, so later
     stages see the corrected values.
     """
-    doc, instance = _own_running_request(name, not_editable_code=True)
+    doc, instance = _own_running_request(name, not_editable_code=True, lock_instance=True)
     definition = frappe.get_doc("ASOUD Workflow Definition", doc.workflow_definition)
     form_stage = _form_stage(definition)
     resubmit = doc.status_key == "returned"
@@ -935,6 +963,26 @@ def update_request(name: str, subject: str = "", values: str | dict = "{}", atta
     elif _has_acted(instance.name, form_stage.name):
         templates.throw_error("REQUEST_NOT_EDITABLE")
     spec = _spec_for(definition)
+    restore = set(str(item) for item in _json_list(restore_attachments, "فهرست بازیابی معتبر نیست.", "ATTACHMENT_INVALID"))
+    # A recovery request is not an edit or a resubmission. Older clients also
+    # sent subject and values when restoring; deliberately ignore those here.
+    if restore and str(apply_edits).lower() not in {"1", "true"}:
+        if (_json_list(remove_attachments, "فهرست پیوست‌ها نامعتبر است.", "ATTACHMENT_INVALID")
+                or _json_list(attachments, "پیوست درخواست نامعتبر است.", "ATTACHMENT_INVALID")):
+            templates.throw_error("ATTACHMENT_INVALID")
+        if request_access.request_level(doc) != request_access_policy.FULL:
+            frappe.throw(attachment_retention.DENIED, frappe.PermissionError)
+        stored = json.loads(doc.attachments_json or "[]")
+        actual = _request_file_rows(doc, stored)
+        if len(actual) != len(stored):
+            templates.throw_error("ATTACHMENT_INVALID", "یکی از پیوست‌های قبلی ناقص است.")
+        active = [{**item, "size": actual[item["name"]].file_size or item.get("size") or 0}
+                  for item in stored]
+        recovered = attachment_retention.restore(
+            doc, sorted(restore), files.limits_from(spec.attachments if spec else None), active)
+        if recovered:
+            doc.db_set("attachments_json", json.dumps(active + recovered, ensure_ascii=False))
+        return success(_detail(doc))
     raw = _parse_json(values, "مقادیر درخواست نامعتبر است.")
     if not isinstance(raw, dict):
         frappe.throw(_("مقادیر درخواست نامعتبر است."))
@@ -1669,12 +1717,18 @@ def _attachment_readable(file, entry_name=None):
                 return False
         return True
     origin = attachment_retention.policy(file)
-    own_temporary = (not file.attached_to_doctype and not file.attached_to_name
-        and origin.get('temporary') is True and not origin.get('entry_name')
-        and origin.get('owner') == file.owner == frappe.session.user
-        and origin.get('company') and request_access.company_access(origin['company'])
-        and frappe.db.exists('ASOUD Form', {'name': origin.get('form'), 'company': origin['company']})
-        and file.has_permission('read') and file.is_downloadable())
+    own_temporary = False
+    if (origin.get('temporary') is True and origin.get('owner') == file.owner == frappe.session.user
+            and origin.get('company') and request_access.company_access(origin['company'])
+            and frappe.db.exists('ASOUD Form', {'name': origin.get('form'), 'company': origin['company']})):
+        from asoud_erp.api.v1.forms import _register_allowed, _upload_scope, load, migrate_schema, revision
+
+        form = load(origin['form'])
+        rev = revision(form)
+        own_temporary = (not form.disabled and attachment_retention.valid_temporary(
+            file, form.company, form.name, rev.name, frappe.session.user, _upload_scope(form))
+            and _register_allowed(form, migrate_schema(json.loads(rev.schema_json)), action='submit')
+            and file.has_permission('read') and file.is_downloadable())
     return (_downloadable_entry_attachment(file) or own_temporary
             or _downloadable_unbound_entry_file(file, entry_name))
 
@@ -1685,6 +1739,39 @@ def get_attachment_inventory(company: str, module: str = "request", search: str 
                              status: str = "all", cursor: str | None = None, include_summary: int | str = 1):
     return _attachment_inventory(company, module, search, offset, file_type, owner, date_from, date_to,
                                  status, cursor, include_summary)
+
+
+def _salary_attachment_order(company, assignment):
+    # No association by employee or date alone. The issued order stores the
+    # exact native assignment generated by payroll application.
+    names = frappe.db.sql("""SELECT name FROM `tabASOUD Form Entry`
+        WHERE company=%s AND reference_doctype='ASOUD Salary Change Order'
+          AND JSON_VALID(values_json)
+          AND JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.applied_salary_assignment'))=%s
+        LIMIT 2""", (company, assignment), pluck=True)
+    if len(names) != 1:
+        return None
+    from asoud_erp.api.v1.salary_change_orders import get_salary_change_order
+
+    employee = frappe.db.get_value('Salary Structure Assignment', assignment, 'employee')
+    if not employee:
+        return None
+    try:
+        get_salary_change_order(names[0], employee=employee)
+    except (frappe.PermissionError, frappe.DoesNotExistError, frappe.ValidationError):
+        return None
+    return names[0]
+
+
+def _attachment_modules():
+    from asoud_erp.services.communication_access import COMMUNICATION
+
+    parents = {"request": REQUEST_DOCTYPE, "communication": COMMUNICATION, "directive": COMMUNICATION,
+               "form": "ASOUD Form Entry", "personnel": "Employee", "contract": "Contract",
+               "task": "ASOUD Workflow Task", "temporary": "ASOUD Form",
+               "salary": "Salary Structure Assignment"}
+    return {key: parent for key, parent in parents.items() if frappe.db.exists('DocType', parent)
+            and (key not in {'salary', 'contract'} or frappe.db.exists('DocType', 'Employee'))}
 
 
 def _attachment_inventory(company, module="request", search="", offset=0, file_type="", owner="",
@@ -1698,11 +1785,7 @@ def _attachment_inventory(company, module="request", search="", offset=0, file_t
     require_company(company)
     if not has_action_permission(frappe.session.user, company, "attachments.inventory.read"):
         frappe.throw("مجوز مشاهده مرکز پیوست‌های این دفتر را ندارید.", frappe.PermissionError)
-    parents = {"request": REQUEST_DOCTYPE, "communication": COMMUNICATION, "directive": COMMUNICATION,
-               "form": "ASOUD Form Entry", "personnel": "Employee", "contract": "Contract",
-               "task": "ASOUD Workflow Task", "temporary": "ASOUD Form"}
-    if frappe.db.exists('DocType', 'Salary Structure Assignment'):
-        parents['salary'] = 'Salary Structure Assignment'
+    parents = _attachment_modules()
     summary = str(include_summary).lower() in {'1', 'true'}
     try:
         offset = int(offset)
@@ -1734,15 +1817,19 @@ def _attachment_inventory(company, module="request", search="", offset=0, file_t
         frappe.throw("بازه تاریخ معتبر نیست.")
     origin = "CASE WHEN JSON_VALID(`tabFile`.asoud_attachment_policy) THEN `tabFile`.asoud_attachment_policy ELSE '{}' END"
     deleted = "COALESCE(`tabFile`.asoud_attachment_deleted,0)=1"
-    pending = "(COALESCE(`tabFile`.attached_to_name,'')='' OR `tabFile`.attached_to_field='directive_pending')"
+    pending = "(COALESCE(`tabFile`.attached_to_name,'')='' OR COALESCE(`tabFile`.attached_to_field,'')='directive_pending')"
+    if module == 'form':
+        # The form join below proves the entry_name relation for unbound rows.
+        pending = "(COALESCE(`tabFile`.attached_to_field,'')='directive_pending')"
+    review = "COALESCE(JSON_EXTRACT(" + origin + ", '$.expired')=true,0)=1"
     if status == 'deleted':
-        filters.append(deleted)
+        filters.extend([deleted, 'NOT (' + review + ')'])
     elif status == 'pending':
         filters.extend([pending, "NOT " + deleted])
     elif status == 'attached':
         filters.extend(["NOT " + pending, "NOT " + deleted])
     elif status == 'review':
-        filters.append("JSON_EXTRACT(" + origin + ", '$.expired')=true")
+        filters.extend([deleted, review])
     parent_match = "p.name = `tabFile`.attached_to_name"
     file_match = "`tabFile`.attached_to_doctype = %(parent)s"
     company_match = "p.company=%(company)s"
@@ -1758,7 +1845,7 @@ def _attachment_inventory(company, module="request", search="", offset=0, file_t
         company_match = "employee.company=%(company)s"
         title = "'قرارداد پرسنلی'"
     if module == 'salary':
-        title = "'حکم حقوق و مزایا'"
+        title = "'تخصیص ساختار حقوق'"
         extra_join = " INNER JOIN `tabEmployee` employee ON employee.name=p.employee"
         company_match = "employee.company=%(company)s"
     if module == 'task':
@@ -1841,24 +1928,59 @@ def _attachment_inventory(company, module="request", search="", offset=0, file_t
                                 or origin_policy.get('owner') != file.owner
                                 or not (origin_policy.get('expired') is True or origin_policy.get('temporary_removed') is True)):
                             continue
-                        actions = ['restore_temporary']
+                        from asoud_erp.api.v1.forms import (
+                            _register_allowed, _restore_temporary_attachment, load, migrate_schema, revision)
+
+                        form = load(parent_id)
+                        if (form.disabled or origin_policy.get('revision') != revision(form).name
+                                or not _register_allowed(form, migrate_schema(json.loads(revision(form).schema_json)),
+                                                         action='submit')):
+                            continue
+                        actions = []
+                        try:
+                            _restore_temporary_attachment(company, file.name, check_only=True)
+                            actions.append('restore_temporary')
+                        except (frappe.PermissionError, frappe.DoesNotExistError, frappe.ValidationError):
+                            pass
                     else:
                         if parent_id not in parent_details:
                             parent_details[parent_id] = _detail(_readable_request(parent_id))
-                        restorable = {item['name'] for item in parent_details[parent_id].get('deleted_attachments', [])}
-                        if file.name not in restorable or attachment_retention.aliases_denied(file, api=True, include_deleted=False):
+                        deleted_entry = next((item for item in parent_details[parent_id].get('deleted_attachments', [])
+                                              if item['name'] == file.name), None)
+                        if not deleted_entry or attachment_retention.aliases_denied(file, api=True, include_deleted=False):
                             continue
-                        actions = ['open_request', 'restore_in_record']
+                        actions = ['open_request']
+                        if 'restore' in deleted_entry.get('allowed_actions', []):
+                            actions.append('restore_in_record')
                 else:
                     if not _attachment_readable(file, parent_id if module == 'form' else None):
                         continue
                     actions = ['download']
                     if module == 'temporary':
-                        actions.append('remove_temporary')
+                        from asoud_erp.api.v1.forms import _temporary_attachment_for_edit
+
+                        try:
+                            _temporary_attachment_for_edit(company, file.name, lock=False)
+                            actions.append('remove_temporary')
+                        except (frappe.PermissionError, frappe.DoesNotExistError, frappe.ValidationError):
+                            pass
                     if module == 'request':
                         actions.append('open_request')
-                    elif module in {'communication', 'directive', 'form', 'task', 'personnel', 'contract', 'salary'}:
+                    elif module in {'communication', 'directive', 'form', 'task', 'personnel'}:
                         actions.append('open_record')
+                    elif module == 'contract':
+                        from asoud_erp.api.v1.employment_contracts import HR_OPERATIONAL_ROLES, _require_contract_read
+
+                        try:
+                            require_roles(HR_OPERATIONAL_ROLES, company=company)
+                            _require_contract_read(company, frappe.db.get_value('Contract', parent_id, 'party_name'))
+                            actions.append('open_record')
+                        except frappe.PermissionError:
+                            pass
+                    elif module == 'salary':
+                        order_name = _salary_attachment_order(company, parent_id)
+                        if order_name:
+                            actions.append('open_record')
                     if files.is_image(file.file_name or '') or files.content_type(file.file_name or '') == 'application/pdf':
                         actions.append('preview')
             except (frappe.PermissionError, frappe.DoesNotExistError):
@@ -1892,18 +2014,21 @@ def _attachment_inventory(company, module="request", search="", offset=0, file_t
                     else:
                         usage['physical'][identity] = physical_size
             if offset < total <= offset + 25:
+                is_pending = (module != 'form' and not file.attached_to_name) or file.attached_to_field == 'directive_pending'
                 item = dict(name=file.name, filename=file.file_name, size=file.file_size,
                     created=str(file.creation), author=author, author_label=author, parent=parent_id,
                     parent_title=parent_title, parent_label=parent_title, parent_doctype=parent,
                     content_type=files.content_type(file.file_name or ''), is_image=files.is_image(file.file_name or ''),
-                    state='review' if attachment_retention.policy(file).get('expired') else 'deleted' if removed else
-                        'pending' if not file.attached_to_name or file.attached_to_field == 'directive_pending' else 'attached',
-                    pending=int(not file.attached_to_name or file.attached_to_field == 'directive_pending'),
+                    state='review' if removed and attachment_retention.policy(file).get('expired') else 'deleted' if removed else
+                        'pending' if is_pending else 'attached',
+                    pending=int(is_pending),
                     formal_letter=formal_letter, allowed_actions=actions)
                 if module == 'contract':
                     item['employee'] = frappe.db.get_value('Contract', parent_id, 'party_name')
                 elif module == 'salary':
                     item['employee'] = frappe.db.get_value('Salary Structure Assignment', parent_id, 'employee')
+                    if 'open_record' in actions:
+                        item['salary_order'] = order_name
                 items.append(item)
             if total > offset + 25:
                 more = True
@@ -1911,7 +2036,7 @@ def _attachment_inventory(company, module="request", search="", offset=0, file_t
                     break
         if (more and not summary) or len(rows) < 100:
             break
-    return success(dict(items=items, total=total if summary else None,
+    return success(dict(items=items, available_modules=list(parents), total=total if summary else None,
         logical_bytes=logical if summary and logical_known else None,
         physical_bytes=measured if summary and physical_known else None,
         known_physical_bytes=measured if summary else None,
@@ -1924,9 +2049,7 @@ def _attachment_inventory(company, module="request", search="", offset=0, file_t
 def get_attachment_usage(company: str):
     """Explicit, ACL-filtered company report; never sum shared physical paths twice."""
     require_company(company)
-    modules = ['request', 'communication', 'directive', 'form', 'personnel', 'contract', 'task', 'temporary']
-    if frappe.db.exists('DocType', 'Salary Structure Assignment'):
-        modules.append('salary')
+    modules = list(_attachment_modules())
     usage = {'files': {}, 'physical': {}, 'physical_known': True}
     breakdown = {}
     for module in modules:
@@ -1977,8 +2100,8 @@ def _downloadable_unbound_entry_file(file, entry_name):
         # A linked request must still be readable at full level.
         if entry.reference_doctype != REQUEST_DOCTYPE:
             return False
-        if (frappe.db.exists(REQUEST_DOCTYPE, entry.reference_name)
-                and request_access.request_level(frappe.get_doc(REQUEST_DOCTYPE, entry.reference_name))
+        if (not frappe.db.exists(REQUEST_DOCTYPE, entry.reference_name)
+                or request_access.request_level(frappe.get_doc(REQUEST_DOCTYPE, entry.reference_name))
                 != request_access_policy.FULL):
             return False
     schema, submitted = values(entry)

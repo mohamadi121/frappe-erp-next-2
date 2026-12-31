@@ -43,6 +43,18 @@ def policy(file):
         return {"invalid": True}
 
 
+def valid_temporary(file, company, form, revision, owner, scope):
+    origin = policy(file)
+    return (not origin.get("invalid") and not file.get(DELETED)
+            and origin.get("temporary") is True and not origin.get("entry_name")
+            and origin.get("company") == company and origin.get("form") == form
+            and origin.get("revision") == revision and origin.get("owner") == owner
+            and file.owner == owner and bool(file.is_private)
+            and not file.attached_to_doctype and not file.attached_to_name
+            and file.attached_to_field == scope
+            and str(file.file_url or "").startswith("/private/files/"))
+
+
 def read_content(file, maximum=10 * 1024 * 1024):
     url = file.file_url or ""
     if not url.startswith("/private/files/"):
@@ -191,14 +203,14 @@ def remove(names):
                               company=original.get("company"), details={"record": original["parent"]}, strict=True)
 
 
-def restore(request, names, limits, active):
+def restore(request, names, limits, active, *, check_only=False):
     from asoud_erp.services import security_audit
     from asoud_erp.services.request_attachments import MAX_TOTAL_BYTES
     from asoud_erp.services.workflow_attachment_content import content_matches_extension, safe_filename
 
     result = []
     for name in sorted(set(names)):
-        file = frappe.get_doc("File", name, for_update=True)
+        file = frappe.get_doc("File", name, for_update=not check_only)
         original = policy(file)
         if (file.attached_to_doctype != REQUEST or file.attached_to_name != request.name
                 or original.get("parent") != request.name or original.get("company") != request.company
@@ -224,6 +236,8 @@ def restore(request, names, limits, active):
     if len(active) + len(result) > limits["max_files"] or sum(
             int(row.get("size") or 0) for row in active + result) > MAX_TOTAL_BYTES:
         frappe.throw("تعداد یا مجموع حجم پیوست‌ها بیش از حد مجاز است.")
+    if check_only:
+        return result
     for row in result:
         frappe.db.set_value("File", row["name"], DELETED, 0)
         security_audit.record("attachment.restore", target_type="File", target=row["name"],
@@ -231,20 +245,24 @@ def restore(request, names, limits, active):
     return result
 
 
-def has_references(file):
+def has_references(file, *, exclude_task=None):
     """Conservative check of existing attachment-bearing records and histories."""
     for doctype, fields in (
         ('ASOUD Form Entry', ('values_json',)),
         ('ASOUD Workflow Request', ('attachments_json', 'values_json')),
-        ('ASOUD Workflow Task', ('response_json',)),
+        ('ASOUD Workflow Task', ('draft_json', 'response_json')),
+        ('ASOUD Workflow Activity', ('change_json', 'comment')),
         ('ASOUD Personnel Record', ('native_name', 'native_secondary', 'versions_json', 'payload')),
     ):
         columns = [field for field in fields if frappe.get_meta(doctype).has_field(field)]
         conditions = ['(LOCATE(%s, COALESCE(`' + field + '`,\'\'))>0 OR '
                       'LOCATE(%s, COALESCE(`' + field + '`,\'\'))>0)' for field in columns]
-        if conditions and frappe.db.sql('SELECT name FROM `tab' + doctype + '` WHERE ' +
-                ' OR '.join(conditions) + ' LIMIT 1', tuple(
-                    value for _ in columns for value in (file.name, file.file_url or file.name))):
+        args = tuple(value for _ in columns for value in (file.name, file.file_url or file.name))
+        where = '(' + ' OR '.join(conditions) + ')'
+        if doctype == 'ASOUD Workflow Task' and exclude_task:
+            where += ' AND name!=%s'
+            args += (exclude_task,)
+        if conditions and frappe.db.sql('SELECT name FROM `tab' + doctype + '` WHERE ' + where + ' LIMIT 1', args):
             return True
     return False
 

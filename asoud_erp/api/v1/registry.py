@@ -69,6 +69,8 @@ QUEUED_EXACT: frozenset[str] = frozenset(
 
 
 DOSSIER_ONLINE_ONLY = frozenset({
+    "asoud_erp.api.v1.forms.remove_temporary_attachment",
+    "asoud_erp.api.v1.forms.restore_temporary_attachment",
     "asoud_erp.api.v1.party.import_party_rows",
     "asoud_erp.api.v1.party.save_party_related",
     "asoud_erp.api.v1.party.set_party_status",
@@ -241,6 +243,8 @@ EXACT: dict[str, str] = {
     "asoud_erp.api.v1.forms.copy_form": "write",
     "asoud_erp.api.v1.forms.open_builtin": "write",
     "asoud_erp.api.v1.forms.remove_builtin": "write",
+    "asoud_erp.api.v1.forms.remove_temporary_attachment": "write",
+    "asoud_erp.api.v1.forms.restore_temporary_attachment": "write",
     "asoud_erp.api.v1.forms.transition": "write",
     "asoud_erp.api.v1.hiring_orders.send_hiring_order_for_review": "write",
     "asoud_erp.api.v1.hr_onboarding.bootstrap_hr_lead": "write",

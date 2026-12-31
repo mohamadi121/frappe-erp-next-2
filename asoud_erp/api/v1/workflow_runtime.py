@@ -2114,15 +2114,18 @@ def upload_workflow_attachment(task: str, filename: str, content_base64: str) ->
 
     from asoud_erp.services.request_attachments import MAX_FILES, MAX_TOTAL_BYTES
 
+    from asoud_erp.services.attachment_retention import DELETED, read_content
+
     attached = frappe.get_all("File", filters={
         "attached_to_doctype": "ASOUD Workflow Task", "attached_to_name": doc.name,
-    }, fields=["name", "file_name", "owner", "file_size", "content_hash", "is_private"], limit_page_length=0)
+    }, fields=["name", "file_name", "owner", "file_size", "content_hash", "is_private", DELETED], limit_page_length=0)
+    attached = [row for row in attached if not row.get(DELETED)]
     digest = hashlib.md5(content, usedforsecurity=False).hexdigest()
     for row in attached:
         if (row.is_private and row.owner == frappe.session.user and row.file_name == safe_name
                 and row.content_hash == digest):
             existing = frappe.get_doc("File", row.name)
-            if existing.is_downloadable() and existing.get_content() == content:
+            if existing.is_downloadable() and read_content(existing, MAX_ATTACHMENT_BYTES) == content:
                 return success({"file_url": existing.file_url, "file_name": existing.file_name, "name": existing.name})
     if len(attached) >= MAX_FILES or sum(int(row.file_size or 0) for row in attached) + len(content) > MAX_TOTAL_BYTES:
         frappe.throw("حجم یا تعداد پیوست‌های وظیفه بیش از حد مجاز است.")

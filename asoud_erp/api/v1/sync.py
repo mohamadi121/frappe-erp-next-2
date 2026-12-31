@@ -70,14 +70,15 @@ def _completed_response(method, values, receipt):
             return denied
         if method.endswith("forms.upload_file"):
             from .forms import _register_allowed, _upload_scope, load, migrate_schema, revision
+            from asoud_erp.services.attachment_retention import valid_temporary
 
             form = load(values.get("form"))
-            if (form.disabled or file.attached_to_doctype or file.attached_to_name
-                    or file.attached_to_field != _upload_scope(form)
+            if (form.disabled or not valid_temporary(file, form.company, form.name, revision(form).name,
+                                                      frappe.session.user, _upload_scope(form))
                     or not _register_allowed(form, migrate_schema(json.loads(revision(form).schema_json)), action="submit")):
                 return denied
             return success({"name": file.name, "label": file.file_name})
-        if file.attached_to_doctype != "ASOUD Workflow Task" or file.attached_to_name != values.get("task"):
+        if file.get("asoud_attachment_deleted") or file.attached_to_doctype != "ASOUD Workflow Task" or file.attached_to_name != values.get("task"):
             return denied
         from .workflow_runtime import _locked_editable_task
 
@@ -156,6 +157,9 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
             frappe.throw("این عملیات امنیتی در حالت نمایندگی مجاز نیست.", frappe.PermissionError)
 
     values = _payload(payload)
+    if method == _ALLOWED_PREFIX + "workflow_request.update_request" and (
+            values.get("restore_attachments") or values.get("remove_attachments")):
+        return failure("METHOD_NOT_ALLOWED", "حذف و بازیابی پیوست فقط برخط مجاز است.")
     if method == _PARTY_SAVE and values.get("manual_person_code") is not None:
         return failure("METHOD_NOT_ALLOWED", "تخصیص دستی کد جامع فقط در حالت برخط مجاز است.")
     if method == _PARTY_SAVE and any(values.get(field) is not None for field in ("iban", "account_number", "card_number")):

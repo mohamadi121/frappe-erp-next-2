@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- اصلاح ایمنی بازیابی و مصرف پیوست خصوصی، کنترل محدوده و وضعیت فایل‌ها و قرارداد موجودی پیوست‌ها؛ بدون تغییر هسته یا نیاز جدید به مهاجرت.
+
 - Attachment completion follow-up: isolate alias deletion from confidentiality, revalidate restoration, authorize inventory counts and local physical-size totals, extend existing inventory/download routes, quarantine proven expired temporary uploads through the daily scheduler, and protect recorded file references. See `docs/attachments-review-20261229.md` for the static 22-axis status and remaining limitations. No tests/build/lint/migration/server operations executed.
 
 - Attachment follow-up: reconcile the existing branch and 19-file patches; preserve original confidentiality on restore, centralize office inventory authorization, include owned form files, and retain bounded form-upload retries in memory. No tests/build/analyzer/CI execution. See docs/attachments-review-20261229.md for remaining axes.

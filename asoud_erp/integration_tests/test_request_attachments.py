@@ -9,7 +9,7 @@ import frappe
 from asoud_erp.api.v1 import workflow_request
 from asoud_erp.integration_tests.fixtures import EMPLOYEE_USER, ITEM, APITestCase
 from asoud_erp.integration_tests.request_fixtures import make_definition
-from asoud_erp.integration_tests.request_helpers import clear_request_records, create, valid_office_bytes, valid_pdf_bytes
+from asoud_erp.integration_tests.request_helpers import act, clear_request_records, create, valid_office_bytes, valid_pdf_bytes
 
 
 def b64(data: bytes) -> str:
@@ -205,6 +205,26 @@ class TestRequestAttachments(APITestCase):
         self.assertEqual(frappe.db.get_value('File', file['name'], 'is_private'), 1)
         self.assertEqual(base64.b64decode(workflow_request.get_attachment(file['name'])['data']['content_base64']),
                          valid_pdf_bytes())
+
+    def test_restore_returned_request_does_not_resubmit_or_overwrite_values(self):
+        created = self._create([{'filename': 'proof.pdf', 'content_base64': b64(valid_pdf_bytes())}],
+                               {'reason': 'دلیل اولیه'})
+        name, instance = created['name'], created['workflow_instance']
+        file = created['attachments'][0]['name']
+        frappe.set_user(EMPLOYEE_USER)
+        workflow_request.update_request(name, values={'reason': 'دلیل اولیه'}, remove_attachments=[file])
+        act(instance, 'Return', comment='اصلاح شود')
+        frappe.set_user(EMPLOYEE_USER)
+        before = frappe.db.get_value('ASOUD Workflow Request', name, ['subject', 'values_json'], as_dict=True)
+        for _ in range(2):
+            restored = workflow_request.update_request(name, 'موضوع اشتباه', {'reason': 'مقدار قدیمی'},
+                                                       restore_attachments=[file])['data']
+            self.assertEqual(restored['status_key'], 'returned')
+            self.assertEqual([row['name'] for row in restored['attachments']], [file])
+            self.assertEqual(frappe.db.get_value('ASOUD Workflow Request', name,
+                ['subject', 'values_json'], as_dict=True), before)
+        self.assertFalse(frappe.db.exists('ASOUD Workflow Activity', {
+            'workflow_instance': instance, 'action': 'Resubmitted'}))
 
     def test_exact_upload_retry_at_capacity_keeps_one_file_per_original(self):
         uploads = [{'filename': f'{index}.pdf', 'content_base64': b64(valid_pdf_bytes()), 'ref': f'f{index}'}

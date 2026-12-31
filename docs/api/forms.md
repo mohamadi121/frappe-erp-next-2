@@ -718,3 +718,13 @@ Legacy unscoped files remain downloadable through a proven existing entry, but c
 reused for a new submission; the Persian validation message asks for a fresh upload.
 The existing `entry_name` parameter remains required for unbound RecordOnly downloads,
 including thumbnails. No new request-to-document or form-to-workflow integration is added.
+
+### Temporary private attachments
+
+- `forms.list_temporary_attachments(form)` (read): current owner, company,
+  active revision and submit permission; returns a list of name/label/size.
+- `forms.remove_temporary_attachment(company, name)` (POST, online only):
+  tombstones an owned unused upload with no live or historical dependency.
+- `forms.restore_temporary_attachment(company, name)` (POST, online only):
+  rechecks the same origin, permissions, content and temporary capacity.
+  Returns name/label; repeated operations do not duplicate the file.

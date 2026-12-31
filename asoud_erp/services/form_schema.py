@@ -960,14 +960,10 @@ def validate_values(schema, raw, company, _file_budget=None):
             file = frappe.get_doc('File', value, for_update=True) if file_budget.get('form') else frappe.get_doc('File', value)
             file.check_permission('read')
             if file_budget.get('form'):
-                from asoud_erp.services.attachment_retention import policy
+                from asoud_erp.services.attachment_retention import valid_temporary
 
-                origin = policy(file)
-                if (origin.get('company') != company or origin.get('form') != file_budget['form']
-                        or origin.get('revision') != file_budget['revision']
-                        or origin.get('owner') != frappe.session.user
-                        or origin.get('temporary') is not True or origin.get('entry_name')
-                        or file.get('asoud_attachment_deleted')):
+                if not valid_temporary(file, company, file_budget['form'], file_budget['revision'],
+                                       frappe.session.user, file_budget['upload_scope']):
                     fail(f'{label}: فایل متعلق به ثبت دیگری است یا منشأ آن معتبر نیست؛ دوباره بارگذاری کنید.')
 
             scope = file_budget.get('upload_scope')
@@ -975,7 +971,7 @@ def validate_values(schema, raw, company, _file_budget=None):
                           or (file.attached_to_field and file.attached_to_field != scope)
                           or not str(file.file_url).startswith('/private/files/')):
                 fail(f"{label}: فایل متعلق به این نسخه فرم نیست.")
-            if not file.is_private or (file.owner != frappe.session.user and file.name not in file_budget.get('trusted_names', set())):
+            if file.get('asoud_attachment_deleted') or not file.is_private or (file.owner != frappe.session.user and file.name not in file_budget.get('trusted_names', set())):
                 fail(f"{label}: فایل خصوصی خود را انتخاب کنید.")
             if int(file.file_size or 0) > min(int(field.get('max_mb', 10)), 10) * 1024 * 1024:
                 fail(f"{label}: فایل بیش از حد بزرگ است.")

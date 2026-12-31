@@ -22,7 +22,7 @@ are `frappe.throw` with a code in `_server_messages[].title` (see the table at t
 | `get_request(name)` | GET | read | detail (owner, System/HR Manager or a task assignee); `viewer = {is_requester, open_task: {name, stage_title, stage_type, approve_action, allow_reject, allow_return, comment_required, reject_comment_required, has_form} or null}` is computed from the caller's own Open task only |
 | `list_request_comments(name, limit_start?, limit_page_length≤100)` | GET | read | free comments, oldest first; a MASKED viewer gets only their own comments (their own page and total) |
 | `add_request_comment(name, content)` | POST | `add_` | add a comment (1–2000 characters, HTML stripped); FULL viewers only — a MASKED previous participant is refused with `COMMENT_ADD_DENIED` |
-| `get_attachment_inventory(company, module="request", search="", offset=0)` | GET | read | Settings metadata for authorized request, communication or owner-bound form files (`module=form`). Returns items, total, logical_bytes and nullable next_offset. Each row has filename, size, created, author, parent, duplicate and pending. No URL, hash or content. |
+| `get_attachment_inventory(company, module="request", search="", offset=0, cursor?, include_summary=1, file_type?, owner?, date_from?, date_to?, status?)` | GET | read | Settings metadata for authorized request, communication or owner-bound form files (`module=form`). Returns items, total, logical_bytes and nullable next_offset. Each row has filename, size, created, author, parent, duplicate and pending. No URL, hash or content. |
 | `get_attachment(name, thumbnail?, entry_name?)` | GET | read | one file; `thumbnail=1` scales a JPEG or PNG to at most 256 px. An invalid thumbnail returns a validation error. Omit the flag for full downloads |
 
 For `list_my_requests(workspace=1)`, pass the previous `meta.next_cursor` as `cursor` with
@@ -367,3 +367,15 @@ keeps bytes, removes the upload from the active temporary budget and records `at
 The uploader can see it under `temporary` / `review`; it cannot be submitted or downloaded.
 There is no physical purge or automatic recovery into another form. Original local files may
 be selected again. No new migration: the branch's existing File custom-field patch is required.
+
+Attachment recovery through `update_request(name, restore_attachments=[...])`
+does not change subject, values, workflow stage or task history. A deliberate
+form edit/resubmission with restored files must send `apply_edits=1`; mixed
+attachment additions/removals are not accepted in recovery-only mode.
+Removal and restoration are online-only. Inventory reports `available_modules`,
+`allowed_actions`, `next_cursor`, and `summary_complete`; changing any filter
+requires a new cursor. `workflow_request.get_attachment_usage(company)` (GET)
+returns authorized-only module totals, nullable logical/physical sizes and
+quota (not enforced) using the existing inventory permission. Salary
+assignments are not salary orders; a salary-order destination is returned
+only for the uniquely proven applied assignment with current order access.
