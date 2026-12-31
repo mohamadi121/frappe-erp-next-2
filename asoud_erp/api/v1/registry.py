@@ -75,6 +75,8 @@ DOSSIER_ONLINE_ONLY = frozenset({
     "asoud_erp.api.v1.correspondence.mark_correspondence_read",
     "asoud_erp.api.v1.correspondence.archive_correspondence",
     "asoud_erp.api.v1.correspondence.reply_correspondence",
+    "asoud_erp.api.v1.correspondence.upload_attachment",
+    "asoud_erp.api.v1.correspondence.remove_attachment",
     "asoud_erp.api.v1.directives.mark_directive_read",
     "asoud_erp.api.v1.directives.archive_directive",
     "asoud_erp.api.v1.directives.discard_directive_draft",
@@ -186,6 +188,10 @@ EXACT: dict[str, str] = {
     'asoud_erp.api.v1.secretariat_correspondence.register_letter': 'write',
     'asoud_erp.api.v1.secretariat_correspondence.record_delivery': 'write',
     'asoud_erp.api.v1.secretariat_correspondence.void_letter': 'write',
+    'asoud_erp.api.v1.secretariat_correspondence.discard_letter': 'write',
+    'asoud_erp.api.v1.secretariat_correspondence.remove_attachment': 'write',
+    'asoud_erp.api.v1.secretariat_correspondence.stop_blocked_workflow': 'write',
+    'asoud_erp.api.v1.correspondence.remove_attachment': 'write',
     "asoud_erp.api.v1.payroll.change_salary_record_state": "write",
     "asoud_erp.api.v1.workflow_operations.get_receipt": "read",
     "asoud_erp.api.v1.workflow_versions.get_versions": "read",
@@ -331,6 +337,10 @@ def classify(method: str) -> str:
 _EFFECTFUL_PREFIXES: tuple[str, ...] = ("submit_", "cancel_", "void_", "approve_", "reject_", "delete_")
 _EFFECTFUL_EXACT: frozenset[str] = frozenset(
     {
+        "asoud_erp.api.v1.secretariat_correspondence.stop_blocked_workflow",
+        "asoud_erp.api.v1.secretariat_correspondence.discard_letter",
+        "asoud_erp.api.v1.secretariat_correspondence.remove_attachment",
+        "asoud_erp.api.v1.correspondence.remove_attachment",
         "asoud_erp.api.v1.directives.extend_directive",
         "asoud_erp.api.v1.directives.recover_directive",
         "asoud_erp.api.v1.calendar.save_work_holiday",

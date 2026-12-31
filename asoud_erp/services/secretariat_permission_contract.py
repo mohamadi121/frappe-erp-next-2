@@ -71,6 +71,9 @@ def requirements(action):
     grants = {'ASOUD Internal Communication': ['read']}
     if action in ('registration.incoming', 'registration.outgoing'):
         grants['Employee'] = ['read']
+        grants['ASOUD Internal Communication'] += ['create', 'write']
+    elif action in ('attachments.read', 'attachments.download'):
+        grants['File'] = ['read']
     elif action == 'correspondence.route':
         grants['ASOUD Workflow Definition'] = ['read']
     return requires, grants

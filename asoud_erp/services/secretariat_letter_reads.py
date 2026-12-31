@@ -24,11 +24,15 @@ def view_conditions(content):
     return {
         'pending_registration': f"(({table}.letter_direction='Incoming' AND {table}.letter_state='Draft') "
                                 f"OR ({table}.letter_direction='Outgoing' AND {table}.letter_state='Approved'))",
-        'pending_referral': f"(({table}.letter_direction='Outgoing' AND {table}.letter_state='Draft') "
+        'pending_referral': f"(({table}.letter_direction='Outgoing' AND {table}.letter_state='Draft' "
+                            f"AND (COALESCE({table}.workflow_instance,'')='' OR EXISTS (SELECT 1 FROM `tabASOUD Workflow Instance` prev "
+                            f"WHERE prev.name={table}.workflow_instance AND prev.status IN ('Failed','Rejected','Cancelled')))) "
                             f"OR ({table}.letter_direction='Incoming' AND {table}.letter_state='Registered' "
-                            f"AND COALESCE({table}.workflow_instance,'')=''))",
+                            f"AND (COALESCE({table}.workflow_instance,'')='' OR EXISTS (SELECT 1 FROM `tabASOUD Workflow Instance` i "
+                            f"WHERE i.name={table}.workflow_instance AND i.status IN ('Failed','Rejected','Cancelled')))))",
         'pending_send': f"{table}.letter_direction='Outgoing' AND {table}.letter_state='Registered' AND {table}.delivery_status IN ('Pending','Failed')",
         'pending_receive': f"{table}.letter_state='Registered' AND (({table}.letter_direction='Incoming' AND {table}.delivery_status='Pending') OR ({table}.letter_direction='Outgoing' AND {table}.delivery_status='Sent'))",
+        'delivery_followup': f"{table}.letter_direction='Outgoing' AND {table}.letter_state='Registered' AND {table}.delivery_status IN ('Pending','Failed','Sent')",
         'pending_action': f"EXISTS (SELECT 1 FROM `tabASOUD Workflow Instance` i WHERE i.name={table}.workflow_instance AND i.status='Running')",
         'delivery': f"{table}.letter_state IN ('Registered','Archived') AND {table}.delivery_status IN ('Sent','Received','Failed')",
         'awaiting_response': awaiting,
@@ -88,12 +92,21 @@ def filters(company, values, *, content=True):
             + f" OR EXISTS (SELECT 1 FROM `tabASOUD Communication Recipient` r JOIN `tabUser` u ON u.name=r.user "
               f"WHERE r.parent={access.TABLE}.name AND r.parenttype=%(doctype)s AND LOCATE(%(search)s,u.full_name)>0))")
         params.update(search=search, doctype=letters.DT)
-    for key, operator in (('date_from', '>='), ('date_to', '<=')):
-        if values.get(key):
-            params[key] = letters._date(values[key], 'تاریخ جست‌وجو')
-            where.append(f'DATE({access.TABLE}.registered_on){operator}%({key})s')
-    if params.get('date_from') and params.get('date_to') and params['date_from'] > params['date_to']:
+    date_from = letters._date(values.get('date_from'), 'تاریخ جست‌وجو')
+    date_to = letters._date(values.get('date_to'), 'تاریخ جست‌وجو')
+    if date_from and date_to and date_from > date_to:
         frappe.throw('بازه تاریخ جست‌وجو معتبر نیست.')
+    if date_from or date_to:
+        _, zone, _ = _period(company)
+        if not zone:
+            frappe.throw('منطقه زمانی دفتر برای فیلتر تاریخ مشخص نیست.')
+        site_zone = ZoneInfo(get_system_timezone())
+        for key, day, operator in (('date_from', date_from, '>='), ('date_to', date_to, '<')):
+            if day:
+                if key == 'date_to':
+                    day += timedelta(days=1)
+                params[key] = datetime.combine(day, time(), ZoneInfo(zone)).astimezone(site_zone).replace(tzinfo=None)
+                where.append(f'COALESCE({table}.registered_on,{table}.received_on,{table}.creation){operator}%({key})s')
     return ' AND '.join(where), params
 
 
@@ -121,7 +134,7 @@ def listing(company, values, start=0, report=False):
         f'ORDER BY {table}.modified DESC,{table}.name DESC LIMIT %(size)s OFFSET %(start)s', params, as_dict=True)
     rights = access.capabilities(company, values.get('secretariat'))
     for direction in access.DIRECTIONS:
-        rights[direction] = rights.get('registration.' + direction.lower(), False)
+        rights[direction] = rights.get('registration.' + direction.lower(), False) and access.registration_allowed(company, direction, 'create')
     result = dict(company=company, items=rows, total=total, next_start=start + letters.PAGE if start + letters.PAGE < total else None,
                   capabilities=rights)
     if report:
@@ -168,10 +181,13 @@ def metrics(company, secretariat=None):
         counts['received_today'] = int(frappe.db.sql(
             f"SELECT COUNT(*) FROM {access.TABLE} WHERE {where} AND letter_direction='Incoming' "
             "AND received_on >= %(day_start)s AND received_on < %(day_end)s", params)[0][0])
-    return dict(company=company, **counts, capabilities=access.capabilities(company, secretariat))
+    rights = access.capabilities(company, secretariat)
+    for direction in access.DIRECTIONS:
+        rights[direction] = rights.get('registration.' + direction.lower(), False) and access.registration_allowed(company, direction, 'create')
+    return dict(company=company, **counts, capabilities=rights)
 
 
-def options(company, kind, direction='Incoming', secretariat=None, search='', start=0, party_type='Contact'):
+def options(company, kind, direction='Incoming', secretariat=None, search='', start=0, party_type='Contact', name=None):
     access.require(company, 'registration.read')
     access.require(company, 'correspondence.read')
     if direction not in access.DIRECTIONS:
@@ -195,9 +211,11 @@ def options(company, kind, direction='Incoming', secretariat=None, search='', st
             'department_name': ['like', '%' + search + '%']}, fields=['name as id', 'department_name as title'],
             order_by='department_name,name', limit_start=start, limit_page_length=31)
     elif kind == 'workflows':
-        rows = frappe.get_list('ASOUD Workflow Definition', filters={'company': company, 'status': 'Active',
-            'readiness_status': 'Ready', 'target_doctype': letters.DT, 'workflow_title': ['like', '%' + search + '%']},
-            fields=['name as id', 'workflow_title as title'], order_by='workflow_title,name', limit_start=start, limit_page_length=31)
+        from asoud_erp.services.secretariat_letter_workflow import eligible_definitions
+
+        doc = letters.document(company, name)
+        access.operation(doc, 'correspondence.route')
+        rows = eligible_definitions(doc, search)[start:start + 31]
     elif kind in ('secretariats', 'registers'):
         member = ''
         params = dict(company=company, user=frappe.session.user, needle=search, start=start,

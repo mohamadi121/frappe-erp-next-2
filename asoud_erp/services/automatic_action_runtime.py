@@ -10,6 +10,8 @@ from html import escape
 from pathlib import PurePosixPath
 
 import frappe
+
+from asoud_erp.services.secretariat_letter_workflow import runtime as letter_runtime
 from frappe.utils import add_to_date, get_datetime, now_datetime, nowdate
 
 from asoud_erp.services.automatic_action_metadata import (
@@ -592,6 +594,7 @@ def cancel(instance):
     return count
 
 
+@letter_runtime
 def run(execution):
     from asoud_erp.services.workflow_secretariat_members import marked_instance
 

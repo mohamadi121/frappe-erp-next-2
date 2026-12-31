@@ -100,9 +100,21 @@ def detail(company, name):
 
 
 def recipients(company, search='', start=0):
-    office(company, 'create')
+    user = office(company)
+    if not any(has_grant(user, company, DOCTYPE, mode) for mode in ('create', 'write')):
+        frappe.throw(access.DENIED, frappe.PermissionError)
     access.ordinary_action(company, 'compose', require=True)
     return recipient_options(company, search, start)
+
+
+def valid_recipient(company, user):
+    from asoud_erp.services.form_execution.exit import ended_employees
+
+    if not access.active_user(user) or not company_access(company, user):
+        return False
+    people = frappe.get_all('Employee', filters={'company': company, 'user_id': user,
+        'status': 'Active'}, pluck='name', limit_page_length=0)
+    return bool(set(people) - ended_employees(company, people))
 
 
 def recipient_options(company, search='', start=0):
@@ -116,14 +128,21 @@ def recipient_options(company, search='', start=0):
         "WHERE e.company=%s AND e.status='Active' AND u.enabled=1 AND u.name!='Guest'",
         company, pluck=True)
     eligible = sorted(set(candidates) - ended_employees(company, candidates))
+    accounts = frappe.get_all('Employee', filters={'name': ['in', eligible or ['']]},
+        fields=['name', 'user_id'], limit_page_length=0)
+    eligible = [row.name for row in accounts if company_access(company, row.user_id)]
     rows = frappe.get_list('Employee', filters={'company': company, 'status': 'Active',
         'name': ['in', eligible or ['']],
         'user_id': ['is', 'set'], 'employee_name': ['like', '%' + search + '%']},
         fields=['name', 'user_id', 'employee_name'], order_by='employee_name,name',
-        limit_start=start, limit_page_length=PAGE + 1)
-    return dict(company=company, items=[dict(id=row.user_id, title=row.employee_name)
-        for row in rows[:PAGE]],
-        next_start=start + PAGE if len(rows) > PAGE else None)
+        limit_page_length=0)
+    unique = {}
+    for row in rows:
+        unique.setdefault(row.user_id, row.employee_name)
+    items = list(unique.items())
+    return dict(company=company, items=[dict(id=user, title=title)
+        for user, title in items[start:start + PAGE]],
+        next_start=start + PAGE if len(items) > start + PAGE else None)
 
 
 def save(company, payload, request_key):
@@ -158,8 +177,7 @@ def _save(company, payload, request_key):
     for row in rows:
         if (not isinstance(row, dict) or set(row) != {'user', 'kind'}
                 or not isinstance(row['user'], str) or row['kind'] not in ('To', 'CC')
-                or row['user'] in users or not access.active_user(row['user'])
-                or not company_access(company, row['user'])):
+                or row['user'] in users or not valid_recipient(company, row['user'])):
             frappe.throw('گیرنده یا رونوشت در دفتر جاری معتبر نیست.')
         users.add(row['user'])
     if not any(row['kind'] == 'To' for row in rows):
@@ -210,7 +228,7 @@ def archive(company, name, revision):
     return detail(company, name)
 
 
-def attachment_change(company, name, key, *, filename=None, content_base64=None, attachment=None):
+def attachment_change(company, name, key, *, filename=None, content_base64=None, attachment=None, revision=None):
     from asoud_erp.services.action_permissions import atomic
     from asoud_erp.services.secretariat_letter_files import validated_content
 
@@ -226,7 +244,7 @@ def attachment_change(company, name, key, *, filename=None, content_base64=None,
     else:
         payload = [attachment]
     receipt_name = 'correspondence-file-' + hashlib.sha256(f'{user}:{key}'.encode()).hexdigest()
-    digest = hashlib.sha256(json.dumps([company, name, action, payload]).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps([company, name, action, payload] + ([revision] if revision is not None else [])).encode()).hexdigest()
     with atomic('asoud_correspondence_file'):
         doc = document(company, name, action='write', lock=True)
         access.ordinary_action(company, 'compose', require=True)
@@ -237,6 +255,8 @@ def attachment_change(company, name, key, *, filename=None, content_base64=None,
             if receipt.method != 'correspondence.file' or receipt.payload_hash != digest:
                 frappe.throw('شناسه درخواست با اطلاعات متفاوت تکرار شده است.')
             return detail(company, name)
+        if revision is not None and str(doc.modified) != revision:
+            frappe.throw('مکاتبه تغییر کرده است؛ اطلاعات تازه را دریافت کنید.', frappe.TimestampMismatchError)
         if action == 'delete':
             file = frappe.get_doc('File', attachment, for_update=True)
             if (file.attached_to_doctype != DOCTYPE or file.attached_to_name != name
@@ -252,6 +272,7 @@ def attachment_change(company, name, key, *, filename=None, content_base64=None,
                     or frappe.db.get_value('File', {'file_url': file.file_url, 'name': ['!=', file.name]},
                                            'name', for_update=True)):
                 frappe.throw('محل ذخیره پیوست اختصاصی و خصوصی نیست.')
+        doc.save()
         frappe.get_doc(dict(doctype='ASOUD API Request', request_key=receipt_name,
             method='correspondence.file', payload_hash=digest, status='Completed',
             response_json=json.dumps({'id': name}))).insert(ignore_permissions=True)

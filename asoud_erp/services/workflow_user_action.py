@@ -299,7 +299,9 @@ def prepare(task, config, *, draft=False, values=_PRESENTATION):
 
 def assert_writable(task, config, *, operation='Complete'):
     from asoud_erp.services.workflow_secretariat_members import check_actor
+    from asoud_erp.services.secretariat_letter_access import check_task_actor
 
+    check_task_actor(task)
     if task.assigned_to != frappe.session.user:
         frappe.throw('این اقدام به کاربر دیگری واگذار شده است.', frappe.PermissionError)
     if task.status != 'Open':
@@ -325,6 +327,10 @@ def holds_by_transfer(task, stage, instance, config, user):
     Such a holder is outside the stage's assignment rule, so the action guard and the
     cartable/counter both ask this before ``users_for``.
     """
+    from asoud_erp.services.secretariat_letter_access import eligible_task_users
+
+    if not eligible_task_users(instance, stage, [user]):
+        return False
     escalated = bool(task.escalated_on and config.get('reassign_on_overdue') and
         frappe.db.exists('ASOUD Workflow Activity', {'workflow_task': task.name, 'action': 'Escalated'}) and
         user in filter_reference_users(instance, config,
@@ -352,6 +358,8 @@ def escalate(task_name, current):
     from asoud_erp.api.v1.workflow_runtime import _notify_user, _record_activity
     from asoud_erp.services.workflow_secretariat_members import marked_instance
 
+    from asoud_erp.services.secretariat_letter_access import eligible_task_users
+
     original = frappe.get_doc('ASOUD Workflow Task', task_name)
     instance = frappe.get_doc('ASOUD Workflow Instance', original.workflow_instance, for_update=True)
     task = frappe.get_doc('ASOUD Workflow Task', task_name, for_update=True)
@@ -361,7 +369,7 @@ def escalate(task_name, current):
         return
     config = json.loads(require_stage(instance, task.workflow_stage).config_json or '{}')
     company = frappe.db.get_value('ASOUD Workflow Definition', instance.workflow_definition, 'company')
-    esc_users = escalation_users(config, company)
+    esc_users = eligible_task_users(instance, require_stage(instance, task.workflow_stage), escalation_users(config, company))
     previous_assignee = task.assigned_to
     candidates = sorted(filter_reference_users(instance, config, esc_users))
     if config.get('reassign_on_overdue') and candidates:
@@ -427,6 +435,9 @@ def handle(task_name, action, response, comment, assignee=None, *, request_id=No
         deny()
     stage = scope.stage if scope is not None else require_stage(instance, task.workflow_stage)
     config = json.loads(stage.config_json or '{}')
+    from asoud_erp.services.secretariat_letter_access import check_task_actor
+
+    check_task_actor(task)
     if task.status != 'Open' or instance.status != 'Running' or instance.current_stage != stage.name:
         frappe.throw('این اقدام دیگر قابل انجام نیست؛ صفحه را تازه کنید.')
     from asoud_erp.services.workflow_task_completion import completion_change_json
@@ -494,7 +505,9 @@ def delegation_users(stage, instance):
         if len(departments) == 1 and departments[0]:
             expanded['assignment_rule'] = {'basis': 'Unit', 'department': departments[0], 'delivery': 'Shared'}
     proxy.config_json = json.dumps(expanded)
-    return users_for(proxy, instance)
+    from asoud_erp.services.secretariat_letter_access import eligible_task_users
+
+    return eligible_task_users(instance, stage, users_for(proxy, instance))
 
 
 def reassignment_candidates(task, config, query, start):

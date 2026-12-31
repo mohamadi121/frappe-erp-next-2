@@ -71,6 +71,21 @@ def member(company, secretariat, user=None):
     return bool(set(employees) - ended_employees(company, employees))
 
 
+def active_membership(company, secretariat, user=None):
+    return bool(secretariat and member(company, secretariat, user)
+        and frappe.db.exists('ASOUD Secretariat', {'name': secretariat, 'company': company, 'active': 1}))
+
+
+def registration_allowed(company, direction, mode, user=None):
+    user = user or frappe.session.user
+    return allowed(company, 'registration.' + direction.lower(), user) and has_grant(user, company, COMMUNICATION, mode)
+
+
+def require_registration(company, direction, mode):
+    if not registration_allowed(company, direction, mode):
+        frappe.throw(DENIED, frappe.PermissionError)
+
+
 def require_member(doc, user=None):
     if not member(doc.company, doc.secretariat, user):
         frappe.throw('عضویت فعال و صلاحیت اقدام در این دبیرخانه احراز نشد.', frappe.PermissionError)
@@ -89,11 +104,11 @@ def capabilities(company, secretariat):
         return {}
     if not actions['correspondence.read']:
         return {'registration.read': True, 'correspondence.read': False}
-    if not (secretariat and member(company, secretariat, user) and frappe.db.exists(
-            'ASOUD Secretariat', {'name': secretariat, 'company': company, 'active': 1})):
+    if not active_membership(company, secretariat, user):
         for action in ('registration.incoming', 'registration.outgoing', 'correspondence.route',
                        'delivery.receive', 'delivery.send', 'registration.void', 'correspondence.archive'):
             actions[action] = False
+    actions['attachments.read'] &= has_grant(user, company, 'File', 'read')
     actions['attachments.download'] &= actions['attachments.read']
     actions['correspondence.export'] &= actions['correspondence.report']
     return actions
@@ -200,12 +215,18 @@ def task_candidate(source, stage, user):
         and (stage.stage_type != 'Approval' or user != source.sender))
 
 
+def eligible_task_users(instance, stage, users):
+    source, _ = workflow_source(instance)
+    return [user for user in users if not source or (task_candidate(source, stage, user)
+        and (stage.stage_type != 'Approval' or user != instance.started_by))]
+
+
 def check_task_actor(task):
     source, instance = workflow_source(task)
     if source:
         from asoud_erp.services.workflow_graph_snapshot import require_stage
 
-        if not task_candidate(source, require_stage(instance, task.workflow_stage), frappe.session.user):
+        if not eligible_task_users(instance, require_stage(instance, task.workflow_stage), [frappe.session.user]):
             frappe.throw('صلاحیت اقدام یا تأیید مستقل نامه احراز نشد.', frappe.PermissionError)
 
 
@@ -215,12 +236,13 @@ def file_access(file, source, user):
 
 
 def file_visible(file, user):
+    company = office(user, confidential=True)
+    if not company or not has_grant(user, company, 'File', 'read'):
+        return False
     if is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
-        company = office(user, confidential=True)
-        if company and has_grant(user, company, 'File', 'read'):
-            from asoud_erp.services.security_audit import admin_read
-            admin_read('File', file.name, company=company, user=user, category='corporate_attachment')
-            return True
+        from asoud_erp.services.security_audit import admin_read
+        admin_read('File', file.name, company=company, user=user, category='corporate_attachment')
+        return True
     return (
         file.owner == user or bool(frappe.db.exists('DocShare', {
             'share_doctype': 'File', 'share_name': file.name, 'user': user, 'read': 1, 'everyone': 0})))

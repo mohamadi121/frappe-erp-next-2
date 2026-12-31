@@ -30,8 +30,8 @@ def get_letter(company, name):
 
 
 @frappe.whitelist(methods=['GET', 'POST'])
-def get_options(company, kind, direction='Incoming', secretariat=None, search='', start=0, party_type='Contact'):
-    return success(reads.options(company, kind, direction, secretariat, search, _start(start), party_type))
+def get_options(company, kind, direction='Incoming', secretariat=None, search='', start=0, party_type='Contact', name=None):
+    return success(reads.options(company, kind, direction, secretariat, search, _start(start), party_type, name))
 
 
 @frappe.whitelist(methods=['POST'])
@@ -82,10 +82,10 @@ def get_report(company, filters=None, start=0):
 
 
 @frappe.whitelist(methods=['POST'])
-def upload_attachment(company, name, filename, content_base64, request_key, purpose='attachment'):
+def upload_attachment(company, name, filename, content_base64, request_key, purpose='attachment', revision=None):
     from asoud_erp.services.secretariat_letter_files import upload
 
-    return success(upload(company, name, filename, content_base64, request_key, purpose))
+    return success(upload(company, name, filename, content_base64, request_key, purpose, revision))
 
 
 @frappe.whitelist(methods=['GET', 'POST'])

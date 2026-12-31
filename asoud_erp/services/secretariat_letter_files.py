@@ -40,12 +40,28 @@ def is_delivery_proof(name, file_name):
     return bool(registered and created and created >= registered)
 
 
+def can_upload(doc, purpose):
+    from asoud_erp.services.office_permission_scope import has_grant
+
+    user = frappe.session.user
+    if not (access.active_membership(doc.company, doc.secretariat, user)
+            and access.readable(doc, user) and access.allowed(doc.company, 'attachments.read', user)
+            and has_grant(user, doc.company, 'File', 'read')
+            and has_grant(user, doc.company, 'File', 'create')):
+        return False
+    if purpose == 'attachment':
+        return letters.editable_draft(doc) and access.registration_allowed(doc.company, doc.letter_direction, 'write', user)
+    return any(access.allowed(doc.company, 'delivery.receive' if kind == 'Received' else 'delivery.send', user)
+               for kind in letters.delivery_kinds(doc))
+
+
 def can_remove(doc, file):
     from asoud_erp.services.office_permission_scope import has_grant
 
-    return bool(letters.editable_draft(doc) and access.member(doc.company, doc.secretariat)
-        and access.allowed(doc.company, 'registration.' + doc.letter_direction.lower())
-        and access.allowed(doc.company, 'attachments.read') and has_grant(frappe.session.user, doc.company, 'File', 'delete')
+    return bool(letters.editable_draft(doc) and access.active_membership(doc.company, doc.secretariat)
+        and access.registration_allowed(doc.company, doc.letter_direction, 'write')
+        and access.allowed(doc.company, 'attachments.read') and has_grant(frappe.session.user, doc.company, 'File', 'read')
+        and has_grant(frappe.session.user, doc.company, 'File', 'delete')
         and file.is_private and file.owner == frappe.session.user
         and not is_delivery_proof(doc.name, file.name))
 
@@ -71,6 +87,7 @@ def remove(company, name, attachment, expected, key):
             frappe.delete_doc('File', file.name, ignore_permissions=True)
         finally:
             _removing.reset(token)
+        letters._save(doc)
         letters.event(doc, 'حذف پیوست پیش‌نویس')
         return doc
 
@@ -95,7 +112,7 @@ def validated_content(filename, content_base64):
     return safe, content
 
 
-def upload(company, name, filename, content_base64, key, purpose='attachment'):
+def upload(company, name, filename, content_base64, key, purpose='attachment', expected=None):
     if purpose not in ('attachment', 'delivery'):
         frappe.throw('نوع پیوست معتبر نیست.')
     safe, content = validated_content(filename, content_base64)
@@ -108,7 +125,10 @@ def upload(company, name, filename, content_base64, key, purpose='attachment'):
     def perform():
         doc = letters.document(company, name, lock=True)
         access.operation(doc, action)
-        access.require(company, 'attachments.read')
+        if expected is not None:
+            letters.revision(doc, expected)
+        if not can_upload(doc, purpose):
+            frappe.throw(access.DENIED, frappe.PermissionError)
         if ((purpose == 'attachment' and not letters.editable_draft(doc))
                 or (purpose == 'delivery' and not any(
                     action == ('delivery.receive' if kind == 'Received' else 'delivery.send')
@@ -134,12 +154,14 @@ def upload(company, name, filename, content_base64, key, purpose='attachment'):
 
             with writing(doc.name):
                 doc.add_comment('Info', _proof_marker(file.name))
+            letters._save(doc)
         else:
+            letters._save(doc)
             letters.event(doc, 'افزودن پیوست خصوصی')
         return doc
 
     return letters.mutate(company, action, key, ['upload', purpose, name, safe,
-        hashlib.sha256(content).hexdigest()], perform)
+        hashlib.sha256(content).hexdigest()] + ([expected] if expected is not None else []), perform)
 
 
 def download(company, name, attachment):

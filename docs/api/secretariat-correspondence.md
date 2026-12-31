@@ -146,3 +146,38 @@ exports the displayed page, never an implicitly unlimited ledger dump.
 بایگانی فقط برای فرستنده و در وضعیت مجاز است. کنترل ارسال در اعتبارسنجی خود سند هم انجام
 می‌شود تا نسخه قدیمی ثبت پیام و API مستقیم همان محدودیت را داشته باشند. حسابی که هنوز به
 مدیریت دسترسی دفتر منتقل نشده تابع همان کنترل‌های بومی قبلی است.
+
+## Formal and ordinary correspondence completion contract
+
+Use the existing v1 `success(data, meta)` envelope, company scope and current
+session. Formal letters retain their native communication document and workflow
+snapshot; ordinary correspondence retains its original participant ACL.
+
+- `secretariat_correspondence.get_options` with `kind=workflows` accepts
+  `name` (the formal letter ID); the server filters to authorized, ready,
+  compatible manual/legacy starts, including the native restart policy.
+- `submit_letter` accepts `reason`; a new attempt after a failed, rejected or
+  cancelled workflow requires an explanation. The existing native workflow
+  engine validates role and restart permissions again under lock.
+- `get_letter` includes effective `can_edit`, `can_register`, `can_route`,
+  `can_retry_workflow`, `can_upload`, `can_upload_proof`, `confidential_reply`
+  and existing capabilities. Native create/write/delete and File grants do not
+  replace registration, membership, confidentiality or action checks.
+- Both correspondence namespaces support online-only private attachment upload
+  and removal. Upload accepts optional `revision` for old callers; the current
+  client always sends it. Ordinary remove likewise accepts `revision`. Formal
+  remove already requires it. Stale versions fail; request-key replay retains
+  the existing receipt and reauthorizes disclosure. Download is a read operation
+  and requires the existing file/record access. File size/type checks are unchanged.
+- `discard_letter` and `stop_blocked_workflow` are online-only. The latter is
+  only for a currently blocked human stage, not a Wait or automatic action.
+- View `delivery_followup` lists registered outgoing Pending/Failed/Sent letters.
+  Pending referral includes drafts/registered incoming letters with no run or
+  unsuccessful terminal run. Date filters use registration, then receipt, then
+  creation, in the configured office timezone. Kar-table overview counters
+  are office-scoped and intentionally independent of list filters/pagination.
+
+No new DocType, native ERPNext change or parallel authorization system is
+introduced. Review existing explicit profile grants for native communication
+create/write and File read/create/delete as appropriate. Do not silently elevate
+users. Deploy matching backend and client versions together.

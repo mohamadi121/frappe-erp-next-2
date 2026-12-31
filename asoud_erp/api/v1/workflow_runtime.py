@@ -74,10 +74,11 @@ def _assert_cancelled_own_task(doc) -> None:
         frappe.throw(_("این وظیفه دیگر باز نیست؛ گردش‌کار از این مرحله عبور کرده یا پایان یافته است."))
 
 
-def _assert_task_owner(doc, *, check_cancelled=True) -> None:
+def _assert_task_owner(doc, *, check_cancelled=True, check_actor=True) -> None:
     from asoud_erp.services.secretariat_letter_access import check_task_actor
 
-    check_task_actor(doc)
+    if check_actor:
+        check_task_actor(doc)
     if check_cancelled:
         _assert_cancelled_own_task(doc)
     _assert_generic_access(doc)
@@ -1217,6 +1218,13 @@ def _instance_summaries(names) -> list[dict]:
     priorities = {row.name: row.priority for row in frappe.get_all(
         "ASOUD Workflow Request", filters={"name": ["in", list(request_names)]},
         fields=["name", "priority"], limit_page_length=0)} if request_names else {}
+    letter_names = {row.reference_name for row in instances.values()
+                    if row.reference_doctype == 'ASOUD Internal Communication' and row.reference_name}
+    letter_priorities = {row.name: ('Normal' if row.priority == 'Medium' else row.priority)
+        for row in frappe.get_all('ASOUD Internal Communication', filters={
+            'name': ['in', list(letter_names)], 'letter_direction': ['in', ['Incoming', 'Outgoing']]},
+            fields=['name', 'priority'], limit_page_length=0)} if letter_names and frappe.db.has_column(
+                'ASOUD Internal Communication', 'letter_direction') else {}
     definitions = {row.workflow_definition for row in instances.values()}
     offices = {row.name: row.company for row in frappe.get_all(
         "ASOUD Workflow Definition", filters={"name": ["in", list(definitions)]},
@@ -1259,7 +1267,9 @@ def _instance_summaries(names) -> list[dict]:
             "company": offices.get(row.workflow_definition),
             "document_type": row.reference_doctype or "",
             "priority": (priorities.get(row.reference_name) or "Normal"
-                         if row.reference_doctype == "ASOUD Workflow Request" else "Normal"),
+                         if row.reference_doctype == "ASOUD Workflow Request" else
+                         (letter_priorities.get(row.reference_name) or "Normal")
+                         if row.reference_doctype == "ASOUD Internal Communication" else "Normal"),
             "current_stage": row.current_stage or "",
             "current_stage_title": stage_title or "",
             "current_assignees": list(dict.fromkeys(assignees.get(name, []))),
@@ -1410,10 +1420,15 @@ def _instance_view_clause(view, params):
 
 
 def _request_priority(instance_table):
+    letter = ("(SELECT NULLIF(FIELD(c.priority, 'Low', 'Medium', 'High', 'Urgent'),0) "
+              "FROM `tabASOUD Internal Communication` c WHERE c.name=" + instance_table
+              + ".reference_name AND " + instance_table
+              + ".reference_doctype='ASOUD Internal Communication' AND c.letter_direction IN ('Incoming','Outgoing')), "
+              if frappe.db.has_column('ASOUD Internal Communication', 'letter_direction') else "")
     return ("COALESCE((SELECT FIELD(r.priority, 'Low', 'Normal', 'High', 'Urgent') "
             "FROM `tabASOUD Workflow Request` r WHERE r.name=" + instance_table
             + ".reference_name AND " + instance_table
-            + ".reference_doctype='ASOUD Workflow Request'), 2)")
+            + ".reference_doctype='ASOUD Workflow Request'), " + letter + "2)")
 
 
 @frappe.whitelist()
@@ -1837,7 +1852,7 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
                                           else {"instance": instance.name})},
                               commit=True)
         frappe.throw(_("مشاهدهٔ این وظیفه برای شما مجاز نیست."), frappe.PermissionError)
-    _assert_task_owner(doc, check_cancelled=False)
+    _assert_task_owner(doc, check_cancelled=False, check_actor=False)
     from asoud_erp.services.directive_access import directive_for
     directive = directive_for(doc)
     if directive:
@@ -2021,6 +2036,14 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
         response_data = json.loads(doc.response_json or "{}")
         stored = supplementary_of(response_data) or supplementary_of(json.loads(doc.draft_json or "{}"))
         supplementary_form = _supplementary_payload(binding, stored["values"] if stored else {})
+    can_act = bool(doc.status == "Open" and instance.status == "Running"
+                   and instance.current_stage == doc.workflow_stage)
+    if can_act and instance.reference_doctype == 'ASOUD Internal Communication':
+        from asoud_erp.services.secretariat_letter_access import workflow_source
+        from asoud_erp.services.open_tasks import actionable_rows
+
+        if workflow_source(instance)[0]:
+            can_act = bool(actionable_rows([doc], frappe.session.user))
     return success(
         {
             **action_data,
@@ -2033,8 +2056,7 @@ def get_workflow_task(task: str, candidate_query=None, candidate_start=0) -> dic
             "request_company": request_row.get("company", ""),
             "task_title": doc.task_title,
             "status": doc.status,
-            "can_act": bool(doc.status == "Open" and instance.status == "Running"
-                            and instance.current_stage == doc.workflow_stage),
+            "can_act": can_act,
             'action': doc.action,
             "assigned_on": doc.assigned_on,
             "draft_saved_on": frappe.db.get_value("ASOUD Workflow Activity",
@@ -2620,7 +2642,9 @@ def process_workflow_deadlines() -> None:
                 instance,
                 message=task.task_title,
             )
-            escalation_users = _scoped_role_users(config.get("escalation_roles") or [], instance)
+            from asoud_erp.services.secretariat_letter_access import eligible_task_users
+
+            escalation_users = eligible_task_users(instance, stage, _scoped_role_users(config.get("escalation_roles") or [], instance))
             for user in escalation_users:
                 _notify_user(
                     user,

@@ -11,8 +11,7 @@ from frappe.utils import get_system_timezone, getdate, now_datetime, strip_html
 
 from asoud_erp.services import secretariat_letter_access as access
 from asoud_erp.services.action_permissions import atomic
-from asoud_erp.services.communication_access import active_user
-from asoud_erp.services.request_access import company_access
+from asoud_erp.services.correspondence import valid_recipient
 from asoud_erp.services.secretariat_numbering import _known_period, _row
 from asoud_erp.services.secretariat_numbering_rules import MAX_START, samples
 
@@ -115,16 +114,6 @@ def _date(value, label, timestamp=False):
         frappe.throw(label + ' معتبر نیست.')
 
 
-def valid_recipient(company, user):
-    from asoud_erp.services.form_execution.exit import ended_employees
-
-    if not active_user(user) or not company_access(company, user):
-        return False
-    people = frappe.get_all('Employee', filters={'company': company, 'user_id': user,
-        'status': 'Active'}, pluck='name', limit_page_length=0)
-    return bool(set(people) - ended_employees(company, people))
-
-
 def validate_recipients(doc):
     if (not doc.recipients or not any(row.recipient_type == 'To' for row in doc.recipients)
             or any(not valid_recipient(doc.company, row.user) for row in doc.recipients)):
@@ -140,7 +129,7 @@ def can_discard(doc):
 
     return (editable_draft(doc) and not doc.workflow_instance
             and has_grant(frappe.session.user, doc.company, DT, 'delete')
-            and access.member(doc.company, doc.secretariat)
+            and access.active_membership(doc.company, doc.secretariat)
             and access.allowed(doc.company, 'registration.' + doc.letter_direction.lower()))
 
 
@@ -168,6 +157,7 @@ def save(company, payload, request_key):
             frappe.throw('یکی از فیلدهای نامه مجاز نیست.')
         _destination(company, payload.get('secretariat'), payload.get('register'), direction, payload.get('unit'))
         doc = document(company, payload['id'], lock=True) if payload.get('id') else frappe.new_doc(DT)
+        access.require_registration(company, direction, 'create' if doc.is_new() else 'write')
         if not doc.is_new():
             access.operation(doc, action)  # Check the original secretariat before changing the destination.
             revision(doc, payload.get('revision'))
@@ -180,6 +170,8 @@ def save(company, payload, request_key):
         doc.secretariat, doc.letter_register, doc.letter_unit = payload['secretariat'], payload['register'], payload.get('unit')
         access.operation(doc, action)
         doc.subject = _text(payload.get('subject'), 'موضوع', 140)
+        if len(doc.subject) < 3:
+            frappe.throw('موضوع نامه باید حداقل ۳ نویسه باشد.')
         doc.content = _text(payload.get('content'), 'متن', 100000)
         if payload.get('priority', 'Medium') not in ('Low', 'Medium', 'High', 'Urgent') or type(payload.get('confidential', False)) is not bool:
             frappe.throw('اولویت یا محرمانگی معتبر نیست.')
@@ -274,19 +266,30 @@ def detail(company, name):
         result[field + '_title'] = frappe.db.get_value(doctype, doc.get(field), label) if doc.get(field) else None
     result['party_title'] = frappe.db.get_value(doc.party_type, doc.party_name,
         {'Customer': 'customer_name', 'Supplier': 'supplier_name', 'Contact': 'full_name'}[doc.party_type])
+    registration = 'registration.' + doc.letter_direction.lower()
+    result['can_edit'] = bool(editable_draft(doc) and capabilities.get(registration)
+        and access.registration_allowed(company, doc.letter_direction, 'write'))
+    result['can_register'] = bool(capabilities.get(registration) and not doc.official_number
+        and not discarded and access.registration_allowed(company, doc.letter_direction, 'write')
+        and (doc.letter_state == 'Approved' or (doc.letter_direction == 'Incoming' and editable_draft(doc))))
+    result['can_upload'] = file_service.can_upload(doc, 'attachment')
+    result['can_upload_proof'] = file_service.can_upload(doc, 'delivery')
     result['can_reply'] = (doc.letter_direction == 'Incoming' and doc.letter_state == 'Registered'
-                           and not doc.void_reason and capabilities.get('registration.outgoing', False))
+                           and not doc.void_reason and capabilities.get('registration.outgoing', False)
+                           and access.registration_allowed(company, 'Outgoing', 'create'))
     result['voided'] = bool(doc.void_reason) or doc.letter_state == 'Voided'
     result['discarded'] = discarded
     if discarded:
         result['letter_state'] = 'Discarded'
     result['can_discard'] = not discarded and can_discard(doc)
     result['workflow_running'] = running
-    from asoud_erp.services.secretariat_letter_workflow import blocked_human_workflow
+    from asoud_erp.services.secretariat_letter_workflow import blocked_human_workflow, eligible_definitions
 
     result['can_stop_workflow'] = bool(running and blocked_human_workflow(doc))
-    result['can_retry_workflow'] = bool(doc.workflow_instance and not running and doc.letter_state in ('Draft', 'Registered')
-        and frappe.db.get_value('ASOUD Workflow Instance', doc.workflow_instance, 'status') in ('Failed', 'Rejected', 'Cancelled'))
+    result['can_route'] = bool(not running and not discarded and capabilities.get('correspondence.route')
+        and eligible_definitions(doc))
+    result['can_retry_workflow'] = bool(doc.workflow_instance and result['can_route'])
+    result['confidential_reply'] = bool(doc.reply_to and frappe.db.get_value(DT, doc.reply_to, 'confidential'))
     result['delivery_kinds'] = [kind for kind in delivery_kinds(doc)
         if capabilities.get('delivery.receive' if kind == 'Received' else 'delivery.send')]
     return result
@@ -303,6 +306,7 @@ def register(company, name, expected, key):
         doc = document(company, name, lock=True)
         revision(doc, expected)
         access.operation(doc, action)
+        access.require_registration(company, doc.letter_direction, 'write')
         if doc.official_number or doc.status == 'Cancelled':
             frappe.throw('نامه قبلاً ثبت قطعی شده یا کنار گذاشته شده است.')
         validate_recipients(doc)

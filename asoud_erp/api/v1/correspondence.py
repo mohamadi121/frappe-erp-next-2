@@ -68,15 +68,15 @@ def get_history(company, name, start=0):
 
 
 @frappe.whitelist(methods=['POST'])
-def upload_attachment(company, name, filename, content_base64, request_key):
-    return success(correspondence.attachment_change(company, name, request_key, filename=filename, content_base64=content_base64))
+def upload_attachment(company, name, filename, content_base64, request_key, revision=None):
+    return success(correspondence.attachment_change(company, name, request_key, filename=filename, content_base64=content_base64, revision=revision))
 
 
 @frappe.whitelist(methods=['POST'])
-def remove_attachment(company, name, attachment, request_key):
+def remove_attachment(company, name, attachment, request_key, revision=None):
     if not isinstance(attachment, str) or not attachment:
         frappe.throw('شناسه پیوست معتبر نیست.')
-    return success(correspondence.attachment_change(company, name, request_key, attachment=attachment))
+    return success(correspondence.attachment_change(company, name, request_key, attachment=attachment, revision=revision))
 
 
 @frappe.whitelist(methods=['GET', 'POST'])

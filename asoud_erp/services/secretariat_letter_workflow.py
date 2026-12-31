@@ -51,6 +51,64 @@ def guard(doc, method=None):
         frappe.throw('گردش نامه باید از عملیات ارجاع همان نامه شروع شود.', frappe.PermissionError)
 
 
+def eligible_definition(doc, workflow, stages=None):
+    """Match the native manual-start policy before advertising or accepting a route."""
+    if (workflow.company != doc.company or workflow.target_doctype != access.COMMUNICATION
+            or workflow.status != 'Active' or workflow.readiness_status != 'Ready'
+            or workflow.get('source_form') or not workflow.has_permission('read')):
+        return False
+    if doc.letter_state not in ('Draft', 'Registered') or doc.status == 'Cancelled' or doc.void_reason:
+        return False
+    if doc.letter_direction == 'Incoming' and not doc.official_number:
+        return False
+    if doc.workflow_instance and frappe.db.get_value('ASOUD Workflow Instance', doc.workflow_instance, 'status') not in (
+            'Failed', 'Rejected', 'Cancelled'):
+        return False
+    stages = stages if stages is not None else frappe.get_all('ASOUD Workflow Stage',
+        filters={'workflow_definition': workflow.name}, fields=['stage_type', 'config_json'], limit_page_length=0)
+    from asoud_erp.services.secretariat_workflow_guard import KEY
+
+    try:
+        configs = [(row.stage_type, json.loads(row.config_json or '{}')) for row in stages]
+    except (ValueError, TypeError):
+        return False
+    if any(not isinstance(config, dict) or KEY in config for _, config in configs):
+        return False
+    if (doc.letter_direction == 'Outgoing' and not doc.official_number
+            and not any(kind == 'Approval' for kind, _ in configs)):
+        return False
+    start = next((config for kind, config in configs if kind == 'Start'), {})
+    roles = set(frappe.get_roles())
+    prior = frappe.db.get_value('ASOUD Workflow Instance', {
+        'reference_doctype': access.COMMUNICATION, 'reference_name': doc.name,
+        'workflow_definition': workflow.name}, 'status', order_by='creation desc')
+    if prior and prior not in ('Failed', 'Rejected', 'Cancelled'):
+        return False
+    if start.get('start_settings_version') == 1:
+        restart = bool(prior)
+        manager = bool(roles & {'System Manager', 'Accounts Manager'} and workflow.has_permission('write'))
+        if start.get('trigger_type') != 'Manual' or (restart and not (manager and start.get('allow_manager_restart'))):
+            return False
+        return bool(roles.intersection(start.get('initiator_roles', [])) or (restart and manager))
+    # Legacy starts cannot restart the same definition and require a native manager role.
+    return not prior and bool(roles & {'System Manager', 'HR Manager', 'Accounts Manager',
+        'Accounts User', 'Purchase Manager', 'Purchase User'})
+
+
+def eligible_definitions(doc, search=''):
+    if not access.allowed(doc.company, 'correspondence.route') or not access.active_membership(doc.company, doc.secretariat):
+        return []
+    from asoud_erp.services.office_permission_scope import has_grant
+
+    if not has_grant(frappe.session.user, doc.company, 'ASOUD Workflow Definition', 'read'):
+        return []
+    rows = frappe.get_list('ASOUD Workflow Definition', filters={'company': doc.company, 'status': 'Active',
+        'readiness_status': 'Ready', 'target_doctype': access.COMMUNICATION,
+        'workflow_title': ['like', '%' + search + '%']}, fields=['name as id', 'workflow_title as title'],
+        order_by='workflow_title,name', limit_page_length=0)
+    return [row for row in rows if eligible_definition(doc, frappe.get_doc('ASOUD Workflow Definition', row.id))]
+
+
 def submit(company, name, revision, definition, request_key, reason=''):
     from asoud_erp.services import secretariat_letters as letters
 
@@ -75,6 +133,8 @@ def submit(company, name, revision, definition, request_key, reason=''):
         from asoud_erp.services.secretariat_workflow_guard import forbid_run
 
         forbid_run(stages)  # Legacy inert links remain inert.
+        if not eligible_definition(doc, workflow, stages):
+            frappe.throw('گردش کار برای وضعیت نامه یا صلاحیت شروع و شروع مجدد معتبر نیست.', frappe.PermissionError)
         if doc.letter_direction == 'Outgoing' and not doc.official_number and not any(row.stage_type == 'Approval' for row in stages):
             frappe.throw('نامه صادره به گردش کار دارای مرحله تأیید نیاز دارد.')
         from asoud_erp.api.v1.workflow_runtime import start_workflow_instance
@@ -86,7 +146,7 @@ def submit(company, name, revision, definition, request_key, reason=''):
             frappe.throw('اجرای قبلی همین گردش کار هنوز باز است یا با موفقیت خاتمه یافته است.')
         start_config = next((json.loads(row.config_json or '{}') for row in stages if row.stage_type == 'Start'), {})
         restarting = bool(prior and start_config.get('start_settings_version') == 1)
-        if prior and not reason:
+        if doc.workflow_instance and (not isinstance(reason, str) or not reason.strip()):
             frappe.throw('علت شروع مجدد گردش کار را ثبت کنید.')
         note = letters._text(reason, 'علت ارجاع مجدد', 1000, True) or 'ارجاع نامه دبیرخانه'
         # The existing runtime has a 64-character request-id contract. The letter
@@ -156,14 +216,14 @@ def blocked_human_workflow(doc, instance=None, *, lock=False):
     scheduling receipts. No new task engine or legacy marker activation.
     """
     from asoud_erp.services.system_admin import is_system_admin
-    from asoud_erp.services.office_permission_scope import has_action_permission, has_grant
-    from asoud_erp.services.secretariat_letters import valid_recipient
+    from asoud_erp.services.open_tasks import actionable_rows
 
     if not (doc.workflow_instance and doc.letter_state in ('Review', 'Registered')
             and not doc.void_reason and is_system_admin()
             and not getattr(frappe.local, 'asoud_personnel_representation', None)
             and access.allowed(doc.company, 'correspondence.route')
-            and access.member(doc.company, doc.secretariat)):
+            and access.readable(doc)
+            and access.active_membership(doc.company, doc.secretariat)):
         return False
     instance = instance or frappe.get_doc('ASOUD Workflow Instance', doc.workflow_instance)
     if (instance.name != doc.workflow_instance or instance.reference_doctype != access.COMMUNICATION
@@ -181,14 +241,8 @@ def blocked_human_workflow(doc, instance=None, *, lock=False):
     if lock:
         rows = [frappe.get_doc('ASOUD Workflow Task', row.name, for_update=True) for row in rows]
     for row in rows:
-        user = row.assigned_to
-        if (row.workflow_stage == instance.current_stage and valid_recipient(doc.company, user)
-                and access.member(doc.company, doc.secretariat, user)
-                and has_grant(user, doc.company, access.COMMUNICATION, 'read')
-                and has_action_permission(user, doc.company, 'secretariat.correspondence.route')
-                and has_action_permission(user, doc.company, 'secretariat.correspondence.read')
-                and (not doc.confidential or has_action_permission(user, doc.company, 'secretariat.correspondence.confidential.read'))
-                and (stage.stage_type != 'Approval' or user != doc.sender)):
+        # Exactly the same record, stage, transfer and current-actor checks as the cartable.
+        if actionable_rows([row], row.assigned_to):
             return False
     return True
 

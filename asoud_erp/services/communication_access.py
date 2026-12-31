@@ -202,12 +202,13 @@ def guard_communication(doc, *, action='write'):
     ):
         frappe.throw(DENIED, frappe.PermissionError)
     if action != 'delete':
-        from asoud_erp.services.request_access import company_access
+        from asoud_erp.services.correspondence import valid_recipient
 
         old_reads = {row.name: row.read_at for row in previous.recipients} if previous else {}
         if any(row.read_at != old_reads.get(row.name) for row in doc.recipients):
             frappe.throw(DENIED, frappe.PermissionError)
-        if any(not active_user(row.user) or not company_access(doc.company, row.user) for row in doc.recipients):
+        if (not previous or previous.status == 'Draft') and any(
+                not valid_recipient(doc.company, row.user) for row in doc.recipients):
             frappe.throw(DENIED, frappe.PermissionError)
 
 

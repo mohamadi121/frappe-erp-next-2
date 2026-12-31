@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Secretariat: align online-only API contract, recipient eligibility, native file/registration grants, frozen workflow continuation and recovery, assignment and delivery follow-up. Existing access profiles may need explicit native File / communication grants; no automatic elevation. No ERPNext core change.
+
 - Access: unify designated administrator identity, explicit primary ownership and
   protected native grant reconciliation. Show account-specific effective grants,
   real site actions and per-office forms; audit sensitive oversight and retain

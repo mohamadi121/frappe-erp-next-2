@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 
 import frappe
 
+from asoud_erp.services.secretariat_letter_workflow import runtime as letter_runtime
+
 from asoud_erp.services.workflow_graph_snapshot import require_stage, transitions_for
 from asoud_erp.services.workflow_wait_policy import due_time, normalize, zone
 
@@ -218,6 +220,7 @@ def schedule(instance, stage, config):
         failed(instance, snapshot, error)
 
 
+@letter_runtime
 def run(name):
     """One native transaction: lock, source refresh, idempotent continuation, audit."""
     from asoud_erp.api.v1.workflow_runtime import _activate_stage

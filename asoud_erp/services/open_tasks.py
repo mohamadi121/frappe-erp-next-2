@@ -207,13 +207,13 @@ def actionable_rows(rows, user):
                             directive.status, directive.sender, directive.recipients, task, user)):
                         result.append(row)
                     continue
-                from asoud_erp.services.secretariat_letter_access import task_candidate, workflow_source
+                from asoud_erp.services.secretariat_letter_access import eligible_task_users, workflow_source
                 from asoud_erp.services.workflow_graph_snapshot import require_stage
 
                 try:
                     source, _ = workflow_source(instance)
                     if source and (instance.current_stage != row.workflow_stage
-                            or not task_candidate(source, require_stage(instance, row.workflow_stage), user)):
+                            or not eligible_task_users(instance, require_stage(instance, row.workflow_stage), [user])):
                         continue
                 except (frappe.DoesNotExistError, frappe.ValidationError, frappe.PermissionError):
                     continue

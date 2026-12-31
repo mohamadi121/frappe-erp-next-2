@@ -153,3 +153,16 @@ def test_salary_lifecycle_and_drafts_are_online_only():
         assert not registry.is_queued_mutation(method)
     assert registry.is_impactful('asoud_erp.api.v1.payroll.change_salary_record_state')
     assert registry.classify('asoud_erp.api.v1.payroll.get_salary_setup') == 'read'
+
+
+def test_secretariat_file_and_recovery_commands_are_online_only():
+    for module, actions in (
+        ('correspondence', ('upload_attachment', 'remove_attachment')),
+        ('secretariat_correspondence', ('upload_attachment', 'remove_attachment',
+            'discard_letter', 'stop_blocked_workflow')),
+    ):
+        for action in actions:
+            method = f'asoud_erp.api.v1.{module}.{action}'
+            assert registry.classify(method) == 'write'
+            assert not registry.is_queued_mutation(method)
+        assert registry.classify(f'asoud_erp.api.v1.{module}.download_attachment') == 'read'
