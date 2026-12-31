@@ -133,8 +133,9 @@ def _fields(fields, source, stage='', stage_title='', currency=None):
 
 def catalog(definition, stage, *, stage_types=('Condition',), instance=None, planned=None):
     from asoud_erp.services.form_schema import fields
-    from asoud_erp.services.workflow_graph_snapshot import load
+    from asoud_erp.services.workflow_graph_snapshot import load, snapshot_source
 
+    snapshot = None
     if planned is not None:
         workflow = planned['workflow']
         stages = list(planned['stages'].values())
@@ -152,8 +153,9 @@ def catalog(definition, stage, *, stage_types=('Condition',), instance=None, pla
     if not current:
         frappe.throw('ایستگاه شرط متعلق به این گردش کار نیست.')
     currency = frappe.get_cached_value('Company', workflow.company, 'default_currency') if workflow.company else None
-    if workflow.get('source_revision'):
-        revision = frappe.get_doc('ASOUD Form Revision', workflow.source_revision)
+    source_revision = snapshot_source(snapshot).get('revision') if snapshot is not None else workflow.get('source_revision')
+    if source_revision:
+        revision = frappe.get_doc('ASOUD Form Revision', source_revision)
         result = _fields(fields(json.loads(revision.schema_json)), 'Original', currency=currency)
     else:
         result = _fields([field.as_dict() for field in frappe.get_meta(workflow.target_doctype).fields], 'Original',

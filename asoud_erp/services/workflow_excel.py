@@ -324,7 +324,7 @@ def _validate(company, sheets, sources, *, check_version=True):
     from asoud_erp.services.workflow_check import referenced_forms, validate_workflow
     from asoud_erp.services.secretariat_workflow_guard import KEY, BLOCKED
     from asoud_erp.services.workflow_routes import action_code
-    from asoud_erp.services.workflow_stage_policy import normalize_stage_config
+    from asoud_erp.services.workflow_stage_policy import normalize_stage_config, resolve_document_access
     from asoud_erp.services.workflow_start_policy import normalize_settings
     from asoud_erp.services.workflow_start_settings import validate_selection
 
@@ -353,6 +353,7 @@ def _validate(company, sheets, sources, *, check_version=True):
             codec.failure(row, "target", "عنوان یا مرجع گردش‌کار معتبر نیست.")
         source = sources.get(ref)
         new_version = False
+        stored_stages = {}
         if source:
             doc = _at_cell(row, "workflow_ref", lambda: _editable_source(company, source["form"]))
             new_version = bool(doc.published_version or doc.status == "Active")
@@ -360,8 +361,9 @@ def _validate(company, sheets, sources, *, check_version=True):
                     "version_root": doc.version_root or doc.name,
                     "published_version": 0, "status": ["!=", "Archived"]}):
                 codec.failure(row, "workflow_ref", "برای این گردش‌کار پیش‌نویس نسخه وجود دارد؛ از همان پیش‌نویس خروجی بگیرید.")
-            graph = _at_cell(row, "workflow_ref", lambda: _graph(doc)) if check_version else None
-            if (graph and graph[2] != source["version"]) or doc.target_doctype != target or doc.module_key != module:
+            graph = _at_cell(row, "workflow_ref", lambda: _graph(doc))
+            stored_stages = {stage.name: stage for stage in graph[0]}
+            if (check_version and graph[2] != source["version"]) or doc.target_doctype != target or doc.module_key != module:
                 codec.failure(row, "workflow_ref", "نسخهٔ مبدأ یا نوع سند تغییر کرده است؛ دوباره خروجی بگیرید.")
         starts = groups["Start"].get(ref, [])
         if len(starts) != 1:
@@ -396,7 +398,19 @@ def _validate(company, sheets, sources, *, check_version=True):
                     if KEY in config:
                         raise ValueError(BLOCKED)
                     raw = config
+                    old = stored_stages.get(stage_id)
+                    stored = json.loads(old.config_json or "{}") if old and old.stage_type == kind else {}
+                    if kind == "Condition" and stored.get("condition_version") == 2 and raw.get("condition_version") != 2:
+                        raise ValueError("برای حفظ شروط ترکیبی، تنظیمات شرط نسخهٔ ۲ را حفظ کنید.")
                     config = normalize_stage_config(kind, {"title": label, **raw})
+                    if kind in {"User Task", "Approval"}:
+                        # Unlike an old mobile client, an Excel cell is the actual
+                        # requested choice; an unchanged legacy value is preserved.
+                        chosen = raw.get("document_access")
+                        config["document_access"] = resolve_document_access(
+                            stored.get("document_access"), chosen, changed=chosen is not None)
+                        if chosen is not None:
+                            config["document_access_changed"] = True
                     # The normalizer owns general settings; supplementary binding
                     # is owned by the existing dedicated validator, not discarded.
                     if "supplementary_form" in raw:
@@ -547,9 +561,13 @@ def _replace_graph(company, item, request_key):
         if row["stage_type"] != "Start":
             config = rebind(json.loads(row["config_json"]), mapping)
             cell = item["stage_cells"][row["name"]]
-            _at_cell(cell, "settings" if cell["_sheet"] == "StageSettings" else "type",
-                     lambda: workflow.save_stage_settings(name, mapping[row["name"]],
-                                                          {"title": row["stage_title"], **config}))
+            def save_settings():
+                result = workflow.save_stage_settings(name, mapping[row["name"]],
+                    {"title": row["stage_title"], **config})
+                notice = (result.get("data") or {}).get("notice")
+                if notice:
+                    raise ValueError(notice)
+            _at_cell(cell, "settings" if cell["_sheet"] == "StageSettings" else "type", save_settings)
     doc.reload()
     doc.workflow_title, doc.process_description = item["title"], item["description"]
     doc.steps_count = len(mapping) - 1

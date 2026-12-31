@@ -58,6 +58,13 @@ def _create_draft(definition, source_modified, request_id, *, copy_maps=None):
     if is_system_workflow(doc.as_dict()) or not isinstance(request_id, str) or not 1 <= len(request_id) <= 100:
         frappe.throw("گردش‌کار یا شناسهٔ درخواست برای ایجاد نسخه معتبر نیست.")
     def mutate():
+        from asoud_erp.api.v1 import forms
+
+        # Lock the source form before the family, as publication/submission do.
+        if doc.source_form:
+            form = forms.load(doc.source_form, edit=True, lock=True)
+            if form.company != doc.company:
+                frappe.throw("فرم مبدأ به دفتر گردش‌کار تعلق ندارد.", frappe.PermissionError)
         root = doc.version_root or doc.name
         _doc(root, "write", lock=True)
         if any(row.name != root and not row.published_version and row.status != "Archived"

@@ -125,22 +125,26 @@ def bind(definition, stage, config, *, revision_configs=None):
     require_company(definition_doc.company)
     if definition_doc.is_system_template and source:
         frappe.throw('ابتدا یک کپی مستقل از الگوی سیستمی بسازید.')
-    rows = frappe.db.sql('select name, config_json from `tabASOUD Workflow Stage` '
+    rows = frappe.db.sql('select name, stage_type, config_json from `tabASOUD Workflow Stage` '
         'where workflow_definition=%s and name!=%s limit 201 for update', (definition, stage), as_dict=True)
     if len(rows) > 200:
         frappe.throw('تعداد مراحل برای اتصال فرم بیش از حد مجاز است.')
     # Only the atomic form publication service supplies this batch. The normal
     # designer API still validates the persisted configurations without overrides.
-    others = [json.dumps(revision_configs[row.name]) if revision_configs and row.name in revision_configs
-        else row.config_json for row in rows]
-    selected = [json.loads(raw or '{}').get('submission_source') for raw in others]
-    selected = [s for s in selected if s]
+    other_configs = [(row, revision_configs[row.name] if revision_configs and row.name in revision_configs
+        else json.loads(row.config_json or '{}')) for row in rows]
+    owners = [(row, value) for row, value in other_configs if value.get('submission_source')]
+    selected = [value['submission_source'] for _, value in owners]
     if source:
         selected.append(source)
     if any(normalize(item) != normalize(selected[0]) for item in selected):
         frappe.throw('تمام مراحل این گردش‌کار باید به یک نوع درخواست یا سند و نسخهٔ یکسان متصل باشند.')
     chosen = normalize(selected[0]) if selected else None
     if chosen:
+        if not source and (definition_doc.source_form, definition_doc.source_revision) == (
+                chosen['form'], chosen['revision']):
+            config.pop('source_route', None)
+            return
         form = forms.load(chosen['form'], edit=True, lock=True)
         if form.company != definition_doc.company or form.disabled or form.active_revision != chosen['revision']:
             frappe.throw('فرم باید منتشرشده، فعال و متعلق به همین دفتر باشد؛ انتخاب را تازه کنید.')
@@ -150,22 +154,27 @@ def bind(definition, stage, config, *, revision_configs=None):
             frappe.throw('این الگو فرم قابل ارسال نیست؛ یک درخواست یا سند قابل تکمیل را انتخاب کنید.')
         if schema['kind'] == 'Document':
             forms.native_mapping(schema)
-        # Current reads after the shared Form lock: repeatable-read snapshots must
-        # not let two concurrently-created definitions both become the default.
-        others = competing_definitions(form.name, definition_doc, current=True)
-        previous = json.loads(frappe.db.get_value('ASOUD Workflow Stage', stage, 'config_json') or '{}')
-        mode = config.get('source_route', previous.get('source_route', 'Default' if old_source == form.name else 'Available'))
-        legacy_default = bool(schema.get('workflow')) and request_mode(schema) is None
-        # Compatibility only for old callers without an explicit route. Never
-        # promote a user's "Available" choice (including a version/Excel copy).
-        if ('source_route' not in config and 'source_route' not in previous
-                and not others and not legacy_default and mode == 'Available' and old_source != form.name):
-            mode = 'Default'
-        if mode == 'Default':
-            check_default_route(schema, others, current=True)
-        config['source_route'] = mode
+        # Routing belongs to the stage that actually owns the binding. Unrelated
+        # User Tasks must neither infer Default nor acquire routing metadata.
         if source:
+            others = competing_definitions(form.name, definition_doc, current=True)
+            previous = json.loads(frappe.db.get_value('ASOUD Workflow Stage', stage, 'config_json') or '{}')
+            if (previous.get('submission_source') or {}).get('form') != form.name:
+                previous = {}
+            mode = config.get('source_route', previous.get('source_route', 'Default' if old_source == form.name else 'Available'))
+            legacy_default = bool(schema.get('workflow')) and request_mode(schema) is None
+            if ('source_route' not in config and 'source_route' not in previous
+                    and not others and not legacy_default and mode == 'Available' and old_source != form.name):
+                mode = 'Default'
+            if mode == 'Default':
+                check_default_route(schema, others, current=True)
+            config['source_route'] = mode
             config['submission_source'] = {**chosen, 'title': schema['title'], 'kind': schema['kind']}
+        else:
+            config.pop('source_route', None)
+            owner = next((value for row, value in owners if row.stage_type == 'Start'), owners[0][1])
+            if owner.get('source_route', 'Default') == 'Default':
+                check_default_route(schema, competing_definitions(form.name, definition_doc, current=True), current=True)
         definition_doc.source_form, definition_doc.source_revision = form.name, revision.name
     else:
         definition_doc.source_form = definition_doc.source_revision = None

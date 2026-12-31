@@ -57,7 +57,15 @@ class ASOUDWorkflowDefinition(Document):
             self.missing_requirements_json = '[]'
         if self.get('source_form') and self.status != 'Archived' and (changed_source or activating):
             form = frappe.get_doc('ASOUD Form', self.source_form, for_update=True)
-            if form.company != self.company or form.disabled or form.active_revision != self.source_revision:
+            copying_version = (not before and self.flags.workflow_version_service
+                and self.flags.submission_source_service and self.version_root and self.status == 'Inactive')
+            if copying_version:
+                from asoud_erp.api.v1 import forms
+
+                form.check_permission('write')
+                forms.revision(form, self.source_revision)
+            if form.company != self.company or (not copying_version and (
+                    form.disabled or form.active_revision != self.source_revision)):
                 frappe.throw('منبع گردش‌کار باید فعال و نسخهٔ منتشرشدهٔ همین دفتر باشد.')
         if self.status == "Active" and self.readiness_status != "Ready":
             frappe.throw(_("A workflow with incomplete prerequisites cannot be activated"))

@@ -51,10 +51,11 @@ def form_schema(definition, config, *, designing=False, history=False, company=N
     return schema, form.name, company
 
 
-def employee_fields(definition):
+def employee_fields(definition, *, instance=None):
     from asoud_erp.api.v1 import forms
+    from asoud_erp.services.workflow_graph_snapshot import source_revision_for
 
-    source = frappe.db.get_value('ASOUD Workflow Definition', definition, 'source_revision')
+    source = source_revision_for(definition, instance)
     if not source:
         return set()
     schema = json.loads(frappe.db.get_value('ASOUD Form Revision', source, 'schema_json') or '{}')
@@ -122,7 +123,7 @@ def users_for(stage, instance):
     initiator_user = None
     if basis in ('Subject', 'Subject Unit', 'Manager'):
         if rule.get('subject') == 'Form Employee':
-            if rule.get('employee_field') not in employee_fields(instance.workflow_definition):
+            if rule.get('employee_field') not in employee_fields(instance.workflow_definition, instance=instance):
                 frappe.throw('فیلد شخص مبنا دیگر معتبر نیست.')
             employee_id = request_values_for_instance(frappe, instance).get(rule['employee_field'])
             employee = frappe.db.get_value('Employee', {'name': employee_id, 'company': company, 'status': 'Active'},

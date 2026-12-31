@@ -44,3 +44,36 @@ def test_count_and_list_can_share_bound_filters(runtime):
     assert "%(query)s" in task and "%(query)s" in instance
     assert "communication_type='Directive'" in runtime._CARTABLE_NOT_DIRECTIVE_TASK
     assert "communication_type='Directive'" in runtime._CARTABLE_NOT_DIRECTIVE_INSTANCE
+
+
+def test_window_authorizes_anchor_and_fills_page_across_denied_chunks(runtime, monkeypatch):
+    rows = [SimpleNamespace(name=str(i)) for i in range(250)]
+    calls = []
+
+    def sql(statement, params, as_dict=False):
+        if "ROW_NUMBER()" in statement:
+            return [SimpleNamespace(name="9", cartable_row=10)]
+        calls.append(params["window_start"])
+        offset, limit = params["window_start"], params["window_size"]
+        return rows[offset:offset + limit]
+
+    monkeypatch.setattr(runtime.frappe.db, "sql", sql)
+    authorize = lambda batch: [row for row in batch if row.name == "9" or int(row.name) >= 210]
+    page, cursor = runtime._cartable_window("SELECT name FROM tasks WHERE 1=1", "name ASC",
+                                            {}, "after:9", 3, authorize)
+    assert [row.name for row in page] == ["210", "211", "212"]
+    assert cursor == "after:212"
+    assert calls == [10, 110, 210]
+    with pytest.raises(Exception, match="مرجع صفحه"):
+        runtime._cartable_window("SELECT name FROM tasks WHERE 1=1", "name ASC", {}, "after:9", 3, lambda _: [])
+
+
+def test_card_deadline_uses_only_sender_or_assignee_scope(runtime):
+    from datetime import datetime
+
+    user = runtime.frappe.session.user
+    early, late = datetime(2026, 1, 1), datetime(2026, 1, 2)
+    rows = [SimpleNamespace(assigned_to="other", due_on=early),
+            SimpleNamespace(assigned_to=user, due_on=late)]
+    assert runtime._visible_deadline(rows, user) == early
+    assert runtime._visible_deadline(rows, "other") == late

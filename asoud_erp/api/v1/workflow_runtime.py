@@ -153,21 +153,31 @@ def _history_next_cursor(rows):
     return rows[0]["name"] if len(rows) == HISTORY_LIMIT else None
 
 
+def _visible_deadline(rows, started_by):
+    """Minimum open deadline visible to the initiator or task assignee."""
+    user = frappe.session.user
+    return min((row.due_on for row in rows if row.due_on and
+                (started_by == user or row.assigned_to == user)), default=None)
+
+
 def _instance_summary(instance) -> dict:
     stage = stage_for(instance, instance.current_stage) if instance.current_stage else None
-    assignees = frappe.get_all(
+    open_rows = frappe.get_all(
         "ASOUD Workflow Task",
         filters={"workflow_instance": instance.name, "status": "Open"},
-        pluck="assigned_to",
+        fields=["assigned_to", "due_on"],
         order_by="assigned_on asc",
         limit_page_length=0,
     )
+    assignees = [row.assigned_to for row in open_rows]
+    deadline = _visible_deadline(open_rows, instance.started_by)
     if instance.reference_doctype == 'ASOUD Internal Communication':
         from asoud_erp.services.directive_access import directive_for
 
         directive = directive_for(instance)
         if directive and directive.sender != frappe.session.user:
             assignees = [user for user in assignees if user == frappe.session.user]
+            deadline = _visible_deadline(open_rows, directive.sender)
     end_outcome = _end_outcomes([instance.name]).get(instance.name)
     users = list({*assignees, instance.started_by} - {None, ""})
     people = {row.name: row.full_name for row in frappe.get_all("User", filters={"name": ["in", users]},
@@ -191,6 +201,7 @@ def _instance_summary(instance) -> dict:
         "started_on": instance.started_on,
         "completed_on": instance.completed_on,
         "end_outcome": end_outcome,
+        "cartable_due_on": deadline,
     }
 
 
@@ -1194,6 +1205,7 @@ def _instance_summaries(names) -> list[dict]:
                                   if row.current_stage and not row.graph_snapshot_json] or [""]]},
         fields=["name", "stage_title"], limit_page_length=0)}
     assignees: dict[str, list] = {}
+    deadlines: dict[str, list] = {}
     request_names = {row.reference_name for row in instances.values()
                      if row.reference_doctype == "ASOUD Workflow Request" and row.reference_name}
     priorities = {row.name: row.priority for row in frappe.get_all(
@@ -1205,9 +1217,10 @@ def _instance_summaries(names) -> list[dict]:
         fields=["name", "company"], limit_page_length=0)}
     for row in frappe.get_all(
         "ASOUD Workflow Task", filters={"workflow_instance": ["in", names], "status": "Open"},
-        fields=["workflow_instance", "assigned_to"], order_by="assigned_on asc", limit_page_length=0,
+        fields=["workflow_instance", "assigned_to", "due_on"], order_by="assigned_on asc", limit_page_length=0,
     ):
         assignees.setdefault(row.workflow_instance, []).append(row.assigned_to)
+        deadlines.setdefault(row.workflow_instance, []).append(row)
     directive_refs = {row.reference_name: row.name for row in instances.values()
                       if row.reference_doctype == 'ASOUD Internal Communication' and row.reference_name}
     if directive_refs:
@@ -1217,6 +1230,8 @@ def _instance_summaries(names) -> list[dict]:
             if row.sender != frappe.session.user:
                 instance_id = directive_refs[row.name]
                 assignees[instance_id] = [user for user in assignees.get(instance_id, []) if user == frappe.session.user]
+                deadlines[instance_id] = [task for task in deadlines.get(instance_id, [])
+                                          if task.assigned_to == frappe.session.user]
     end_outcomes = _end_outcomes(names)
     form_types = _instance_form_types(list(instances.values()))
     users = set().union(*[set(values) for values in assignees.values()]) if assignees else set()
@@ -1251,6 +1266,7 @@ def _instance_summaries(names) -> list[dict]:
             "started_on": row.started_on,
             "completed_on": row.completed_on,
             "end_outcome": end_outcomes.get(name),
+            "cartable_due_on": _visible_deadline(deadlines.get(name, []), row.started_by),
         })
     return summaries
 
@@ -1312,7 +1328,7 @@ def _cartable_filters(filters, params, *, task=False):
                 except (ValueError, TypeError):
                     frappe.throw("تاریخ فیلتر معتبر نیست.")
                 column = (_CARTABLE_TASK_DATE if task else "started_on") if key.startswith("date") else (
-                    "due_on" if task else "(SELECT MIN(t.due_on) FROM `tabASOUD Workflow Task` t WHERE t.workflow_instance=`tabASOUD Workflow Instance`.name AND t.status='Open')")
+                    _CARTABLE_TASK_DUE if task else _CARTABLE_INSTANCE_DUE)
                 clauses.append(f"DATE({column}) {'>=' if key == lower else '<='} %({key})s")
         if lower in params and upper in params and params[lower] > params[upper]:
             frappe.throw("شروع بازه نمی‌تواند پس از پایان آن باشد.")
@@ -1348,13 +1364,48 @@ def _cartable_module_rows(rows, filters):
 def _cartable_start(rows, start, cursor):
     if cursor is None:
         return start
-    if not isinstance(cursor, str) or not cursor.startswith("after:") or len(cursor) > 146:
-        frappe.throw("نشانگر صفحه معتبر نیست.")
-    anchor = cursor[6:]
+    anchor = _cartable_anchor(cursor)
     for index, row in enumerate(rows):
         if row.name == anchor:
             return index + 1
     frappe.throw("مرجع صفحه تغییر کرده یا دسترسی آن لغو شده است؛ فهرست را تازه کنید.")
+
+
+def _cartable_anchor(cursor):
+    if not isinstance(cursor, str) or not cursor.startswith("after:") or not 6 < len(cursor) <= 146:
+        frappe.throw("نشانگر صفحه معتبر نیست.")
+    return cursor[6:]
+
+
+def _cartable_window(select, order, params, cursor, size, authorize):
+    """Bound Python authorization work to candidate chunks, not the full catalog.
+
+    Rank the anchor in the filtered SQL ordering; recheck current authorization
+    on the anchor and every returned candidate. A short page is only the end
+    after all remaining SQL candidates have been checked.
+    """
+    offset = 0
+    if cursor is not None:
+        anchor = _cartable_anchor(cursor)
+        # The internal select has a single leading SELECT and FROM; its fields
+        # are simple names, not user-provided SQL.
+        ranked = select.replace(" FROM ", f", ROW_NUMBER() OVER (ORDER BY {order}) AS cartable_row FROM ", 1)
+        rows = frappe.db.sql("SELECT * FROM (" + ranked + ") ranked WHERE name=%(anchor)s",
+            {**params, "anchor": anchor}, as_dict=True)
+        if not rows or not authorize(rows):
+            frappe.throw("مرجع صفحه تغییر کرده یا دسترسی آن لغو شده است؛ فهرست را تازه کنید.")
+        offset = int(rows[0].cartable_row)
+    chunk = max(size * 2, 100)
+    visible = []
+    while len(visible) <= size:
+        rows = frappe.db.sql(select + " ORDER BY " + order + " LIMIT %(window_size)s OFFSET %(window_start)s",
+            {**params, "window_size": chunk, "window_start": offset}, as_dict=True)
+        visible.extend(authorize(rows))
+        offset += len(rows)
+        if len(rows) < chunk:
+            break
+    page = visible[:size]
+    return page, "after:" + page[-1].name if len(visible) > size else None
 
 
 def _cartable_view(view):
@@ -1368,7 +1419,7 @@ def _instance_view_clause(view, params):
     """Existing lifecycle/activities define cartable views; no extra status store."""
     view = _cartable_view(view)
     own_open = ("SELECT workflow_instance FROM `tabASOUD Workflow Task` "
-                "WHERE assigned_to=%(user)s AND status='Open'")
+                "WHERE assigned_to=%(user)s AND status='Open' AND COALESCE(workflow_instance,'')!=''")
     active = "(status='Running' OR (status='Completed' AND name IN (" + own_open + " AND draft_json LIKE '{\"followup\":%%')))"
     if view == "archive":
         return "status IN ('Completed','Rejected','Cancelled','Failed')"
@@ -1414,6 +1465,17 @@ _CARTABLE_TASK_DATE = ("COALESCE((SELECT i.started_on FROM `tabASOUD Workflow In
                        "WHERE i.name=`tabASOUD Workflow Task`.workflow_instance), assigned_on)")
 
 
+_CARTABLE_INSTANCE_DUE = ("(SELECT MIN(t.due_on) FROM `tabASOUD Workflow Task` t "
+    "WHERE t.workflow_instance=`tabASOUD Workflow Instance`.name AND t.status='Open' "
+    "AND (t.assigned_to=%(user)s OR `tabASOUD Workflow Instance`.started_by=%(user)s))")
+_CARTABLE_TASK_DUE = ("CASE WHEN COALESCE(workflow_instance,'')='' THEN "
+    "CASE WHEN status='Open' THEN due_on ELSE NULL END ELSE "
+    "(SELECT MIN(t.due_on) FROM `tabASOUD Workflow Task` t "
+    "JOIN `tabASOUD Workflow Instance` i ON i.name=t.workflow_instance "
+    "WHERE t.workflow_instance=`tabASOUD Workflow Task`.workflow_instance AND t.status='Open' "
+    "AND (t.assigned_to=%(user)s OR i.started_by=%(user)s)) END")
+
+
 def _cartable_task_where(where, params, query, document_type, filters):
     if document_type == "__no_document__":
         where += (" AND (COALESCE(workflow_instance,'')='' OR workflow_instance IN "
@@ -1457,7 +1519,7 @@ def _cartable_instance_where(where, params, query, document_type, filters):
 
 @frappe.whitelist()
 def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=None, all_offices=False,
-                           cartable_counts=False, query="", document_type=None, sort_order="newest", view=None, filters=None, keyset=False, cursor=None) -> dict:
+                           cartable_counts=False, query="", document_type=None, sort_order="newest", view=None, filters=None, keyset=False, cursor=None, windowed=False) -> dict:
     """Open/closed workflow tasks assigned to the current user.
 
     `paged=1` returns `{items, next_cursor}` with `meta.total`; without it the legacy list
@@ -1481,7 +1543,12 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     if status == "Any":
         where = where.replace("status=%(status)s", "status IN ('Open','Completed','Rejected','Cancelled')")
     if view != "all":
-        where += " AND workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE " + _instance_view_clause(view, params) + ")"
+        scoped = "workflow_instance IN (SELECT name FROM `tabASOUD Workflow Instance` WHERE " + _instance_view_clause(view, params) + ")"
+        if view in {"active", "mine", "overdue", "drafts", "done"}:
+            # The base office and native permission checks remain authoritative.
+            orphan_status = "status IN ('Completed','Rejected')" if view == "done" else "status='Open'"
+            scoped = "(" + scoped + " OR (COALESCE(workflow_instance,'')='' AND " + orphan_status + "))"
+        where += " AND " + scoped
     if view == "drafts":
         where += " AND status='Open' AND name IN (SELECT workflow_task FROM `tabASOUD Workflow Activity` WHERE action='Draft Saved' AND actor=%(user)s)"
     if view == "done":
@@ -1494,10 +1561,10 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     priority = ("(SELECT " + _request_priority("`tabASOUD Workflow Instance`")
                 + " FROM `tabASOUD Workflow Instance` WHERE name=workflow_instance)")
     order = {
-        "due": f"due_on IS NULL, due_on ASC, {_CARTABLE_TASK_DATE} DESC, workflow_instance ASC, name ASC",
+        "due": f"{_CARTABLE_TASK_DUE} IS NULL, {_CARTABLE_TASK_DUE} ASC, {_CARTABLE_TASK_DATE} DESC, workflow_instance ASC, name ASC",
         "oldest": f"{_CARTABLE_TASK_DATE} ASC, workflow_instance ASC, name ASC",
         "newest": f"{_CARTABLE_TASK_DATE} DESC, workflow_instance ASC, name ASC",
-        "priority": f"COALESCE({priority}, 2) DESC, due_on IS NULL, due_on ASC, {_CARTABLE_TASK_DATE} DESC, workflow_instance ASC, name ASC",
+        "priority": f"COALESCE({priority}, 2) DESC, {_CARTABLE_TASK_DUE} IS NULL, {_CARTABLE_TASK_DUE} ASC, {_CARTABLE_TASK_DATE} DESC, workflow_instance ASC, name ASC",
     }.get(sort_order, f"{_CARTABLE_TASK_DATE} DESC, workflow_instance ASC, name ASC")
     start = max(0, int(start))
     select = (
@@ -1508,17 +1575,25 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
         f"ELT(COALESCE({priority}, 2), 'Low', 'Normal', 'High', 'Urgent') AS priority, "
         "due_on, reminder_sent_on, escalated_on, draft_json LIKE '{\"followup\":%%' AS is_followup "
         "FROM `tabASOUD Workflow Task` WHERE " + where)
-    candidates = frappe.db.sql(
-        "SELECT name, workflow_instance, workflow_stage, status FROM `tabASOUD Workflow Task` WHERE "
-        + where + " ORDER BY " + order, params, as_dict=True)
-    visible = (open_tasks.actionable_rows(candidates, user) if status == "Open" or view in {"mine", "overdue", "drafts"}
-               else open_tasks.visible_rows(candidates, user))
-    visible = _cartable_module_rows(visible, filters)
-    total = len(visible)
-    start = _cartable_start(visible, start, cursor)
-    page, cursor = lookahead_page(start, visible[start:start + TASK_PAGE + 1], TASK_PAGE)
-    if _is_paged(keyset) and cursor:
-        cursor = "after:" + page[-1].name
+    candidate_select = ("SELECT name, workflow_instance, workflow_stage, status FROM `tabASOUD Workflow Task` WHERE " + where)
+    def authorize(candidates):
+        visible = (open_tasks.actionable_rows(candidates, user) if status == "Open" or view in {"mine", "overdue", "drafts"}
+                   else open_tasks.visible_rows(candidates, user))
+        return _cartable_module_rows(visible, filters)
+
+    first_page = cursor is None and start == 0
+    bounded = (_is_paged(paged) and _is_paged(keyset) and _is_paged(windowed)
+               and (cursor is not None or (first_page and document_type)))
+    if bounded:
+        page, cursor = _cartable_window(candidate_select, order, params, cursor, TASK_PAGE, authorize)
+        total = None
+    else:
+        visible = authorize(frappe.db.sql(candidate_select + " ORDER BY " + order, params, as_dict=True))
+        total = len(visible)
+        start = _cartable_start(visible, start, cursor)
+        page, cursor = lookahead_page(start, visible[start:start + TASK_PAGE + 1], TASK_PAGE)
+        if _is_paged(keyset) and cursor:
+            cursor = "after:" + page[-1].name
     items = frappe.db.sql(select + " AND name IN %(page)s ORDER BY " + order,
         {**params, "page": tuple(row.name for row in page)}, as_dict=True) if page else []
     open_rows = [row for row in page if row.get("status") == "Open"]
@@ -1529,9 +1604,9 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
     _mark_followups(items)
     if _is_paged(paged):
         data = dict(items=items, next_cursor=cursor, total=total)
-        if start == 0 and not document_type:
+        if first_page and not document_type:
             data["document_catalog"] = _document_catalog(list({row.workflow_instance for row in visible if row.workflow_instance}))
-        if start == 0 and _is_paged(cartable_counts):
+        if first_page and _is_paged(cartable_counts):
             data['cartable_counts'] = open_tasks.cartable_counts(user, company=office, query=query, document_type=document_type, filters=filters)
         return success(data, meta={"total": total})
     return success(items, meta={"total": len(items)})
@@ -1539,7 +1614,7 @@ def list_my_workflow_tasks(status: str = "Open", start=0, paged=False, company=N
 
 @frappe.whitelist()
 def list_my_workflow_instances(status: str | None = None, start=0, paged=False, company=None,
-                               all_offices=False, query="", document_type=None, sort_order="newest", view=None, filters=None, keyset=False, cursor=None) -> dict:
+                               all_offices=False, query="", document_type=None, sort_order="newest", view=None, filters=None, keyset=False, cursor=None, windowed=False) -> dict:
     """Workflow instances started by the current user, with the same paging contract as
     `list_my_workflow_tasks`: access is filtered in SQL, `next_cursor` is null on the last
     visible page and `meta.total` counts all visible rows in paged mode.
@@ -1567,29 +1642,37 @@ def list_my_workflow_instances(status: str | None = None, start=0, paged=False, 
     where += " AND " + open_tasks.instance_office_clause(frappe.session.user, params, office)
     where = _cartable_instance_where(where, params, query, document_type, filters)
     start = max(0, int(start))
-    deadline = ("(SELECT MIN(t.due_on) FROM `tabASOUD Workflow Task` t "
-                "WHERE t.workflow_instance=`tabASOUD Workflow Instance`.name AND t.status='Open')")
+    deadline = _CARTABLE_INSTANCE_DUE
     priority = _request_priority("`tabASOUD Workflow Instance`")
     order = {"due": f"{deadline} IS NULL, {deadline} ASC, started_on DESC, name ASC",
              "oldest": "started_on ASC, name ASC",
              "priority": f"{priority} DESC, {deadline} IS NULL, {deadline} ASC, started_on DESC, name ASC",
              }.get(sort_order, "started_on DESC, name ASC")
-    candidates = frappe.db.sql(
-        "SELECT name, name AS workflow_instance FROM `tabASOUD Workflow Instance` WHERE " + where +
-        " ORDER BY " + order, params, as_dict=True)
-    visible = _cartable_module_rows(open_tasks.visible_rows(candidates, frappe.session.user), filters)
-    start = _cartable_start(visible, start, cursor)
-    names = [row.name for row in visible]
-    total = len(names)
-    names, cursor = lookahead_page(start, names[start:start + INSTANCE_PAGE + 1], INSTANCE_PAGE)
-    if _is_paged(keyset) and cursor:
-        cursor = "after:" + names[-1]
+    candidate_select = "SELECT name, name AS workflow_instance FROM `tabASOUD Workflow Instance` WHERE " + where
+    def authorize(candidates):
+        return _cartable_module_rows(open_tasks.visible_rows(candidates, frappe.session.user), filters)
+
+    first_page = cursor is None and start == 0
+    bounded = (_is_paged(paged) and _is_paged(keyset) and _is_paged(windowed)
+               and (cursor is not None or (first_page and document_type)))
+    if bounded:
+        page, cursor = _cartable_window(candidate_select, order, params, cursor, INSTANCE_PAGE, authorize)
+        names = [row.name for row in page]
+        total = None
+    else:
+        visible = authorize(frappe.db.sql(candidate_select + " ORDER BY " + order, params, as_dict=True))
+        start = _cartable_start(visible, start, cursor)
+        names = [row.name for row in visible]
+        total = len(names)
+        names, cursor = lookahead_page(start, names[start:start + INSTANCE_PAGE + 1], INSTANCE_PAGE)
+        if _is_paged(keyset) and cursor:
+            cursor = "after:" + names[-1]
     rows = _instance_summaries(names)
     if _is_paged(paged):
         data = dict(items=rows, next_cursor=cursor, total=total)
-        if start == 0 and not document_type:
+        if first_page and not document_type:
             data["document_catalog"] = _document_catalog([row.name for row in visible])
-        if start == 0 and cartable:
+        if first_page and cartable:
             data["cartable_counts"] = open_tasks.cartable_counts(
                 frappe.session.user, company=office, query=query, document_type=document_type, filters=filters)
         return success(data, meta={"total": total})

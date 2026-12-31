@@ -78,6 +78,13 @@ def save(definition, settings):
     start = frappe.get_doc('ASOUD Workflow Stage', names[0])
     start.check_permission('write')
     old_config = json.loads(start.config_json or '{}')
+    if 'source_route' not in values:
+        old_form = (old_config.get('submission_source') or {}).get('form')
+        new_form = (values['submission_source'] or {}).get('form')
+        if new_form and old_form == new_form and 'source_route' in old_config:
+            values['source_route'] = old_config['source_route']
+        elif not new_form:
+            values['source_route'] = 'Available'
     new_mode = values.get('source_route', 'Default' if values['submission_source'] else 'Available')
     structural_changed = True  # Legacy (pre-v1) starts are always treated as structural.
     if old_config.get('start_settings_version') == 1:
@@ -138,6 +145,8 @@ def save(definition, settings):
                 doc.config_json = json.dumps(config, ensure_ascii=False)
                 doc.save()
         config = {**json.loads(start.config_json or '{}'), **values}
+        if 'source_route' not in values:
+            config.pop('source_route', None)
         from asoud_erp.services.workflow_submission_source import bind
 
         bind(definition, start.name, config)

@@ -93,6 +93,31 @@ def _valid_snapshot(data) -> bool:
     return True
 
 
+def snapshot_source(snapshot):
+    """Return the captured form/revision, never the current definition's binding."""
+    from asoud_erp.services.workflow_submission_policy import normalize
+
+    try:
+        sources = []
+        for row in snapshot['stages']:
+            config = json.loads(row.get('config_json') or '{}')
+            if config.get('submission_source'):
+                sources.append(normalize(config['submission_source']))
+        if sources and any(source != sources[0] for source in sources):
+            raise ValueError("Inconsistent source binding")
+        return sources[0] if sources else {}
+    except (ValueError, TypeError):
+        frappe.throw("اتصال فرم در نسخهٔ ذخیره‌شده گردش کار معتبر نیست.")
+
+
+def source_revision_for(definition, instance=None):
+    if instance is not None and instance.workflow_definition == definition:
+        snapshot = load(instance)
+        if snapshot is not None:
+            return snapshot_source(snapshot).get('revision')
+    return frappe.db.get_value('ASOUD Workflow Definition', definition, 'source_revision')
+
+
 def stage_for(instance, name):
     """A stage as a ``frappe._dict`` from the snapshot when present, else the live row.
 

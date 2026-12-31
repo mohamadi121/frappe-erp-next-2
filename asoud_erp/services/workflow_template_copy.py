@@ -16,11 +16,25 @@ def appearance(title, description, icon, color):
 
 
 def rebind(value, identities):
+    """Rewrite typed stage references, not business strings or form schemas."""
     if isinstance(value, dict):
-        return {key: rebind(item, identities) for key, item in value.items()}
+        result = {}
+        for key, item in value.items():
+            if key in {"mapping", "inputs"} and isinstance(item, dict):
+                # Field names are arbitrary keys in these containers.
+                result[key] = {field: rebind(entry, identities) for field, entry in item.items()}
+            elif key in {"value", "literal", "default", "options", "form_fields", "form_layout", "result_schema"}:
+                result[key] = item
+            elif isinstance(item, str) and (key in {
+                    "source_stage", "target_stage", "from_stage", "to_stage", "workflow_stage"}
+                    or (key == "stage" and value.get("source") == "stage")):
+                result[key] = identities.get(item, item)
+            else:
+                result[key] = rebind(item, identities)
+        return result
     if isinstance(value, list):
         return [rebind(item, identities) for item in value]
-    return identities.get(value, value) if isinstance(value, str) else value
+    return value
 
 
 def graph_plan(stages, transitions, identities):

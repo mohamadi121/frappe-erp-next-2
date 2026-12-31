@@ -11,3 +11,12 @@ The existing form_excel endpoints accept optional mode workflow. Download and ex
 Preview reports the sheet, row, and column for invalid workflow configuration. It checks office-scoped bindings and role references and uses the existing automatic action validator with the proposed graph. Commit applies the existing workflow checks again, saves drafts and receipts atomically, and reports a relevant cell for stage and route write failures. An edit to a published workflow creates a sibling draft. Import does not publish or start instances.
 
 Workflow workbooks require the existing asoud_form_excel_origin_key configuration and an authorized active office. The signing context is distinct from form workbooks. A committed file is recognized by its digest within the office and import history is visible to the importer.
+
+A version draft carries the original form identity and revision before its
+stages are copied. A historical binding may be retained in an inactive draft,
+but a stale form revision must be updated before publication. Form metadata
+used during a snapshotted execution is taken from its captured stage binding.
+Excel stage references are remapped only in graph reference fields, not literal
+values. Exported legacy Limited Edit settings remain valid on the same stage;
+an explicit Edit/Read Only cell replaces them. New stages cannot introduce
+Limited Edit, and existing v2 conditions cannot be downgraded by import.

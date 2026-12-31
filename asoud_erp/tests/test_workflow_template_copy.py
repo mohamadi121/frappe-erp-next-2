@@ -53,3 +53,18 @@ def test_appearance_validates_without_touching_design():
                  ("عنوان", "", "invalid", "#315CF5"), ("عنوان", "", "hub", "invalid")):
         with pytest.raises(ValueError):
             appearance(*args)
+
+
+def test_rebind_stage_references_does_not_replace_literal_values():
+    from asoud_erp.services.workflow_template_copy import rebind
+
+    config = {"conditions": [{"source_kind": "Stage", "source_stage": "s1",
+        "source_field": "s1", "value": "s1"}],
+        "operation": {"target": {"source": "stage", "stage": "s1"},
+                      "mapping": [{"source": "literal", "value": {"target_stage": "s1"}}]},
+        "form_fields": [{"key": "s1", "default": "s1"}]}
+    copied = rebind(config, {"s1": "new-1"})
+    assert copied["conditions"][0] == {**config["conditions"][0], "source_stage": "new-1"}
+    assert copied["operation"]["target"]["stage"] == "new-1"
+    assert copied["operation"]["mapping"] == config["operation"]["mapping"]
+    assert copied["form_fields"] == config["form_fields"]

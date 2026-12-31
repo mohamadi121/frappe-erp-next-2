@@ -231,3 +231,28 @@ class TestWorkflowStartSettings(APITestCase):
 
         with self.assertRaises(frappe.ValidationError):
             workflow_runtime.start_workflow_instance(definition, 'نامعتبر', reason='علت', request_id='bad id!')
+
+    def test_available_binding_survives_unrelated_task_save_and_version_copy(self):
+        from asoud_erp.api.v1 import workflow_versions
+
+        saved = save_legacy_form(self.company, {'kind': 'Request', 'title': 'فرم مسیر اختیاری', 'sections': [
+            {'id': 'main', 'title': 'اطلاعات', 'fields': [{'key': 'note', 'label': 'توضیح', 'type': 'Text'}]}]},
+            client_id=uuid4().hex)['data']
+        forms.transition(saved['name'], 'publish', saved['draft_version'])
+        form = forms.get_form(saved['name'])['data']
+        source = {'form': form['name'], 'revision': form['revision']}
+        default, _ = make_definition(self.company, approvals=0, fields=[])
+        available, stages = make_definition(self.company, approvals=0, fields=[])
+        for definition, route in ((default, 'Default'), (available, 'Available')):
+            frappe.db.set_value('ASOUD Workflow Definition', definition, 'status', 'Inactive')
+            configure(definition, {'trigger_type': 'Document Event', 'submission_source': source, 'source_route': route})
+        task = next(stage for stage in stages.values() if stage.stage_type == 'User Task')
+        workflow.save_stage_settings(available, task.name, json.loads(task.config_json))
+        stored = json.loads(frappe.db.get_value('ASOUD Workflow Stage', task.name, 'config_json'))
+        self.assertNotIn('source_route', stored)
+        draft = workflow_versions.create_draft(available, str(frappe.db.get_value(
+            'ASOUD Workflow Definition', available, 'modified')), uuid4().hex)['data']
+        copied = frappe.get_doc('ASOUD Workflow Definition', draft['name'])
+        self.assertEqual((copied.source_form, copied.source_revision), (source['form'], source['revision']))
+        start = frappe.get_doc('ASOUD Workflow Stage', {'workflow_definition': copied.name, 'stage_type': 'Start'})
+        self.assertEqual(json.loads(start.config_json)['source_route'], 'Available')
