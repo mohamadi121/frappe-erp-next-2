@@ -2352,3 +2352,11 @@ _Questions this graph is uniquely positioned to answer:_
   _High betweenness centrality (0.031) - this node is a cross-community bridge._
 - **Should `communication_access.py` be split into smaller, more focused modules?**
   _Cohesion score 0.06604324956165984 - nodes in this community are weakly interconnected._
+## Notification completion: targeted update
+
+Updated AST only for the notification-task source changes; unrelated semantic architecture is preserved.
+Changed source files: 19. Current graph: 13119 nodes, 39548 edges.
+
+- Shared native notification reads, recipient/office checks and typed targets.
+- Native Note audience/lifecycle and current-session detail handling.
+- Existing native transport, receipts and after-commit behavior retained.

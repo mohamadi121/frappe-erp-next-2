@@ -79,3 +79,11 @@ A literal is a fully qualified name in mobile source. A name match only finds th
 | workflow_wait | 2 | 0 | 2 | Workflow design, native definition and linked stages |
 
 Regenerate with `python3 scripts/audit_access_surface.py --mobile ../flutter-asoud-erp/lib`. Review changes in both repositories together. Exercise granted, revoked, cross-office and protected-account cases in a test site before release.
+# Notification self-service additions
+
+`workflow_runtime.get_notification_preferences` and
+`workflow_runtime.save_notification_preferences` are authenticated personal technical
+exceptions: only the enabled session user's native Notification Settings record is
+addressed. They grant no office or other-account access. Existing Note catalog
+create/write/share grants govern announcement management and publication; editor
+capabilities are derived from those same checks. See [notifications](notifications.md).

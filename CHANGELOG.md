@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Notifications: separate source-office creation/transport from selected-office reads,
+  resolve managed recipients through effective native roles, record workflow reminder
+  success only after insertion, and retain exact task/request destinations. Bound
+  calendar retry attempts and preserve failed/ineligible outcomes without false success.
+  Add native Note editor capabilities, scheduled idempotent delivery and synchronized
+  read state. Reuse native Notification Settings for optional channels; keep mandatory
+  tasks and history. Reduce old-read scans and reuse per-request target decisions.
+  Deployment: run the normal site migration for announcement_delivery and the three
+  Calendar Scope bookkeeping fields before updating the frontend. No CI/core changes.
+  Static review only; regression sources added but not executed locally.
+
 - Access: unify designated administrator identity, explicit primary ownership and
   protected native grant reconciliation. Show account-specific effective grants,
   real site actions and per-office forms; audit sensitive oversight and retain

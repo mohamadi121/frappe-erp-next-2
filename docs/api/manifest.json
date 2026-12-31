@@ -1,7 +1,7 @@
 {
   "api_version": "v1",
   "generated_by": "scripts/gen_api_manifest.py",
-  "method_count": 543,
+  "method_count": 545,
   "methods": {
     "asoud_erp.api.v1.access_profiles.change_account_state": {
       "description": null,
@@ -5922,6 +5922,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.hr.list_notifications",
       "parameters": {
+        "company": {
+          "default": null,
+          "name": "company",
+          "required": false,
+          "type": "str | None"
+        },
         "limit_page_length": {
           "default": 30,
           "name": "limit_page_length",
@@ -10801,6 +10807,12 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.personnel_file.get_announcement",
       "parameters": {
+        "management": {
+          "default": 0,
+          "name": "management",
+          "required": false,
+          "type": "int"
+        },
         "name": {
           "default": null,
           "name": "name",
@@ -10982,6 +10994,12 @@
           "name": "company",
           "required": false,
           "type": "str | None"
+        },
+        "notification_company": {
+          "default": null,
+          "name": "notification_company",
+          "required": false,
+          "type": "str | None"
         }
       },
       "pilot": false
@@ -11135,6 +11153,24 @@
           "name": "company",
           "required": false,
           "type": "str | None"
+        },
+        "management": {
+          "default": 0,
+          "name": "management",
+          "required": false,
+          "type": "int"
+        },
+        "option_start": {
+          "default": 0,
+          "name": "option_start",
+          "required": false,
+          "type": "int"
+        },
+        "search": {
+          "default": "",
+          "name": "search",
+          "required": false,
+          "type": "str"
         },
         "start": {
           "default": 0,
@@ -18611,6 +18647,18 @@
       },
       "pilot": false
     },
+    "asoud_erp.api.v1.workflow_runtime.get_notification_preferences": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "GET",
+        "POST"
+      ],
+      "kind": "read",
+      "name": "asoud_erp.api.v1.workflow_runtime.get_notification_preferences",
+      "parameters": {},
+      "pilot": false
+    },
     "asoud_erp.api.v1.workflow_runtime.get_task_recovery": {
       "description": null,
       "effectful": false,
@@ -19051,6 +19099,24 @@
           "name": "task",
           "required": true,
           "type": "str"
+        }
+      },
+      "pilot": false
+    },
+    "asoud_erp.api.v1.workflow_runtime.save_notification_preferences": {
+      "description": null,
+      "effectful": false,
+      "http": [
+        "POST"
+      ],
+      "kind": "write",
+      "name": "asoud_erp.api.v1.workflow_runtime.save_notification_preferences",
+      "parameters": {
+        "payload": {
+          "default": null,
+          "name": "payload",
+          "required": true,
+          "type": null
         }
       },
       "pilot": false
