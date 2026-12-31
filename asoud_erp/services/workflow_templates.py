@@ -84,8 +84,13 @@ def create_from_template(company, source, source_modified, workflow_title,
         "allow_user_submission": original.allow_user_submission if version_root else 0,
         "short_title": original.short_title if version_root else None,
         "version_root": version_root,
+        "source_form": original.source_form if version_root else None,
+        "source_revision": original.source_revision if version_root else None,
     })
+    # Stage validation needs the source revision before copying employee/condition
+    # settings. A new draft may retain a historical binding, never activate it.
     doc.flags.workflow_version_service = bool(version_root)
+    doc.flags.submission_source_service = bool(version_root)
     doc.insert()
     source_stages = {identities[row.name]: row for row in stages}
     for row in copied_stages:

@@ -20,6 +20,14 @@ class TestWorkflowVersions(APITestCase):
         save_start(original, {"trigger_type": "Manual", "initiator_roles": ["System Manager"]})
         workflow.connect_workflow_stages(original, start, end.name, "ادامه")
         workflow.set_workflow_status(original, "Active")
+        self.assertEqual(frappe.db.get_value("ASOUD Workflow Definition", original, "published_version"), 1)
+        workflow.set_workflow_status(original, "Inactive")
+        from asoud_erp.services.workflow_condition_binding import assert_editable
+
+        with self.assertRaises(frappe.ValidationError):
+            assert_editable(original)
+        self.assertEqual(frappe.db.get_value("ASOUD Workflow Definition", original, "published_version"), 1)
+        workflow.set_workflow_status(original, "Active")
         original_stage_names = frappe.get_all("ASOUD Workflow Stage", filters={"workflow_definition": original},
                                              pluck="name", order_by="name")
         args = (original, str(frappe.db.get_value("ASOUD Workflow Definition", original, "modified")), uuid4().hex)

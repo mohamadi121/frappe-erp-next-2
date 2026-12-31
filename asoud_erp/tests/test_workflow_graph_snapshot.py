@@ -259,3 +259,17 @@ def test_corrupt_snapshot_logs_instance_without_snapshot_content(snap, monkeypat
         module.load(_instance(site, "{private-form-values"))
     assert entries == [{"title": "Invalid workflow graph snapshot",
         "message": "Workflow instance: wfi-1; stored graph requires review."}]
+
+
+def test_source_revision_is_pinned_even_after_live_rebinding(snap):
+    module, site, _ = snap
+    _graph(site)
+    site.add("ASOUD Workflow Definition", "def-1", source_revision="rev-new")
+    start = site.table("ASOUD Workflow Stage")["s-start"]
+    start["config_json"] = json.dumps({"submission_source": {"form": "form-1", "revision": "rev-old"}})
+    instance = _instance(site, module.capture("def-1"))
+    start["config_json"] = json.dumps({"submission_source": {"form": "form-1", "revision": "rev-new"}})
+    assert module.source_revision_for("def-1", instance) == "rev-old"
+    start["config_json"] = "{}"
+    unbound = _instance(site, module.capture("def-1"))
+    assert module.source_revision_for("def-1", unbound) is None

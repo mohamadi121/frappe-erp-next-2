@@ -81,11 +81,26 @@ def identity(company):
         frappe.set_user(previous)
 
 
+def _workflow_metadata(definition, instance=None, planned=None):
+    if planned is not None:
+        return planned["workflow"]
+    doc = frappe.get_doc("ASOUD Workflow Definition", definition)
+    if instance is not None and instance.workflow_definition == definition:
+        from asoud_erp.services.workflow_graph_snapshot import load, snapshot_source
+
+        snapshot = load(instance)
+        if snapshot is not None:
+            source = snapshot_source(snapshot)
+            return frappe._dict({**doc.as_dict(), 'source_form': source.get('form'),
+                                 'source_revision': source.get('revision')})
+    return doc
+
+
 def request_fields(name, company, *, writable=False, instance=None):
     from asoud_erp.api.v1.workflow_request import _fields_by_name
     from asoud_erp.services.form_schema import fields
 
-    doc = frappe.get_doc("ASOUD Workflow Definition", name)
+    doc = _workflow_metadata(name, instance)
     if doc.target_doctype != "ASOUD Workflow Request" or doc.company != company:
         raise ValueError("Invalid request type for this company")
     if doc.get('source_revision'):
@@ -198,7 +213,7 @@ def _output_type(row, workflow, visited=None, *, instance=None, planned=None):
 def schemas(definition, stage, *, instance=None, planned=None):
     from asoud_erp.services.workflow_graph_snapshot import require_stage
 
-    workflow = planned["workflow"] if planned is not None else frappe.get_doc("ASOUD Workflow Definition", definition)
+    workflow = _workflow_metadata(definition, instance, planned)
 
     def request_schema(name, *, writable=False):
         if planned is not None and name == workflow.name:
@@ -332,7 +347,7 @@ def validate_mapping(mapping, fields, sources, *, require_all=True):
 
 def validate_config(definition, stage, raw, *, instance=None, planned=None):
     config = normalize_action(raw)
-    workflow = planned["workflow"] if planned is not None else frappe.get_doc("ASOUD Workflow Definition", definition)
+    workflow = _workflow_metadata(definition, instance, planned)
     sources = schemas(definition, stage, instance=instance, planned=planned)
     op, kind = config["operation"], config["action_type"]
     if kind == "Create Document":

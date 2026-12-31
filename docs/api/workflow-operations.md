@@ -146,3 +146,21 @@ Typed notification targets may additionally include `route_type`, `route_name`,
 `kind`, `calendar_id` and `date`. These select the existing workflow/form, directive
 and calendar detail pages; original `document_type` and IDs remain compatible.
 Announcement update/read-state writes are online-only in the existing registry.
+
+### Bounded cartable continuation
+
+New clients may opt into `windowed=1` with `paged=1,keyset=1`. The unfiltered
+first page still returns the exact authorized total and document catalog.
+Continuation pages (and first pages for a selected document type) authorize
+candidate chunks until a full visible page plus lookahead is available. The
+anchor is reauthorized at every continuation. These pages return `total: null`
+rather than rescan all candidates for an exact total; the app retains a prior
+total when available. Global metric counts remain exact when requested on the
+first page. Without the option, existing total and cursor behavior is unchanged.
+The database still ranks/sorts the filtered candidate set; no constant-time
+performance guarantee is implied.
+
+`cartable_due_on` is the minimum open deadline for the initiator's instance or
+the caller's own open tasks on an instance started by someone else; null means
+no visible deadline. The card sort and due-range filter use the same minimum.
+Older instance summaries without this key retain the app's local task fallback.

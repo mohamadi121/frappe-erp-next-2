@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Workflow: persist initial publication and preserve historical versions, align explicit form routing preflight and locked writes, extend the existing Excel workbook with optional simple columns and planned-graph validation, share cartable search/filters with distinct card counts. Apply the publication backfill with site migrate; deploy the paired Flutter change. No tests or CI run.
+
 - Directives: separate office reading from actions, align draft/file grants, validate task recipients and recover deferred manager tasks, acknowledge private recovery receipts, preserve cancelled history, and bound recovery pages. No migration; deploy API before frontend. Static review only; tests not executed.
 
 - Directives: add database-bounded authorized list/counts, actor/office receipt lookup, opt-in action grants using existing assignments, reasoned cancellation/deadline extension and system-admin manager recovery. Preserve original issuer and completed reports; migrate the custom communication DocType for Cancelled status. No ERPNext core or CI changes; local tests not run.

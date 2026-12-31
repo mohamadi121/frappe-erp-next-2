@@ -12,13 +12,13 @@ from asoud_erp.api.v1.responses import success
 from asoud_erp.services import form_excel_origin as origin
 from asoud_erp.services import workflow_excel_workbook as codec
 from asoud_erp.services.form_excel_workbook import MAX_BYTES, WorkbookError
-from asoud_erp.services.workflow_contract import activation_requirements, is_system_workflow
+from asoud_erp.services.workflow_contract import is_system_workflow
 from asoud_erp.services.workflow_template_copy import rebind
 
 DEFINITION = "ASOUD Workflow Definition"
 STAGE = "ASOUD Workflow Stage"
 EDGE = "ASOUD Workflow Transition"
-START_FIELDS = {"trigger_type", "initiator_roles", "submission_source", "allow_manager_restart", "source_route"}
+START_FIELDS = {"trigger_type", "initiator_roles", "submission_source", "allow_manager_restart", "require_manual_reason", "source_route"}
 
 
 def _scope(company, *, lock=False):
@@ -190,13 +190,19 @@ def _at_cell(row, column, operation):
         codec.failure(row, column, str(error) or "تنظیمات یا مرجع این سلول معتبر نیست.")
 
 
-def _planned_checks(company, target, source, start, stages, edges, stage_cells):
+def _planned_checks(company, target, source, start, stages, edges, stage_cells, start_cell):
     from asoud_erp.api.v1 import forms
     from asoud_erp.api.v1.workflow import _validate_supplementary_binding
     from asoud_erp.services import automatic_action_metadata as automatic
     from asoud_erp.services.form_schema import fields
     from asoud_erp.services.workflow_stage_policy import ROLE_BASED_TYPES
     from asoud_erp.services.workflow_user_action import validate_design
+    from asoud_erp.services.workflow_condition_binding import catalog, validate_bindings
+    from asoud_erp.services.workflow_wait import validate_design as validate_wait
+    from asoud_erp.services.user_task_output import validate_target
+    from asoud_erp.services.form_execution.stage_validation import validate_for_workflow
+    from asoud_erp.services.workflow_submission_source import entry_condition
+    from asoud_erp.services.workflow_user_action_policy import condition_fields as action_fields
 
     binding = start.get("submission_source") or {}
     name = source["form"] if source else "__workflow_workbook__"
@@ -204,8 +210,8 @@ def _planned_checks(company, target, source, start, stages, edges, stage_cells):
                             source_form=binding.get("form"), source_revision=binding.get("revision"))
     request_fields = []
     if binding:
-        form = _form(company, binding["form"])
-        revision = forms.revision(form, binding["revision"])
+        form = _at_cell(start_cell, "settings", lambda: _form(company, binding["form"]))
+        revision = _at_cell(start_cell, "settings", lambda: forms.revision(form, binding["revision"]))
         request_fields = fields(json.loads(revision.schema_json))
     else:
         start_id = next((row["name"] for row in stages if row["stage_type"] == "Start"), None)
@@ -243,10 +249,18 @@ def _planned_checks(company, target, source, start, stages, edges, stage_cells):
                 form = _form(company, reference["form"])
                 if reference.get("revision"):
                     forms.revision(form, reference["revision"])
-        if kind == "Approval" and "supplementary_form" in config:
-            if _validate_supplementary_binding(name, config, company=company) and (
-                    config.get("form_fields") or config.get("form_layout")):
+        if "supplementary_form" in config:
+            if kind != "Approval":
+                raise ValueError("فرم تکمیلی فقط برای مرحلهٔ تأیید قابل تنظیم است.")
+            supplementary = _validate_supplementary_binding(name, config, company=company)
+            if supplementary and (config.get("form_fields") or config.get("form_layout")):
                 raise ValueError("فرم تکمیلی همراه فیلدهای درون‌خطی مرحله پشتیبانی نمی‌شود.")
+        if kind == "User Task":
+            if config.get("submission_source"):
+                raise ValueError("اتصال فرم فقط از تنظیمات شروع گردش‌کار انجام می‌شود.")
+            validate_target(name, config, company=company)
+        if source and config.get("form_fields"):
+            validate_for_workflow(name, config["form_fields"])
         if kind == "User Task" and config.get("action_contract_version") == 1:
             source_fields = {field["key"] for field in request_fields if binding
                 and field.get("type") == "Link" and field.get("source") == "Employee" and not field.get("sensitive")}
@@ -261,23 +275,56 @@ def _planned_checks(company, target, source, start, stages, edges, stage_cells):
             automatic.validate_permissions(name, stage.name, normalized, planned=planned)
         elif kind == "System Action":
             automatic.service_user(company)
+            if config.get("action_type") == "Create Document":
+                template = frappe.db.get_value("ASOUD Document Template", config["document_template"],
+                                               ["company", "status"], as_dict=True)
+                if not template or template.company != company or template.status != "Active":
+                    raise ValueError("قالب سند انتخاب‌شده برای این دفتر فعال نیست.")
+        elif kind == "Condition":
+            if config.get("condition_version") == 2:
+                validate_bindings(config, catalog(name, stage.name, planned=planned), check_reference_permissions=True)
+            elif config["source_kind"] == "Document":
+                field = frappe.get_meta(target).get_field(config["source_field"])
+                if not field or field.hidden or field.fieldtype not in {
+                        "Data", "Select", "Link", "Int", "Float", "Currency", "Check", "Date", "Datetime"}:
+                    raise ValueError("فیلد شرط انتخاب‌شده مجاز نیست.")
+            else:
+                prior_configs = [json.loads(row.config_json or "{}") for row in staged.values()
+                                 if row.stage_type == "User Task" and row.sequence_no < stage.sequence_no]
+                keys = {field.get("key") for row in prior_configs for field in row.get("form_fields", [])}
+                keys.update(field["fieldname"] for row in prior_configs for field in action_fields(row))
+                if binding:
+                    keys.update(row["key"] for row in request_fields if not row.get("sensitive"))
+                if config["source_field"] not in keys:
+                    raise ValueError("فیلد فرم انتخاب‌شده در این گردش‌کار وجود ندارد.")
+        elif kind == "Wait":
+            validate_wait(name, stage.name, config, planned=planned)
 
     configs = {stage.name: _at_cell(stage_cells[stage.name],
         "settings" if stage_cells[stage.name]["_sheet"] == "StageSettings" else "type",
         lambda: validate_stage(stage)) for stage in staged.values() if stage.stage_type != "Start"}
     for stage in staged.values():
-        if stage.stage_type == "System Action":
+        if stage.stage_type in {"System Action", "Condition", "Wait"}:
             row = stage_cells[stage.name]
             _at_cell(row, "settings" if row["_sheet"] == "StageSettings" else "type",
-                     lambda: validate_action(stage, configs[stage.name]))
+                      lambda: validate_action(stage, configs[stage.name]))
+    if start.get("source_route") == "Conditional":
+        starts = [stage for stage in staged.values() if stage.stage_type == "Start"]
+        outgoing = [frappe._dict(edge) for edge in edges if len(starts) == 1 and edge["from_stage"] == starts[0].name]
+        def check_entry():
+            gate = staged.get(outgoing[0].to_stage) if len(outgoing) == 1 else None
+            available = catalog(name, gate.name, planned=planned) if gate and gate.stage_type == "Condition" else []
+            entry_condition(name, stages=list(staged.values()), edges=outgoing, available=available)
+        _at_cell(start_cell, "settings", check_entry)
 
 
 def _validate(company, sheets, sources, *, check_version=True):
     from asoud_erp.api.v1.workflow import MODULE_DOCTYPES
     from asoud_erp.services.modules import normalize_module_key
-    from asoud_erp.services.workflow_check import referenced_forms
+    from asoud_erp.services.workflow_check import referenced_forms, validate_workflow
+    from asoud_erp.services.secretariat_workflow_guard import KEY, BLOCKED
     from asoud_erp.services.workflow_routes import action_code
-    from asoud_erp.services.workflow_stage_policy import normalize_stage_config
+    from asoud_erp.services.workflow_stage_policy import normalize_stage_config, resolve_document_access
     from asoud_erp.services.workflow_start_policy import normalize_settings
     from asoud_erp.services.workflow_start_settings import validate_selection
 
@@ -291,6 +338,7 @@ def _validate(company, sheets, sources, *, check_version=True):
             if ref not in work:
                 codec.failure(rows[0], "workflow_ref", "شناسهٔ گردش‌کار شناخته نشده است.")
     definitions = []
+    defaults = set()
     for ref, (row,) in work.items():
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,59}", ref) or (sources and ref not in sources):
             codec.failure(row, "workflow_ref", "شناسهٔ گردش‌کار با فایل صادرشده سازگار نیست.")
@@ -304,9 +352,18 @@ def _validate(company, sheets, sources, *, check_version=True):
                 or not frappe.db.exists("DocType", target)):
             codec.failure(row, "target", "عنوان یا مرجع گردش‌کار معتبر نیست.")
         source = sources.get(ref)
+        new_version = False
+        stored_stages = {}
         if source:
-            doc = _editable_source(company, source["form"])
-            if (check_version and _graph(doc)[2] != source["version"]) or doc.target_doctype != target or doc.module_key != module:
+            doc = _at_cell(row, "workflow_ref", lambda: _editable_source(company, source["form"]))
+            new_version = bool(doc.published_version or doc.status == "Active")
+            if new_version and frappe.db.exists(DEFINITION, {
+                    "version_root": doc.version_root or doc.name,
+                    "published_version": 0, "status": ["!=", "Archived"]}):
+                codec.failure(row, "workflow_ref", "برای این گردش‌کار پیش‌نویس نسخه وجود دارد؛ از همان پیش‌نویس خروجی بگیرید.")
+            graph = _at_cell(row, "workflow_ref", lambda: _graph(doc))
+            stored_stages = {stage.name: stage for stage in graph[0]}
+            if (check_version and graph[2] != source["version"]) or doc.target_doctype != target or doc.module_key != module:
                 codec.failure(row, "workflow_ref", "نسخهٔ مبدأ یا نوع سند تغییر کرده است؛ دوباره خروجی بگیرید.")
         starts = groups["Start"].get(ref, [])
         if len(starts) != 1:
@@ -315,12 +372,14 @@ def _validate(company, sheets, sources, *, check_version=True):
         try:
             start_config = normalize_settings(start)
             binding = start_config.get("submission_source")
-            # A cloned version is checked against its family during bind/publication.
-            if binding:
-                validate_selection(company, {**start, "source_route": "Available"})
-            else:
-                validate_selection(company, start)
-        except (ValueError, frappe.ValidationError) as error:
+            validate_selection(company, start, definition=source["form"] if source else None, check_gate=False)
+            if binding and start_config.get("source_route") == "Default":
+                if binding["form"] in defaults:
+                    codec.failure(starts[0], "source_route", "دو گردش‌کار پیش‌فرض برای یک فرم در این فایل تعریف شده است.")
+                defaults.add(binding["form"])
+        except (ValueError, frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError) as error:
+            if isinstance(error, WorkbookError):
+                raise
             codec.failure(starts[0], "settings", str(error))
         stages, edges, route_cells = [], [], []
         configs = _groups(groups["StageSettings"].get(ref, []), "stage_ref", unique=True)
@@ -336,7 +395,26 @@ def _validate(company, sheets, sources, *, check_version=True):
             config = start_config if kind == "Start" else codec.object_value(settings[0], "settings") if settings else {}
             try:
                 if kind != "Start":
-                    config = normalize_stage_config(kind, {"title": label, **config})
+                    if KEY in config:
+                        raise ValueError(BLOCKED)
+                    raw = config
+                    old = stored_stages.get(stage_id)
+                    stored = json.loads(old.config_json or "{}") if old and old.stage_type == kind else {}
+                    if kind == "Condition" and stored.get("condition_version") == 2 and raw.get("condition_version") != 2:
+                        raise ValueError("برای حفظ شروط ترکیبی، تنظیمات شرط نسخهٔ ۲ را حفظ کنید.")
+                    config = normalize_stage_config(kind, {"title": label, **raw})
+                    if kind in {"User Task", "Approval"}:
+                        # Unlike an old mobile client, an Excel cell is the actual
+                        # requested choice; an unchanged legacy value is preserved.
+                        chosen = raw.get("document_access")
+                        config["document_access"] = resolve_document_access(
+                            stored.get("document_access"), chosen, changed=chosen is not None)
+                        if chosen is not None:
+                            config["document_access_changed"] = True
+                    # The normalizer owns general settings; supplementary binding
+                    # is owned by the existing dedicated validator, not discarded.
+                    if "supplementary_form" in raw:
+                        config["supplementary_form"] = raw["supplementary_form"]
                 order = int(stage["order"])
                 x, y = (float(stage[key] or 0) for key in ("x", "y"))
                 if not 0 <= order <= 200 or not -100_000 <= x <= 100_000 or not -100_000 <= y <= 100_000:
@@ -365,12 +443,14 @@ def _validate(company, sheets, sources, *, check_version=True):
                           "condition_json": json.dumps(condition), "sequence_no": i})
             route_cells.append(route)
         stage_cells = {identity: (configs.get(identity) or rows)[0] for identity, rows in stage_rows.items()}
-        _planned_checks(company, target, source, start_config, stages, edges, stage_cells)
-        issues = activation_requirements(stages, edges)
+        issues = [issue for issue in validate_workflow(stages, edges)["issues"] if issue["severity"] == "error"]
         if issues:
-            codec.failure(row, "workflow_ref", " ".join(issues))
+            issue = issues[0]
+            cell = stage_cells.get(issue.get("stage"), row)
+            codec.failure(cell, "stage_ref" if cell["_sheet"] != "Workflows" else "workflow_ref", issue["message"])
+        _planned_checks(company, target, source, start_config, stages, edges, stage_cells, starts[0])
         definitions.append({"title": title, "description": description, "module": module, "target": target,
-                            "source": source, "start": start, "stages": stages, "edges": edges,
+                            "source": source, "new_version": new_version, "start": start, "stages": stages, "edges": edges,
                             "origin_row": row, "start_cell": starts[0], "stage_cells": stage_cells,
                             "route_cells": route_cells})
         for stage in stages:
@@ -400,7 +480,7 @@ def preview(company, content):
         return success({"forms": [], "errors": [details], "confirmation": None})
     return success({"forms": [{"title": item["title"], "schema": {"title": item["title"],
         "kind": "Workflow", "module": item["module"]}, "steps_count": len(item["stages"]),
-        "action": "update" if item["source"] else "create"} for item in definitions], "errors": [],
+        "action": "update" if item["source"] else "create", "new_version": item["new_version"]} for item in definitions], "errors": [],
         "confirmation": _issue(company, "template", [], key=_confirmation_key(fingerprint))})
 
 
@@ -476,19 +556,24 @@ def _replace_graph(company, item, request_key):
     for identity in stored.keys() - set(mapping.values()):
         frappe.delete_doc(STAGE, identity)
     _at_cell(item["start_cell"], "settings", lambda: save_start(name, rebind(item["start"], mapping)))
-    for row in item["stages"]:
+    for row in sorted(item["stages"], key=lambda stage: (
+            stage["stage_type"] in {"Condition", "Wait", "System Action"}, stage["sequence_no"])):
         if row["stage_type"] != "Start":
             config = rebind(json.loads(row["config_json"]), mapping)
             cell = item["stage_cells"][row["name"]]
-            _at_cell(cell, "settings" if cell["_sheet"] == "StageSettings" else "type",
-                     lambda: workflow.save_stage_settings(name, mapping[row["name"]],
-                                                          {"title": row["stage_title"], **config}))
+            def save_settings():
+                result = workflow.save_stage_settings(name, mapping[row["name"]],
+                    {"title": row["stage_title"], **config})
+                notice = (result.get("data") or {}).get("notice")
+                if notice:
+                    raise ValueError(notice)
+            _at_cell(cell, "settings" if cell["_sheet"] == "StageSettings" else "type", save_settings)
     doc.reload()
     doc.workflow_title, doc.process_description = item["title"], item["description"]
     doc.steps_count = len(mapping) - 1
     doc.version_no += 1
     doc.save()
-    require_activation_ready(doc)
+    _at_cell(item["origin_row"], "workflow_ref", lambda: require_activation_ready(doc))
     return {"name": name, "title": item["title"]}
 
 
@@ -518,7 +603,8 @@ def commit(company, content, confirmation):
     try:
         definitions = _validate(company, sheets, sources)
     except WorkbookError as error:
-        frappe.throw(str(error))
+        details = error.details
+        frappe.throw(f"{details['sheet']} · {details['row']} · {details['column']}: {error}")
     form_names = {name for item in definitions for name in referenced_forms(item["stages"])}
     for source in sources.values():
         old_source = frappe.db.get_value(DEFINITION, source["form"], "source_form")
