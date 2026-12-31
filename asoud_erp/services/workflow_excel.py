@@ -194,15 +194,15 @@ def _planned_checks(company, target, source, start, stages, edges, stage_cells, 
     from asoud_erp.api.v1 import forms
     from asoud_erp.api.v1.workflow import _validate_supplementary_binding
     from asoud_erp.services import automatic_action_metadata as automatic
-    from asoud_erp.services.form_schema import fields
-    from asoud_erp.services.workflow_stage_policy import ROLE_BASED_TYPES
-    from asoud_erp.services.workflow_user_action import validate_design
-    from asoud_erp.services.workflow_condition_binding import catalog, validate_bindings
-    from asoud_erp.services.workflow_wait import validate_design as validate_wait
-    from asoud_erp.services.user_task_output import validate_target
     from asoud_erp.services.form_execution.stage_validation import validate_for_workflow
+    from asoud_erp.services.form_schema import fields
+    from asoud_erp.services.user_task_output import validate_target
+    from asoud_erp.services.workflow_condition_binding import catalog, validate_bindings
+    from asoud_erp.services.workflow_stage_policy import ROLE_BASED_TYPES
     from asoud_erp.services.workflow_submission_source import entry_condition
+    from asoud_erp.services.workflow_user_action import validate_design
     from asoud_erp.services.workflow_user_action_policy import condition_fields as action_fields
+    from asoud_erp.services.workflow_wait import validate_design as validate_wait
 
     binding = start.get("submission_source") or {}
     name = source["form"] if source else "__workflow_workbook__"
@@ -321,8 +321,8 @@ def _planned_checks(company, target, source, start, stages, edges, stage_cells, 
 def _validate(company, sheets, sources, *, check_version=True):
     from asoud_erp.api.v1.workflow import MODULE_DOCTYPES
     from asoud_erp.services.modules import normalize_module_key
+    from asoud_erp.services.secretariat_workflow_guard import BLOCKED, KEY
     from asoud_erp.services.workflow_check import referenced_forms, validate_workflow
-    from asoud_erp.services.secretariat_workflow_guard import KEY, BLOCKED
     from asoud_erp.services.workflow_routes import action_code
     from asoud_erp.services.workflow_stage_policy import normalize_stage_config, resolve_document_access
     from asoud_erp.services.workflow_start_policy import normalize_settings
