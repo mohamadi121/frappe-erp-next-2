@@ -106,7 +106,7 @@ def notify_native_result(request_name: str, reason: str, subject: str) -> None:
             continue
         insert_notification({
             "doctype": "Notification Log", "for_user": user, "from_user": frappe.session.user, "type": "Alert",
-            "subject": subject, "document_type": "ASOUD Workflow Instance" if request.workflow_instance else REQUEST_DOCTYPE,
-            "document_name": request.workflow_instance or request_name,
+            "subject": subject, "document_type": REQUEST_DOCTYPE,
+            "document_name": request_name,
             "email_content": (reason or "")[:500], "read": 0,
         })

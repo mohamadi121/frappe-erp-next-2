@@ -10,6 +10,28 @@ PROTECTED = frozenset({"ASOUD Workflow Instance", "ASOUD Workflow Task", "ASOUD 
                        "ASOUD Form Entry", "ASOUD Internal Communication", "Note", "Event"})
 
 
+def preferences(payload=None):
+    """Only the signed-in account's existing native optional-channel switches."""
+    from frappe.desk.doctype.notification_settings.notification_settings import create_notification_settings
+
+    user = frappe.session.user
+    if user == "Guest" or not frappe.db.get_value("User", user, "enabled"):
+        frappe.throw("برای تنظیم اعلان‌ها وارد حساب فعال شوید.", frappe.PermissionError)
+    fields = ("enabled", "enable_email_notifications")
+    if payload is not None:
+        if not isinstance(payload, dict) or set(payload) - set(fields) or any(
+                str(value).lower() not in {"0", "1", "true", "false"} for value in payload.values()):
+            frappe.throw("تنظیمات اعلان معتبر نیست.")
+        create_notification_settings(user)
+        doc = frappe.get_doc("Notification Settings", user, for_update=True)
+        doc.check_permission("write")
+        for field, value in payload.items():
+            doc.set(field, int(str(value).lower() in {"1", "true"}))
+        doc.save()
+    row = frappe.db.get_value("Notification Settings", user, fields, as_dict=True)
+    return {field: bool(row.get(field)) if row and row.get(field) is not None else True for field in fields}
+
+
 class ASOUDNotificationLog(NotificationLog):
     def after_insert(self):
         if getattr(self, "_asoud_explicit_channels", False):
@@ -59,9 +81,12 @@ def permitted(queue):
         if len(users) != 1:
             return False
         user = users[0]
+        from frappe.desk.doctype.notification_settings.notification_settings import is_email_notifications_enabled
+        if not is_email_notifications_enabled(user):
+            return False
         row = source if source.doctype == "Notification Log" else frappe._dict(
             for_user=user, document_type=instance.reference_doctype, document_name=instance.reference_name)
-        target = notification_target(row, user)
+        target = notification_target(row, user, for_creation=True)
         if not target or not target["full"]:
             return False
     return True

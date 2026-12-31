@@ -13,6 +13,44 @@ from asoud_erp.services.notification_delivery import permitted
 
 
 class TestAnnouncements(APITestCase):
+    def test_creation_uses_source_office_but_reads_use_selected_office(self):
+        from asoud_erp.services.daily_work import insert_notification, notification_target
+
+        name = self.note(scope="Company", company=self.company, users=["Administrator"])
+        frappe.defaults.set_user_default("company", "unregistered-office", user="Administrator")
+        log = insert_notification(dict(doctype="Notification Log", subject="Office notice", type="Alert",
+            for_user="Administrator", document_type="Note", document_name=name))
+        self.assertIsNotNone(log)
+        self.assertIsNone(notification_target(log, "Administrator"))
+        frappe.defaults.set_user_default("company", self.company, user="Administrator")
+        self.assertEqual(notification_target(log, "Administrator")["name"], name)
+
+    def test_dispatch_is_idempotent_and_note_read_marks_its_log(self):
+        from frappe.desk.doctype.notification_settings.notification_settings import create_notification_settings
+
+        create_notification_settings(EMPLOYEE_USER)
+        frappe.db.set_value("Notification Settings", EMPLOYEE_USER, "enabled", 1)
+        name = self.note(users=[EMPLOYEE_USER])
+        # Position the bounded candidate scan immediately before the recipient.
+        frappe.db.set_value("Note", name, access.CURSOR, EMPLOYEE_USER[:-1])
+        access._dispatch_note(name)
+        frappe.db.set_value("Note", name, {access.DELIVERY: "Pending", access.CURSOR: EMPLOYEE_USER[:-1]})
+        access._dispatch_note(name)
+        filters = {"document_type": "Note", "document_name": name, "for_user": EMPLOYEE_USER}
+        self.assertEqual(frappe.db.count("Notification Log", filters), 1)
+        frappe.set_user(EMPLOYEE_USER)
+        api.mark_announcement_read(name)
+        self.assertEqual(frappe.db.get_value("Notification Log", filters, "read"), 1)
+
+    def test_draft_management_does_not_make_draft_reader_visible(self):
+        name = self.note(status="Draft")
+        self.assertEqual(api.get_announcement(name, management=1)["data"]["status"], "Draft")
+        frappe.set_user(EMPLOYEE_USER)
+        with self.assertRaises(frappe.PermissionError):
+            api.get_announcement(name, management=1)
+        with self.assertRaises(frappe.PermissionError):
+            api.get_announcement(name)
+
     def setUp(self):
         super().setUp()
         self.marker = "Announcement-" + uuid4().hex

@@ -236,8 +236,7 @@ def _notification_recipients(op, instance, stage):
 
 
 def _notify(op, context, instance, stage, receipt=None):
-    from asoud_erp.services.communication_access import office
-    from asoud_erp.services.daily_work import insert_notification
+    from asoud_erp.services.daily_work import insert_notification, notification_target
     from asoud_erp.services.request_access import company_access
 
     def replacement(match):
@@ -257,10 +256,18 @@ def _notify(op, context, instance, stage, receipt=None):
                     user=user, company=_company(instance)
                 ):
                     raise frappe.PermissionError("Recipient cannot access the workflow company")
-                if office(user) != _company(instance):
-                    raise frappe.PermissionError("Recipient office is not active")
-                if not frappe.has_permission(context["record"].doctype, "read", context["record"], user=user):
+                target = notification_target(frappe._dict(for_user=user,
+                    document_type=instance.reference_doctype, document_name=instance.reference_name),
+                    user, for_creation=True)
+                if not target or not target["full"]:
                     raise frappe.PermissionError("Recipient cannot access the source record")
+                from frappe.desk.doctype.notification_settings.notification_settings import (
+                    is_notifications_enabled, is_email_notifications_enabled)
+                enabled = is_notifications_enabled(user) if channel == "in_app" else is_email_notifications_enabled(user)
+                if not enabled:
+                    results.append({"recipient": user, "channel": channel, "status": "skipped",
+                                    "reason": "recipient_preference"})
+                    continue
                 if channel == "in_app":
                     doc = insert_notification(
                         {

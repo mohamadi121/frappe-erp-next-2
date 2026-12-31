@@ -139,8 +139,6 @@ def _notify(request, subject: str, message: str) -> None:
         recipients += frappe.get_all(
             "ASOUD Workflow Task", filters={"workflow_instance": request.workflow_instance, "status": "Open"},
             pluck="assigned_to", limit_page_length=0)
-        # The app's notification list shows workflow notifications by instance.
-        document_type, document_name = "ASOUD Workflow Instance", request.workflow_instance
     for user in dict.fromkeys(recipients):
         if not user or user in {"Guest", frappe.session.user}:
             continue

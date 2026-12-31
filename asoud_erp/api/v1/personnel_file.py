@@ -1533,10 +1533,10 @@ def _change_chart_assignment(employee, effective, destination, mode, manager, re
 
 # ---------------------------------------------------------------- employee panel
 
-def _unread_notifications(user):
+def _unread_notifications(user, company=None):
     from asoud_erp.services.daily_work import notifications
 
-    return notifications(None, user, limit=0)["unread"]
+    return notifications(company, user, limit=0)["unread"]
 
 
 def _announcements(limit=ANNOUNCEMENT_LIMIT, company=None, start=0):
@@ -1546,7 +1546,8 @@ def _announcements(limit=ANNOUNCEMENT_LIMIT, company=None, start=0):
 
 
 @frappe.whitelist()
-def list_announcements(company: str | None = None, start: int = 0) -> dict:
+def list_announcements(company: str | None = None, start: int = 0, management: int = 0,
+                       search: str = "", option_start: int = 0) -> dict:
     """Public company announcements (Frappe Note), newest first, not expired."""
     if frappe.session.user == "Guest":
         frappe.throw(_("Sign in required"), frappe.PermissionError)
@@ -1554,6 +1555,9 @@ def list_announcements(company: str | None = None, start: int = 0) -> dict:
         from asoud_erp.services.request_access import require_company
 
         require_company(company)
+    if str(management) == "1":
+        from asoud_erp.services.announcement_access import management as editor
+        return success(editor(company, start, search, option_start))
     return success(_announcements(limit=50, company=company, start=start))
 
 
@@ -1595,12 +1599,12 @@ def update_announcement(name: str, payload, revision: str) -> dict:
 
 
 @frappe.whitelist()
-def get_announcement(name: str) -> dict:
+def get_announcement(name: str, management: int = 0) -> dict:
     if frappe.session.user == "Guest":
         frappe.throw("برای مشاهده اطلاعیه وارد حساب شوید.", frappe.PermissionError)
     from asoud_erp.services.announcement_access import detail
 
-    return success(detail(name))
+    return success(detail(name, management=str(management) == "1"))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -1613,7 +1617,7 @@ def mark_announcement_read(name: str) -> dict:
 
 
 @frappe.whitelist()
-def get_my_home(company: str | None = None) -> dict:
+def get_my_home(company: str | None = None, notification_company: str | None = None) -> dict:
     """Everything the employee's home screen shows: greeting, counts and announcements."""
     if company is not None:
         from asoud_erp.services.daily_work import overview
@@ -1637,7 +1641,7 @@ def get_my_home(company: str | None = None) -> dict:
             "counts": {
                 "open_requests": frappe.db.count("ASOUD Workflow Instance", {"started_by": user, "status": "Running"}),
                 "open_tasks": frappe.db.count("ASOUD Workflow Task", {"assigned_to": user, "status": "Open"}),
-                "unread_notifications": _unread_notifications(user),
+                "unread_notifications": _unread_notifications(user, notification_company),
             },
             "announcements": _announcements(),
         })
@@ -1653,7 +1657,7 @@ def get_my_home(company: str | None = None) -> dict:
     counts = {
         "open_requests": frappe.db.count("ASOUD Workflow Instance", {"started_by": user, "status": "Running"}),
         "open_tasks": frappe.db.count("ASOUD Workflow Task", {"assigned_to": user, "status": "Open"}),
-        "unread_notifications": _unread_notifications(user),
+        "unread_notifications": _unread_notifications(user, notification_company),
         "pending_leave_applications": frappe.db.count("Leave Application", {"employee": employee.name,
                                                                              "status": "Open", "docstatus": 0})
         if _has("Leave Application") else 0,

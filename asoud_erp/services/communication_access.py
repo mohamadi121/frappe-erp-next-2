@@ -27,12 +27,13 @@ def office(user, *, confidential=False):
     return next(iter(companies)) if len(companies) == 1 else None
 
 
-def participant(doc, user, action='read'):
+def participant(doc, user, action='read', *, for_creation=False):
     from asoud_erp.services.secretariat_letter_access import formal, readable
 
     if formal(doc):
-        return action == 'read' and readable(doc, user)
-    if (doc.communication_type not in KINDS or office(user, confidential=bool(doc.confidential)) != doc.company
+        return action == 'read' and readable(doc, user, for_creation=for_creation)
+    if (doc.communication_type not in KINDS or not active_user(user)
+            or (not for_creation and office(user, confidential=bool(doc.confidential)) != doc.company)
             or not doc.company or not has_grant(user, doc.company, COMMUNICATION, action)):
         return False
     from asoud_erp.services.system_admin import is_system_admin
@@ -339,7 +340,7 @@ def notification_guard(doc, method=None):
         from asoud_erp.services.daily_work import notification_target
         from asoud_erp.services.directive_access import notification_creation_target
 
-        target = notification_creation_target(doc, doc.for_user) or notification_target(doc, doc.for_user)
+        target = notification_creation_target(doc, doc.for_user) or notification_target(doc, doc.for_user, for_creation=True)
         if not target:
             frappe.throw("گیرنده به مقصد اعلان دسترسی ندارد.", frappe.PermissionError)
         if not target['full']:
@@ -347,7 +348,7 @@ def notification_guard(doc, method=None):
             doc.email_content = doc.description = doc.link = None
     if linked_notification(doc):
         if (not frappe.db.exists(COMMUNICATION, doc.document_name)
-                or not participant(frappe.get_doc(COMMUNICATION, doc.document_name), doc.for_user)):
+                or not participant(frappe.get_doc(COMMUNICATION, doc.document_name), doc.for_user, for_creation=True)):
             frappe.throw(DENIED, frappe.PermissionError)
         doc.subject = doc.title = 'یک مکاتبه برای شما در دسترس است.'
         doc.email_content = doc.description = None

@@ -33,9 +33,9 @@ def formal(doc):
     return doc and doc.get('letter_direction') in DIRECTIONS
 
 
-def allowed(company, action, user=None):
+def allowed(company, action, user=None, *, for_creation=False):
     user = user or frappe.session.user
-    return bool('secretariat.' + action in LETTER_ACTIONS and ready() and active_user(user) and office(user, confidential=True) == company
+    return bool('secretariat.' + action in LETTER_ACTIONS and ready() and active_user(user) and (for_creation or office(user, confidential=True) == company)
         and company_access(company, user) and has_grant(user, company, COMMUNICATION, 'read')
         and has_action_permission(user, company, 'secretariat.' + action))
 
@@ -45,10 +45,10 @@ def require(company, action, user=None):
         frappe.throw(DENIED, frappe.PermissionError)
 
 
-def readable(doc, user=None, content=True):
-    visible = bool(formal(doc) and allowed(doc.company, 'registration.read', user)
-        and (not content or allowed(doc.company, 'correspondence.read', user))
-        and (allowed(doc.company, 'correspondence.confidential.read', user) or (
+def readable(doc, user=None, content=True, *, for_creation=False):
+    visible = bool(formal(doc) and allowed(doc.company, 'registration.read', user, for_creation=for_creation)
+        and (not content or allowed(doc.company, 'correspondence.read', user, for_creation=for_creation))
+        and (allowed(doc.company, 'correspondence.confidential.read', user, for_creation=for_creation) or (
             not doc.confidential and (not doc.get('reply_to') or not frappe.db.exists(COMMUNICATION, {
                 'name': doc.reply_to, 'company': doc.company, 'letter_direction': 'Incoming', 'confidential': 1,
             })))))

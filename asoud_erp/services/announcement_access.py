@@ -6,6 +6,10 @@ import frappe
 
 PREFIX = "custom_asoud_announcement"
 FIELDS = {key: PREFIX + "_" + key for key in ("scope", "company", "department", "roles", "users", "start", "status", "important")}
+DELIVERY = PREFIX + "_delivery"
+CURSOR = PREFIX + "_cursor"
+ATTEMPTS = PREFIX + "_attempts"
+RETRY_AFTER = PREFIX + "_retry_after"
 
 
 def ensure_fields():
@@ -19,7 +23,11 @@ def ensure_fields():
         (FIELDS["users"], "Audience Users (JSON)", "Small Text", {}),
         (FIELDS["start"], "Publish From", "Datetime", {}),
         (FIELDS["status"], "Publication Status", "Select", {"options": "\nDraft\nPublished\nCancelled"}),
-        (FIELDS["important"], "Important Announcement", "Check", {})]
+        (FIELDS["important"], "Important Announcement", "Check", {}),
+        (DELIVERY, "Announcement Delivery", "Select", {"options": "\nPending\nComplete\nFailed", "hidden": 1, "read_only": 1}),
+        (CURSOR, "Announcement Recipient Cursor", "Data", {"hidden": 1, "read_only": 1}),
+        (ATTEMPTS, "Announcement Attempts", "Int", {"hidden": 1, "read_only": 1}),
+        (RETRY_AFTER, "Announcement Retry After", "Datetime", {"hidden": 1, "read_only": 1})]
     fields, after = [], "content"
     for name, label, kind, options in definitions:
         fields.append(dict(fieldname=name, label=label, fieldtype=kind, insert_after=after,
@@ -59,6 +67,9 @@ def validate(doc, method=None):
     from asoud_erp.services.system_admin import is_system_admin
 
     previous = doc.get_doc_before_save()
+    if not doc.flags.asoud_announcement_edit:
+        for field in (DELIVERY, CURSOR, ATTEMPTS, RETRY_AFTER):
+            doc.set(field, previous.get(field) if previous else None)
     if previous and previous.public and not previous.get(PREFIX) and not is_system_admin():
         frappe.throw("ویرایش اطلاعیه سراسری فقط برای مدیر کل مجاز است.", frappe.PermissionError)
     if previous and previous.get(PREFIX) and not doc.get(PREFIX):
@@ -111,7 +122,7 @@ def _audience(user, roles, departments=()):
     return "(" + " AND ".join(valid) + " AND (" + " OR ".join(checks) + "))"
 
 
-def query(user=None, company=None):
+def query(user=None, company=None, *, for_creation=False):
     from frappe.utils import now_datetime, nowdate
 
     from asoud_erp.services.communication_access import active_user, office
@@ -130,7 +141,7 @@ def query(user=None, company=None):
     company = company or selected
     global_audience = _audience(user, frappe.get_roles(user))
     scopes = [f"({table}.{FIELDS['scope']}='Global' AND {global_audience})"]
-    if company and company == selected and company_access(company, user) and has_grant(user, company, "Note", "read"):
+    if company and (for_creation or company == selected) and company_access(company, user) and has_grant(user, company, "Note", "read"):
         departments = frappe.get_all("Employee", filters={"user_id": user, "company": company, "status": "Active"},
                                      pluck="department", limit_page_length=201)
         roles = native_roles(user, company) if managed(user) else frappe.get_roles(user)
@@ -141,8 +152,9 @@ def query(user=None, company=None):
             f"({table}.{FIELDS['start']} IS NULL OR {table}.{FIELDS['start']}<={now}) AND (" + " OR ".join(scopes) + "))))")
 
 
-def visible(doc, user=None, company=None):
-    return bool(frappe.db.sql("SELECT name FROM `tabNote` WHERE name=%s AND " + query(user, company), doc.name))
+def visible(doc, user=None, company=None, *, for_creation=False):
+    return bool(frappe.db.sql("SELECT name FROM `tabNote` WHERE name=%s AND "
+        + query(user, company, for_creation=for_creation), doc.name))
 
 
 def permission(doc, user=None, permission_type=None, ptype=None):
@@ -208,6 +220,7 @@ def apply(doc, payload):
     if not isinstance(payload, dict) or set(payload) - allowed:
         frappe.throw("اطلاعات اطلاعیه معتبر نیست.")
     creating = doc.is_new()
+    doc.flags.asoud_announcement_edit = True
     if "title" in payload:
         title = payload['title']
         if not isinstance(title, str) or not 3 <= len(title.strip()) <= 140:
@@ -219,6 +232,13 @@ def apply(doc, payload):
             frappe.throw("متن اطلاعیه معتبر نیست یا بیش از حد طولانی است.")
         doc.content = html.escape(content.strip()).replace("\n", "<br>")
     doc.set(PREFIX, 1)
+    # Opt in new publications only. Migration and edits to old published notes
+    # must never cause an unsolicited historical broadcast.
+    if creating or (payload.get("status") == "Published" and doc.get(FIELDS["status"]) != "Published"):
+        doc.set(DELIVERY, "Pending")
+        doc.set(CURSOR, None)
+        doc.set(ATTEMPTS, 0)
+        doc.set(RETRY_AFTER, None)
     defaults = {"scope": "Company", "company": office(frappe.session.user), "status": "Published", "important": 0}
     for key in ("scope", "company", "department", "status", "important"):
         if key in payload or creating:
@@ -243,19 +263,25 @@ def apply(doc, payload):
     return doc
 
 
-def detail(name):
+def detail(name, *, management=False):
     from frappe.utils import strip_html
 
     if not isinstance(name, str) or not frappe.db.exists("Note", name):
         frappe.throw("اطلاعیه در دسترس نیست.", frappe.PermissionError)
     doc = frappe.get_doc("Note", name)
-    if not visible(doc):
+    if not (can_manage(doc, "write") if management else visible(doc)):
         frappe.throw("اطلاعیه در دسترس نیست.", frappe.PermissionError)
-    return {"name": doc.name, "title": doc.title, "content": strip_html(doc.content or ""),
+    result = {"name": doc.name, "title": doc.title, "content": strip_html(doc.content or ""),
             "revision": str(doc.modified), "important": bool(doc.get(FIELDS["important"]))}
+    if management:
+        result.update({key: doc.get(field) for key, field in FIELDS.items()})
+        result.update(roles=_members(doc.get(FIELDS["roles"])), users=_members(doc.get(FIELDS["users"])),
+                      starts_on=str(doc.get(FIELDS["start"]) or ""), expire_on=str(doc.expire_notification_on or ""),
+                      can_publish=can_manage(doc, "share"), can_write=True, delivery_failed=doc.get(DELIVERY) == "Failed")
+    return result
 
 
-def mark_read(name):
+def mark_read(name, *, notifications=True):
     if not isinstance(name, str) or not frappe.db.exists("Note", name):
         frappe.throw("اطلاعیه در دسترس نیست.", frappe.PermissionError)
     doc = frappe.get_doc("Note", name, for_update=True)
@@ -265,4 +291,112 @@ def mark_read(name):
     if not any(row.user == user for row in doc.seen_by):
         row = doc.append("seen_by", {"user": user})
         row.db_insert()
+    if notifications:
+        frappe.db.set_value("Notification Log", {"document_type": "Note", "document_name": name,
+            "for_user": user, "read": 0}, "read", 1, update_modified=False)
     return {"name": name, "read": True}
+
+
+def management(company=None, start=0, search="", option_start=0):
+    """Existing Note grants authorize both the editor and its scoped audience picker."""
+    from asoud_erp.services.communication_access import office
+    from asoud_erp.services.request_access import company_access
+    from asoud_erp.services.system_admin import is_system_admin
+
+    user = frappe.session.user
+    company = company or office(user)
+    probe = frappe._dict({FIELDS["scope"]: "Company", FIELDS["company"]: company})
+    create, write = can_manage(probe, "create"), can_manage(probe, "write")
+    capabilities = {"can_create": create, "can_write": write, "can_publish": can_manage(probe, "share"),
+                    "can_global": is_system_admin(user), "company": company or ""}
+    if not (create or write):
+        return {"items": [], **capabilities, "options": {}}
+    clause = f"{PREFIX}=1 AND {FIELDS['scope']}='Company' AND {FIELDS['company']}=%s"
+    params = [company]
+    if is_system_admin(user):
+        clause = f"{PREFIX}=1 AND ({FIELDS['company']}=%s OR {FIELDS['scope']}='Global')"
+    rows = frappe.db.sql("SELECT name,title,modified FROM `tabNote` WHERE " + clause
+        + " ORDER BY modified DESC,name DESC LIMIT 50 OFFSET %s", (*params, max(0, int(start))), as_dict=True) if write else []
+    needle = "%" + str(search or "")[:100] + "%"
+    offset = max(0, int(option_start))
+    departments = frappe.get_all("Department", filters={"company": company, "disabled": 0,
+        "department_name": ["like", needle]}, fields=["name", "department_name as label"],
+        order_by="name asc", limit_start=offset, limit_page_length=50) if company else []
+    roles = frappe.get_all("Role", filters={"disabled": 0, "name": ["like", needle]},
+        fields=["name", "name as label"], order_by="name asc", limit_start=offset, limit_page_length=50)
+    # Limit after company eligibility; candidates are fetched in bounded pages.
+    users, cursor = [], ""
+    skipped = 0
+    while len(users) < 50:
+        candidates = frappe.get_all("User", filters={"enabled": 1, "name": [">", cursor],
+            "full_name": ["like", needle]}, fields=["name", "full_name as label"], order_by="name asc", limit_page_length=200)
+        for row in candidates:
+            if row.name == "Guest" or (company and not company_access(company, row.name)):
+                continue
+            if skipped < offset:
+                skipped += 1
+            else:
+                users.append(dict(row))
+                if len(users) == 50:
+                    break
+        if len(candidates) < 200 or len(users) == 50:
+            break
+        cursor = candidates[-1].name
+    return {"items": [{"name": row.name, "title": row.title, "revision": str(row.modified)} for row in rows],
+            **capabilities, "options": {"department": departments, "roles": roles, "users": users}}
+
+
+def dispatch():
+    """Bounded native scheduler delivery; each note retains its own retry cursor."""
+    from datetime import timedelta
+    from frappe.utils import now_datetime, nowdate
+
+    if not frappe.db.has_column("Note", DELIVERY):
+        return
+    names = frappe.db.sql(f"SELECT name FROM `tabNote` WHERE {PREFIX}=1 AND {DELIVERY}='Pending' "
+        f"AND {FIELDS['status']}='Published' AND ({FIELDS['start']} IS NULL OR {FIELDS['start']}<=%s) "
+        f"AND ({RETRY_AFTER} IS NULL OR {RETRY_AFTER}<=%s) "
+        "AND (expire_notification_on IS NULL OR expire_notification_on>=%s) ORDER BY modified,name LIMIT 50",
+        (now_datetime(), now_datetime(), nowdate()), pluck=True)
+    for name in names:
+        frappe.db.savepoint("announcement_delivery")
+        try:
+            _dispatch_note(name)
+        except Exception:
+            frappe.db.rollback(save_point="announcement_delivery")
+            try:
+                note = frappe.get_doc("Note", name, for_update=True)
+                if note.get(DELIVERY) == "Pending":
+                    attempts = int(note.get(ATTEMPTS) or 0) + 1
+                    note.db_set({ATTEMPTS: attempts, DELIVERY: "Failed" if attempts >= 5 else "Pending",
+                        RETRY_AFTER: now_datetime() + timedelta(minutes=min(60, 2 ** attempts))}, update_modified=False)
+            except Exception:
+                frappe.db.rollback(save_point="announcement_delivery")
+            frappe.log_error(title="Announcement notification delivery failed")
+
+
+def _dispatch_note(name):
+    from frappe.utils import get_datetime, getdate, now_datetime, nowdate
+    from asoud_erp.services.daily_work import insert_notification
+
+    note = frappe.get_doc("Note", name, for_update=True)
+    if (note.get(DELIVERY) != "Pending" or note.get(FIELDS["status"]) != "Published"
+            or (note.get(RETRY_AFTER) and get_datetime(note.get(RETRY_AFTER)) > now_datetime())
+            or (note.get(FIELDS["start"]) and get_datetime(note.get(FIELDS["start"])) > now_datetime())
+            or (note.expire_notification_on and getdate(note.expire_notification_on) < getdate(nowdate()))):
+        return
+    users = frappe.get_all("User", filters={"enabled": 1, "name": [">", note.get(CURSOR) or ""]},
+        pluck="name", order_by="name asc", limit_page_length=200)
+    existing = set(frappe.get_all("Notification Log", filters={"document_type": "Note", "document_name": name,
+        "for_user": ["in", users]}, pluck="for_user", group_by="for_user", limit_page_length=200)) if users else set()
+    from frappe.desk.doctype.notification_settings.notification_settings import is_notifications_enabled
+    for user in users:
+        if user == "Guest" or user in existing or not is_notifications_enabled(user):
+            continue
+        insert_notification({"doctype": "Notification Log", "for_user": user, "type": "Alert",
+            "subject": note.title, "document_type": "Note", "document_name": name, "from_user": note.owner},
+            explicit_channels=True)
+    # Ineligible users are skipped, not marked as sent; transient failures roll
+    # back the entire chunk, including logs, before the next note is processed.
+    note.db_set({CURSOR: users[-1] if users else note.get(CURSOR), ATTEMPTS: 0, RETRY_AFTER: None,
+                 DELIVERY: "Complete" if len(users) < 200 else "Pending"}, update_modified=False)

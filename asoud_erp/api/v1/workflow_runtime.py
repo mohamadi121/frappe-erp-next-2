@@ -232,27 +232,50 @@ def _record_draft_saved(doc) -> None:
     )
 
 
+@frappe.whitelist()
+def get_notification_preferences():
+    _require_signed_in()
+    from asoud_erp.services.notification_delivery import preferences
+    return success(preferences())
+
+
+@frappe.whitelist(methods=["POST"])
+def save_notification_preferences(payload):
+    _require_signed_in()
+    from asoud_erp.services.notification_delivery import preferences
+    values = frappe.parse_json(payload) if isinstance(payload, str) else payload
+    if not isinstance(values, dict):
+        frappe.throw("تنظیمات اعلان معتبر نیست.")
+    return success(preferences(values))
+
+
 def _notify_user(
     user: str,
     subject: str,
     instance,
     *,
     message: str = "",
-) -> None:
+    task=None,
+    include_self=False,
+):
     """Create an in-app Frappe notification without sending external push."""
-    if not user or user in {"Guest", frappe.session.user}:
+    if not user or user == "Guest" or (user == frappe.session.user and not include_self):
         return
     from asoud_erp.services.daily_work import insert_notification
 
-    insert_notification(
+    return insert_notification(
         {
             "doctype": "Notification Log",
             "subject": subject,
             "for_user": user,
             "from_user": frappe.session.user,
             "type": "Alert",
-            "document_type": "ASOUD Workflow Instance",
-            "document_name": instance.name,
+            "document_type": "ASOUD Workflow Task" if task else (
+                instance.reference_doctype if instance.reference_doctype in {
+                    "ASOUD Workflow Request", "ASOUD Form Entry"} else "ASOUD Workflow Instance"),
+            "document_name": task.name if task else (
+                instance.reference_name if instance.reference_doctype in {
+                    "ASOUD Workflow Request", "ASOUD Form Entry"} else instance.name),
             "email_content": message,
             "read": 0,
         }
@@ -325,6 +348,9 @@ def _users_for_roles(roles: list[str], company: str | None = None) -> list[str]:
     """
     if not roles:
         return []
+    if company:
+        from asoud_erp.services.daily_work import notification_role_users
+        return notification_role_users(roles, company)
     users = frappe.get_all(
         "Has Role",
         filters={"role": ["in", roles], "parenttype": "User"},
@@ -698,7 +724,7 @@ def _activate_stage(instance, stage, source_task=None, automatic_trigger=None) -
                 user,
                 _("New workflow task: {0}").format(stage.stage_title),
                 instance,
-                message=instance.subject,
+                message=instance.subject, task=task,
             )
 
 
@@ -1702,6 +1728,14 @@ def mark_workflow_notification_read(notification: str, company: str | None = Non
         require_company(company)
     if not isinstance(notification, str) or len(notification) > 140 or not frappe.db.exists("Notification Log", notification):
         frappe.throw(_("اعلان در دسترس نیست."), frappe.PermissionError)
+    doc = frappe.get_doc("Notification Log", notification)
+    if not notification_target(doc, frappe.session.user, company):
+        frappe.throw(_("اعلان در دسترس نیست."), frappe.PermissionError)
+    if doc.document_type == "Note":
+        from asoud_erp.services.announcement_access import mark_read
+        # Match the Note -> Notification Log lock order of the reader/scheduler.
+        mark_read(doc.document_name)
+        return success({"name": doc.name, "read": True})
     doc = frappe.get_doc("Notification Log", notification, for_update=True)
     if not notification_target(doc, frappe.session.user, company):
         frappe.throw(_("اعلان در دسترس نیست."), frappe.PermissionError)
@@ -2556,12 +2590,14 @@ def process_workflow_deadlines() -> None:
                 continue
             if instance.status != 'Running' or instance.current_stage != task.workflow_stage:
                 continue
-            _notify_user(
+            notice = _notify_user(
                 task.assigned_to,
                 _("Workflow task is nearing its deadline"),
                 instance,
-                message=task.task_title,
+                message=task.task_title, task=task, include_self=True,
             )
+            if notice is None:
+                continue
             task.reminder_sent_on = current
             task.save(ignore_permissions=True)
         except Exception:

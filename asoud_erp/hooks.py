@@ -113,6 +113,7 @@ scheduler_events = {
     "cron": {"* * * * *": ["asoud_erp.services.automatic_action_runtime.dispatch",
                             "asoud_erp.services.workflow_wait.dispatch",
                             "asoud_erp.api.v1.calendar.dispatch_reminders",
+                            "asoud_erp.services.announcement_access.dispatch",
                             "asoud_erp.api.v1.directives.dispatch_reminders",
                             "asoud_erp.api.v1.workflow_runtime.process_workflow_deadlines"]},
 }

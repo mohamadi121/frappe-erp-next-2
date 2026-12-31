@@ -340,7 +340,7 @@ def escalation_users(config, company):
 
     roles = frappe.get_all('Role', filters={'name': ['in', config.get('escalation_roles') or ['']], 'disabled': 0},
         pluck='name', limit_page_length=201)
-    candidates = _users_for_roles(roles)
+    candidates = _users_for_roles(roles, company)
     active = frappe.get_all('User', filters={'name': ['in', candidates or ['']],
         'enabled': 1, 'user_type': 'System User'}, pluck='name', limit_page_length=0)
     return filter_form_users(config, company,
@@ -388,7 +388,7 @@ def escalate(task_name, current):
     for user in sorted(set(esc_users) - {None, '', 'Guest', 'Administrator'}):
         _notify_user(user, 'اقدام نیازمند ارجاع است', instance,
             message=f"{task.task_title}: {previous_assignee}")
-    _notify_user(task.assigned_to, 'مهلت انجام اقدام پایان یافته است.', instance, message=task.task_title)
+    _notify_user(task.assigned_to, 'مهلت انجام اقدام پایان یافته است.', instance, message=task.task_title, task=task)
 
 
 def link_schema(task_name, form_name, company):
@@ -537,7 +537,7 @@ def reassign(task, stage, instance, config, assignee, *, comment=None, request_i
         + (f'؛ علت: {comment.strip()}' if comment and comment.strip() else ''),
         reference_doctype='User', reference_name=assignee, change_json=completion_change_json(
             request_id, fingerprint=fingerprint, result={'task': task.name, 'reassigned': True, 'instance_status': instance.status}))
-    _notify_user(assignee, 'اقدام به شما واگذار شد.', instance, message=task.task_title)
+    _notify_user(assignee, 'اقدام به شما واگذار شد.', instance, message=task.task_title, task=task)
     return {'task': task.name, 'reassigned': True, 'instance_status': instance.status}
 
 

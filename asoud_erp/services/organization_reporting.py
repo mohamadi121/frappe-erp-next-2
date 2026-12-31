@@ -150,7 +150,7 @@ def _update_running_workflows(frappe, company, people, changes):
             reference_doctype="User", reference_name=replacement,
             change_json=json.dumps({"before": {"assigned_to": previous}, "after": {"assigned_to": replacement},
                                     "source": "direct_manager"}, ensure_ascii=False))
-        _notify_user(replacement, "اقدام به مدیر مستقیم جدید واگذار شد.", instance)
+        _notify_user(replacement, "اقدام به مدیر مستقیم جدید واگذار شد.", instance, task=task)
 
 
 def apply_reporting(company, rows, previous, today, actor):

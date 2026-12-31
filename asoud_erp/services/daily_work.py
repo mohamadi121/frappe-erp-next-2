@@ -171,7 +171,7 @@ def _notification_instance_level(instance, user):
     return None
 
 
-def notification_target(row, user, company=None):
+def notification_target(row, user, company=None, *, for_creation=False):
     """Resolve an existing native log through the source document's current ACL."""
     from asoud_erp.services.communication_access import office, participant
     from asoud_erp.services.request_access import company_access, request_level
@@ -181,8 +181,25 @@ def notification_target(row, user, company=None):
             or not frappe.db.get_value("User", user, "enabled")):
         return None
     selected = office(user)
-    company = company or selected
-    if company and company != selected:
+    if for_creation:
+        if not frappe.db.exists(row.document_type, row.document_name):
+            return None
+        source = frappe.get_doc(row.document_type, row.document_name)
+        if source.doctype == "ASOUD Workflow Task":
+            source = frappe.get_doc("ASOUD Workflow Instance", source.workflow_instance)
+        if source.doctype == "ASOUD Workflow Instance":
+            company = frappe.db.get_value("ASOUD Workflow Definition", source.workflow_definition, "company")
+        elif source.doctype == "Event":
+            company = frappe.db.get_value("ASOUD Calendar Scope", {
+                "event": source.name, "user": user, "active": 1}, "company")
+        elif source.doctype == "Note":
+            from asoud_erp.services.announcement_access import FIELDS
+            company = source.get(FIELDS["company"])
+        else:
+            company = source.get("company")
+    else:
+        company = company or selected
+    if not for_creation and company and company != selected:
         return None
     if row.document_type == "Note":
         from asoud_erp.services.announcement_access import visible
@@ -190,7 +207,7 @@ def notification_target(row, user, company=None):
         if not frappe.db.exists("Note", row.document_name):
             return None
         note = frappe.get_doc("Note", row.document_name)
-        if not visible(note, user, company):
+        if not visible(note, user, company, for_creation=for_creation):
             return None
         return {"doctype": "Note", "name": note.name, "company": company or "", "full": True}
     if not company or not company_access(company, user):
@@ -199,8 +216,12 @@ def notification_target(row, user, company=None):
         instance = workflow_notification_instance(row, user, company)
         if not instance:
             return None
+        from asoud_erp.services.directive_access import directive_for
+        directive = directive_for(instance)
         return {"doctype": row.document_type, "name": instance.name, "company": company,
-                "full": _notification_instance_level(instance, user) == FULL}
+                "full": _notification_instance_level(instance, user) == FULL,
+                **({"route_type": "ASOUD Internal Communication", "route_name": directive.name,
+                    "kind": "Directive"} if directive else {})}
     try:
         target = frappe.get_doc(row.document_type, row.document_name)
     except frappe.DoesNotExistError:
@@ -209,7 +230,7 @@ def notification_target(row, user, company=None):
         if target.company != company:
             return None
         if target.communication_type != "Directive":
-            if not participant(target, user):
+            if not participant(target, user, for_creation=for_creation):
                 return None
             return {"doctype": target.doctype, "name": target.name, "company": company, "full": False}
     elif target.doctype == "Event":
@@ -239,9 +260,9 @@ def notification_target(row, user, company=None):
             instance = workflow_notification_instance(proxy, user, company)
             if not instance:
                 return None
-            return {"doctype": target.doctype, "name": target.name, "company": company,
-                    "full": _notification_instance_level(instance, user) == FULL,
-                    "route_type": "ASOUD Workflow Instance", "route_name": instance.name}
+            full = _notification_instance_level(instance, user) == FULL
+            return {"doctype": target.doctype, "name": target.name, "company": company, "full": full,
+                    **({} if full else {"route_type": "ASOUD Workflow Instance", "route_name": instance.name})}
     if target.doctype == "ASOUD Workflow Request":
         level = request_level(target, user)
         if level == NONE:
@@ -262,6 +283,7 @@ def notification_target(row, user, company=None):
 
 def notification_role_users(roles, company):
     from asoud_erp.services.request_access import company_access
+    from asoud_erp.services.office_permission_scope import managed, native_roles
 
     if not company or not roles:
         return []
@@ -273,7 +295,9 @@ def notification_role_users(roles, company):
             break
         enabled = frappe.get_all("User", filters={"name": ["in", list(set(holders))], "enabled": 1},
                                  pluck="name", limit_page_length=200)
-        result.update(user for user in enabled if user != "Guest" and user not in result and company_access(company, user))
+        result.update(user for user in enabled if user != "Guest" and user not in result
+                      and company_access(company, user)
+                      and (not managed(user) or set(roles).intersection(native_roles(user, company))))
         if len(holders) < 200:
             break
         start += 200
@@ -287,7 +311,7 @@ def insert_notification(values, *, explicit_channels=False):
     try:
         from asoud_erp.services.directive_access import notification_creation_target
 
-        target = notification_creation_target(doc, doc.for_user) or notification_target(doc, doc.for_user)
+        target = notification_creation_target(doc, doc.for_user) or notification_target(doc, doc.for_user, for_creation=True)
     except (frappe.DoesNotExistError, frappe.PermissionError):
         del frappe.local.message_log[message_count:]
         return None
@@ -358,21 +382,37 @@ def _notification_batch(rows, user, company):
 
 def notifications(company, user, *, limit=3, unread_only=False, before=None, offset=0, until=None):
     from frappe.utils import get_datetime, strip_html
+    from asoud_erp.services.communication_access import office
+    from asoud_erp.services.request_access import company_access
+
+    if company and (office(user) != company or not company_access(company, user)):
+        frappe.throw("دفتر فعال یا دسترسی تغییر کرده است؛ اعلان‌های دفتر جاری را دوباره باز کنید.", frappe.PermissionError)
 
     params = {"user": user, "batch": 200}
     items, unread, skipped = [], 0, 0
     cursor = ""
     limit = max(0, min(200, int(limit)))
     offset = max(0, int(offset))
+    # Old read rows preceding a page cursor cannot affect its items or unread count.
+    if limit == 0 or unread_only:
+        cursor = " AND n.`read`=0"
+    elif before:
+        params.update(page_creation=before[0], page_name=before[1])
+        cursor = " AND (n.`read`=0 OR n.creation < %(page_creation)s OR (n.creation = %(page_creation)s AND n.name < %(page_name)s))"
+    scope_filter = cursor
+    access = {}
     while True:
+        content = "n.subject, n.email_content" if len(items) < limit else "NULL AS subject, NULL AS email_content"
         rows = frappe.db.sql(
-            """SELECT n.name, n.subject, n.email_content, n.document_type, n.document_name,
+            "SELECT n.name, " + content + """, n.document_type, n.document_name,
                       n.for_user, n.`read`, n.creation
                FROM `tabNotification Log` n WHERE n.for_user=%(user)s """ + cursor
             + " ORDER BY n.creation DESC, n.name DESC LIMIT %(batch)s",
             params, as_dict=True,
         )
-        access = _notification_batch(rows, user, company)
+        if len(access) > 1000:
+            access.clear()  # Request-local bounded reuse, never a persistent ACL cache.
+        access.update(_notification_batch(rows, user, company))
         for row in rows:
             key = (row.document_type, row.document_name)
             if key not in access:
@@ -402,7 +442,7 @@ def notifications(company, user, *, limit=3, unread_only=False, before=None, off
         if len(rows) < params["batch"]:
             break
         params.update(creation=rows[-1].creation, name=rows[-1].name)
-        cursor = " AND (n.creation < %(creation)s OR (n.creation = %(creation)s AND n.name < %(name)s))"
+        cursor = scope_filter + " AND (n.creation < %(creation)s OR (n.creation = %(creation)s AND n.name < %(name)s))"
         if len(items) >= limit:
             cursor += " AND n.`read`=0"
     return {"items": items, "unread": unread}
@@ -488,6 +528,9 @@ def mark_notifications_read(company, cutoff=None, cursor=None):
     rows = notifications(company, user, limit=200, unread_only=True, before=before, until=boundary)["items"]
     names = [row["id"] for row in rows]
     if names:
+        from asoud_erp.services.announcement_access import mark_read
+        for name in sorted({row["target"]["name"] for row in rows if row["document_type"] == "Note"}):
+            mark_read(name, notifications=False)
         frappe.db.sql("UPDATE `tabNotification Log` SET `read`=1 WHERE for_user=%s AND name IN %s",
                       (user, tuple(names)))
     return {"marked": len(names), "cutoff": str(boundary),

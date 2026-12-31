@@ -64,7 +64,7 @@ def _unread_dashboard(user, company=None):
             + ") AND EXISTS (SELECT 1 FROM `tabASOUD Communication Recipient` r "
             "WHERE r.parent=`tabASOUD Internal Communication`.name AND r.parenttype='ASOUD Internal Communication' "
             "AND r.parentfield='recipients' AND r.user=%s AND r.read_at IS NULL)", (company, user))[0][0]
-    return _notifications(user, count=True), pending, received
+    return _notifications(user, count=True, company=company), pending, received
 
 
 def _dashboard_context(company):
@@ -359,16 +359,16 @@ def create_communication(payload):
 
 
 @frappe.whitelist()
-def list_notifications(limit_start: int = 0, limit_page_length: int = 30):
+def list_notifications(limit_start: int = 0, limit_page_length: int = 30, company: str | None = None):
     if frappe.session.user == "Guest":
         frappe.throw("برای مشاهده اعلان‌ها وارد حساب شوید.", frappe.PermissionError)
-    return success(_notifications(frappe.session.user, offset=limit_start, size=limit_page_length))
+    return success(_notifications(frappe.session.user, offset=limit_start, size=limit_page_length, company=company))
 
 
-def _notifications(user, *, count=False, offset=0, size=30):
+def _notifications(user, *, count=False, offset=0, size=30, company=None):
     from asoud_erp.services.daily_work import notifications
 
-    result = notifications(None, user, limit=0 if count else min(100, max(1, int(size))), offset=offset)
+    result = notifications(company, user, limit=0 if count else min(100, max(1, int(size))), offset=offset)
     if count:
         return result["unread"]
     rows = []
