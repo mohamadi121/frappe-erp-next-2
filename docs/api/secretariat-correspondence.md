@@ -22,7 +22,7 @@ Lists use `start` and a maximum page size of 30, stable modified/name ordering.
 | Method | Inputs besides company | Result |
 | --- | --- | --- |
 | `list_letters` | direction, state, search, secretariat, register, date_from, date_to, start | items, total, next_start, capabilities |
-| `get_letter` | name | authorized detail, revision, capabilities, attachment metadata |
+| `get_letter` | name, optional for_edit=0 | authorized detail, revision, capabilities, attachment metadata |
 | `get_options` | direction, secretariat, start, search | authorized registers, parties and workflow choices |
 | `save_letter` | payload, request_key | revision-checked draft detail |
 | `submit_letter` | name, revision, workflow, request_key | current detail linked to existing workflow |
@@ -146,3 +146,42 @@ exports the displayed page, never an implicitly unlimited ledger dump.
 بایگانی فقط برای فرستنده و در وضعیت مجاز است. کنترل ارسال در اعتبارسنجی خود سند هم انجام
 می‌شود تا نسخه قدیمی ثبت پیام و API مستقیم همان محدودیت را داشته باشند. حسابی که هنوز به
 مدیریت دسترسی دفتر منتقل نشده تابع همان کنترل‌های بومی قبلی است.
+
+## Draft-only operations (2026-12-31)
+
+`secretariat.draft.create`, `secretariat.draft.update` and
+`secretariat.attachments.upload` describe actual existing operations. Creating a
+draft does not grant registration or general read. `list_secretariats` supports a
+bounded active-member draft picker and returns `can_create_letter_drafts` and
+`letter_capabilities`; clients without correspondence read open the existing blank
+incoming/outgoing editor and do not fetch letter lists or metrics.
+
+`get_letter(for_edit=1)` is a bounded edit projection for one's own Draft (or the
+protected administrator), with current office, active membership, native read/write,
+correspondence-read and confidentiality checks. Readless update is unsupported: no
+active operation-specific draft referral exists. Native record User Permissions are
+checked before projection, mutation and receipt. A guessed identifier alone is insufficient. The existing
+Flutter detail route consumes it in edit mode; read failures do not fall back to it.
+Create-only save returns only `{company,id,revision,letter_state,capabilities}` with
+`correspondence.read=false`; clients treat this as a receipt, not full letter detail.
+General lists/details/search/reports require participant relation or active member
+scope in addition to action/native rights. Attachment metadata, content view,
+download and upload are independently checked; File byte paths retain native ACL.
+
+
+`upload_attachment` accepts optional `delivery_kind` for a delivery proof. Missing
+legacy values derive from the letter direction (`Incoming` → `Received`, `Outgoing`
+→ `Sent`), never from whichever permission the caller happens to hold. Upload and
+delivery revalidate that direction/event pair under lock.
+
+The shared coverage predicate gates queries before count/pagination and also gates
+detail and operation: active same-office secretary with Company coverage, or an exact
+active same-office Department covered independently of a legacy Branch row. Letters
+have no authoritative Branch reference. A branch-only legacy Selected configuration
+therefore returns Persian `letter_scope_issue` and disables draft actions; selected
+queries report that limitation. Mixed coverage retains valid independent Department
+rows. No Branch is inferred from a sender's current employment and no data is migrated.
+
+The existing UI has metadata listing and file download, not a separate inline file
+preview. No fictitious preview permission is introduced. Existing byte routes retain
+the native File, confidentiality, parent and download controls.

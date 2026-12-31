@@ -16,9 +16,12 @@ _GROUPS = (
         ('مشاهده محتوای مکاتبات', 'correspondence.read'),
         ('مشاهده فهرست پیوست‌ها', 'attachments.read'),
         ('دریافت پیوست مجاز', 'attachments.download'),
+        ('بارگذاری پیوست نامه', 'attachments.upload'),
         ('مشاهده مکاتبات محرمانه', 'correspondence.confidential.read'),
     )),
     ('operations', 'عملیات دبیرخانه', 'inactive', (
+        ('ایجاد پیش‌نویس نامه', 'draft.create'),
+        ('ویرایش پیش‌نویس مجاز', 'draft.update'),
         ('ثبت رسمی نامه وارده', 'registration.incoming'),
         ('ثبت رسمی نامه صادره', 'registration.outgoing'),
         ('ثبت دریافت', 'delivery.receive'),
@@ -46,6 +49,12 @@ def requirements(action):
     """Return all prerequisites, including transitive ones, for the existing access editor."""
     if action == 'task.reassign':
         return [], {}  # Subject to the nominated workflow manager and frozen task rules.
+    if action == 'draft.create':
+        return [], {'ASOUD Internal Communication': ['create'],
+                    'Employee': ['read']}
+    if action == 'draft.update':
+        return ['secretariat.registration.read', 'secretariat.correspondence.read'], {
+            'ASOUD Internal Communication': ['read', 'write'], 'Employee': ['read']}
     if action in MANAGEMENT:
         grants = {'ASOUD Secretariat': ['read']}
         if action == 'settings.read':
@@ -65,6 +74,8 @@ def requirements(action):
         if action != 'correspondence.read':
             requires.append('secretariat.correspondence.read')
     if action == 'attachments.download':
+        requires.append('secretariat.attachments.read')
+    elif action == 'attachments.upload':
         requires.append('secretariat.attachments.read')
     elif action == 'correspondence.export':
         requires.append('secretariat.correspondence.report')
@@ -92,11 +103,14 @@ def profile_groups(can_edit=False, runtime=False):
                 status = 'این قابلیت هنوز آماده واگذاری نیست.'
             elif action in MANAGEMENT:
                 status = 'تابع مجوز سند و دفتر جاری است.'
+            elif action == 'draft.update':
+                status = 'ویرایش بدون مشاهده به دلیل نبود ارجاع عملیاتی معتبر پشتیبانی نمی‌شود.'
             else:
                 status = 'تابع مجوز نامه و برای عملیات، عضویت فعال در دبیرخانه است.'
             permissions.append(dict(title=label, action_keys=['secretariat.' + action],
                 requires=requires, requires_grants=native, revocable=can_edit,
                 grantable=live, editable=live and can_edit, operational=live,
+                sensitive=action == 'correspondence.confidential.read',
                 state=state, status=status))
         groups.append(dict(key=key, title=title, module='secretariat', group=key,
             status='فقط قابلیت عملیاتی قابل واگذاری است.',

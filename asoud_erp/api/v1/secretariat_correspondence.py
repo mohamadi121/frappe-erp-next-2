@@ -25,8 +25,10 @@ def list_letters(company, filters=None, start=0):
 
 
 @frappe.whitelist(methods=['GET', 'POST'])
-def get_letter(company, name):
-    return success(letters.detail(company, name))
+def get_letter(company, name, for_edit=0):
+    if str(for_edit) not in ('0', '1'):
+        frappe.throw('نوع دریافت نامه معتبر نیست.')
+    return success(letters.detail(company, name, for_edit=str(for_edit) == '1'))
 
 
 @frappe.whitelist(methods=['GET', 'POST'])
@@ -82,10 +84,10 @@ def get_report(company, filters=None, start=0):
 
 
 @frappe.whitelist(methods=['POST'])
-def upload_attachment(company, name, filename, content_base64, request_key, purpose='attachment'):
+def upload_attachment(company, name, filename, content_base64, request_key, purpose='attachment', delivery_kind=None):
     from asoud_erp.services.secretariat_letter_files import upload
 
-    return success(upload(company, name, filename, content_base64, request_key, purpose))
+    return success(upload(company, name, filename, content_base64, request_key, purpose, delivery_kind))
 
 
 @frappe.whitelist(methods=['GET', 'POST'])

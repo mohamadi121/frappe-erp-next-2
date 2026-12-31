@@ -120,6 +120,12 @@
           "required": false,
           "type": null
         },
+        "profile_operation": {
+          "default": null,
+          "name": "profile_operation",
+          "required": false,
+          "type": null
+        },
         "profile_revision": {
           "default": null,
           "name": "profile_revision",
@@ -243,16 +249,64 @@
       "kind": "read",
       "name": "asoud_erp.api.v1.access_profiles.get_profile",
       "parameters": {
+        "action_permissions": {
+          "default": null,
+          "name": "action_permissions",
+          "required": false,
+          "type": null
+        },
         "company": {
           "default": null,
           "name": "company",
           "required": true,
           "type": null
         },
+        "description": {
+          "default": "",
+          "name": "description",
+          "required": false,
+          "type": null
+        },
+        "enabled": {
+          "default": null,
+          "name": "enabled",
+          "required": false,
+          "type": null
+        },
+        "grants": {
+          "default": null,
+          "name": "grants",
+          "required": false,
+          "type": null
+        },
+        "history_start": {
+          "default": 0,
+          "name": "history_start",
+          "required": false,
+          "type": null
+        },
         "name": {
           "default": null,
           "name": "name",
-          "required": true,
+          "required": false,
+          "type": null
+        },
+        "preview": {
+          "default": 0,
+          "name": "preview",
+          "required": false,
+          "type": null
+        },
+        "preview_user": {
+          "default": null,
+          "name": "preview_user",
+          "required": false,
+          "type": null
+        },
+        "title": {
+          "default": null,
+          "name": "title",
+          "required": false,
           "type": null
         }
       },
@@ -747,6 +801,12 @@
         "name": {
           "default": null,
           "name": "name",
+          "required": false,
+          "type": null
+        },
+        "preview_confirmation": {
+          "default": null,
+          "name": "preview_confirmation",
           "required": false,
           "type": null
         },
@@ -13664,6 +13724,12 @@
           "required": true,
           "type": null
         },
+        "for_edit": {
+          "default": 0,
+          "name": "for_edit",
+          "required": false,
+          "type": null
+        },
         "name": {
           "default": null,
           "name": "name",
@@ -14033,6 +14099,12 @@
           "default": null,
           "name": "content_base64",
           "required": true,
+          "type": null
+        },
+        "delivery_kind": {
+          "default": null,
+          "name": "delivery_kind",
+          "required": false,
           "type": null
         },
         "filename": {

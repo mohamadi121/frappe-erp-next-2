@@ -1,7 +1,7 @@
 """Office-bound reusable templates; effective grants remain native Custom DocPerm.
 
-Templates are never attached as shared roles. Applying one is an explicit copy into
-one account/office role. Legacy global assignments are reported, not guessed or migrated.
+Templates are never attached as shared roles. Explicit live links synchronize the
+profile contribution into the same account/office role. Legacy copies stay snapshots.
 """
 import hashlib
 import json
@@ -20,11 +20,14 @@ from asoud_erp.services.office_permission_templates import (
     missing_dependency,
     permission_sources,
     reconcile_sources,
+    source_actions,
+    source_grants,
 )
 from asoud_erp.services.permission_catalog import (
     ALL_ACTIONS,
     MEDIUM_ACTIONS,
     PROTECTED_HR_DOCTYPES,
+    READLESS_ACTIONS,
     catalog_rows,
     validate_grant,
 )
@@ -58,7 +61,7 @@ _LINK_MISMATCH = """(
 )"""
 
 
-def gate(company):
+def gate(company, *, readonly=False):
     from asoud_erp.services.request_access import require_company
 
     if not isinstance(company, str) or not company or len(company) > 140 or not frappe.db.exists('Company', company):
@@ -68,9 +71,8 @@ def gate(company):
     require_company(company)
     if is_system_admin():
         from asoud_erp.services.business_permissions import require_site
-        from asoud_erp.services.site_operational_grants import ensure_user_grants
-        ensure_user_grants(frappe.session.user)
-        require_site(company, 'admin.actions')
+        if not readonly:
+            require_site(company, 'admin.actions')
     else:
         from asoud_erp.services import business_permissions
         from asoud_erp.services.office_access import effective_roles
@@ -94,11 +96,8 @@ def _administrator(company, available, groups, count, user=None):
     """Measure the protected account, never turn a catalog row into a grant."""
     from asoud_erp.services import business_permissions
     from asoud_erp.services.office_permission_scope import has_grant
-    from asoud_erp.services.site_operational_grants import ensure_user_grants
 
     user = user or frappe.session.user
-    if is_system_admin() or user == frappe.session.user:
-        ensure_user_grants(user)
     expected, specialized = administrator_matrix(available, groups)
     grants, gaps = {}, []
     for key, wanted in expected.items():
@@ -160,6 +159,10 @@ def groups(company, can_edit, available=None, *, site=False):
               *business_permissions.groups(company, can_edit, available=available)]
     native = {row['doctype']: set(row['actions']) for row in available if not row.get('inactive')}
     for group in result:
+        group.setdefault('module_title', 'دبیرخانه' if str(group.get('key', '')).startswith('secretariat') else
+                         'دستورات مدیران' if str(group.get('key', '')).startswith('directive') else
+                         'فرم‌ها و اسناد' if str(group.get('key', '')).startswith('form.') else group.get('module') or group['title'])
+        group.setdefault('section_title', group['title'])
         for item in group['permissions']:
             for key in item['action_keys']:
                 if key.startswith('directives.'):
@@ -232,6 +235,13 @@ def catalog(*, site=False):
             'actions': supported, 'advanced_actions': [a for a in supported if a not in MEDIUM_ACTIONS],
             'levels': {key: [a for a in values if a in supported] for key, values in row.get('levels', {}).items()},
             'scope': 'company' if scoped else 'site', 'group': group, 'details': []}
+        row['independent_actions'] = [action for action in supported if action == 'read' or action in READLESS_ACTIONS.get(row['doctype'], ())]
+        row['requires_read_actions'] = [action for action in supported if action not in row['independent_actions']]
+        row['operation_conditions'] = {
+            action: ('بدون مشاهده مسیر ارجاع معتبر و اختصاصی برای این عملیات پیاده‌سازی نشده است.'
+                     if action in row['requires_read_actions'] else
+                     'مجوز تخصصی این عملیات، پیش‌نیازهای آن و قواعد رکورد نیز باید برقرار باشند.')
+            for action in supported if action != 'read'}
         if site and row['doctype'] in {'User', 'System Settings', 'Salary Component'}:
             row['levels'] = {'simple': [a for a in supported if a == 'read'],
                              'medium': [a for a in supported if a in MEDIUM_ACTIONS],
@@ -305,15 +315,19 @@ def normalize(grants, available=None):
     if not isinstance(grants, dict):
         frappe.throw('جدول مجوزها معتبر نیست.')
     allowed = {}
+    required = {}
     for row in (catalog() if available is None else available):
         allowed[row['doctype']] = set(row['actions'])
+        required[row['doctype']] = set(row.get('requires_read_actions',
+            set(row['actions']) - {'read'} - READLESS_ACTIONS.get(row['doctype'], frozenset())))
         for detail in row['details']:
             allowed[f"{row['doctype']}::{detail['level']}"] = set(detail['actions'])
+            required[f"{row['doctype']}::{detail['level']}"] = set(detail['actions']) - {'read'}
     if set(grants) - set(allowed):
         frappe.throw('یکی از اسناد یا جزئیات انتخاب‌شده مجوز قابل اعمال ندارد.')
     result = {}
     for key, native_actions in grants.items():
-        error = validate_grant(native_actions, allowed[key])
+        error = validate_grant(native_actions, allowed[key], requires_read=required[key])
         if error:
             frappe.throw(error)
         result[key] = sorted(set(native_actions))
@@ -378,14 +392,15 @@ def list_profiles(company):
     from asoud_erp.services import business_permissions
     from asoud_erp.services.office_permission_templates import accountant_example, examples, suggested_actions
 
-    gate(company)
+    gate(company, readonly=True)
     rows = frappe.get_all('ASOUD Role Definition', filters={'company': company, 'template_key': ['is', 'set']},
         fields=['*'], order_by='title asc', limit_page_length=0)
     site_admins = tuple(sorted(set(active_named_admins()) | {'Administrator'}))
-    counts = {row.managed_role: (row.user_count, row.review_count) for row in frappe.db.sql(
+    counts = {row.managed_role: (row.user_count, row.review_count, row.live_user_count) for row in frappe.db.sql(
         'select a.managed_role, '
         f'count(distinct case when not {_LINK_MISMATCH} then a.user end) as user_count, '
-        f'count(distinct case when {_LINK_MISMATCH} then a.user end) as review_count '
+        f'count(distinct case when {_LINK_MISMATCH} then a.user end) as review_count, '
+        f"count(distinct case when not {_LINK_MISMATCH} and json_value(a.permission_sources_json, '$.link_mode')='live' then a.user end) as live_user_count "
         'from `tabASOUD Access Assignment` a '
         'join tabEmployee e on e.name=a.employee and e.company=a.company and e.user_id=a.user '
         'where a.company=%s and a.user not in %s group by a.managed_role', (company, site_admins), as_dict=True)}
@@ -410,8 +425,10 @@ def list_profiles(company):
     presets = [example, *[item for item in presets if item['title'] != example['title']]]
     admin_catalog = site_catalog() if site_admin else []
     admin_groups = [*groups(company, False, admin_catalog, site=True), *business_permissions.site_groups(company)] if site_admin else []
-    return {'profiles': [{**profile_row(row), 'user_count': counts.get(row.name, (0, 0))[0],
-                         'review_count': counts.get(row.name, (0, 0))[1]} for row in rows],
+    return {'profiles': [{**profile_row(row), 'user_count': counts.get(row.name, (0, 0, 0))[0],
+                         'review_count': counts.get(row.name, (0, 0, 0))[1],
+                         'live_user_count': counts.get(row.name, (0, 0, 0))[2],
+                         'snapshot_count': counts.get(row.name, (0, 0, 0))[0] - counts.get(row.name, (0, 0, 0))[2]} for row in rows],
         'departments': departments, 'personnel_count': frappe.db.count('Employee', {'company': company}),
         'catalog': available, 'native_inactive': business_permissions.inactive_modules(),
         'can_edit_actions': editable, 'secretariat_permissions': permissions,
@@ -423,21 +440,152 @@ def list_profiles(company):
         'examples': [item for item in presets if item['grants'] and not any(row.title == item['title'] for row in rows)]}
 
 
-def get_profile(company, name, *, lock=False):
-    gate(company)
+def get_profile(company, name=None, *, lock=False, preview=False, grants=None,
+                action_permissions=actions.OMITTED, enabled=None, title=None, description='', preview_user=None, history_start=0):
+    gate(company, readonly=True)
     _reject_admin_profile(name)
+    if preview:
+        current = get_profile(company, name) if name else {'modified': None, 'enabled': True, 'grants': {}, 'action_permissions': []}
+        if current.get('readonly'):
+            frappe.throw('تعریف قدیمی فقط قابل مشاهده است؛ پیش‌نمایش تغییر آن مجاز نیست.', frappe.PermissionError)
+        wanted = normalize(grants)
+        specialized = _action_keys(action_permissions) if action_permissions is not actions.OMITTED else current['action_permissions']
+        if enabled is not None and enabled not in (0, 1, '0', '1', False, True):
+            frappe.throw('وضعیت پروفایل معتبر نیست.')
+        enabled = current['enabled'] if enabled is None else bool(int(enabled))
+        _validate_delegation(company, current['grants'], wanted)
+        actions.validate_additions(company, current['action_permissions'], specialized)
+        _validate_dependencies(company, current['grants'], current['action_permissions'], wanted, specialized)
+        impact, changes = _profile_impact(company, name, wanted, specialized, enabled,
+            str(title or current.get('title') or '').strip(), str(description or '').strip(), current['modified'])
+        selected = next((item for item in changes if item['row'].user == preview_user), None) if preview_user else None
+        if preview_user and selected is None:
+            frappe.throw('کاربر انتخاب‌شده به این پروفایل اتصال زنده ندارد.', frappe.PermissionError)
+        preview_native = source_grants(selected['source']) if selected else wanted if enabled else {}
+        preview_actions = source_actions(selected['source']) if selected else specialized if enabled else []
+        projected_native = {}
+        for row in catalog():
+            if row.get('inactive'):
+                continue
+            for key, supported in [(row['doctype'], row['actions']), *[
+                    (f"{row['doctype']}::{detail['level']}", detail['actions']) for detail in row['details']]]:
+                chosen = set(preview_native.get(key, ())) & set(supported)
+                if 'read' not in chosen:
+                    chosen &= READLESS_ACTIONS.get(key, frozenset())
+                if chosen:
+                    projected_native[key] = sorted(chosen)
+        preview_native = projected_native
+        eligible = True
+        if selected:
+            from asoud_erp.services.office_permission_scope import action_assignment
+            from asoud_erp.services.request_access import company_access
+
+            eligible = bool(action_assignment(preview_user, company) and company_access(company, preview_user))
+            if not eligible:
+                preview_native, preview_actions = {}, []
+        impact.update(effective_grants=preview_native,
+            effective_actions=effective_actions(groups(company, False), preview_native, preview_actions),
+            account_eligible=eligible,
+            scope_notice='پیش‌نمایش سهم پروفایل و استثناهای شخصی در همین دفتر است؛ نقش‌های سراسری خارج از این تخصیص محاسبه نمی‌شوند. سطح فیلد، وضعیت حساب، مجوزهای بومی، ارجاع معتبر و قواعد هر سند همچنان هنگام عملیات بررسی می‌شوند.')
+        from asoud_erp.services.business_permissions import project_navigation
+
+        impact['navigation'] = project_navigation(preview_native, impact['effective_actions'])
+        impact['decisions'] = _preview_decisions(company, preview_native, impact['effective_actions'],
+            selected['source'] if selected else {'personal': {}, 'personal_actions': [],
+                'copied': wanted if enabled else {}, 'copied_actions': specialized if enabled else []}, eligible)
+        before_keys = {(key, action) for key, values in current['grants'].items() for action in values} | {('action', key) for key in current['action_permissions']}
+        after_keys = {(key, action) for key, values in wanted.items() for action in values} | {('action', key) for key in specialized}
+        if not current['enabled']:
+            before_keys = set()
+        if not enabled:
+            after_keys = set()
+        impact.update(added_count=len(after_keys - before_keys), removed_count=len(before_keys - after_keys))
+        return {**current, 'preview': impact}
     if not isinstance(name, str) or not name or not frappe.db.exists('ASOUD Role Definition', name):
         frappe.throw('پروفایل انتخاب‌شده یافت نشد.')
     doc = frappe.get_doc('ASOUD Role Definition', name, for_update=lock)
     if (doc.get('company') and doc.company != company) or (not doc.get('company') and not is_system_admin()):
         frappe.throw('این پروفایل متعلق به دفتر دیگری است.', frappe.PermissionError)
-    return profile_row(doc)
+    try:
+        history_start = int(history_start)
+        if history_start < 0:
+            raise ValueError()
+    except (ValueError, TypeError):
+        frappe.throw('صفحه سوابق معتبر نیست.')
+    history = frappe.get_all('ASOUD Security Audit', filters={'company': company,
+        'target_type': 'ASOUD Role Definition', 'target': name,
+        'action': ['in', ['access.profile_save', 'access.action_template_change']]},
+        fields=['occurred_on', 'actor', 'action', 'details'], order_by='occurred_on desc,name desc',
+        limit_start=history_start, limit_page_length=31)
+    counts = frappe.db.sql('select '
+        f'count(distinct case when not {_LINK_MISMATCH} then a.user end) as user_count, '
+        f'count(distinct case when {_LINK_MISMATCH} then a.user end) as review_count, '
+        f"count(distinct case when not {_LINK_MISMATCH} and json_value(a.permission_sources_json, '$.link_mode')='live' then a.user end) as live_user_count "
+        'from `tabASOUD Access Assignment` a '
+        'join tabEmployee e on e.name=a.employee and e.company=a.company and e.user_id=a.user '
+        'where a.company=%s and a.managed_role=%s and a.user not in %s',
+        (company, name, tuple(sorted(set(active_named_admins()) | {'Administrator'}))), as_dict=True)[0]
+    return {**profile_row(doc), **counts, 'snapshot_count': counts.user_count - counts.live_user_count, 'history': history[:30],
+            'history_next': history_start + 30 if len(history) > 30 else None}
+
+
+def _preview_decisions(company, native, effective, source, eligible):
+    """Explain the same contribution projection; never impersonate or load records."""
+    result = []
+
+    def origins(key, action=None):
+        labels = []
+        if action is None:
+            personal = key in source['personal_actions']
+            copied = key in source['copied_actions']
+            denied = key in source.get('denied_actions', ())
+        else:
+            personal = action in source['personal'].get(key, ())
+            copied = action in source['copied'].get(key, ())
+            denied = action in source.get('denied', {}).get(key, ())
+        if copied:
+            labels.append('سهم پروفایل')
+        if personal:
+            labels.append('مجوز شخصی مستقل')
+        if denied:
+            labels.append('منع صریح شخصی')
+        return labels
+
+    labels = {'read': 'مشاهده', 'create': 'ثبت', 'write': 'ویرایش', 'delete': 'حذف'}
+    for row in catalog():
+        levels = [(row['doctype'], row['actions']), *[(f"{row['doctype']}::{detail['level']}", detail['actions'])
+            for detail in row['details']]]
+        for document, operations in levels:
+            for action in operations:
+                active = eligible and not row.get('inactive') and action in native.get(document, ())
+                result.append(dict(key=f'{document}::{action}',
+                    title=f"{row.get('title') or row['doctype']} — {labels.get(action, action)}"
+                          + (' (اطلاعات حساس)' if '::' in document else ''),
+                    status='conditional' if active else 'denied', sources=origins(document, action),
+                    reason=('مجوز انتخاب شده؛ قواعد بومی، سطح اطلاعات و شرایط همان رکورد در لحظه اقدام بررسی می‌شوند.'
+                            if active else 'این مجوز در سهم مؤثر انتخاب‌شده برقرار نیست یا قابلیت غیرفعال است.')))
+    for group in groups(company, False):
+        for row in group['permissions']:
+            for key in row['action_keys']:
+                active = eligible and key in effective
+                result.append(dict(key=key, title=row['title'], sources=origins(key),
+                    status='conditional' if active else 'denied',
+                    reason=('پیش‌نیازهای مجوز برقرارند؛ دفتر، عضویت، وضعیت سند و مسئول مجاز مرحله هنگام اقدام بررسی می‌شوند.'
+                            if active else 'مجوز انتخاب نشده، منع شده، غیرفعال است یا پیش‌نیاز تخصصی آن برقرار نیست.')))
+    return result
 
 
 def save_profile(company, title, description='', grants=None, name=None, modified=None,
-                 action_permissions=actions.OMITTED, enabled=None):
-    with actions.atomic():
-        return _save_profile(company, title, description, grants, name, modified, action_permissions, enabled)
+                 action_permissions=actions.OMITTED, enabled=None, preview_confirmation=None):
+    try:
+        with actions.atomic():
+            return _save_profile(company, title, description, grants, name, modified, action_permissions, enabled,
+                                 preview_confirmation=preview_confirmation)
+    except Exception:
+        # A savepoint rollback does not run full-transaction rollback hooks.
+        # A later read in this request must not retain tentative permission caches.
+        frappe.clear_cache()
+        raise
 
 
 def _action_keys(value):
@@ -448,7 +596,7 @@ def _action_keys(value):
 
 
 def _save_profile(company, title, description, grants, name, modified, action_permissions, enabled=None, *,
-                  available=None, descriptors=None):
+                  available=None, descriptors=None, preview_confirmation=None):
     gate(company)
     if enabled is not None and enabled not in (0, 1, '0', '1', False, True):
         frappe.throw('وضعیت پروفایل معتبر نیست.')
@@ -493,6 +641,11 @@ def _save_profile(company, title, description, grants, name, modified, action_pe
     _validate_delegation(company, old_native, wanted, available)
     actions.validate_additions(company, old_actions, specialized)
     _validate_dependencies(company, old_native, old_actions, wanted, specialized, descriptors)
+    impact, linked_changes = _profile_impact(company, name, wanted, specialized,
+        bool(doc.enabled) if enabled is None else bool(int(enabled)), title, description,
+        str(doc.modified) if name else None)
+    if linked_changes and preview_confirmation != impact['confirmation']:
+        frappe.throw('کاربران متأثر یا تغییرات پروفایل را دوباره بررسی و تأیید کنید.', frappe.TimestampMismatchError)
     prior_revision = str(doc.modified) if name else None
     if (explicit and name and not any(changed.values()) and old_native == wanted
             and doc.title == title and (doc.description or '') == description
@@ -510,6 +663,7 @@ def _save_profile(company, title, description, grants, name, modified, action_pe
         doc.save(ignore_permissions=True)
     finally:
         frappe.flags.asoud_office_template_write = previous
+    _propagate_profile(company, doc, linked_changes, available)
     if any(changed.values()):
         security_audit.record('access.action_template_change', company=company,
             target_type=doc.doctype, target=doc.name, strict=True,
@@ -521,8 +675,146 @@ def _save_profile(company, title, description, grants, name, modified, action_pe
     return profile_row(doc)
 
 
-def person(company, employee, *, active=True):
-    gate(company)
+def _profile_impact(company, name, grants, specialized, enabled, title, description, revision):
+    rows = frappe.get_all('ASOUD Access Assignment', filters={'company': company, 'managed_role': name},
+        fields=['name', 'user', 'employee', 'native_role', 'modified', 'permission_sources_json', 'action_permissions_json'],
+        order_by='user,name', limit_page_length=0) if name else []
+    native = {}
+    for permission in frappe.get_all('Custom DocPerm', filters={'role': ['in', [row.native_role for row in rows]]},
+            fields=['role', 'parent', 'permlevel', *ACCOUNT_ACTIONS], limit_page_length=0) if rows else []:
+        key = permission.parent + (f'::{permission.permlevel}' if permission.permlevel else '')
+        native.setdefault(permission.role, {})[key] = [action for action in ACCOUNT_ACTIONS if permission.get(action)]
+    names = {row.name: row.full_name for row in frappe.get_all('User', filters={'name': ['in', [row.user for row in rows]]},
+        fields=['name', 'full_name'], limit_page_length=0)} if rows else {}
+    employees = {row.name: row for row in frappe.get_all('Employee',
+        filters={'name': ['in', [row.employee for row in rows]]},
+        fields=['name', 'company', 'user_id', 'status', 'modified'], limit_page_length=0)} if rows else {}
+    changes, users, snapshots, dependency_changes = [], [], 0, []
+    descriptors = groups(company, False) if rows else []
+    for row in rows:
+        before = native.get(row.native_role, {})
+        try:
+            selected = actions.assigned(row.action_permissions_json)
+            source = permission_sources(row.permission_sources_json, before, selected)
+        except (TypeError, ValueError):
+            frappe.throw('منشأ مجوز یکی از کاربران پروفایل معتبر نیست؛ ابتدا همان حساب را بازبینی کنید.')
+        if source.get('link_mode') != 'live':
+            snapshots += 1
+            continue
+        if inconsistent_copy(name, source) or row.native_role != account_role(row.user, company):
+            frappe.throw('منشأ یکی از اتصال‌های زنده معتبر نیست؛ ابتدا همان حساب را بازبینی کنید.')
+        _check_target(row.user)
+        employee = employees.get(row.employee)
+        if not employee or employee.company != company or employee.user_id != row.user:
+            frappe.throw('اتصال پرونده پرسنلی کاربر تغییر کرده است؛ ابتدا همان حساب را بازبینی کنید.', frappe.PermissionError)
+        source = reconcile_sources(source, before, selected)
+        proposed = {**source, 'copied': grants if enabled else {}, 'copied_actions': specialized if enabled else []}
+        after = source_grants(proposed)
+        after_actions = source_actions(proposed)
+        dependency_blocked = missing_dependency(descriptors, before, selected, after, after_actions)
+        native_blocked = any('read' not in values and
+            bool(set(values) - {'read'} - (READLESS_ACTIONS.get(key, frozenset()) if '::' not in key else set()))
+            for key, values in after.items() if set(values) != set(before.get(key, ())))
+        dependency_blocked = dependency_blocked or native_blocked
+        if dependency_blocked:
+            dependency_changes.append(dict(user=row.user, title=names.get(row.user) or 'کاربر متصل',
+                reason='این تغییر پیش‌نیاز مجوز مستقل کاربر را برمی‌دارد یا ترکیب بدون مشاهده پشتیبانی نمی‌شود؛ ابتدا دسترسی همان حساب را بازبینی کنید.'))
+        old_set = {(key, action) for key, values in before.items() for action in values} | {('action', key) for key in selected}
+        new_set = {(key, action) for key, values in after.items() for action in values} | {('action', key) for key in after_actions}
+        users.append(dict(user=row.user, employee=row.employee, title=names.get(row.user) or 'کاربر متصل',
+            link_mode='live', added_count=len(new_set - old_set), removed_count=len(old_set - new_set),
+            personal_denies_preserved=bool(proposed.get('denied') or proposed.get('denied_actions')),
+            dependency_blocked=dependency_blocked))
+        changes.append(dict(row=row, employee=employee, before=before, before_actions=selected, source=proposed))
+    payload = [company, name, revision, title, description, grants, specialized, enabled,
+               [[row.name, str(row.modified), row.permission_sources_json, row.action_permissions_json] for row in rows], native,
+               [[key, value.company, value.user_id, value.status, str(value.modified)] for key, value in sorted(employees.items())]]
+    confirmation = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    return dict(confirmation=confirmation, affected_users=users[:100], affected_count=len(users),
+        users_truncated=len(users) > 100, snapshot_count=snapshots,
+        dependency_changes=dependency_changes[:100], can_save=not dependency_changes,
+        added_count=sum(row['added_count'] for row in users), removed_count=sum(row['removed_count'] for row in users)), changes
+
+
+def _write_native_grants(role, before, wanted, available):
+    from frappe.permissions import add_permission, update_permission_property
+
+    allowed = {row['doctype']: row for row in available}
+    for key in sorted(set(before) | set(wanted)):
+        if set(before.get(key, ())) == set(wanted.get(key, ())):
+            continue
+        doctype, _, raw_level = key.partition('::')
+        level = int(raw_level or 0)
+        if doctype not in allowed:
+            frappe.throw('مجوز ذخیره‌شده نیازمند بازبینی است؛ حذف خودکار انجام نشد.')
+        options = allowed[doctype]['actions'] if not level else next(
+            (detail['actions'] for detail in allowed[doctype]['details'] if detail['level'] == level), [])
+        if not options:
+            frappe.throw('سطح اطلاعات حساس این سند قابل تغییر نیست.')
+        required = set(options) - {'read'} - (READLESS_ACTIONS.get(doctype, frozenset()) if not level else set())
+        error = validate_grant(wanted.get(key, []), set(options), requires_read=required)
+        if error:
+            frappe.throw(error)
+        if key not in before:
+            add_permission(doctype, role, permlevel=level)
+        for action in options:
+            update_permission_property(doctype, role, level, action, int(action in wanted.get(key, ())), validate=False)
+        frappe.clear_cache(doctype=doctype)
+        frappe.db.after_commit.add(lambda dt=doctype: frappe.clear_cache(doctype=dt))
+        frappe.db.after_rollback.add(lambda dt=doctype: frappe.clear_cache(doctype=dt))
+
+
+def _propagate_profile(company, profile, changes, available=None):
+    available = catalog() if available is None else available
+    for change in changes:
+        row, source = change['row'], change['source']
+        frappe.db.sql('select name from tabUser where name=%s for update', (row.user,))
+        record = frappe.get_doc('ASOUD Access Assignment', row.name, for_update=True)
+        employee = frappe.db.get_value('Employee', row.employee,
+            ['company', 'user_id', 'status', 'modified'], as_dict=True, for_update=True)
+        if (str(record.modified) != str(row.modified) or record.company != company or record.managed_role != profile.name
+                or record.user != row.user or record.employee != row.employee
+                or record.native_role != account_role(row.user, company)
+                or not employee or employee.company != company or employee.user_id != row.user
+                or str(employee.modified) != str(change['employee'].modified)):
+            frappe.throw('اتصال کاربر تغییر کرده است؛ پیش‌نمایش را دوباره بررسی کنید.', frappe.TimestampMismatchError)
+        _check_target(row.user)
+        wanted, specialized = source_grants(source), source_actions(source)
+        # Recheck native rows under lock: edits outside the account workflow
+        # must not be overwritten using an earlier provenance projection.
+        native_rows = frappe.db.sql('select parent, permlevel, '
+            + ', '.join('`' + action + '`' for action in ACCOUNT_ACTIONS)
+            + ' from `tabCustom DocPerm` where role=%s for update', (row.native_role,), as_dict=True)
+        live_native = {p.parent + (f'::{p.permlevel}' if p.permlevel else ''):
+            [action for action in ACCOUNT_ACTIONS if p.get(action)] for p in native_rows}
+        if live_native != change['before']:
+            frappe.throw('مجوز بومی حساب تغییر کرده است؛ پیش‌نمایش را دوباره بررسی کنید.', frappe.TimestampMismatchError)
+        _validate_delegation(company, change['before'], wanted, available)
+        actions.validate_additions(company, change['before_actions'], specialized)
+        if change['before_actions'] != specialized:
+            actions.require_authority(company, target=row.user)
+        _validate_dependencies(company, change['before'], change['before_actions'], wanted, specialized)
+        _write_native_grants(row.native_role, change['before'], wanted, available)
+        source['revision'] = str(profile.modified)
+        previous = frappe.flags.get('asoud_permission_sources_write')
+        frappe.flags.asoud_permission_sources_write = record.name
+        try:
+            record.permission_sources_json = json.dumps(source, ensure_ascii=False, sort_keys=True)
+            with actions.writing(record, actions.assignment_json(specialized)):
+                record.save(ignore_permissions=True)
+        finally:
+            frappe.flags.asoud_permission_sources_write = previous
+        frappe.clear_cache(user=row.user)
+        frappe.db.after_commit.add(lambda user=row.user: frappe.clear_cache(user=user))
+        frappe.db.after_rollback.add(lambda user=row.user: frappe.clear_cache(user=user))
+        security_audit.record('access.profile_propagate', company=company, target_type='User', target=row.user,
+            strict=True, details={'profile': profile.name, 'before': change['before'], 'after': wanted,
+                'actions_before': change['before_actions'], 'actions_after': specialized,
+                'previous_revision': str(row.modified), 'revision': str(record.modified)})
+
+
+def person(company, employee, *, active=True, readonly=False):
+    gate(company, readonly=readonly)
     if not isinstance(employee, str) or not employee or not frappe.db.exists('Employee', employee):
         frappe.throw('پرونده پرسنلی انتخاب‌شده یافت نشد.')
     doc = frappe.get_doc('Employee', employee)
@@ -585,11 +877,11 @@ def get_account(company, employee=None, profile_operation=None, profile=None, hi
     from asoud_erp.services.person_identity import MISSING_CODE, employee_code
 
     if user is not None:
-        gate(company)
+        gate(company, readonly=True)
         if not isinstance(user, str) or not is_system_admin(user) or employee or profile_operation or profile:
             frappe.throw('نمای حساب محافظت‌شده باید با هویت معتبر مدیر کل و بدون عملیات پروفایل باز شود.', frappe.PermissionError)
         return _administrator_account(company, user, history_start=history_start)
-    doc = person(company, employee, active=False)
+    doc = person(company, employee, active=False, readonly=True)
     if doc.user_id and is_system_admin(doc.user_id):
         if profile_operation or profile:
             _reject_admin_profile(ADMIN_PROFILE)
@@ -682,7 +974,7 @@ def get_account(company, employee=None, profile_operation=None, profile=None, hi
         frappe.throw('صفحه سوابق معتبر نیست.')
     result['access_history'] = frappe.get_all('ASOUD Security Audit', filters={
         'company': company, 'target_type': 'User', 'target': doc.user_id,
-        'action': ['in', ['access.account_save', 'access.permission_change', 'access.account_link', 'access.account_adopt']],
+        'action': ['in', ['access.account_save', 'access.permission_change', 'access.account_link', 'access.account_adopt', 'access.profile_propagate']],
     }, fields=['occurred_on', 'actor', 'action', 'details'], order_by='occurred_on desc, name desc',
         limit_start=history_start, limit_page_length=30) if doc.user_id else []
     result['scope_notice'] = ('حساب یا همکاری غیرفعال است؛ مجوز ذخیره‌شده به معنی دسترسی اجرایی نیست.'
@@ -720,8 +1012,8 @@ def get_account(company, employee=None, profile_operation=None, profile=None, hi
             frappe.throw('تخصیص معتبر برای پیش‌نمایش مجوز وجود ندارد.', frappe.PermissionError)
         proposed = _profile_operation(company, sources, profile_operation, profile)
         _check_specialist_source(company, doc.user_id, sources, proposed)
-        result.update(proposed_grants=merge_grants(proposed['personal'], proposed['copied']),
-            proposed_actions=sorted(set(proposed['personal_actions']) | set(proposed['copied_actions'])),
+        result.update(proposed_grants=source_grants(proposed),
+            proposed_actions=source_actions(proposed),
             profile_revision=proposed['revision'], proposed_profile=proposed['profile'])
         _validate_delegation(company, grants, result['proposed_grants'], available)
         _validate_dependencies(company, grants, specialized, result['proposed_grants'], result['proposed_actions'], permissions)
@@ -769,7 +1061,8 @@ def _profile_warning(company, name, source):
     if not profile:
         return True, 'پروفایل ثبت‌شده در این دفتر قابل تأیید نیست. منشأ دسترسی را بازبینی کنید.'
     if not profile.enabled:
-        return False, 'پروفایل غیرفعال است. مجوزهای کپی‌شده قبلی حفظ شده‌اند.'
+        return False, ('پروفایل غیرفعال است؛ سهم اتصال زنده برداشته شده و مجوزهای مستقل حفظ شده‌اند.'
+                       if source.get('link_mode') == 'live' else 'پروفایل غیرفعال است. مجوزهای کپی‌شده قبلی حفظ شده‌اند.')
     if source['revision'] != str(profile.modified):
         return False, 'نسخهٔ پروفایل تغییر کرده است. به‌روزرسانی کپی نیاز به تأیید دارد.'
     _, expected = actions.template(profile.template_permissions)
@@ -791,10 +1084,10 @@ def _profile_operation(company, sources, operation, profile, *, lock=False):
     if operation == 'refresh' and profile != sources['profile']:
         frappe.throw('پروفایل کپی‌شده قبلی را برای به‌روزرسانی انتخاب کنید.')
     selected = None
-    if operation in ('apply', 'refresh'):
+    if operation in ('apply', 'refresh', 'link'):
         selected = get_profile(company, profile, lock=lock)
         if selected['readonly'] or not selected['enabled']:
-            frappe.throw('فقط پروفایل فعال همین دفتر قابل کپی است.')
+            frappe.throw('فقط پروفایل فعال همین دفتر قابل اتصال یا کپی است.')
     try:
         return apply_source_operation(sources, operation, selected)
     except ValueError as error:
@@ -803,15 +1096,17 @@ def _profile_operation(company, sources, operation, profile, *, lock=False):
 
 def save_account_access(company, employee, grants, token, profile=None, action_permissions=actions.OMITTED,
                         action_profile_revision=None, profile_operation=None, profile_revision=None):
-    with actions.atomic():
-        return _save_account_access(company, employee, grants, token, profile,
-                                    action_permissions, action_profile_revision, profile_operation, profile_revision)
+    try:
+        with actions.atomic():
+            return _save_account_access(company, employee, grants, token, profile,
+                                        action_permissions, action_profile_revision, profile_operation, profile_revision)
+    except Exception:
+        frappe.clear_cache()
+        raise
 
 
 def _save_account_access(company, employee, grants, token, profile, action_permissions, action_profile_revision,
                          profile_operation=None, profile_revision=None):
-    from frappe.permissions import add_permission, update_permission_property
-
     doc, row = assignment(company, employee)
     explicit = action_permissions is not actions.OMITTED
     if explicit:
@@ -869,9 +1164,9 @@ def _save_account_access(company, employee, grants, token, profile, action_permi
     if profile_operation:
         proposed = _profile_operation(company, sources, profile_operation, profile, lock=True)
         _check_specialist_source(company, row.user, sources, proposed, lock=True)
-        expected_actions = sorted(set(proposed['personal_actions']) | set(proposed['copied_actions']))
+        expected_actions = source_actions(proposed)
         if (proposed['revision'] != profile_revision
-                or merge_grants(wanted) != merge_grants(proposed['personal'], proposed['copied'])
+                or merge_grants(wanted) != source_grants(proposed)
                 or (action_permissions if explicit else before_actions) != expected_actions):
             frappe.throw('پیش‌نمایش مجوز تغییر کرده است؛ دوباره بازبینی و تأیید کنید.', frappe.TimestampMismatchError)
         sources = proposed
@@ -903,20 +1198,7 @@ def _save_account_access(company, employee, grants, token, profile, action_permi
     _validate_delegation(company, before_native, wanted, current['catalog'])
     _validate_dependencies(company, before_native, before_actions, wanted,
                            action_permissions if explicit else before_actions, current['secretariat_permissions'])
-    allowed = {r['doctype']: r for r in current['catalog']} if native_changed else {}
-    for key in sorted(native_keys):
-        dt, _, level = key.partition('::')
-        if dt not in allowed:
-            frappe.throw('مجوز ذخیره‌شده نیازمند بازبینی است؛ حذف خودکار انجام نشد.')
-        level = int(level or 0)
-        if key not in before_native:
-            add_permission(dt, row.native_role, permlevel=level)
-        for action in allowed[dt]['actions']:
-            update_permission_property(dt, row.native_role, level, action,
-                int(action in wanted.get(key, [])), validate=False)
-        frappe.clear_cache(doctype=dt)
-        if explicit:
-            frappe.db.after_commit.add(lambda doctype=dt: frappe.clear_cache(doctype=doctype))
+    _write_native_grants(row.native_role, before_native, wanted, current['catalog'])
     record.managed_role = profile or None
     previous_source_flag = frappe.flags.get('asoud_permission_sources_write')
     frappe.flags.asoud_permission_sources_write = record.name
@@ -964,7 +1246,7 @@ def _save_account_access(company, employee, grants, token, profile, action_permi
 def list_accounts(company, start=0, page_length=50, search='', status='', profile=None, kind='personnel', department=None):
     from asoud_erp.services.personnel_representation import enabled as representation_is_enabled
 
-    gate(company)
+    gate(company, readonly=True)
     try:
         start, page_length = int(start), int(page_length)
     except (TypeError, ValueError):
@@ -1091,8 +1373,6 @@ def registered_contact(doc, method):
 def link_account(company, employee, user):
     if is_system_admin():
         from asoud_erp.services.business_permissions import require_site
-        from asoud_erp.services.site_operational_grants import ensure_user_grants
-        ensure_user_grants(frappe.session.user)
         require_site(company, 'admin.accounts')
     from asoud_erp.services.office_account_lifecycle import can_manage
     from asoud_erp.services.request_access import company_access
@@ -1170,8 +1450,6 @@ def _attach_assignment(company, employee, user, role):
 def adopt_account(company, employee, adoption_token):
     if is_system_admin():
         from asoud_erp.services.business_permissions import require_site
-        from asoud_erp.services.site_operational_grants import ensure_user_grants
-        ensure_user_grants(frappe.session.user)
         require_site(company, 'admin.accounts')
     doc = person(company, employee)
     if not is_system_admin() or not doc.user_id or not isinstance(adoption_token, str) or not adoption_token:
@@ -1198,18 +1476,18 @@ def adopt_account(company, employee, adoption_token):
 
 def create_account(company, employee, contact=None, method='email', invite=False, delivery=None,
                    *, username=None, channels=None, profile=None, grants=None, profile_revision=None,
-                   action_permissions=actions.OMITTED):
+                   action_permissions=actions.OMITTED, profile_operation=None):
     if is_system_admin():
         from asoud_erp.services.business_permissions import require_site
-        from asoud_erp.services.site_operational_grants import ensure_user_grants
-        ensure_user_grants(frappe.session.user)
         require_site(company, 'admin.accounts')
     from asoud_erp.services.credential_policy import normalize_email, normalize_mobile
 
     doc = person(company, employee)
+    if profile_operation not in (None, 'apply', 'link') or (profile_operation and not profile):
+        frappe.throw('نوع اتصال پروفایل هنگام ایجاد حساب معتبر نیست.')
     channel_flow = username is not None or channels is not None
     if not channel_flow and (profile is not None or grants is not None or profile_revision is not None
-                             or action_permissions is not actions.OMITTED):
+                             or action_permissions is not actions.OMITTED or profile_operation is not None):
         frappe.throw('برای تخصیص پروفایل هنگام ایجاد، نام کاربری و روش فعال‌سازی را تعیین کنید.')
     _reject_admin_profile(profile)
     specialized = _action_keys(action_permissions) if action_permissions is not actions.OMITTED else []
@@ -1315,7 +1593,7 @@ def create_account(company, employee, contact=None, method='email', invite=False
         if channel_flow and (profile is not None or grants is not None):
             result = save_account_access(company, employee, grants, result['token'], profile,
                 action_permissions=specialized if specialized else actions.OMITTED,
-                profile_operation='apply' if profile else None, profile_revision=profile_revision)
+                profile_operation=(profile_operation or 'apply') if profile else None, profile_revision=profile_revision)
         if invite and not channel_flow:
             result['activation'] = invite_account(company, employee, registered=use_registered_contact,
                                                   delivery=delivery)
@@ -1331,8 +1609,6 @@ def create_account(company, employee, contact=None, method='email', invite=False
 def invite_account(company, employee, registered=False, delivery=None):
     if is_system_admin():
         from asoud_erp.services.business_permissions import require_site
-        from asoud_erp.services.site_operational_grants import ensure_user_grants
-        ensure_user_grants(frappe.session.user)
         require_site(company, 'admin.accounts')
     from asoud_erp.services import account_recovery
     from asoud_erp.services.hr_onboarding import _activate
@@ -1389,7 +1665,7 @@ def invite_account(company, employee, registered=False, delivery=None):
 
 
 def legacy_report(company):
-    gate(company)
+    gate(company, readonly=True)
     if not is_system_admin():
         frappe.throw('بازبینی دسترسی‌های فاقد محدوده فقط برای مدیر کل مجاز است.', frappe.PermissionError)
     # Review is independent of the paginated management directory.

@@ -130,12 +130,16 @@ def levels_for(doctype: str, is_submittable: bool = False) -> dict[str, list[str
     return {"simple": ["read"], "medium": medium, "advanced": advanced}
 
 
-def validate_grant(values, allowed: set[str]) -> str | None:
+READLESS_ACTIONS = {'Account': frozenset({'create'}), 'ASOUD Internal Communication': frozenset({'create'})}
+
+
+def validate_grant(values, allowed: set[str], *, requires_read=()) -> str | None:
     """Persian refusal for a list of actions that is not allowed, or None."""
     if not isinstance(values, list) or any(not isinstance(a, str) or a not in allowed for a in values):
         return "عملیات دسترسی مجاز نیست."
-    if values and "read" not in values:
-        return "ایجاد، ویرایش، حذف و عملیات پیشرفته نیازمند مشاهده هستند."
+    if 'read' not in values and set(values).intersection(requires_read):
+        return 'این ترکیب بدون مشاهده مسیر اجرایی امن ندارد؛ مجوز مشاهده را جداگانه انتخاب کنید یا عملیات وابسته را بردارید.'
+    # Never add prerequisites or remove another selection implicitly.
     return None
 
 

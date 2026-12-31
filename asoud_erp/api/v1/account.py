@@ -33,6 +33,13 @@ def _deny_shared():
     frappe.throw("دسترسی کدینگ دفتر شامل تغییر تفصیلی شناور و گروه‌های مشترک نیست.", frappe.PermissionError)
 
 
+def _require_chart_record_access(company, scoped):
+    """No active operation-specific referral exists for the chart editor."""
+    restricted = scoped and not business.allowed(company, 'accounting.chart.read')
+    if restricted:
+        frappe.throw('ویرایش یا حذف بدون مشاهده در این سند مسیر ارجاع معتبر ندارد.', frappe.PermissionError)
+
+
 def _detail_groups(value):
     groups = json.loads(value) if isinstance(value, str) else value
     if not isinstance(groups, list) or any(not isinstance(g, str) or not g for g in groups):
@@ -183,6 +190,8 @@ def create_account(
 
 def _create_account(company, account_name, level, parent_account=None, account_number=None, auto_code=1,
                     root_type=None, account_type=None, detail_groups=None, *, scoped):
+    if scoped and not business.allowed(company, 'accounting.chart.read') and (level != 'Group' or parent_account):
+        frappe.throw('ثبت بدون مشاهده فقط برای گروه جدید با والد تعیین‌شده توسط سرور مجاز است.', frappe.PermissionError)
     if scoped and (level == "Detail" or detail_groups not in (None, [], "[]")):
         _deny_shared()
     if not account_name or len(account_name.strip()) < 3:
@@ -399,9 +408,10 @@ def delete_account(company: str, account: str) -> dict:
         return success({"name": account, "deleted": True})
     if not frappe.db.exists("Account", {"name": account, "company": company}):
         frappe.throw(_("Account does not belong to the selected company"))
+    doc = frappe.get_doc("Account", account)
+    _require_chart_record_access(company, scoped)
     if frappe.db.exists("Account", {"parent_account": account, "company": company}):
         frappe.throw(_("Delete child accounts before deleting this account"))
-    doc = frappe.get_doc("Account", account)
     if scoped and _selected_groups(company, account):
         _deny_shared()
     doc.check_permission("delete")
@@ -447,6 +457,8 @@ def update_account(
         )
     if not frappe.db.exists("Account", {"name": account, "company": company}):
         frappe.throw(_("Account does not belong to the selected company"))
+    doc = frappe.get_doc("Account", account)
+    _require_chart_record_access(company, scoped)
     title = str(account_name or "").strip()
     if len(title) < 3:
         frappe.throw(_("Account name must contain at least 3 characters"))
@@ -454,7 +466,6 @@ def update_account(
         "Account", {"name": parent_account, "company": company, "is_group": 1}
     ):
         frappe.throw(_("Parent account is not a group in the selected company"))
-    doc = frappe.get_doc("Account", account)
     level = doc.get("asoud_account_level") or _account_level(company, doc.account_number, doc.is_group)
     if scoped and detail_groups not in (None, [], "[]"):
         _deny_shared()

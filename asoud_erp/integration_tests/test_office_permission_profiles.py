@@ -36,6 +36,78 @@ class TestOfficePermissionProfiles(fixtures.APITestCase):
         return access.save_account_access(self.company, employee.name, preview['proposed_grants'], account['token'],
             profile['name'], profile_operation='apply', profile_revision=preview['profile_revision'])
 
+    def test_profile_account_reads_and_preview_do_not_repair_admin_permissions(self):
+        profile = self.profile(grants={'Journal Entry': ['read']})
+        with mock.patch('asoud_erp.services.site_operational_grants.ensure_user_grants') as repair:
+            access.list_profiles(self.company)
+            access.get_account(self.company, user='Administrator')
+            access.get_profile(self.company, profile['name'], preview=True,
+                title=profile['title'], grants=profile['grants'])
+        repair.assert_not_called()
+
+    def test_account_creation_uses_explicit_live_link_policy(self):
+        employee = self.employee(self.company)
+        profile = self.profile(grants={'Journal Entry': ['read']})
+        result = access.create_account(self.company, employee.name,
+            username='live_' + frappe.generate_hash(length=12).lower(), channels=['manual'],
+            profile=profile['name'], profile_revision=profile['modified'], grants=profile['grants'],
+            profile_operation='link')
+        self.assertEqual(result['permission_sources']['link_mode'], 'live')
+        self.assertEqual(result['permission_sources']['profile'], profile['name'])
+
+    def test_readless_native_combination_requires_supported_entry(self):
+        self.assertEqual(access.normalize({'Account': ['create']}), {'Account': ['create']})
+        for document, operation in [('Account', 'write'), ('Account', 'delete'), ('Employee', 'create')]:
+            with self.assertRaises(frappe.ValidationError):
+                access.normalize({document: [operation]})
+
+    def test_explicit_live_link_updates_only_profile_share_and_requires_current_review(self):
+        employee, account = self.account()
+        profile = self.profile(grants={'Journal Entry': ['read', 'write']})
+        personal = access.save_account_access(self.company, employee.name, {'Journal Entry': ['read']}, account['token'])
+        preview = access.get_account(self.company, employee.name, 'link', profile['name'])
+        linked = access.save_account_access(self.company, employee.name, preview['proposed_grants'], personal['token'],
+            profile['name'], profile_operation='link', profile_revision=preview['profile_revision'])
+        self.assertEqual(linked['permission_sources']['link_mode'], 'live')
+        access.save_account_access(self.company, employee.name, {'Journal Entry': ['read']}, linked['token'], profile['name'])
+        wanted = {'Journal Entry': ['read', 'write', 'create']}
+        review = access.get_profile(self.company, profile['name'], preview=True, title=profile['title'], grants=wanted)['preview']
+        self.assertEqual(review['affected_count'], 1)
+        with self.assertRaises(frappe.TimestampMismatchError):
+            access.save_profile(self.company, profile['title'], grants=wanted,
+                name=profile['name'], modified=profile['modified'])
+        saved = access.save_profile(self.company, profile['title'], grants=wanted,
+            name=profile['name'], modified=profile['modified'], preview_confirmation=review['confirmation'])
+        updated = access.get_account(self.company, employee.name)
+        self.assertEqual(set(updated['grants']['Journal Entry']), {'read', 'create'})
+        self.assertEqual(updated['permission_sources']['denied']['Journal Entry'], ['write'])
+        review = access.get_profile(self.company, profile['name'], preview=True,
+            title=profile['title'], grants=wanted, enabled=0)['preview']
+        access.save_profile(self.company, profile['title'], grants=wanted, enabled=0,
+            name=profile['name'], modified=saved['modified'], preview_confirmation=review['confirmation'])
+        self.assertEqual(access.get_account(self.company, employee.name)['grants']['Journal Entry'], ['read'])
+
+    def test_live_profile_audit_failure_rolls_back_template_and_account_together(self):
+        employee, account = self.account()
+        profile = self.profile(grants={'Journal Entry': ['read']})
+        preview = access.get_account(self.company, employee.name, 'link', profile['name'])
+        linked = access.save_account_access(self.company, employee.name, preview['proposed_grants'], account['token'],
+            profile['name'], profile_operation='link', profile_revision=preview['profile_revision'])
+        wanted = {'Journal Entry': ['read', 'create']}
+        review = access.get_profile(self.company, profile['name'], preview=True, title=profile['title'], grants=wanted)['preview']
+        real_audit = access.security_audit.record
+
+        def audit(action, **kwargs):
+            if action == 'access.profile_propagate':
+                raise frappe.ValidationError('audit rollback scenario')
+            return real_audit(action, **kwargs)
+
+        with mock.patch.object(access.security_audit, 'record', side_effect=audit), self.assertRaises(frappe.ValidationError):
+            access.save_profile(self.company, profile['title'], grants=wanted,
+                name=profile['name'], modified=profile['modified'], preview_confirmation=review['confirmation'])
+        self.assertEqual(access.get_profile(self.company, profile['name'])['modified'], profile['modified'])
+        self.assertEqual(access.get_account(self.company, employee.name)['grants'], linked['grants'])
+
     def test_site_administrator_is_generated_locked_and_excluded_from_assignable_profiles(self):
         from asoud_erp.services import business_permissions
 

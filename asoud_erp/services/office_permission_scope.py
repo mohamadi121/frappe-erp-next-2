@@ -340,6 +340,10 @@ def permission(doc, user=None, ptype=None, permission_type=None, **kwargs):
             sensitive_document_read(doc)
     if not managed(user) or not company:
         return None
+    if doc.doctype == 'Account' and action in {'write', 'delete'} and not has_grant(user, company, 'Account', 'read'):
+        # Ownership, a guessed id or DocShare is not a live operation referral.
+        # Keep legacy assignments fail-closed until such a route is supported.
+        frappe.throw('ویرایش یا حذف بدون مشاهده در این سند مسیر ارجاع معتبر ندارد.', frappe.PermissionError)
     if action == 'delete' and doc.doctype in PROTECTED_HR_DOCTYPES:
         return False
     if action == 'select':

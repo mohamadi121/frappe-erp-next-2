@@ -26,11 +26,29 @@ def api(monkeypatch):
     spec = importlib.util.spec_from_file_location("account_selection_test_api", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module.business, 'allowed', lambda company, action: True)
     return module
 
 
 def test_selection_deduplicates_and_accepts_json(api):
     assert api._detail_groups('["10000", "30000", "10000"]') == ["10000", "30000"]
+
+
+def test_readless_mutation_is_denied_without_supported_active_referral(api, monkeypatch):
+    monkeypatch.setattr(api.business, 'allowed', lambda company, action: False)
+    api.frappe.PermissionError = PermissionError
+    api.frappe.throw = lambda message, error: (_ for _ in ()).throw(error(message))
+    with pytest.raises(PermissionError):
+        api._require_chart_record_access('office', True)
+
+
+@pytest.mark.parametrize('level,parent', [('Ledger', 'known-id'), ('Group', 'known-id'), ('General', None)])
+def test_readless_create_cannot_use_an_arbitrary_parent(api, monkeypatch, level, parent):
+    monkeypatch.setattr(api.business, 'allowed', lambda company, action: False)
+    api.frappe.PermissionError = PermissionError
+    api.frappe.throw = lambda message, error: (_ for _ in ()).throw(error(message))
+    with pytest.raises(PermissionError):
+        api._create_account('office', 'Title', level, parent, scoped=True)
 
 
 @pytest.mark.parametrize("operation", ["read", "create", "edit", "delete"])

@@ -2352,3 +2352,8 @@ _Questions this graph is uniquely positioned to answer:_
   _High betweenness centrality (0.031) - this node is a cross-community bridge._
 - **Should `communication_access.py` be split into smaller, more focused modules?**
   _Cohesion score 0.06604324956165984 - nodes in this community are weakly interconnected._
+## Access contract: targeted static refresh (2026-12-31)
+
+Refreshed changed access profile, independent operation, scoped navigation and secretary sources only. Existing native permission/provenance, File and workflow services are reused. Unrelated graph sources are preserved.
+Changed sources: 23; graph: 13151 nodes, 40016 edges.
+Local source extraction only (0 LLM tokens). No application/test/build/analyzer/CI execution; this graph is not runtime validation.

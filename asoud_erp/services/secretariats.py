@@ -18,7 +18,7 @@ PAGE_SIZE = 30
 def _operator_items(company, status, search, start, *, selected=None):
     """Provide an operational picker only. Do not expose settings, personnel or coverage."""
     from asoud_erp.services.form_execution.exit import ended_employees
-    from asoud_erp.services.secretariat_letter_access import TABLE, query
+    from asoud_erp.services.secretariat_letter_access import COMMUNICATION, TABLE, allowed, capabilities, query, scope_issue
 
     user = frappe.session.user
     candidates = frappe.get_all('Employee', filters={'company': company, 'user_id': user,
@@ -41,14 +41,21 @@ def _operator_items(company, status, search, start, *, selected=None):
     rows = frappe.db.sql("SELECT s.name AS id,s.title" + base +
         " ORDER BY s.title,s.name LIMIT %(size)s OFFSET %(start)s", values, as_dict=True) if total else []
     company_name = frappe.db.get_value('Company', company, 'company_name') or company
+    can_letters = allowed(company, 'registration.read')
+    can_internal = has_grant(user, company, COMMUNICATION, 'read')
+    draft = allowed(company, 'draft.create')
+    letter_actions = capabilities(company, selected) if selected else {}
     items = [dict(id=row.id, company=company, title=row.title, code='', active=True, units=[], branches=[],
                   coverage='Selected', primary_contact=None, company_name=company_name, can_edit=False,
-                  can_manage_settings=False, can_read_letters=True, can_read_internal=True,
+                  can_manage_settings=False, can_read_letters=can_letters, can_read_internal=can_internal,
+                  can_create_letter_drafts=draft, letter_capabilities=letter_actions,
+                  letter_scope_issue=scope_issue(company, row.id),
                   can_manage_members=False, can_manage_coverage=False, can_manage_registers=False,
                   can_configure_numbering=False, can_configure_workflow=False, can_read_workflow=False)
              for row in rows]
-    return dict(company=company, can_create=False, can_manage_settings=False, can_read_letters=True,
-                can_read_internal=True, counts=dict(all=count, active=count, inactive=0), total=total,
+    return dict(company=company, can_create=False, can_manage_settings=False, can_read_letters=can_letters,
+                can_read_internal=can_internal, can_create_letter_drafts=draft,
+                counts=dict(all=count, active=count, inactive=0), total=total,
                 next_start=start + PAGE_SIZE if start + PAGE_SIZE < total else None, items=items)
 
 
@@ -63,6 +70,7 @@ def _reading(company):
     from asoud_erp.services.secretariat_letter_access import COMMUNICATION, allowed
 
     return dict(can_manage_settings=True, can_read_letters=allowed(company, 'registration.read'),
+                can_create_letter_drafts=allowed(company, 'draft.create'),
                 can_read_internal=has_grant(frappe.session.user, company, COMMUNICATION, 'read'))
 
 
@@ -167,6 +175,8 @@ def _can_edit(doc, capability="settings.update"):
 
 
 def _details(doc):
+    from asoud_erp.services.secretariat_letter_access import capabilities, scope_issue
+
     company = doc.company
     contact = frappe.db.get_value("Employee", {"name": doc.primary_contact, "company": company},
                                   "employee_name") if doc.primary_contact else None
@@ -177,6 +187,8 @@ def _details(doc):
                           coverage=doc.coverage, primary_contact=contact,
                           company_name=frappe.db.get_value("Company", company, "company_name") or company,
                           can_edit=_can_edit(doc), **_reading(company),
+                          letter_capabilities=capabilities(company, doc.name),
+                          letter_scope_issue=scope_issue(company, doc.name),
                           can_manage_members=_can_edit(doc, "members.manage"),
                           can_manage_coverage=_can_edit(doc, "coverage.manage"),
                           can_manage_registers=_can_edit(doc, "registers.manage"),

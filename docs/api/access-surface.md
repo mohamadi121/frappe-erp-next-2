@@ -79,3 +79,37 @@ A literal is a fully qualified name in mobile source. A name match only finds th
 | workflow_wait | 2 | 0 | 2 | Workflow design, native definition and linked stages |
 
 Regenerate with `python3 scripts/audit_access_surface.py --mobile ../flutter-asoud-erp/lib`. Review changes in both repositories together. Exercise granted, revoked, cross-office and protected-account cases in a test site before release.
+
+
+## بازبینی ایستای شاخه اصلاحی — ۲۰۲۶/۱۲/۳۱
+
+اعداد اسکن بالای این سند تاریخی‌اند، نه اثبات پوشش کامل. مبناهای این بازبینی
+فرانت `bc7cdc87` و بک‌اند `ddc7398c` هستند. «سالم» در جدول صرفاً شاهد کد در
+مسیر ذکرشده است و موفقیت اجرا/CI را اعلام نمی‌کند. مسیرهای فرانت نسبت به `lib/`
+و مسیرهای بک‌اند نسبت به `asoud_erp/` هستند.
+
+| قابلیت فعال / وضعیت | شاهد مسیر واقعی فرانت | کلید و کنترل واقعی بک‌اند / محدودیت |
+| --- | --- | --- |
+| دفتر، سازمان و تنظیمات — سالم با اصلاح تازه‌سازی | `features/dashboard/presentation/pages/settings_dashboard_content.dart`, `features/hr/presentation/pages/organization_page.dart` | `setup.structure`, `organization.read/manage` در `services/business_permissions.py` و APIهای setup/organization؛ دفتر جاری و مجوز بومی |
+| کارتابل دسترسی — ناقص بود، اصلاح شد | `features/roles/presentation/access_profiles_page.dart`, `access_permission_navigation.dart` | `api/v1/access_profiles.py` و `services/office_permission_profiles.py`: چهار انتخاب مستقل، ترکیب امن، نسخه، پیش‌نمایش و ذخیره آنلاین؛ چیدمان اعطای مجوز نیست |
+| ایجاد/ویرایش حساب و اتصال زنده — ناقص بود، اصلاح شد | `office_account_create.dart`, `office_users_page.dart` | `create_account(profile_operation)` و `save_account_access`؛ سهم منشأ موجود، منع شخصی، قفل و حساب محافظت‌شده؛ کپی قدیمی فقط با تأیید تبدیل می‌شود |
+| مدیر کل — خواندن دارای اثر جانبی بود، اصلاح شد | همان کارتابل و حساب محافظت‌شده | `_administrator` فقط اندازه‌گیری؛ `system_admin.py` مالک رسمی؛ ترمیم فقط `sync_system_admin_permissions`؛ شکاف واقعی پنهان نیست |
+| حسابداری — ثبت مستقل اصلاح شد؛ ویرایش/حذف بدون مشاهده غیرقابل‌اعمال | `features/accounting/presentation/pages/chart_setup_page.dart`, `account_form_page.dart` | `accounting.chart.*`, `api/v1/account.py`, `office_permission_scope.permission`؛ فرم خالی Group، والد سرور، native insert؛ بدون ارجاع فعال edit/delete بسته |
+| پرونده پرسنلی و ثبت همکاری — سالم با پیش‌نیاز صریح؛ ثبت/ویرایش بدون مشاهده غیرقابل‌اعمال | `features/hr/presentation/pages/personnel_page.dart`, `personnel_create.dart` | `hr.personnel.create/edit`, `services/hr_onboarding.py`, `api/v1/personnel.py`؛ اتصال Employee/هویت و قواعد بومی حفظ شده؛ وابستگی پنهان اضافه نمی‌شود |
+| قرارداد، حکم، حقوق و اطلاعات حساس — کنترل موجود حفظ شد | `features/hr/presentation/pages/contracts`, `salary_change_orders_page.dart` | `services/business_permissions.py`, `salary_change_orders.py`, `api/v1/personnel_file.py`; عملیات صدور/اعمال مالی و مشاهده جدا، وضعیت و تأیید بومی برقرار |
+| بانک، مدارک و پیوست — کنترل موجود حفظ شد | `features/hr/data/personnel_file_repository.dart`, `features/form_builder/form_runtime` | `services/personnel_bank.py`, `native_bank_access.py`, `request_access.py`؛ سطح بانکی، والد File، شرکت و record permission؛ تغییر این مرحله هیچ داده‌ای نمی‌خواند |
+| حضور، کارکرد، تقویم و خدمات شخصی — کنترل موجود حفظ شد | `features/employee`, `features/calendar`, `features/hr/presentation/pages/hr_essential_operations_page.dart` | `hr.checkin.review`, `calendar.holidays`, APIهای hr_self_service/calendar؛ کارمند/دفتر/بررسی واقعی؛ حذف اسناد حفاظت‌شده بسته |
+| فرم‌ساز و درخواست پویا — سالم با محدودیت واقعی | `features/form_builder/form_repository.dart`, `features/workflows/presentation/pages/request_flow_pages.dart` | `form.<stable-id>.read/submit`, `services/action_permissions.py`, `api/v1/forms.py`; شناسه فرم، نسخه، schema، شرکت و شروع گردش؛ submit بدون پیش‌نیاز لازم فعال نمی‌شود |
+| گردش کار، کارتابل و دستورات — کنترل موجود حفظ شد | `features/workflows/presentation/pages/workflow_task_detail_page.dart`, `features/directives/presentation` | `services/request_access.py`, `directive_access.py`, workflow runtime؛ وظیفه فعال، مسئول مرحله، سند و محرمانگی؛ شناسه به‌تنهایی مجوز نیست |
+| اعلان، داشبورد و مسیر مستقیم — تازه‌سازی اصلاح شد | `features/workflows/presentation/pages/workflow_notifications_page.dart`, `features/dashboard/presentation/pages` | resolve/خواندن مقصد از سرویس موجود و کنترل مجدد سند؛ فرانت روی تغییر دسترسی پاسخ/کارت قدیمی را بی‌اعتبار می‌کند |
+| اشخاص، گزارش دفترکل و تراز — کنترل موجود حفظ شد | `features/parties/presentation/pages/party_management_page.dart`, `features/reports/presentation/pages` | `party.read/manage`, `reports.read`, `api/v1/party.py`, `api/v1/report.py`; دفتر، native report و فیلد مالی مجاز |
+| دبیرخانه — تفکیک و محدوده ناقص بود، اصلاح شد | `features/secretariats/presentation/secretariat_home_page.dart`, `letter_pages.dart` | `secretariat.draft.*`, ثبت/تحویل/فایل جدا؛ `secretariat_letter_access.py`, reads/letters/files؛ شرکت، واحد، عضویت، محرمانگی و وضعیت پیش از شمارش |
+| ارجاع عملیاتی بدون مشاهده برای Account/پیش‌نویس — فاقد پیاده‌سازی؛ ترکیب بسته | ماتریس دلیل کوتاه نشان می‌دهد | مالکیت یا شناسه جای ارجاع فعال نیست؛ هیچ سیستم ارجاع موازی ساخته نشد |
+| شعبه مستقل نامه، پیش‌نمایش درون‌برنامه‌ای فایل — فاقد پیاده‌سازی | پیام `letter_scope_issue` برای پوشش صرفاً شعبه‌ای | نامه فقط Department معتبر دارد؛ branch قدیمی تفسیر حدسی نمی‌شود. UI فقط metadata/download دارد؛ مجوز preview صوری اضافه نشد |
+| فروش/انبارِ آماده‌نشده و واگذاری مجدد غیرفعال دبیرخانه — غیرقابل‌اعمال | اعلان آمادگی قبلی حفظ شد | `catalog.inactive`, `secretariat.task.reassign` غیرفعال؛ تیک، قابلیت آینده را عملیاتی نمی‌کند |
+
+بررسی نهایی شامل Diff، پارس AST پایتون/JSON، پارامترهای manifest/API، مسیر
+فراخوانی و واردکردن فایل‌های نسبی Dart است. سناریوهای تست تکمیل شده‌اند ولی هیچ
+تست، Build، Analyze، lint، CI، مهاجرت یا استقراری اجرا نشده است. پوشش کامل اجرایی
+تمام مسیرهای سایت و نقش‌های سفارشی اثبات نشده؛ پیش‌نمایش سهم دفتر جای تصمیم رکورد
+واقعی را نمی‌گیرد. فهرست کاربران متأثر فعلاً ۱۰۰ ردیف با تعداد کامل/اعلام محدودیت دارد.

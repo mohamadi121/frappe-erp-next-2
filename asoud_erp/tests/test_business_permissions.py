@@ -14,7 +14,8 @@ def test_each_business_key_is_unique_persistable_and_has_valid_prerequisites():
     for key, module, title, roles, required, grants in business_permissions.ACTIONS:
         assert key and title and module
         assert set(required) <= set(keys) - {key}
-        assert all('read' in operations for operations in grants.values())
+        assert all(operations and set(operations) <= {'read', 'create', 'write', 'delete', 'submit'}
+                   for operations in grants.values())
 
 
 def test_ordinary_profiles_cannot_store_admin_or_unknown_keys():
@@ -65,7 +66,8 @@ def test_office_checks_require_both_checkbox_and_live_native_membership(monkeypa
     context = ('assignment', {read, create}, 'office-a')
     allows = business_permissions._allows
     assert allows(context, create)
-    assert not allows(('assignment', {create}, 'office-a'), create)
+    assert allows(('assignment', {create}, 'office-a'), create)
+    assert not allows(('assignment', {create}, 'office-a'), read)
     assert not allows(('assignment', {read, create}, 'office-b'), create)
     rule['create'] = 0
     assert not allows(context, create)
@@ -93,3 +95,24 @@ def test_site_actions_keep_real_native_prerequisites(monkeypatch):
     monkeypatch.setitem(sys.modules, 'frappe', fake)
     assert not business_permissions._allows(('site', set(), None), 'salary.orders.apply_financial')
     assert business_permissions._allows(('site', set(), None), 'salary.orders.issue')
+
+
+@pytest.mark.parametrize('bits', range(16))
+def test_chart_combinations_preserve_selection_and_deny_unsupported_readless_mutations(monkeypatch, bits):
+    class Rule(dict):
+        role = 'office-a'
+
+    pairs = [('read', 'read'), ('create', 'create'), ('edit', 'write'), ('delete', 'delete')]
+    actions = {'accounting.chart.' + key for index, (key, _) in enumerate(pairs) if bits & (1 << index)}
+    grants = {native for index, (_, native) in enumerate(pairs) if bits & (1 << index)}
+    rule = Rule({native: 1 for native in grants})
+    monkeypatch.setitem(sys.modules, 'frappe', SimpleNamespace(
+        db=SimpleNamespace(exists=lambda dt, name: name == 'Account'),
+        get_meta=lambda dt: SimpleNamespace(permissions=[rule]),
+        has_permission=lambda dt, action: action in grants))
+    effective = {key for key in actions if key.endswith(('.read', '.create')) or 'read' in grants}
+    assert set(business_permissions.project_navigation({'Account': grants}, actions)) == effective
+    for key, _ in pairs:
+        action = 'accounting.chart.' + key
+        assert business_permissions._allows(('assignment', actions, 'office-a'), action) == (action in effective)
+        assert not business_permissions._allows(('assignment', actions, 'other-office'), action)
