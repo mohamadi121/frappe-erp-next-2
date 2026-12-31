@@ -243,8 +243,11 @@ def cartable_counts(user, company=None, *, query="", document_type=None, filters
     from frappe.utils import get_datetime, now_datetime
 
     from asoud_erp.api.v1.workflow_runtime import (
-        _CARTABLE_NOT_DIRECTIVE_TASK, _CARTABLE_NOT_DIRECTIVE_INSTANCE,
-        _cartable_task_where, _cartable_instance_where, _cartable_module_rows,
+        _CARTABLE_NOT_DIRECTIVE_INSTANCE,
+        _CARTABLE_NOT_DIRECTIVE_TASK,
+        _cartable_instance_where,
+        _cartable_module_rows,
+        _cartable_task_where,
     )
     from asoud_erp.services.directive_access import instance_clause
     from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
