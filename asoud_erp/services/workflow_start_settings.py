@@ -155,6 +155,11 @@ def restart_allowed(instance):
     if instance.status == 'Running' or not instance.reference_doctype or not instance.reference_name:
         return False
     try:
+        if instance.reference_doctype == 'ASOUD Internal Communication':
+            from asoud_erp.services.secretariat_letter_access import workflow_source
+
+            if workflow_source(instance)[0]:
+                return False  # Formal letter's own submit/retry action owns the reference and revision.
         workflow = frappe.get_doc('ASOUD Workflow Definition', instance.workflow_definition)
         require_company(workflow.company)
         if workflow.status != 'Active' or workflow.readiness_status != 'Ready' or not (

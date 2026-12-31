@@ -78,12 +78,15 @@ def detail(company, name):
     names = {row.name: row.full_name for row in frappe.get_all('User', filters={'name': ['in', list(users)]},
         fields=['name', 'full_name'], limit_page_length=0)}
     files = frappe.get_list('File', filters={'attached_to_doctype': DOCTYPE, 'attached_to_name': doc.name,
-        'is_private': 1}, fields=['name', 'file_name', 'file_url']) if frappe.has_permission('File', 'read') else []
+        'is_private': 1}, fields=['name', 'file_name', 'file_url', 'file_size', 'owner']) if frappe.has_permission('File', 'read') else []
     # Native File visibility is independent of permission to read the letter.
     user = frappe.session.user
     editable = access.participant(doc, user, 'write') and doc.has_permission('write')
     draft = doc.status == 'Draft' and editable and access.ordinary_action(company, 'compose')
     sent = doc.status in ('Sent', 'Closed')
+    files = [dict(name=file.name, file_name=file.file_name, file_size=file.file_size, file_url=file.file_url,
+                  can_remove=draft and file.owner == user and has_grant(user, company, 'File', 'delete'))
+        for file in files if access.file_access(frappe.get_doc('File', file.name), user, 'read')]
     return dict(company=company, id=doc.name, revision=str(doc.modified), subject=doc.subject,
         content=doc.content, content_text=strip_html(doc.content or ''), priority=doc.priority,
         confidential=bool(doc.confidential), status=doc.status,
@@ -92,6 +95,7 @@ def detail(company, name):
                          read_at=row.read_at) for row in doc.recipients],
         can_reply=sent and has_grant(user, company, DOCTYPE, 'write') and access.ordinary_action(company, 'reply'),
         can_edit=draft, can_send=draft and access.ordinary_action(company, 'send'),
+        can_upload=draft and has_grant(user, company, 'File', 'create'),
         can_archive=sent and editable and access.ordinary_action(company, 'archive'))
 
 
@@ -204,3 +208,68 @@ def archive(company, name, revision):
     doc.status = 'Archived'
     doc.save()
     return detail(company, name)
+
+
+def attachment_change(company, name, key, *, filename=None, content_base64=None, attachment=None):
+    from asoud_erp.services.action_permissions import atomic
+    from asoud_erp.services.secretariat_letter_files import validated_content
+
+    if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_-]{16,100}', key):
+        frappe.throw('شناسه درخواست معتبر نیست.')
+    user = office(company, 'write')
+    action = 'delete' if attachment else 'create'
+    if not has_grant(user, company, 'File', action):
+        frappe.throw(access.DENIED, frappe.PermissionError)
+    if action == 'create':
+        safe, content = validated_content(filename, content_base64)
+        payload = [safe, hashlib.sha256(content).hexdigest()]
+    else:
+        payload = [attachment]
+    receipt_name = 'correspondence-file-' + hashlib.sha256(f'{user}:{key}'.encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps([company, name, action, payload]).encode()).hexdigest()
+    with atomic('asoud_correspondence_file'):
+        doc = document(company, name, action='write', lock=True)
+        access.ordinary_action(company, 'compose', require=True)
+        if doc.status != 'Draft' or doc.sender != user:
+            frappe.throw('پیوست فقط در پیش‌نویس خودتان قابل تغییر است.')
+        receipt = frappe.db.get_value('ASOUD API Request', receipt_name, ['method', 'payload_hash'], as_dict=True, for_update=True)
+        if receipt:
+            if receipt.method != 'correspondence.file' or receipt.payload_hash != digest:
+                frappe.throw('شناسه درخواست با اطلاعات متفاوت تکرار شده است.')
+            return detail(company, name)
+        if action == 'delete':
+            file = frappe.get_doc('File', attachment, for_update=True)
+            if (file.attached_to_doctype != DOCTYPE or file.attached_to_name != name
+                    or file.owner != user or not file.is_private):
+                frappe.throw(access.DENIED, frappe.PermissionError)
+            frappe.delete_doc('File', file.name, ignore_permissions=True)
+        else:
+            if frappe.db.count('File', {'attached_to_doctype': DOCTYPE, 'attached_to_name': name}) >= (frappe.get_meta(DOCTYPE).max_attachments or 10):
+                frappe.throw('تعداد پیوست‌ها بیش از حد مجاز است.')
+            file = frappe.get_doc(dict(doctype='File', file_name=safe, content=content, is_private=1,
+                attached_to_doctype=DOCTYPE, attached_to_name=name)).insert(ignore_permissions=True)
+            if (not file.is_private or not (file.file_url or '').startswith('/private/files/')
+                    or frappe.db.get_value('File', {'file_url': file.file_url, 'name': ['!=', file.name]},
+                                           'name', for_update=True)):
+                frappe.throw('محل ذخیره پیوست اختصاصی و خصوصی نیست.')
+        frappe.get_doc(dict(doctype='ASOUD API Request', request_key=receipt_name,
+            method='correspondence.file', payload_hash=digest, status='Completed',
+            response_json=json.dumps({'id': name}))).insert(ignore_permissions=True)
+        return detail(company, name)
+
+
+def download_attachment(company, name, attachment):
+    import base64
+    from asoud_erp.services.secretariat_letter_files import MAX_BYTES
+
+    doc = document(company, name)
+    file = frappe.get_doc('File', attachment)
+    if (file.attached_to_doctype != DOCTYPE or file.attached_to_name != doc.name or not file.is_private
+            or not access.file_access(file, frappe.session.user, 'read') or not file.has_permission('read')):
+        frappe.throw(access.DENIED, frappe.PermissionError)
+    content = file.get_content()
+    if isinstance(content, str):
+        content = content.encode()
+    if len(content) > MAX_BYTES:
+        frappe.throw('حجم فایل بیش از حد مجاز دریافت است.')
+    return dict(company=company, filename=file.file_name, content_base64=base64.b64encode(content).decode())

@@ -208,6 +208,13 @@ def notification_target(row, user, company=None):
     if target.doctype == "ASOUD Internal Communication":
         if target.company != company:
             return None
+        from asoud_erp.services.secretariat_letter_access import formal, readable
+
+        if formal(target):
+            if not readable(target, user) or target.status == 'Cancelled':
+                return None
+            return {"doctype": target.doctype, "name": target.name, "company": company,
+                    "full": False, "kind": "Formal Letter"}
         if target.communication_type != "Directive":
             if not participant(target, user):
                 return None
@@ -333,6 +340,14 @@ def _notification_batch(rows, user, company):
             result.update({("ASOUD Internal Communication", name): {
                 "doctype": "ASOUD Internal Communication", "name": name, "company": company, "full": False}
                 for name in allowed})
+            from asoud_erp.services.secretariat_letter_access import query as letter_query, ready
+
+            if ready():
+                letters = frappe.db.sql("SELECT name FROM `tabASOUD Internal Communication` WHERE name IN %s "
+                    "AND COALESCE(status,'')!='Cancelled' AND " + letter_query(user), (tuple(ordinary),), pluck=True)
+                result.update({("ASOUD Internal Communication", name): {
+                    "doctype": "ASOUD Internal Communication", "name": name, "company": company,
+                    "full": False, "kind": "Formal Letter"} for name in letters})
     names = tuple(groups.get("Event", ()))
     if names:
         result.update({("Event", name): None for name in names})

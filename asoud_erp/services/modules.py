@@ -59,7 +59,7 @@ MODULE_DOCTYPES = {
         "Salary Slip",
         "Attendance",
     ),
-    "Admin": ("Issue", "ASOUD Workflow Request"),
+    "Admin": ("Issue", "ASOUD Workflow Request", "ASOUD Internal Communication"),
     "IT": ("Asset",),
 }
 

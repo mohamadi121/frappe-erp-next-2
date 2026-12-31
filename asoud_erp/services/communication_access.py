@@ -220,8 +220,10 @@ def guard_file(doc, method=None):
     from asoud_erp.services import secretariat_letter_access as letters
 
     if letters.formal(target):
-        from asoud_erp.services.secretariat_letter_files import uploading
+        from asoud_erp.services.secretariat_letter_files import can_remove, removing, uploading
 
+        if method == 'on_trash' and removing(doc) and can_remove(target, doc):
+            return
         action = uploading(doc)
         if not doc.is_new() or not action:
             frappe.throw('پیوست نامه را از عملیات مجاز همان نامه بارگذاری کنید.', frappe.PermissionError)

@@ -1,5 +1,6 @@
 """Bind formal letters to the existing snapshot-based workflow engine."""
 
+import hashlib
 import json
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -50,7 +51,7 @@ def guard(doc, method=None):
         frappe.throw('گردش نامه باید از عملیات ارجاع همان نامه شروع شود.', frappe.PermissionError)
 
 
-def submit(company, name, revision, definition, request_key):
+def submit(company, name, revision, definition, request_key, reason=''):
     from asoud_erp.services import secretariat_letters as letters
 
     def perform():
@@ -62,8 +63,9 @@ def submit(company, name, revision, definition, request_key):
         doc = letters.document(company, name, lock=True)
         letters.revision(doc, revision)
         access.operation(doc, 'correspondence.route')
-        if doc.letter_state not in ('Draft', 'Registered'):
+        if doc.letter_state not in ('Draft', 'Registered') or doc.status == 'Cancelled' or doc.void_reason:
             frappe.throw('نامه در این وضعیت قابل ارسال به گردش کار نیست.')
+        letters.validate_recipients(doc)
         if doc.letter_direction == 'Incoming' and not doc.official_number:
             frappe.throw('نامه وارده را پیش از ارجاع ثبت قطعی کنید.')
         if doc.workflow_instance and frappe.db.get_value('ASOUD Workflow Instance', doc.workflow_instance, 'status') == 'Running':
@@ -77,9 +79,24 @@ def submit(company, name, revision, definition, request_key):
             frappe.throw('نامه صادره به گردش کار دارای مرحله تأیید نیاز دارد.')
         from asoud_erp.api.v1.workflow_runtime import start_workflow_instance
 
+        prior = frappe.db.get_value('ASOUD Workflow Instance', {
+            'reference_doctype': letters.DT, 'reference_name': doc.name, 'workflow_definition': definition},
+            ['name', 'status'], as_dict=True, order_by='creation desc')
+        if prior and prior.status not in ('Failed', 'Rejected', 'Cancelled'):
+            frappe.throw('اجرای قبلی همین گردش کار هنوز باز است یا با موفقیت خاتمه یافته است.')
+        start_config = next((json.loads(row.config_json or '{}') for row in stages if row.stage_type == 'Start'), {})
+        restarting = bool(prior and start_config.get('start_settings_version') == 1)
+        if prior and not reason:
+            frappe.throw('علت شروع مجدد گردش کار را ثبت کنید.')
+        note = letters._text(reason, 'علت ارجاع مجدد', 1000, True) or 'ارجاع نامه دبیرخانه'
+        # The existing runtime has a 64-character request-id contract. The letter
+        # receipt additionally binds the actor, office and complete payload.
+        request_id = hashlib.sha256(f'{company}:{frappe.session.user}:{request_key}'.encode()).hexdigest()
         with starting(doc.name):
             result = start_workflow_instance(definition, doc.subject, reference_doctype=letters.DT,
-                reference_name=doc.name, reason='ارجاع نامه دبیرخانه', request_id=request_key)['data']
+                reference_name=doc.name, reason=note, restart=int(restarting), request_id=request_id)['data']
+        if prior and result['name'] == prior.name:
+            frappe.throw('گردش کار قبلی قابل شروع مجدد نیست.')
         doc.workflow_instance = result['name']
         if not doc.official_number:
             doc.letter_state = 'Review'
@@ -89,7 +106,7 @@ def submit(company, name, revision, definition, request_key):
         doc.reload()
         return doc
 
-    return letters.mutate(company, 'correspondence.route', request_key, [name, revision, definition], perform)
+    return letters.mutate(company, 'correspondence.route', request_key, [name, revision, definition] + ([reason] if reason else []), perform)
 
 
 def require_approved(doc):
@@ -130,3 +147,80 @@ def on_update(instance, method=None):
         doc.letter_state = 'Draft'
         letters.event(doc, 'گردش تأیید خاتمه یافت؛ نامه برای بازبینی به پیش‌نویس بازگشت.')
     letters._save(doc)
+
+
+def blocked_human_workflow(doc, instance=None, *, lock=False):
+    """Use the existing frozen human stage and current action eligibility.
+
+    Never stop a waiting/automatic execution: those have their own retry and
+    scheduling receipts. No new task engine or legacy marker activation.
+    """
+    from asoud_erp.services.system_admin import is_system_admin
+    from asoud_erp.services.office_permission_scope import has_action_permission, has_grant
+    from asoud_erp.services.secretariat_letters import valid_recipient
+
+    if not (doc.workflow_instance and doc.letter_state in ('Review', 'Registered')
+            and not doc.void_reason and is_system_admin()
+            and not getattr(frappe.local, 'asoud_personnel_representation', None)
+            and access.allowed(doc.company, 'correspondence.route')
+            and access.member(doc.company, doc.secretariat)):
+        return False
+    instance = instance or frappe.get_doc('ASOUD Workflow Instance', doc.workflow_instance)
+    if (instance.name != doc.workflow_instance or instance.reference_doctype != access.COMMUNICATION
+            or instance.reference_name != doc.name or instance.status != 'Running'
+            or not instance.current_stage):
+        return False
+    definition = frappe.get_doc('ASOUD Workflow Definition', instance.workflow_definition)
+    if definition.company != doc.company or not definition.has_permission('write'):
+        return False
+    stage = workflow_graph_snapshot.require_stage(instance, instance.current_stage)
+    if stage.stage_type not in ('User Task', 'Approval'):
+        return False
+    rows = frappe.get_all('ASOUD Workflow Task', filters={'workflow_instance': instance.name, 'status': 'Open'},
+        fields=['name', 'workflow_instance', 'workflow_stage', 'assigned_to'], limit_page_length=0)
+    if lock:
+        rows = [frappe.get_doc('ASOUD Workflow Task', row.name, for_update=True) for row in rows]
+    for row in rows:
+        user = row.assigned_to
+        if (row.workflow_stage == instance.current_stage and valid_recipient(doc.company, user)
+                and access.member(doc.company, doc.secretariat, user)
+                and has_grant(user, doc.company, access.COMMUNICATION, 'read')
+                and has_action_permission(user, doc.company, 'secretariat.correspondence.route')
+                and has_action_permission(user, doc.company, 'secretariat.correspondence.read')
+                and (not doc.confidential or has_action_permission(user, doc.company, 'secretariat.correspondence.confidential.read'))
+                and (stage.stage_type != 'Approval' or user != doc.sender)):
+            return False
+    return True
+
+
+@runtime
+def stop_blocked(company, name, revision, reason, request_key):
+    from asoud_erp.services import secretariat_letters as letters
+    from frappe.utils import now_datetime
+
+    def perform():
+        initial = letters.document(company, name)
+        if not initial.workflow_instance:
+            frappe.throw('گردش کار باز وجود ندارد.')
+        # Workflow task completion locks instance first, then its formal source.
+        instance = frappe.get_doc('ASOUD Workflow Instance', initial.workflow_instance, for_update=True)
+        doc = letters.document(company, name, lock=True)
+        letters.revision(doc, revision)
+        access.operation(doc, 'correspondence.route')
+        if not blocked_human_workflow(doc, instance, lock=True):
+            frappe.throw('توقف فقط برای گردش کار انسانی بلاتکلیف و با مجوز مدیریت مجاز است.', frappe.PermissionError)
+        note = letters._text(reason, 'علت توقف', 1000)
+        ended = now_datetime()
+        frappe.db.set_value('ASOUD Workflow Task', {'workflow_instance': instance.name, 'status': 'Open'},
+                            {'status': 'Cancelled', 'completed_on': ended}, update_modified=False)
+        frappe.get_doc(dict(doctype='ASOUD Workflow Activity', workflow_instance=instance.name,
+            workflow_stage=instance.current_stage, actor=frappe.session.user, action='توقف گردش نامه',
+            comment=note, created_on=ended)).insert(ignore_permissions=True)
+        instance.status, instance.completed_on = 'Cancelled', ended
+        instance.save(ignore_permissions=True)
+        on_update(instance)
+        doc.reload()
+        letters.event(doc, 'توقف گردش کار بلاتکلیف: ' + note)
+        return doc
+
+    return letters.mutate(company, 'correspondence.route', request_key, ['stop_blocked', name, revision, reason], perform)

@@ -207,6 +207,16 @@ def actionable_rows(rows, user):
                             directive.status, directive.sender, directive.recipients, task, user)):
                         result.append(row)
                     continue
+                from asoud_erp.services.secretariat_letter_access import task_candidate, workflow_source
+                from asoud_erp.services.workflow_graph_snapshot import require_stage
+
+                try:
+                    source, _ = workflow_source(instance)
+                    if source and (instance.current_stage != row.workflow_stage
+                            or not task_candidate(source, require_stage(instance, row.workflow_stage), user)):
+                        continue
+                except (frappe.DoesNotExistError, frappe.ValidationError, frappe.PermissionError):
+                    continue
             if instance.current_stage != row.workflow_stage:
                 continue
         # A task with no stage (e.g. an instance-less task) has no stage to resolve,
@@ -247,9 +257,10 @@ def cartable_counts(user, company=None):
     from asoud_erp.services.workflow_secretariat_members import guarded_instance_clause
 
     where, params = where_clause(user, company=company)
+    ordinary_instance = ("(COALESCE(reference_doctype,'') != 'ASOUD Internal Communication' OR "
+        "reference_name IN (SELECT name FROM `tabASOUD Internal Communication` WHERE communication_type!='Directive'))")
     ordinary = ("(COALESCE(workflow_instance,'')='' OR workflow_instance IN "
-                "(SELECT name FROM " + INSTANCE_TABLE + " WHERE "
-                "COALESCE(reference_doctype,'') != 'ASOUD Internal Communication'))")
+                "(SELECT name FROM " + INSTANCE_TABLE + " WHERE " + ordinary_instance + "))")
     rows = frappe.db.sql("SELECT name, workflow_instance, workflow_stage, due_on FROM "
         + TASK_TABLE + " WHERE " + where + " AND " + ordinary, params, as_dict=True)
     actionable = actionable_rows(rows, user)
@@ -262,7 +273,7 @@ def cartable_counts(user, company=None):
     own = "started_by=%(user)s AND " + instance_clause(user) + " AND (" + guarded_instance_clause() + ")"
     own += " AND " + instance_office_clause(user, params, company)
     running = set(frappe.db.sql_list("SELECT name FROM " + INSTANCE_TABLE
-        + " WHERE status='Running' AND COALESCE(reference_doctype,'') != 'ASOUD Internal Communication'"
+        + " WHERE status='Running' AND " + ordinary_instance
         + " AND (name IN (SELECT workflow_instance FROM " + TASK_TABLE + " WHERE "
         + related_tasks + ") OR name IN %(action_instances)s OR (" + own + "))", params))
     running = {row.name for row in visible_rows(

@@ -11,30 +11,48 @@ from asoud_erp.services import secretariat_letters as letters
 from asoud_erp.services.secretariat_numbering import _period
 
 
+def view_conditions(content):
+    table = access.TABLE
+    replies = access.query(content=content, table='reply')
+    # A reply closes the follow-up only after actual dispatch, not at draft/registration.
+    awaiting = (f"{table}.letter_direction='Incoming' AND {table}.letter_state='Registered' "
+                f"AND {table}.due_date IS NOT NULL AND COALESCE({table}.void_reason,'')='' AND NOT EXISTS "
+                f"(SELECT 1 FROM {table} reply WHERE reply.reply_to={table}.name "
+                f"AND reply.company={table}.company AND reply.letter_direction='Outgoing' "
+                "AND reply.letter_state IN ('Registered','Archived') AND COALESCE(reply.void_reason,'')='' "
+                f"AND reply.delivery_status IN ('Sent','Received') AND {replies})")
+    return {
+        'pending_registration': f"(({table}.letter_direction='Incoming' AND {table}.letter_state='Draft') "
+                                f"OR ({table}.letter_direction='Outgoing' AND {table}.letter_state='Approved'))",
+        'pending_referral': f"(({table}.letter_direction='Outgoing' AND {table}.letter_state='Draft') "
+                            f"OR ({table}.letter_direction='Incoming' AND {table}.letter_state='Registered' "
+                            f"AND COALESCE({table}.workflow_instance,'')=''))",
+        'pending_send': f"{table}.letter_direction='Outgoing' AND {table}.letter_state='Registered' AND {table}.delivery_status IN ('Pending','Failed')",
+        'pending_receive': f"{table}.letter_state='Registered' AND (({table}.letter_direction='Incoming' AND {table}.delivery_status='Pending') OR ({table}.letter_direction='Outgoing' AND {table}.delivery_status='Sent'))",
+        'pending_action': f"EXISTS (SELECT 1 FROM `tabASOUD Workflow Instance` i WHERE i.name={table}.workflow_instance AND i.status='Running')",
+        'delivery': f"{table}.letter_state IN ('Registered','Archived') AND {table}.delivery_status IN ('Sent','Received','Failed')",
+        'awaiting_response': awaiting,
+        'overdue_response': f"({awaiting}) AND {table}.due_date < %(today)s",
+    }
+
+
 def filters(company, values, *, content=True):
     access.require(company, 'registration.read')
     if content:
         access.require(company, 'correspondence.read')
     if not isinstance(values, dict):
         frappe.throw('فیلتر نامه‌ها معتبر نیست.')
-    where, params = [access.query(content=content)], {}
+    where, params = [access.query(content=content), f"COALESCE({access.TABLE}.status,'')!='Cancelled'"], {}
     table = access.TABLE
-    views = {
-        'pending_registration': f"{table}.letter_state IN ('Draft','Approved')",
-        'pending_referral': f"{table}.letter_state='Registered' AND COALESCE({table}.workflow_instance,'')=''",
-        'pending_send': f"{table}.letter_direction='Outgoing' AND {table}.letter_state='Registered' AND {table}.delivery_status IN ('Pending','Failed')",
-        'pending_action': f"EXISTS (SELECT 1 FROM `tabASOUD Workflow Instance` i WHERE i.name={table}.workflow_instance AND i.status='Running')",
-        'delivery': f"{table}.letter_state IN ('Registered','Archived') AND {table}.delivery_status IN ('Sent','Received','Failed')",
-    }
+    views = view_conditions(content)
     view = values.get('view')
     if view:
-        if view == 'awaiting_response':
-            replies = access.query(content=content, table='reply')
-            views[view] = (f"{table}.letter_state='Registered' AND {table}.due_date IS NOT NULL AND NOT EXISTS "
-                           f"(SELECT 1 FROM {table} reply WHERE reply.reply_to={table}.name "
-                           f"AND reply.letter_state IN ('Registered','Archived') AND {replies})")
         if view not in views:
             frappe.throw('نمای مکاتبات معتبر نیست.')
+        if view == 'overdue_response':
+            params['today'] = office_day(company)
+            if params['today'] is None:
+                frappe.throw('منطقه زمانی دفتر برای مهلت پاسخ مشخص نیست.')
         where.append('(' + views[view] + ')')
     for key, field, choices in (
         ('direction', 'letter_direction', access.DIRECTIONS),
@@ -45,8 +63,11 @@ def filters(company, values, *, content=True):
             continue
         if value not in choices:
             frappe.throw('فیلتر نوع یا وضعیت نامه معتبر نیست.')
-        where.append(f'{access.TABLE}.{field}=%({key})s')
-        params[key] = value
+        if key == 'state' and value == 'Voided':
+            where.append(f"({access.TABLE}.letter_state='Voided' OR COALESCE({access.TABLE}.void_reason,'')!='')")
+        else:
+            where.append(f'{access.TABLE}.{field}=%({key})s')
+            params[key] = value
     for key, field in (('secretariat', 'secretariat'), ('register', 'letter_register')):
         value = values.get(key)
         if value:
@@ -92,7 +113,7 @@ def listing(company, values, start=0, report=False):
     sender_join = f' LEFT JOIN `tabUser` u ON u.name={table}.sender' if content else ''
     rows = frappe.db.sql(
         f'SELECT {columns}{table}.official_number,{table}.letter_direction AS direction,'
-        f'{table}.letter_state AS state,{table}.registered_on,{table}.delivery_status,'
+        f"{table}.letter_state AS state,(COALESCE({table}.void_reason,'')!='' OR {table}.letter_state='Voided') AS voided,{table}.registered_on,{table}.delivery_status,"
         's.title AS secretariat_title,r.register_name AS register_title '
         f'FROM {table} LEFT JOIN `tabASOUD Secretariat` s ON s.name={table}.secretariat AND s.company={table}.company '
         f'LEFT JOIN `tabASOUD Secretariat Register` r ON r.name={table}.letter_register AND r.secretariat=s.name '
@@ -101,29 +122,53 @@ def listing(company, values, start=0, report=False):
     rights = access.capabilities(company, values.get('secretariat'))
     for direction in access.DIRECTIONS:
         rights[direction] = rights.get('registration.' + direction.lower(), False)
-    return dict(company=company, items=rows, total=total, next_start=start + letters.PAGE if start + letters.PAGE < total else None,
-                capabilities=rights)
+    result = dict(company=company, items=rows, total=total, next_start=start + letters.PAGE if start + letters.PAGE < total else None,
+                  capabilities=rights)
+    if report:
+        result['summary'] = summary(company, where, params, content=content)
+    return result
+
+
+def office_day(company):
+    _, zone, _ = _period(company)
+    return datetime.now(timezone.utc).astimezone(ZoneInfo(zone)).date() if zone else None
+
+
+def summary(company, where, params, *, content):
+    views = view_conditions(content)
+    params = {**params, 'today': office_day(company)}
+    table = access.TABLE
+    counts = [f"COALESCE(SUM({condition}),0) AS {key}" for key, condition in views.items()]
+    counts += [
+        f"COUNT(*) AS total",
+        f"COALESCE(SUM({table}.letter_direction='Incoming'),0) AS incoming",
+        f"COALESCE(SUM({table}.letter_direction='Outgoing'),0) AS outgoing",
+        f"COALESCE(SUM({table}.letter_state='Archived'),0) AS archived",
+        f"COALESCE(SUM({table}.letter_state='Voided' OR COALESCE({table}.void_reason,'')!=''),0) AS voided",
+        f"COALESCE(SUM({table}.letter_direction='Outgoing' AND {table}.delivery_status='Failed' AND {table}.letter_state='Registered'),0) AS failed_delivery",
+    ]
+    row = frappe.db.sql(f"SELECT {','.join(counts)} FROM {table} WHERE {where}", params, as_dict=True)[0]
+    result = {key: int(value) for key, value in row.items()}
+    if params['today'] is None:
+        result['overdue_response'] = None
+    return result
 
 
 def metrics(company, secretariat=None):
-    where, params = filters(company, {'secretariat': secretariat}, content=False)
+    content = access.allowed(company, 'correspondence.read')
+    where, params = filters(company, {'secretariat': secretariat}, content=content)
+    counts = summary(company, where, params, content=content)
     _, zone, _ = _period(company)
-    params.update(day_start=None, day_end=None)
+    counts['received_today'] = None
     if zone:
-        today = datetime.now(timezone.utc).astimezone(ZoneInfo(zone)).date()
+        today = office_day(company)
         site_zone = ZoneInfo(get_system_timezone())
         params.update(day_start=datetime.combine(today, time(), ZoneInfo(zone)).astimezone(site_zone).replace(tzinfo=None),
             day_end=datetime.combine(today + timedelta(days=1), time(), ZoneInfo(zone)).astimezone(site_zone).replace(tzinfo=None))
-    row = frappe.db.sql(f"SELECT COALESCE(SUM(letter_state IN ('Draft','Approved')),0) AS pending_registration,"
-        "COALESCE(SUM(letter_state='Registered' AND COALESCE(workflow_instance,'')=''),0) AS pending_referral,"
-        "COALESCE(SUM(letter_direction='Outgoing' AND letter_state='Registered' AND delivery_status IN ('Pending','Failed')),0) AS pending_send,"
-        "COALESCE(SUM(letter_direction='Incoming' AND received_on >= %(day_start)s AND received_on < %(day_end)s),0) AS received_today "
-        f"FROM {access.TABLE} WHERE {where}", params, as_dict=True)[0]
-    counts = {key: int(value) for key, value in row.items()}
-    if not zone:
-        counts['received_today'] = None  # Unknown office day is never a fabricated zero.
-    return dict(company=company, **counts,
-        capabilities=access.capabilities(company, secretariat))
+        counts['received_today'] = int(frappe.db.sql(
+            f"SELECT COUNT(*) FROM {access.TABLE} WHERE {where} AND letter_direction='Incoming' "
+            "AND received_on >= %(day_start)s AND received_on < %(day_end)s", params)[0][0])
+    return dict(company=company, **counts, capabilities=access.capabilities(company, secretariat))
 
 
 def options(company, kind, direction='Incoming', secretariat=None, search='', start=0, party_type='Contact'):

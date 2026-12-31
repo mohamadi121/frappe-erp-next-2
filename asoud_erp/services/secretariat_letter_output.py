@@ -5,7 +5,7 @@ import html
 from io import StringIO
 
 STATES = {'Draft': 'پیش‌نویس', 'Review': 'در گردش تأیید', 'Approved': 'تأییدشده؛ بدون شماره رسمی',
-          'Registered': 'ثبت قطعی', 'Voided': 'باطل‌شده', 'Archived': 'بایگانی‌شده'}
+          'Registered': 'ثبت قطعی', 'Voided': 'باطل‌شده', 'Archived': 'بایگانی‌شده', 'Discarded': 'پیش‌نویس کنارگذاشته‌شده'}
 
 
 def print_html(letter):
@@ -14,6 +14,8 @@ def print_html(letter):
 
     title = 'نامه وارده' if letter['letter_direction'] == 'Incoming' else 'نامه صادره'
     marking = STATES.get(letter['letter_state'], 'وضعیت نامشخص')
+    if letter.get('letter_state') == 'Archived' and letter.get('voided'):
+        marking += ' — باطل‌شده'
     fields = [('شماره رسمی', letter.get('official_number')), ('شماره مرجع', letter.get('reference_number')),
               ('طرف مکاتبه', letter.get('party_title')), ('فرستنده', letter.get('sender')),
               ('دبیرخانه', letter.get('secretariat_title')), ('دفتر ثبت', letter.get('letter_register_title'))]
@@ -35,7 +37,7 @@ def export_csv(rows):
     for row in rows:
         values = [row.get('official_number'), row.get('subject'),
                   'وارده' if row.get('direction') == 'Incoming' else 'صادره',
-                  STATES.get(row.get('state'), 'نامشخص'), row.get('sender'),
+                  (STATES.get(row.get('state'), 'نامشخص') + (' — باطل‌شده' if row.get('state') == 'Archived' and row.get('voided') else '')), row.get('sender'),
                   row.get('secretariat_title'), row.get('register_title')]
         cells = []
         for value in values:

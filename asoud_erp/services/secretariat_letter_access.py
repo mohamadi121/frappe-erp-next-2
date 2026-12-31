@@ -146,6 +146,10 @@ def guard(doc, previous, action):
     if previous and (doc.company != previous.company or doc.sender != previous.sender
                      or doc.letter_direction != previous.letter_direction):
         frappe.throw(DENIED, frappe.PermissionError)
+    if previous and previous.status == 'Cancelled':
+        frappe.throw('پیش‌نویس کنارگذاشته‌شده قابل تغییر نیست.', frappe.PermissionError)
+    if previous and previous.get('void_reason') and doc.get('void_reason') != previous.get('void_reason'):
+        frappe.throw('دلیل ابطال ثبت رسمی قابل بازنویسی نیست.', frappe.PermissionError)
     if previous and previous.get('official_number'):
         immutable = ('official_number', 'registration_year', 'registered_on', 'registered_by',
                      'letter_register', 'secretariat', 'letter_unit', 'subject', 'content', 'party_type',
@@ -185,16 +189,24 @@ def workflow_clause(user):
         f"AND ({unlinked_instance_query(user)})))")
 
 
+def task_candidate(source, stage, user):
+    from asoud_erp.services.secretariat_letters import valid_recipient
+
+    return bool(source.letter_state not in ('Voided', 'Archived') and source.status != 'Cancelled'
+        and not source.void_reason and valid_recipient(source.company, user)
+        and allowed(source.company, 'correspondence.route', user)
+        and readable(source, user) and member(source.company, source.secretariat, user)
+        and frappe.db.exists('ASOUD Secretariat', {'name': source.secretariat, 'company': source.company, 'active': 1})
+        and (stage.stage_type != 'Approval' or user != source.sender))
+
+
 def check_task_actor(task):
     source, instance = workflow_source(task)
     if source:
-        operation(source, 'correspondence.route')
-        if source.letter_state in ('Voided', 'Archived'):
-            frappe.throw('این نامه دیگر قابل اقدام نیست.')
         from asoud_erp.services.workflow_graph_snapshot import require_stage
 
-        if source.sender == frappe.session.user and require_stage(instance, task.workflow_stage).stage_type == 'Approval':
-            frappe.throw('تأیید نامه توسط ایجادکننده آن مجاز نیست.', frappe.PermissionError)
+        if not task_candidate(source, require_stage(instance, task.workflow_stage), frappe.session.user):
+            frappe.throw('صلاحیت اقدام یا تأیید مستقل نامه احراز نشد.', frappe.PermissionError)
 
 
 def file_access(file, source, user):

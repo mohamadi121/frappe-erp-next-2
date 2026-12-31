@@ -12,6 +12,7 @@ from asoud_erp.services import secretariat_letters as letters
 from asoud_erp.services.workflow_attachment_content import content_matches_extension
 
 _creating = ContextVar('formal_letter_file', default=None)
+_removing = ContextVar('formal_letter_file_remove', default=None)
 MAX_BYTES = 10 * 1024 * 1024
 EXTENSIONS = {'.pdf', '.png', '.jpg', '.jpeg', '.docx', '.xlsx'}
 
@@ -21,9 +22,62 @@ def uploading(file):
     return current[1] if current and current[0] is file else None
 
 
-def upload(company, name, filename, content_base64, key, purpose='attachment'):
-    if purpose not in ('attachment', 'delivery'):
-        frappe.throw('نوع پیوست معتبر نیست.')
+def _proof_marker(file_name):
+    import html
+
+    return '<span data-delivery-file="' + html.escape(file_name, quote=True) + '">افزودن مدرک تحویل خصوصی</span>'
+
+
+def is_delivery_proof(name, file_name):
+    if frappe.db.exists('Comment', {'reference_doctype': letters.DT,
+            'reference_name': name, 'comment_type': 'Info', 'content': _proof_marker(file_name)}):
+        return True
+    # Backward compatibility: the old guarded upload path allowed only delivery
+    # files after registration, but did not tag them. Never accept pre-registration files.
+    registered = frappe.db.get_value(letters.DT, name, 'registered_on')
+    created = frappe.db.get_value('File', {'name': file_name, 'attached_to_doctype': letters.DT,
+        'attached_to_name': name, 'is_private': 1}, 'creation')
+    return bool(registered and created and created >= registered)
+
+
+def can_remove(doc, file):
+    from asoud_erp.services.office_permission_scope import has_grant
+
+    return bool(letters.editable_draft(doc) and access.member(doc.company, doc.secretariat)
+        and access.allowed(doc.company, 'registration.' + doc.letter_direction.lower())
+        and access.allowed(doc.company, 'attachments.read') and has_grant(frappe.session.user, doc.company, 'File', 'delete')
+        and file.is_private and file.owner == frappe.session.user
+        and not is_delivery_proof(doc.name, file.name))
+
+
+def removing(file):
+    return _removing.get() == file.name
+
+
+def remove(company, name, attachment, expected, key):
+    initial = letters.document(company, name)
+    action = 'registration.' + initial.letter_direction.lower()
+
+    def perform():
+        doc = letters.document(company, name, lock=True)
+        letters.revision(doc, expected)
+        access.operation(doc, action)
+        file = frappe.get_doc('File', attachment, for_update=True)
+        if (file.attached_to_doctype != letters.DT or file.attached_to_name != name
+                or not can_remove(doc, file)):
+            frappe.throw(access.DENIED, frappe.PermissionError)
+        token = _removing.set(file.name)
+        try:
+            frappe.delete_doc('File', file.name, ignore_permissions=True)
+        finally:
+            _removing.reset(token)
+        letters.event(doc, 'حذف پیوست پیش‌نویس')
+        return doc
+
+    return letters.mutate(company, action, key, ['remove_attachment', name, attachment, expected], perform)
+
+
+def validated_content(filename, content_base64):
     if not isinstance(filename, str) or not isinstance(content_base64, str):
         frappe.throw('نام و محتوای فایل معتبر نیست.')
     safe = Path(filename.replace('\\', '/')).name
@@ -38,16 +92,27 @@ def upload(company, name, filename, content_base64, key, purpose='attachment'):
         frappe.throw('محتوای فایل معتبر نیست.')
     if not content or len(content) > MAX_BYTES or not content_matches_extension(content, extension):
         frappe.throw('محتوای فایل با نوع یا حجم مجاز مطابقت ندارد.')
+    return safe, content
+
+
+def upload(company, name, filename, content_base64, key, purpose='attachment'):
+    if purpose not in ('attachment', 'delivery'):
+        frappe.throw('نوع پیوست معتبر نیست.')
+    safe, content = validated_content(filename, content_base64)
     initial = letters.document(company, name)
     action = 'registration.' + initial.letter_direction.lower()
     if purpose == 'delivery':
-        action = 'delivery.receive' if access.allowed(company, 'delivery.receive') else 'delivery.send'
+        kinds = letters.delivery_kinds(initial)
+        action = 'delivery.send' if any(k != 'Received' for k in kinds) and access.allowed(company, 'delivery.send') else 'delivery.receive'
 
     def perform():
         doc = letters.document(company, name, lock=True)
         access.operation(doc, action)
         access.require(company, 'attachments.read')
-        if doc.letter_state != ('Draft' if purpose == 'attachment' else 'Registered'):
+        if ((purpose == 'attachment' and not letters.editable_draft(doc))
+                or (purpose == 'delivery' and not any(
+                    action == ('delivery.receive' if kind == 'Received' else 'delivery.send')
+                    for kind in letters.delivery_kinds(doc)))):
             frappe.throw('وضعیت نامه برای افزودن این نوع پیوست معتبر نیست.')
         count = frappe.db.count('File', {'attached_to_doctype': letters.DT, 'attached_to_name': name})
         maximum = frappe.get_meta(letters.DT).max_attachments or 10
@@ -64,7 +129,13 @@ def upload(company, name, filename, content_base64, key, purpose='attachment'):
                 or frappe.db.get_value('File', {'file_url': file.file_url, 'name': ['!=', file.name]},
                                        'name', for_update=True)):
             frappe.throw('محل ذخیره پیوست اختصاصی و خصوصی نیست.')
-        letters.event(doc, 'افزودن پیوست خصوصی')
+        if purpose == 'delivery':
+            from asoud_erp.services.correspondence_history import writing
+
+            with writing(doc.name):
+                doc.add_comment('Info', _proof_marker(file.name))
+        else:
+            letters.event(doc, 'افزودن پیوست خصوصی')
         return doc
 
     return letters.mutate(company, action, key, ['upload', purpose, name, safe,

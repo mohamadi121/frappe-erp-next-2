@@ -40,8 +40,8 @@ def save_letter(company, payload, request_key):
 
 
 @frappe.whitelist(methods=['POST'])
-def submit_letter(company, name, revision, workflow_name, request_key):
-    return success(workflow.submit(company, name, revision, workflow_name, request_key))
+def submit_letter(company, name, revision, workflow_name, request_key, reason=''):
+    return success(workflow.submit(company, name, revision, workflow_name, request_key, reason))
 
 
 @frappe.whitelist(methods=['POST'])
@@ -113,3 +113,20 @@ def get_export_page(company, filters=None, start=0):
     page = reads.listing(company, _object(filters or {}), _start(start), report=True)
     return success(dict(company=company, csv=export_csv(page['items']),
         next_start=page['next_start'], total=page['total']))
+
+
+@frappe.whitelist(methods=['POST'])
+def discard_letter(company, name, revision, request_key):
+    return success(letters.discard(company, name, revision, request_key))
+
+
+@frappe.whitelist(methods=['POST'])
+def remove_attachment(company, name, attachment, revision, request_key):
+    from asoud_erp.services.secretariat_letter_files import remove
+
+    return success(remove(company, name, attachment, revision, request_key))
+
+ 
+@frappe.whitelist(methods=['POST'])
+def stop_blocked_workflow(company, name, revision, reason, request_key):
+    return success(workflow.stop_blocked(company, name, revision, reason, request_key))

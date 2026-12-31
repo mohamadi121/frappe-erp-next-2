@@ -65,3 +65,20 @@ def get_history(company, name, start=0):
     from asoud_erp.services.correspondence_history import history
 
     return success(history(company, name, _start(start)))
+
+
+@frappe.whitelist(methods=['POST'])
+def upload_attachment(company, name, filename, content_base64, request_key):
+    return success(correspondence.attachment_change(company, name, request_key, filename=filename, content_base64=content_base64))
+
+
+@frappe.whitelist(methods=['POST'])
+def remove_attachment(company, name, attachment, request_key):
+    if not isinstance(attachment, str) or not attachment:
+        frappe.throw('شناسه پیوست معتبر نیست.')
+    return success(correspondence.attachment_change(company, name, request_key, attachment=attachment))
+
+
+@frappe.whitelist(methods=['GET', 'POST'])
+def download_attachment(company, name, attachment):
+    return success(correspondence.download_attachment(company, name, attachment))

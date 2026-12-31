@@ -664,15 +664,25 @@ def _activate_stage(instance, stage, source_task=None, automatic_trigger=None) -
     from asoud_erp.services.secretariat_workflow_guard import KEY as secretariat_link_key
 
     secretariat_stage = secretariat_link_key in config
+    formal_source = None
+    if instance.reference_doctype == 'ASOUD Internal Communication':
+        from asoud_erp.services.secretariat_letter_access import task_candidate, workflow_source
+
+        formal_source, _ = workflow_source(instance)
+        if formal_source:
+            users = [user for user in users if task_candidate(formal_source, stage, user)]
     if stage.stage_type == "Approval":
         from asoud_erp.services.workflow_task_assignment import approval_assignees
 
         try:
             users = approval_assignees(
                 users, instance.started_by,
-                lambda: _scoped_role_users(config.get("escalation_roles") or [], instance))
+                lambda: [user for user in _scoped_role_users(config.get("escalation_roles") or [], instance)
+                         if not formal_source or task_candidate(formal_source, stage, user)])
         except ValueError as error:
             frappe.throw(str(error))
+    if formal_source and not users:
+        frappe.throw('برای این مرحله نامه، مسئول فعال و دارای صلاحیت اقدام وجود ندارد.')
     for user in users:
         task = frappe.get_doc(
             {
@@ -909,6 +919,14 @@ def start_workflow_instance(
            for value in (reference_doctype, reference_name)):
         frappe.throw('نوع یا شناسهٔ رکورد شروع معتبر نیست.')
     workflow = frappe.get_doc("ASOUD Workflow Definition", definition)
+    if workflow.target_doctype == 'ASOUD Internal Communication':
+        if reference_doctype != workflow.target_doctype or not reference_name:
+            frappe.throw('گردش مکاتبه باید به نامه مشخص متصل باشد.')
+        source = frappe.get_doc(workflow.target_doctype, reference_name)
+        from asoud_erp.services.secretariat_letter_access import formal
+
+        if not formal(source) and source.communication_type != 'Directive':
+            frappe.throw('مکاتبه داخلی معمولی منبع گردش رسمی دبیرخانه نیست.')
     if workflow.get('source_form') and reference_doctype != 'ASOUD Form Entry':
         frappe.throw('این گردش‌کار فقط با ارسال فرم اصلی متصل به آن شروع می‌شود.')
     from asoud_erp.services.request_access import require_company
