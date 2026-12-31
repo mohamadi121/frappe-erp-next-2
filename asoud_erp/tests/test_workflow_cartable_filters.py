@@ -58,7 +58,10 @@ def test_window_authorizes_anchor_and_fills_page_across_denied_chunks(runtime, m
         return rows[offset:offset + limit]
 
     monkeypatch.setattr(runtime.frappe.db, "sql", sql)
-    authorize = lambda batch: [row for row in batch if row.name == "9" or int(row.name) >= 210]
+
+    def authorize(batch):
+        return [row for row in batch if row.name == "9" or int(row.name) >= 210]
+
     page, cursor = runtime._cartable_window("SELECT name FROM tasks WHERE 1=1", "name ASC",
                                             {}, "after:9", 3, authorize)
     assert [row.name for row in page] == ["210", "211", "212"]
