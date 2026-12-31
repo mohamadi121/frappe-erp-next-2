@@ -36,7 +36,10 @@ def validate_selection(company, settings, definition=None, *, check_gate=True):
         if schema['kind'] == 'Document':
             forms.native_mapping(schema)
         if value.get('source_route') == 'Default':
-            from asoud_erp.services.workflow_submission_source import check_default_route, competing_definitions
+            from asoud_erp.services.workflow_submission_source import (
+                check_default_route,
+                competing_definitions,
+            )
 
             check_default_route(schema, competing_definitions(form.name, workflow))
     # PA-020: a Conditional start route needs a Condition gate immediately after
