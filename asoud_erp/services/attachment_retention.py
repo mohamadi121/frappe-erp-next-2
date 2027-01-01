@@ -108,6 +108,47 @@ def denied(file, user=None, *, include_deleted=True):
         return True
     if original.get("company") and not request_access.company_access(original["company"], user):
         return True
+    if original.get("form") and not file.attached_to_doctype and not file.attached_to_name:
+        # Native REST/Desk and download must enforce the same live form/entry
+        # permission as the domain API; File owner alone is not authorization.
+        if (user or frappe.session.user) != frappe.session.user:
+            return True  # Never evaluate session-based form grants as another user.
+        from asoud_erp.api.v1.forms import _entry_file_refs, _register_allowed, _upload_scope, revision
+        from asoud_erp.services.form_schema import migrate_schema
+
+        try:
+            if original.get("temporary") is True:
+                form = frappe.get_doc("ASOUD Form", original["form"])
+                rev = revision(form)
+                candidate = file
+                if not include_deleted and file.get(DELETED):
+                    candidate = frappe._dict(file.as_dict() if hasattr(file, "as_dict") else file)
+                    candidate[DELETED] = 0
+                return (form.disabled or not valid_temporary(candidate, form.company, form.name,
+                    rev.name, frappe.session.user, _upload_scope(form))
+                    or not _register_allowed(form, migrate_schema(json.loads(rev.schema_json)), action="submit"))
+            if not original.get("entry_name") or file.owner != frappe.session.user:
+                return True
+            entry = frappe.get_doc("ASOUD Form Entry", original["entry_name"])
+            if (entry.owner != file.owner or entry.company != original.get("company")
+                    or entry.revision != original.get("revision")
+                    or not request_access.form_entry_file_permission(entry.name, user, "read")):
+                return True
+            rev = frappe.get_doc("ASOUD Form Revision", entry.revision)
+            if rev.form != original["form"]:
+                return True
+            if entry.reference_name and (entry.reference_doctype != REQUEST
+                    or request_access.request_level(frappe.get_doc(REQUEST, entry.reference_name), user=user)
+                    != request_access_policy.FULL):
+                return True
+            from asoud_erp.services.workflow_submission_source import values
+
+            schema, submitted = values(entry)
+            return file.name not in _entry_file_refs(schema, submitted)
+        except (frappe.PermissionError, frappe.DoesNotExistError, frappe.ValidationError, ValueError, TypeError):
+            return True
+    if str(file.attached_to_field or "").startswith("asoud_form_") and not file.attached_to_doctype:
+        return True  # Legacy staged locator without verifiable origin.
     if file.attached_to_doctype != REQUEST:
         return False
     if not file.attached_to_name or not frappe.db.exists(REQUEST, file.attached_to_name):
@@ -253,6 +294,8 @@ def has_references(file, *, exclude_task=None):
         ('ASOUD Workflow Task', ('draft_json', 'response_json')),
         ('ASOUD Workflow Activity', ('change_json', 'comment')),
         ('ASOUD Personnel Record', ('native_name', 'native_secondary', 'versions_json', 'payload')),
+        ('Comment', ('content',)),
+        ('Version', ('data',)),
     ):
         columns = [field for field in fields if frappe.get_meta(doctype).has_field(field)]
         conditions = ['(LOCATE(%s, COALESCE(`' + field + '`,\'\'))>0 OR '
@@ -265,6 +308,29 @@ def has_references(file, *, exclude_task=None):
         if conditions and frappe.db.sql('SELECT name FROM `tab' + doctype + '` WHERE ' + where + ' LIMIT 1', args):
             return True
     return False
+
+
+def discard_pending(file, doctype, parent, fields, company, *, check_only=False):
+    """Release only an explicitly selected, owner-held, unreferenced upload."""
+    from asoud_erp.services import security_audit
+
+    if (file.owner != frappe.session.user or not file.is_private
+            or file.attached_to_doctype != doctype or file.attached_to_name != parent
+            or file.attached_to_field not in fields
+            or not str(file.file_url or "").startswith("/private/files/")
+            or policy(file).get("invalid") or policy(file).get("entry_name")):
+        return False
+    if file.get(DELETED):
+        return not check_only
+    if (aliases_denied(file) or has_references(file)
+            or frappe.db.exists("File", {"file_url": file.file_url, "name": ["!=", file.name]})
+            or frappe.db.exists("File", {"thumbnail_url": file.file_url, "name": ["!=", file.name]})):
+        return False
+    if not check_only:
+        frappe.db.set_value("File", file.name, DELETED, 1)
+        security_audit.record("attachment.remove", target_type="File", target=file.name,
+                              company=company, details={"record": parent}, strict=True)
+    return True
 
 
 def _temporary_candidates(cutoff):

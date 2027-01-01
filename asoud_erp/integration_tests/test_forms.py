@@ -970,8 +970,16 @@ class TestForms(APITestCase):
         # A private File owned by the submitting user, as the form's upload path creates it.
         frappe.set_user(EMPLOYEE_USER)
         pdf = valid_pdf_bytes()
-        file = frappe.get_doc({'doctype': 'File', 'file_name': 'madrak.pdf', 'content': pdf,
-                               'is_private': 1}).insert(ignore_permissions=True)
+        import base64
+
+        uploaded = forms.upload_file(saved['name'], 'madrak.pdf', base64.b64encode(pdf).decode())['data']
+        file = frappe.get_doc('File', uploaded['name'])
+        self.assertTrue(file.is_downloadable())
+        frappe.db.set_value('ASOUD Form', saved['name'], 'disabled', 1)
+        self.assertFalse(file.is_downloadable())
+        self.assertFalse(file.has_permission('read'))
+        frappe.db.set_value('ASOUD Form', saved['name'], 'disabled', 0)
+        self.assertTrue(file.is_downloadable())
         entry = forms.submit_form(name=saved['name'], revision_name=published['active_revision'],
                                   subject='ثبت پیوست', values={'note': 'شرح', 'doc': file.name},
                                   request_key='pa049-' + 'k' * 16)['data']

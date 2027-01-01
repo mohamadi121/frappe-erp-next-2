@@ -2792,9 +2792,9 @@
           "type": null
         },
         "content_base64": {
-          "default": null,
+          "default": "",
           "name": "content_base64",
-          "required": true,
+          "required": false,
           "type": null
         },
         "directive": {
@@ -2803,16 +2803,22 @@
           "required": true,
           "type": null
         },
-        "filename": {
+        "discard_file": {
           "default": null,
+          "name": "discard_file",
+          "required": false,
+          "type": null
+        },
+        "filename": {
+          "default": "",
           "name": "filename",
-          "required": true,
+          "required": false,
           "type": null
         },
         "request_key": {
           "default": null,
           "name": "request_key",
-          "required": true,
+          "required": false,
           "type": null
         }
       },
@@ -18752,16 +18758,28 @@
       "name": "asoud_erp.api.v1.workflow_runtime.upload_workflow_attachment",
       "parameters": {
         "content_base64": {
-          "default": null,
+          "default": "",
           "name": "content_base64",
-          "required": true,
+          "required": false,
           "type": "str"
         },
-        "filename": {
+        "discard_file": {
           "default": null,
+          "name": "discard_file",
+          "required": false,
+          "type": "str | None"
+        },
+        "filename": {
+          "default": "",
           "name": "filename",
-          "required": true,
+          "required": false,
           "type": "str"
+        },
+        "pending": {
+          "default": 0,
+          "name": "pending",
+          "required": false,
+          "type": "int"
         },
         "task": {
           "default": null,

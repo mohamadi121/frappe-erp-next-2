@@ -56,16 +56,23 @@ class ASOUDPrivateFile(File):
         content = self.get("content")
         protected = {"ASOUD Workflow Request", "ASOUD Workflow Task", "ASOUD Form Entry",
                      "ASOUD Internal Communication", "Salary Structure Assignment"}
-        if self.attached_to_doctype in protected | {"Contract", "ASOUD Personnel Record"} and not cint(self.is_private):
+        sensitive = self.attached_to_doctype in protected | {"Contract", "ASOUD Personnel Record"} or (
+            self.attached_to_doctype == "Employee" and self.attached_to_field != "image")
+        if sensitive and not cint(self.is_private):
             frappe.throw("پیوست این رکورد باید خصوصی باشد.", frappe.PermissionError)
+        request = getattr(frappe.local, "request", None)
+        path = getattr(request, "path", "") or ""
+        native_upload = (path.startswith(("/api/resource/File", "/api/v1/resource/File", "/api/v2/document/File"))
+                         or path.endswith(("/upload_file", "/frappe.handler.upload_file", "/frappe.client.insert",
+                                           "/frappe.client.insert_many")))
         if (not self.is_folder and self.attached_to_doctype in {
                 "ASOUD Workflow Request", "ASOUD Workflow Task", "ASOUD Form Entry"}
-                and not self.flags.ignore_permissions):
+                and (native_upload or not self.flags.ignore_permissions)):
             # A native File insert cannot update request references or reserve
             # the task/form budget atomically. Use the existing domain upload.
             frappe.throw("پیوست را از عملیات مجاز همان رکورد بارگذاری کنید.", frappe.PermissionError)
-        if (not self.is_folder and self.attached_to_doctype in protected and not content
-                and not self.flags.ignore_permissions):
+        if (not self.is_folder and sensitive and not content
+                and (native_upload or not self.flags.ignore_permissions)):
             frappe.throw("بارگذاری پیوست باید با محتوای فایل انجام شود.", frappe.PermissionError)
         if content and self.is_private and (not self.attached_to_doctype or self.attached_to_doctype in protected | {
                 "Employee", "Contract", "ASOUD Party Profile", "ASOUD Personnel Record"}):
@@ -259,7 +266,10 @@ class ASOUDPrivateFile(File):
     def on_trash(self):
         from asoud_erp.services.attachment_retention import has_references
 
-        if (self.attached_to_doctype in {"ASOUD Workflow Request", "ASOUD Form Entry"}
+        if (self.attached_to_doctype in {"ASOUD Workflow Request", "ASOUD Form Entry", "ASOUD Workflow Task",
+                                         "Contract", "Salary Structure Assignment", "ASOUD Personnel Record"}
+                or (self.attached_to_doctype == "Employee" and self.attached_to_field != "image")
+                or (self.attached_to_doctype == COMMUNICATION and self.attached_to_field in {"directive", "directive_pending"})
                 or self.get("asoud_attachment_policy") or self.get("asoud_attachment_deleted")):
             frappe.throw("حذف دائمی این پیوست مجاز نیست؛ از حذف اتصال در سند استفاده کنید.", frappe.PermissionError)
         if self.is_private and has_references(self):

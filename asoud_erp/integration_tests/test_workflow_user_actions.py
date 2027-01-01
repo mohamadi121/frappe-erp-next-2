@@ -216,6 +216,35 @@ class TestWorkflowUserActions(APITestCase):
             workflow_runtime.upload_workflow_attachment(task, 'proof.pdf', 'cHJvb2Y=')
         self.assertEqual(frappe.db.get_value('ASOUD Workflow Task', task, 'status'), 'Open')
 
+    def test_pending_task_file_can_be_recovered_or_discarded_without_advancing(self):
+        import base64
+
+        from asoud_erp.integration_tests.request_helpers import valid_pdf_bytes
+
+        definition, _ = self.make_action(allow_add_attachments=True)
+        instance, task = self.start(definition)
+        content = base64.b64encode(valid_pdf_bytes()).decode()
+        file = workflow_runtime.upload_workflow_attachment(task, 'pending-proof.pdf', content)['data']['name']
+        pending = workflow_runtime.upload_workflow_attachment(task, pending=1)['data']['pending_attachments']
+        self.assertIn(file, [row['name'] for row in pending])
+        frappe.set_user(APPROVER_USER)
+        with self.assertRaises(frappe.PermissionError):
+            workflow_runtime.upload_workflow_attachment(task, discard_file=file)
+        frappe.set_user(EMPLOYEE_USER)
+        result = workflow_runtime.upload_workflow_attachment(task, discard_file=file)['data']
+        self.assertEqual(result, {'removed': True, 'name': file})
+        self.assertTrue(frappe.db.exists('File', file))
+        self.assertFalse(frappe.get_doc('File', file).is_downloadable())
+        self.assertNotIn(file, [row['name'] for row in workflow_runtime.upload_workflow_attachment(
+            task, pending=1)['data']['pending_attachments']])
+        protected = workflow_runtime.upload_workflow_attachment(task, 'draft-proof.pdf', content)['data']['name']
+        workflow_runtime.save_workflow_task_draft(task, {'action_files': [protected]})
+        with self.assertRaises(frappe.PermissionError):
+            workflow_runtime.upload_workflow_attachment(task, discard_file=protected)
+        self.assertFalse(frappe.db.get_value('File', protected, 'asoud_attachment_deleted'))
+        self.assertEqual(frappe.db.get_value('ASOUD Workflow Instance', instance, 'status'), 'Running')
+        self.assertEqual(frappe.db.get_value('ASOUD Workflow Task', task, 'status'), 'Open')
+
     def test_form_access_filters_queue_candidates_before_assignment(self):
         role = frappe.get_doc({'doctype': 'Role', 'role_name': f'Action {uuid4().hex[:10]}'}).insert().name
         for user in (EMPLOYEE_USER, APPROVER_USER):

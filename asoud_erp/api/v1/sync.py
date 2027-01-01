@@ -157,6 +157,9 @@ def _execute_mutation(request_key, target_method, payload=None, *, pilot=None) -
             frappe.throw("این عملیات امنیتی در حالت نمایندگی مجاز نیست.", frappe.PermissionError)
 
     values = _payload(payload)
+    if method in {_ALLOWED_PREFIX + "workflow_runtime.upload_workflow_attachment",
+                  _ALLOWED_PREFIX + "directives.upload_attachment"} and (values.get("pending") or values.get("discard_file")):
+        return failure("METHOD_NOT_ALLOWED", "تعیین تکلیف پیوست فقط برخط مجاز است.")
     if method == _ALLOWED_PREFIX + "workflow_request.update_request" and (
             values.get("restore_attachments") or values.get("remove_attachments")):
         return failure("METHOD_NOT_ALLOWED", "حذف و بازیابی پیوست فقط برخط مجاز است.")

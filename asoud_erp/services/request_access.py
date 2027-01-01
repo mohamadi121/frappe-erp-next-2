@@ -422,7 +422,21 @@ def file_query(user=None, *, include_deleted=False):
                     " WHERE owner = " + frappe.db.escape(user) + " AND company IN (" + form_offices + ")))")
     retained = ""
     if frappe.get_meta("File").has_field("asoud_attachment_deleted"):
-        retained = (("" if include_deleted else "COALESCE(`tabFile`.`asoud_attachment_deleted`, 0) = 0 AND ") +
+        if not include_deleted:
+            # Native list cannot express the live form schema/business rules.
+            # The domain inventory authorizes each row separately.
+            def unbound(alias):
+                return (f"(COALESCE({alias}.attached_to_doctype,'')='' AND "
+                        f"(LEFT(COALESCE({alias}.attached_to_field,''),11) = 'asoud_form_' OR "
+                        f"COALESCE({alias}.asoud_attachment_policy,'') NOT IN ('','{{}}')))")
+
+            staged = (f"({unbound('`tabFile`')} OR EXISTS (SELECT 1 FROM `tabFile` origin"
+                      " WHERE origin.is_private=1 AND origin.file_url<>''"
+                      " AND (origin.file_url=`tabFile`.file_url OR origin.thumbnail_url=`tabFile`.file_url)"
+                      f" AND {unbound('origin')}))")
+            _deny_shared_protected_list('File', user, f"({staged} OR COALESCE(`tabFile`.asoud_attachment_deleted,0)=1)")
+            retained = "NOT " + staged + " AND "
+        retained += (("" if include_deleted else "COALESCE(`tabFile`.`asoud_attachment_deleted`, 0) = 0 AND ") +
             "NOT EXISTS (SELECT 1 FROM `tabFile` alias WHERE alias.file_url = `tabFile`.file_url "
             "AND alias.is_private=1 AND "
             "(alias.attached_to_doctype='ASOUD Workflow Request' AND alias.attached_to_name NOT IN "

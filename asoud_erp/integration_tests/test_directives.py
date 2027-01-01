@@ -513,6 +513,18 @@ class TestDirectiveStartProgressAndReminders(APITestCase):
         )["data"]["id"]
         staged = directives.get_directive(self.company, draft["id"])["data"]["pending_attachments"]
         self.assertIn(attached, [row["id"] for row in staged])
+        abandoned = directives.upload_attachment(
+            self.company, draft["id"], f"E2E-{uuid.uuid4()}.png", image.decode(), _key("extra-upload"),
+        )["data"]["id"]
+        discard_key = _key("discard-file")
+        self.assertEqual(directives.upload_attachment(self.company, draft["id"],
+            request_key=discard_key, discard_file=abandoned)["data"]["id"], draft["id"])
+        self.assertEqual(directives.upload_attachment(self.company, draft["id"],
+            request_key=discard_key, discard_file=abandoned)["data"]["id"], draft["id"])
+        self.assertTrue(frappe.db.exists("File", abandoned))
+        self.assertFalse(frappe.get_doc("File", abandoned).is_downloadable())
+        self.assertNotIn(abandoned, [row["id"] for row in
+            directives.get_directive(self.company, draft["id"])["data"]["pending_attachments"]])
         doc = frappe.get_doc("File", attached)
         self.assertTrue(doc.has_permission("read"))
         self.assertEqual(doc.get_content(), base64.b64decode(image))

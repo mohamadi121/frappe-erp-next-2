@@ -2086,7 +2086,8 @@ def save_workflow_task_draft(task: str, response: str | dict, supplementary_valu
 
 
 @frappe.whitelist(methods=["POST"])
-def upload_workflow_attachment(task: str, filename: str, content_base64: str) -> dict:
+def upload_workflow_attachment(task: str, filename: str = "", content_base64: str = "",
+                               pending: int = 0, discard_file: str | None = None) -> dict:
     doc, instance = _locked_editable_task(task)
     stage_config = json.loads(require_stage(instance, doc.workflow_stage).config_json or '{}')
     if stage_config.get('action_contract_version') == 1:
@@ -2098,6 +2099,26 @@ def upload_workflow_attachment(task: str, filename: str, content_base64: str) ->
             frappe.throw('افزودن پیوست جدید برای این اقدام مجاز نیست.')
     if doc.status != "Open":
         frappe.throw(_("فقط وظیفهٔ گردش‌کاری که باز است می‌تواند پیوست دریافت کند."))
+    pending = str(pending).lower() in {"1", "true"}
+    if pending or discard_file:
+        if stage_config.get('action_contract_version') != 1 or filename or content_base64 or (pending and discard_file):
+            frappe.throw("عملیات پیوست معتبر نیست.")
+        from asoud_erp.services import attachment_retention as retention
+        from asoud_erp.services.workflow_user_action import form_schema
+
+        _, _, company = form_schema(instance.workflow_definition, stage_config)
+        if discard_file:
+            file = frappe.get_doc("File", discard_file, for_update=True)
+            if not retention.discard_pending(file, doc.doctype, doc.name, (None, "", "action_pending"), company):
+                frappe.throw(retention.DENIED, frappe.PermissionError)
+            return success({"removed": True, "name": file.name})
+        rows = []
+        for name in frappe.get_all("File", filters={"attached_to_doctype": doc.doctype,
+                "attached_to_name": doc.name, "owner": frappe.session.user, "is_private": 1}, pluck="name"):
+            file = frappe.get_doc("File", name)
+            if retention.discard_pending(file, doc.doctype, doc.name, (None, "", "action_pending"), company, check_only=True):
+                rows.append({"name": file.name, "label": file.file_name, "size": file.file_size})
+        return success({"pending_attachments": rows})
     if not isinstance(filename, str) or not isinstance(content_base64, str) or len(content_base64) > 14 * 1024 * 1024:
         frappe.throw('فایل معتبر نیست یا حجم آن بیش از حد مجاز است.')
     safe_name = Path(filename.replace("\\", "/")).name

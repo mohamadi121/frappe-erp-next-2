@@ -123,3 +123,15 @@ Cancellation, extension and substitute approval remain disabled without an
 approved business policy. No staged-file cleanup policy is invented.
 The exact D01–D26 mapping requires the original audit file, which was not accessible
 through the supplied account-private Library link during this revision.
+
+### Explicitly release pending-upload capacity
+
+`upload_attachment(company, directive, request_key, discard_file=<File.name>)`
+uses the existing online-only directive mutation and receipt contract. Omit
+`filename` and `content_base64` for this operation. `data.id` acknowledges
+the unchanged directive. Only the current actor's private unreferenced
+`directive_pending` file may be discarded, under the same current-office
+and draft/report authorization and document/file locks. Return of
+`pending_attachments[].can_discard=true` permits displaying the control;
+the server rechecks it at mutation time. File bytes and record remain, with
+an audited tombstone; saved or historical files cannot be discarded here.

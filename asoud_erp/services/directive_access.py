@@ -111,7 +111,8 @@ def file_permission(doc, user=None, permission_type=None):
     if not directive:
         return None
     user = user or frappe.session.user
-    if permission_type not in (None, "read", "select") or not doc.is_private or not can_read(directive, user):
+    if (permission_type not in (None, "read", "select") or doc.get("asoud_attachment_deleted")
+            or not doc.is_private or not can_read(directive, user)):
         return False
     from asoud_erp.services.request_access import company_access
 

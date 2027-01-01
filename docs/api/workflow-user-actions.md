@@ -181,3 +181,18 @@ Clients use one existing paging interface, retain successful pages after errors,
 retry only failed cursors, and invalidate pending responses when scope or search
 changes. Workflow decisions require an online response and are never queued for
 automatic offline replay. No schema migration is required.
+
+### Recovering an uncommitted task upload (online only)
+
+The existing POST `workflow_runtime.upload_workflow_attachment` accepts
+`task` plus either the original `filename` and `content_base64`, `pending=1`,
+or `discard_file=<File.name>` (mutually exclusive). Pending returns
+`data.pending_attachments` containing `{name, label, size}` of the current
+actor's unreferenced private uploads for the same open versioned action.
+Discard returns `data={removed: true, name}` after a retained tombstone and
+audit; repeat discards of that File are idempotent while authorization holds.
+The parent/task locks and current action eligibility are required. Saved drafts,
+responses, history and shared bytes prevent discard. No workflow transition,
+new receipt, physical deletion or automatic selection takes place.
+The client explicitly selects the recovered file in the intended field/row.
+These operations are never replayed through the general offline queue.

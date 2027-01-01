@@ -190,8 +190,17 @@ def _file_docs(doctype, name, field=None):
 def _files(doctype, name, field=None):
     from asoud_erp.services.directive_access import file_permission
 
-    return [_file_row(file) for file in _file_docs(doctype, name, field)
-            if file_permission(file, permission_type="read") is True]
+    rows = []
+    for file in _file_docs(doctype, name, field):
+        if file_permission(file, permission_type="read") is not True:
+            continue
+        row = _file_row(file)
+        if field == "directive_pending":
+            from asoud_erp.services import attachment_retention as retention
+
+            row["can_discard"] = retention.discard_pending(file, doctype, name, (field,), None, check_only=True)
+        rows.append(row)
+    return rows
 
 
 def _state(doc):
@@ -257,7 +266,7 @@ def _view(doc, *, summary=False, paged_choices=False):
 
 def replay_completed(action, payload, data, *, receipt_directive=None):
     """Re-authorize the result with current access, never rerun the write."""
-    acknowledgements = {"issue", "start", "report", "review", "transfer", "close", "archive", "discard_draft", "mark_read"}
+    acknowledgements = {"issue", "start", "report", "review", "transfer", "close", "archive", "discard_draft", "mark_read", "discard_pending_attachment"}
     if action not in acknowledgements | {"save_draft", "upload", "upload_attachment"} or not isinstance(data, dict):
         return None
     company = payload.get("company")
@@ -296,7 +305,7 @@ def replay_completed(action, payload, data, *, receipt_directive=None):
                 return None
             file = frappe.get_doc("File", data["id"])
             parent = directive_for(file)
-            if parent and parent.name == name and file_permission(file, actor, "read"):
+            if parent and parent.name == name and not file.get("asoud_attachment_deleted") and file_permission(file, actor, "read"):
                 return _file_row(file)
             return None
     except (frappe.DoesNotExistError, frappe.PermissionError):
@@ -923,7 +932,23 @@ def discard_directive_draft(company, directive, version, request_key):
 
 
 @frappe.whitelist(methods=["POST"])
-def upload_attachment(company,directive,filename,content_base64,request_key):
+def upload_attachment(company, directive, filename="", content_base64="", request_key=None, discard_file=None):
+    if discard_file:
+        if filename or content_base64:
+            frappe.throw("عملیات پیوست معتبر نیست.")
+        from asoud_erp.services import attachment_retention as retention
+
+        def discard():
+            doc = _get(directive, company, True)
+            if not set(_actions(doc)).intersection({"save_draft", "report"}):
+                frappe.throw(retention.DENIED, frappe.PermissionError)
+            file = frappe.get_doc("File", discard_file, for_update=True)
+            if not retention.discard_pending(file, COMMUNICATION, doc.name, ("directive_pending",), company):
+                frappe.throw(retention.DENIED, frappe.PermissionError)
+            return {"id": doc.name}, doc
+
+        return _mutation("discard_pending_attachment", dict(company=company, directive=directive,
+            attachment=discard_file), request_key, discard)
     if not isinstance(filename, str) or not filename.strip() or not isinstance(content_base64, str):
         frappe.throw('نام یا محتوای فایل معتبر نیست.')
     from asoud_erp.services.workflow_attachment_content import valid_filename
@@ -978,7 +1003,8 @@ def download_attachment(company,attachment):
     # Missing and out-of-scope attachments have the same response.
     f = frappe.get_doc('File', attachment) if frappe.db.exists('File', attachment) else None
     doc = directive_for(f) if f else None
-    if not doc or (company and doc.company != company) or not file_permission(f, permission_type='read'):
+    if (not doc or f.get('asoud_attachment_deleted') or (company and doc.company != company)
+            or not file_permission(f, permission_type='read')):
         frappe.throw('اجازه دریافت فایل را ندارید.', frappe.PermissionError)
     from asoud_erp.services.request_attachments import private_content
 
