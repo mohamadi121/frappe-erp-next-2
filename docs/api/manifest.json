@@ -18943,6 +18943,12 @@
           "required": false,
           "type": null
         },
+        "page_size": {
+          "default": 200,
+          "name": "page_size",
+          "required": false,
+          "type": "int | str"
+        },
         "paged": {
           "default": false,
           "name": "paged",

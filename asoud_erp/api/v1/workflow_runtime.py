@@ -1690,7 +1690,7 @@ def get_workflow_instance_summaries(names) -> dict:
 
 @frappe.whitelist()
 def list_my_workflow_notifications(unread_only: int | str = 0, company: str | None = None,
-                                   paged=False, cursor=None) -> dict:
+                                   paged=False, cursor=None, page_size: int | str = 200) -> dict:
     _require_signed_in()
     from asoud_erp.services.daily_work import notification_target, notifications
     from asoud_erp.services.request_access import require_company
@@ -1705,7 +1705,14 @@ def list_my_workflow_notifications(unread_only: int | str = 0, company: str | No
         if not notification_target(anchor, frappe.session.user, company):
             frappe.throw("اعلان در دسترس نیست.", frappe.PermissionError)
         before = (str(anchor.creation), anchor.name)
-    result = notifications(company, frappe.session.user, limit=200, before=before,
+    # The larger window is opt-in for paged refresh; legacy callers retain 200.
+    size = 200
+    if _is_paged(paged):
+        try:
+            size = max(1, min(1000, int(page_size)))
+        except (ValueError, TypeError, OverflowError):
+            frappe.throw("اندازه صفحه اعلان‌ها معتبر نیست.")
+    result = notifications(company, frappe.session.user, limit=size, before=before,
                            unread_only=str(unread_only).lower() in {"1", "true"})
     rows = [{"name": row["id"], "subject": row["title"], "email_content": row["message"],
              "document_name": row["instance"], "document_type": row["document_type"],
@@ -1713,7 +1720,7 @@ def list_my_workflow_notifications(unread_only: int | str = 0, company: str | No
             for row in result["items"]]
     if _is_paged(paged):
         return success({"items": rows, "unread": result["unread"],
-                        "next_cursor": rows[-1]["name"] if len(rows) == 200 else None})
+                        "next_cursor": rows[-1]["name"] if len(rows) == size else None})
     return success(rows, meta={"total": len(rows), "unread": result["unread"]})
 
 

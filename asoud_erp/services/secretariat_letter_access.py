@@ -100,7 +100,7 @@ def record_scope(doc, user=None):
                 or member(doc.company, doc.secretariat, user))
 
 
-def scope_clause(company, user, table):
+def scope_clause(company, user, table, *, record_scope_exact=False):
     if is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
         return '1=1'
     from asoud_erp.services.form_execution.exit import ended_employees
@@ -108,6 +108,9 @@ def scope_clause(company, user, table):
     candidates = frappe.get_all('Employee', filters={'company': company, 'user_id': user,
         'status': 'Active'}, pluck='name', limit_page_length=0)
     eligible = sorted(set(candidates) - ended_employees(company, candidates))
+    if record_scope_exact and is_system_admin(user):
+        # Represented site administrators do not inherit secretariat membership in member().
+        eligible = []
     employees = ','.join(frappe.db.escape(name) for name in eligible) or "''"
     actor = frappe.db.escape(user)
     return (f"({table}.sender={actor} OR EXISTS (SELECT 1 FROM `tabASOUD Communication Recipient` recipient "
@@ -194,7 +197,7 @@ def operation(doc, action, user=None):
         frappe.throw('دبیرخانه غیرفعال یا خارج از دفتر جاری است.')
 
 
-def query(user=None, content=True, *, table=TABLE):
+def query(user=None, content=True, *, table=TABLE, record_scope_exact=False):
     user = user or frappe.session.user
     company = office(user, confidential=True)
     if not company or not allowed(company, 'registration.read', user) or (
@@ -210,7 +213,21 @@ def query(user=None, content=True, *, table=TABLE):
                         f'WHERE original.name={table}.reply_to AND original.company={table}.company '
                         "AND original.letter_direction='Incoming' AND original.confidential=1)")
     return (f"({table}.company={frappe.db.escape(company)} AND {table}.letter_direction IN ('Incoming','Outgoing')"
-            + confidential + ' AND ' + coverage_clause(table) + ' AND ' + scope_clause(company, user, table) + ')')
+            + confidential + ' AND ' + coverage_clause(table) + ' AND ' + scope_clause(company, user, table, record_scope_exact=record_scope_exact) + ')')
+
+
+def notification_readable_names(names, company, user):
+    """Batch the same live coverage, record scope and confidential reply rules as readable()."""
+    if not names or not company or not ready():
+        return set()
+    rows = frappe.db.sql("SELECT name, confidential FROM " + TABLE
+        + " WHERE name IN %s AND company=%s AND (" + query(user, record_scope_exact=True) + ")",
+        (tuple(names), company), as_dict=True)
+    from asoud_erp.services.security_audit import admin_read
+    for row in rows:
+        if row.confidential:
+            admin_read(COMMUNICATION, row.name, company=company, user=user)
+    return {row.name for row in rows}
 
 
 @contextmanager

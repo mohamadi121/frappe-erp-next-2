@@ -68,27 +68,61 @@ def action_task_allowed(status, sender, members, task, user):
     return False
 
 
-def can_read(doc, user=None):
-    """Participant reading, or audited site oversight with actual native read rights."""
-    user = user or frappe.session.user
+def _read_context(company, user):
+    """The common company/eligibility gate; None means denied."""
     from asoud_erp.services.form_execution.exit import ended_employees
     from asoud_erp.services.office_permission_scope import has_grant
     from asoud_erp.services.request_access import company_access
 
-    if (not active_user(user) or not company_access(doc.company, user)
-            or not has_grant(user, doc.company, COMMUNICATION, 'read')):
+    if (not active_user(user) or not company_access(company, user)
+            or not has_grant(user, company, COMMUNICATION, 'read')):
+        return None
+    if oversight(company, user):
+        return True
+    employees = set(frappe.get_all('Employee', filters={
+        'user_id': user, 'company': company, 'status': 'Active'}, pluck='name'))
+    if not (employees - ended_employees(company, employees) or _admin_in_company(user, company)):
+        return None
+    return False
+
+
+def _read_participant(doc, user, context, recipient):
+    if context is None:
         return False
-    if oversight(doc.company, user):
+    if context:
         if doc.confidential:
             from asoud_erp.services.security_audit import admin_read
             admin_read(COMMUNICATION, doc.name, company=doc.company, user=user)
         return True
-    employees = set(frappe.get_all('Employee', filters={
-        'user_id': user, 'company': doc.company, 'status': 'Active'}, pluck='name'))
-    if not (employees - ended_employees(doc.company, employees) or _admin_in_company(user, doc.company)):
-        return False
-    return doc.sender == user or (not doc.get('directive_discarded') and doc.status != "Draft" and any(
-        row.user == user for row in doc.recipients))
+    return doc.sender == user or (not doc.get('directive_discarded') and doc.status != "Draft" and recipient())
+
+
+def can_read(doc, user=None):
+    """Participant reading, or audited site oversight with actual native read rights."""
+    user = user or frappe.session.user
+    return _read_participant(doc, user, _read_context(doc.company, user),
+                             lambda: any(row.user == user for row in doc.recipients))
+
+
+def notification_readable(docs, company, user):
+    """Resolve directive participants using the same read gate, in a bounded batch.
+
+    Return readable sources and the corporate oversight flag for task projection.
+    The native communication document permission remains a separate check.
+    """
+    if not docs:
+        return set(), False
+    context = _read_context(company, user)
+    if context is None:
+        return set(), False
+    recipients = set()
+    if not context:
+        recipients = set(frappe.get_all("ASOUD Communication Recipient",
+            filters={"parent": ["in", list(docs)], "parenttype": COMMUNICATION,
+                     "parentfield": "recipients", "user": user},
+            pluck="parent", limit_page_length=0))
+    return {name for name, doc in docs.items() if doc.company == company and
+            _read_participant(doc, user, context, lambda: name in recipients)}, bool(context)
 
 
 def notification_creation_target(row, user):

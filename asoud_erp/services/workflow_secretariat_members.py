@@ -205,13 +205,14 @@ def marked_instance(instance):
     return bool(rows)
 
 
-def read_denied(doc, user, permission_type):
+def read_denied(doc, user, permission_type, *, instance=None, marked=None, stage_checks=None):
     # Instance creation is rejected by the existing validate/start guard.
     # Preserve that guard's API error contract rather than preempting it.
     if doc.doctype == INSTANCE and (permission_type == 'create' or not doc.get('name') or doc.get('__islocal')):
         return False
-    instance = doc if doc.doctype == INSTANCE else frappe.get_doc(INSTANCE, doc.workflow_instance)
-    if not marked_instance(instance):
+    if instance is None:
+        instance = doc if doc.doctype == INSTANCE else frappe.get_doc(INSTANCE, doc.workflow_instance)
+    if not (marked_instance(instance) if marked is None else marked):
         return False
     if permission_type not in (None, 'read', 'select'):
         return True
@@ -222,10 +223,16 @@ def read_denied(doc, user, permission_type):
         return True
     if doc.doctype == 'ASOUD Workflow Activity' and doc.get('actor') != user:
         return True
+    key = (instance.name, stage_name, user)
+    if stage_checks is not None and key in stage_checks:
+        return stage_checks[key]
     try:
-        return check_actor(instance, stage_name, 'Read', user=user) is None
+        denied = check_actor(instance, stage_name, 'Read', user=user) is None
     except frappe.PermissionError:
-        return True
+        denied = True
+    if stage_checks is not None:
+        stage_checks[key] = denied
+    return denied
 
 
 def block_direct_task(doc):

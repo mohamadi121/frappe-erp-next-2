@@ -163,11 +163,11 @@ def request_level(doc, user=None, raw=False):
 
 
 
-def notification_levels(requests, instances, entries, user, company):
-    """Batch PA-055 for already source-office-scoped, ordinary notification targets.
+def notification_levels(requests, instances, entries, user, company, *, formal_runs=()):
+    """Batch PA-055 levels for source-office-scoped notification targets.
 
-    Complex source adapters and service accounts are handled by the single-record
-    authority. This projection shares the pure classifier and effective role policy.
+    The caller must enforce source-specific native, letter and guarded-stage gates.
+    This projection shares the pure classifier and effective role policy.
     """
     from collections import defaultdict
 
@@ -232,16 +232,13 @@ def notification_levels(requests, instances, entries, user, company):
             entry = entries.get(instance.reference_name)
             if not entry or entry.company != company:
                 instance_result[name] = policy.NONE
-            elif entry.reference_doctype and entry.reference_name:
-                # The native referenced record has its own document ACL, not a bulk role check.
-                continue
             elif oversight["ASOUD Form Entry"]:
                 admin_read("ASOUD Form Entry", entry.name, company=company, user=user, category="submitted_form")
                 instance_result[name] = policy.FULL
             else:
                 level = classify(entry.owner, name)
                 instance_result[name] = policy.MASKED if level == policy.NONE and MANAGER_ROLES & roles else level
-        elif not instance.reference_doctype:
+        elif unlinked(instance) or name in formal_runs:
             if oversight["ASOUD Workflow Instance"]:
                 admin_read("ASOUD Workflow Instance", name, company=company, user=user, category="workflow")
                 instance_result[name] = policy.FULL

@@ -83,6 +83,127 @@ class TestAnnouncements(APITestCase):
             self.assertIn(key, batch)
             self.assertEqual(batch[key], notification_target(row, EMPLOYEE_USER, self.company))
 
+    def test_batch_native_workflow_and_submission_levels_match_and_recheck(self):
+        from unittest.mock import patch
+
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+        from asoud_erp.services.daily_work import _notification_batch, notification_target
+
+        definition, stages = make_definition(self.company, approvals=0, fields=[])
+        stage = next(row.name for row in stages.values() if row.stage_type == "User Task")
+        entry = _row("ASOUD Form Entry", company=self.company, owner=EMPLOYEE_USER,
+            subject=self.marker, reference_doctype="Company", reference_name=self.company)
+        targets = [entry]
+        for kind, name in (("Company", self.company), ("Company", self.company),
+                           (entry.doctype, entry.name)):
+            run = _row("ASOUD Workflow Instance", workflow_definition=definition.name, subject=self.marker,
+                started_by=EMPLOYEE_USER, status="Running", current_stage=stage,
+                reference_doctype=kind, reference_name=name)
+            task = _row("ASOUD Workflow Task", workflow_instance=run.name, workflow_stage=stage,
+                assigned_to=EMPLOYEE_USER, task_title=self.marker, status="Open")
+            targets.extend((run, task))
+        rows = [frappe._dict(for_user=EMPLOYEE_USER, document_type=doc.doctype, document_name=doc.name)
+                for doc in targets]
+        frappe.set_user(EMPLOYEE_USER)
+        original = frappe.has_permission
+        for allowed in (True, False):
+            calls = []
+            def permission(doctype, *args, **kwargs):
+                if doctype == "Company" and args[:2] == ("read", self.company):
+                    calls.append(doctype)
+                    return allowed
+                return original(doctype, *args, **kwargs)
+            with patch.object(frappe, "has_permission", side_effect=permission):
+                batch = _notification_batch(rows, EMPLOYEE_USER, self.company)
+                self.assertEqual(len(calls), 1)
+                for row in rows:
+                    key = row.document_type, row.document_name
+                    self.assertIn(key, batch)
+                    self.assertEqual(batch[key], notification_target(row, EMPLOYEE_USER, self.company))
+                    self.assertEqual(bool(batch[key]), allowed)
+
+    def test_batch_directive_workflow_keeps_recipient_and_task_scope(self):
+        from unittest.mock import patch
+
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+        from asoud_erp.services import directive_access
+        from asoud_erp.services.daily_work import _notification_batch, notification_target
+
+        definition, stages = make_definition(self.company, approvals=0, fields=[])
+        stage = next(row.name for row in stages.values() if row.stage_type == "User Task")
+        directive = _row("ASOUD Internal Communication", company=self.company, communication_type="Directive",
+            sender=ACCOUNTANT_USER, status="Sent", subject=self.marker, directive_discarded=0)
+        _row("ASOUD Communication Recipient", parent=directive.name, parenttype=directive.doctype,
+             parentfield="recipients", user=EMPLOYEE_USER, recipient_type="To")
+        run = _row("ASOUD Workflow Instance", workflow_definition=definition.name, subject=self.marker,
+            started_by=ACCOUNTANT_USER, status="Running", current_stage=stage,
+            reference_doctype=directive.doctype, reference_name=directive.name)
+        tasks = [_row("ASOUD Workflow Task", workflow_instance=run.name, workflow_stage=stage,
+                    assigned_to=user, task_title=self.marker, status="Open")
+                 for user in (EMPLOYEE_USER, ACCOUNTANT_USER)]
+        rows = [frappe._dict(for_user=EMPLOYEE_USER, document_type=doc.doctype, document_name=doc.name)
+                for doc in (run, *tasks)]
+        frappe.set_user(EMPLOYEE_USER)
+        # Isolate the per-record participant rule from fixture-specific office grants.
+        with patch.object(directive_access, "_read_context", return_value=False):
+            for discarded in (0, 1):
+                frappe.db.set_value(directive.doctype, directive.name, "directive_discarded", discarded)
+                batch = _notification_batch(rows, EMPLOYEE_USER, self.company)
+                for row in rows:
+                    key = row.document_type, row.document_name
+                    self.assertIn(key, batch)
+                    self.assertEqual(batch[key], notification_target(row, EMPLOYEE_USER, self.company))
+                self.assertEqual(bool(batch[(run.doctype, run.name)]), not discarded)
+                self.assertIsNone(batch[(tasks[1].doctype, tasks[1].name)])
+
+    def test_batch_formal_workflow_preserves_masking_and_confidential_grant(self):
+        from unittest.mock import patch
+
+        from asoud_erp.integration_tests.request_fixtures import make_definition
+        from asoud_erp.services import secretariat_letter_access
+        from asoud_erp.services.daily_work import _notification_batch, notification_target
+
+        definition, stages = make_definition(self.company, approvals=0, fields=[])
+        stage = next(row.name for row in stages.values() if row.stage_type == "User Task")
+        secretary = _row("ASOUD Secretariat", company=self.company, title=self.marker,
+                         code=uuid4().hex[:12], active=1, coverage="Company")
+        rows = []
+        for confidential in (0, 1):
+            letter = _row("ASOUD Internal Communication", company=self.company, sender=EMPLOYEE_USER,
+                subject=self.marker, communication_type="Letter", letter_direction="Incoming",
+                secretariat=secretary.name, confidential=confidential)
+            run = _row("ASOUD Workflow Instance", workflow_definition=definition.name, subject=self.marker,
+                started_by=EMPLOYEE_USER, status="Running", current_stage=stage,
+                reference_doctype=letter.doctype, reference_name=letter.name)
+            rows.append(frappe._dict(for_user=EMPLOYEE_USER, document_type=run.doctype, document_name=run.name))
+        frappe.defaults.set_user_default("company", self.company, user=EMPLOYEE_USER)
+        frappe.set_user(EMPLOYEE_USER)
+        with patch.object(secretariat_letter_access, "allowed",
+                          side_effect=lambda company, action, *a, **kw: action != "correspondence.confidential.read"):
+            batch = _notification_batch(rows, EMPLOYEE_USER, self.company)
+            for row in rows:
+                key = row.document_type, row.document_name
+                self.assertIn(key, batch)
+                self.assertEqual(batch[key], notification_target(row, EMPLOYEE_USER, self.company))
+            self.assertFalse(batch[(rows[0].document_type, rows[0].document_name)]["full"])
+            self.assertIsNone(batch[(rows[1].document_type, rows[1].document_name)])
+
+    def test_paged_window_retains_unread_total_and_cursor(self):
+        from asoud_erp.api.v1.workflow_runtime import list_my_workflow_notifications
+
+        note = self.note(users=[EMPLOYEE_USER])
+        for i in range(3):
+            _row("Notification Log", subject=self.marker, for_user=EMPLOYEE_USER,
+                 document_type="Note", document_name=note, read=int(i == 1))
+        frappe.set_user(EMPLOYEE_USER)
+        whole = list_my_workflow_notifications(company=self.company, paged=True)["data"]
+        first = list_my_workflow_notifications(company=self.company, paged=True, page_size=2)["data"]
+        second = list_my_workflow_notifications(company=self.company, paged=True, page_size=2,
+                                                cursor=first["next_cursor"])["data"]
+        self.assertEqual(first["unread"], whole["unread"])
+        self.assertEqual(second["unread"], whole["unread"])
+        self.assertEqual(first["items"] + second["items"], whole["items"][:4])
+
     def test_workflow_reminder_retry_does_not_mark_delivery(self):
         from datetime import timedelta
         from frappe.utils import get_datetime, now_datetime
