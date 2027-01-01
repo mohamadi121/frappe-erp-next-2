@@ -106,6 +106,12 @@ PRIVILEGED_ROLES = frozenset({"System Manager", "HR Manager"})
 READ_ACTIONS = (None, "read", "select")
 
 
+def effective_roles(user, company):
+    from asoud_erp.services.office_permission_scope import managed, native_roles
+
+    return set(native_roles(user, company) if managed(user) else frappe.get_roles(user))
+
+
 def request_level(doc, user=None, raw=False):
     """The approved access level (FULL/MASKED/NONE) of ``user`` for this request (PA-055).
 
@@ -152,8 +158,93 @@ def request_level(doc, user=None, raw=False):
         acted = any(not is_submission(row.workflow_stage) for row in activities)
     # company_access is already guaranteed above, so only the role matters here.
     roles = RAW_PRIVILEGED_ROLES if raw else PRIVILEGED_ROLES
-    privileged = bool(roles.intersection(frappe.get_roles(user)))
+    privileged = bool(roles.intersection(effective_roles(user, doc.company)))
     return policy.classify(doc.owner == user, privileged, task_rows, acted)
+
+
+
+def notification_levels(requests, instances, entries, user, company, *, formal_runs=()):
+    """Batch PA-055 levels for source-office-scoped notification targets.
+
+    The caller must enforce source-specific native, letter and guarded-stage gates.
+    This projection shares the pure classifier and effective role policy.
+    """
+    from collections import defaultdict
+
+    from asoud_erp.services.workflow_submission_source import MANAGER_ROLES
+    from asoud_erp.services.security_audit import admin_read
+
+    if not company_access(company, user):
+        return {}, {}
+    roles = effective_roles(user, company)
+    privileged = bool(PRIVILEGED_ROLES & roles)
+    ids = set(instances) | {doc.workflow_instance for doc in requests.values() if doc.workflow_instance}
+    tasks, activities = defaultdict(list), defaultdict(list)
+    starters = {}
+    if ids:
+        starters = {row.name: row.started_by for row in frappe.get_all(
+            "ASOUD Workflow Instance", filters={"name": ["in", list(ids)]},
+            fields=["name", "started_by"], limit_page_length=0)}
+        for row in frappe.get_all(TASK, filters={"workflow_instance": ["in", list(ids)], "assigned_to": user},
+                                  fields=["workflow_instance", "status", "workflow_stage"], limit_page_length=0):
+            tasks[row.workflow_instance].append(row)
+        for row in frappe.get_all("ASOUD Workflow Activity", filters={"workflow_instance": ["in", list(ids)],
+                "actor": user, "action": ["in", list(DECISION_ACTIONS)]},
+                fields=["workflow_instance", "workflow_stage"], limit_page_length=0):
+            activities[row.workflow_instance].append(row)
+
+    oversight = {doctype: admin_oversight(company, doctype, user) for doctype in (
+        "ASOUD Workflow Request", "ASOUD Workflow Instance", "ASOUD Form Entry")}
+    form_stages = {}
+
+    def classify(identity, run, manager=False, request=None):
+        rows = tasks[run]
+        # Only the submitter's own submission is excluded from decision history.
+        # Most rows need no form-stage lookup at all; reuse by definition in this batch.
+        form_stage = None
+        starter = starters.get(run)
+        if request and user == starter and identity != user and not manager and not any(
+                row.status == "Open" for row in rows):
+            key = request.workflow_definition
+            if key not in form_stages:
+                form_stages[key] = _form_stage_of(request)
+            form_stage = form_stages[key]
+        def submission(stage):
+            return policy.is_submission(user, starter, stage, form_stage)
+        return policy.classify(identity == user, manager,
+            [{"status": row.status, "acted": row.status == "Completed" and not submission(row.workflow_stage)}
+             for row in rows], any(not submission(row.workflow_stage) for row in activities[run]))
+
+    request_result, instance_result = {}, {}
+    for name, doc in requests.items():
+        if doc.company != company:
+            request_result[name] = policy.NONE
+        elif oversight["ASOUD Workflow Request"]:
+            admin_read("ASOUD Workflow Request", name, company=company, user=user, category="workflow_request")
+            request_result[name] = policy.FULL
+        else:
+            request_result[name] = classify(doc.owner, doc.workflow_instance, privileged, request=doc)
+
+    for name, instance in instances.items():
+        if instance.reference_doctype == "ASOUD Workflow Request":
+            instance_result[name] = request_result.get(instance.reference_name, policy.NONE)
+        elif instance.reference_doctype == "ASOUD Form Entry":
+            entry = entries.get(instance.reference_name)
+            if not entry or entry.company != company:
+                instance_result[name] = policy.NONE
+            elif oversight["ASOUD Form Entry"]:
+                admin_read("ASOUD Form Entry", entry.name, company=company, user=user, category="submitted_form")
+                instance_result[name] = policy.FULL
+            else:
+                level = classify(entry.owner, name)
+                instance_result[name] = policy.MASKED if level == policy.NONE and MANAGER_ROLES & roles else level
+        elif unlinked(instance) or name in formal_runs:
+            if oversight["ASOUD Workflow Instance"]:
+                admin_read("ASOUD Workflow Instance", name, company=company, user=user, category="workflow")
+                instance_result[name] = policy.FULL
+            else:
+                instance_result[name] = classify(instance.started_by, name, privileged)
+    return request_result, instance_result
 
 
 def request_rest_permission(doc, user=None, permission_type=None, ptype=None):
@@ -192,17 +283,19 @@ def request_query(user=None):
 
         admin_read('ASOUD Workflow Request', user=user, category='workflow_request')
         return "`tabASOUD Workflow Request`.`company` IN (" + allowed_sql + ")"
-    if RAW_PRIVILEGED_ROLES.intersection(frappe.get_roles(user)):
-        return "`tabASOUD Workflow Request`.`company` IN (" + allowed_sql + ")"
+    privileged = [company for company in allowed
+                  if RAW_PRIVILEGED_ROLES.intersection(effective_roles(user, company))]
+    privileged_sql = ",".join(frappe.db.escape(company) for company in privileged) or "''"
     # FULL only (PA-055): the owner, the current assignee (a task still Open for them), or a
     # privileged manager. A previous assignee who acted (MASKED) is excluded from the raw
     # list so a raw REST list cannot hand them unmasked values; they read through the masked
     # whitelisted APIs.
-    return ("(`tabASOUD Workflow Request`.`owner` = " + frappe.db.escape(user)
+    return ("((`tabASOUD Workflow Request`.`owner` = " + frappe.db.escape(user)
         + " OR `tabASOUD Workflow Request`.`workflow_instance` IN (SELECT `workflow_instance`"
         " FROM `tabASOUD Workflow Task` WHERE `assigned_to` = " + frappe.db.escape(user)
         + " AND `status` = 'Open'))"
-        + " AND `tabASOUD Workflow Request`.`company` IN (" + allowed_sql + ")")
+        + " AND `tabASOUD Workflow Request`.`company` IN (" + allowed_sql + ")"
+        + " OR `tabASOUD Workflow Request`.`company` IN (" + privileged_sql + "))")
 
 
 TASK = 'ASOUD Workflow Task'
@@ -510,7 +603,7 @@ def _deny_shared_protected_list(doctype, user, protected):
 
 
 
-def _workflow_read_base(doc, user, permission_type, raw=False):
+def _workflow_read_base(doc, user, permission_type, raw=False, *, for_creation=False):
     """The shared task/instance/activity read rule (PA-055).
 
     Returns ``(decision, request)`` where ``decision`` is the answer for non-request
@@ -528,7 +621,7 @@ def _workflow_read_base(doc, user, permission_type, raw=False):
     result = workflow_permission(doc, user, permission_type)
     if result is not None:
         return result, None
-    result = letter_permission(doc, user, raw=raw)
+    result = letter_permission(doc, user, raw=raw, for_creation=for_creation)
     if result is not None:
         return result, None
     instance = doc if doc.doctype == "ASOUD Workflow Instance" else frappe.get_doc(
@@ -591,7 +684,7 @@ def instance_level(instance, user=None, raw=False):
     acted = bool(frappe.db.exists("ASOUD Workflow Activity", {
         "workflow_instance": instance.name, "actor": user, "action": ["in", list(DECISION_ACTIONS)]}))
     roles = RAW_PRIVILEGED_ROLES if raw else PRIVILEGED_ROLES
-    privileged = bool(roles.intersection(frappe.get_roles(user)))
+    privileged = bool(roles.intersection(effective_roles(user, instance_company(instance))))
     return policy.classify(instance.started_by == user, privileged, task_rows, acted)
 
 
@@ -610,7 +703,7 @@ def _unlinked_permission(instance, user, permission_type, levels, raw=False):
     return instance_level(instance, user, raw=raw) in levels
 
 
-def workflow_read_allowed(doc, user=None, permission_type=None):
+def workflow_read_allowed(doc, user=None, permission_type=None, *, for_creation=False):
     """Whether the masked whitelisted endpoints may show a task/instance/activity (PA-055).
 
     For a request instance this is FULL or MASKED: a previous assignee who acted (MASKED)
@@ -621,7 +714,7 @@ def workflow_read_allowed(doc, user=None, permission_type=None):
     or the request's values_json through REST.
     """
     user = user or frappe.session.user
-    decision, request = _workflow_read_base(doc, user, permission_type)
+    decision, request = _workflow_read_base(doc, user, permission_type, for_creation=for_creation)
     if request is None:
         manual = _unlinked_instance_of(doc) if decision is None else None
         if manual is None:
@@ -762,12 +855,15 @@ def unlinked_instance_query(user=None):
 
         admin_read('ASOUD Workflow Instance', user=user, category='workflow')
         return office
-    if RAW_PRIVILEGED_ROLES.intersection(frappe.get_roles(user)):
-        return office
+    privileged = [company for company in allowed
+                  if RAW_PRIVILEGED_ROLES.intersection(effective_roles(user, company))]
+    privileged_sql = ",".join(frappe.db.escape(company) for company in privileged) or "''"
     actor = frappe.db.escape(user)
     return ("(`tabASOUD Workflow Instance`.`started_by` = " + actor
             + " OR `tabASOUD Workflow Instance`.`name` IN (SELECT `workflow_instance` FROM "
-            "`tabASOUD Workflow Task` WHERE `assigned_to` = " + actor + " AND `status` = 'Open')) AND " + office)
+            "`tabASOUD Workflow Task` WHERE `assigned_to` = " + actor + " AND `status` = 'Open')"
+            + " OR `tabASOUD Workflow Instance`.`workflow_definition` IN "
+            "(SELECT name FROM `tabASOUD Workflow Definition` WHERE company IN (" + privileged_sql + "))) AND " + office)
 
 
 def task_query(user=None):

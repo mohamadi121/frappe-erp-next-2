@@ -84,6 +84,8 @@ DOSSIER_ONLINE_ONLY = frozenset({
     "asoud_erp.api.v1.calendar.save_work_holiday",
     "asoud_erp.api.v1.calendar.import_official",
     "asoud_erp.api.v1.personnel_file.update_announcement",
+    "asoud_erp.api.v1.personnel_file.create_announcement",
+    "asoud_erp.api.v1.workflow_runtime.save_notification_preferences",
     "asoud_erp.api.v1.personnel_file.mark_announcement_read",
     "asoud_erp.api.v1.workflow_runtime.mark_all_workflow_notifications_read",
     "asoud_erp.api.v1.employment_contracts.save_contract_draft",

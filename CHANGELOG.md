@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Notifications follow-up: resolve source-office formal workflow delivery and office-
+  effective role privileges, retry workflow reminders at most five times, target the exact
+  overdue task, restart published audience delivery without duplicate logs, and batch
+  ordinary PA-055 notification checks. Migrate Task retry fields and workflow target/participant indexes before enabling runtime.
+  Specialized source ACLs retain per-record checks; no executable verification performed.
+
+- Notifications: separate source-office creation/transport from selected-office reads,
+  resolve managed recipients through effective native roles, record workflow reminder
+  success only after insertion, and retain exact task/request destinations. Bound
+  calendar retry attempts and preserve failed/ineligible outcomes without false success.
+  Add native Note editor capabilities, scheduled idempotent delivery and synchronized
+  read state. Reuse native Notification Settings for optional channels; keep mandatory
+  tasks and history. Reduce old-read scans and reuse per-request target decisions.
+  Deployment: run the normal site migration for announcement_delivery and the three
+  Calendar Scope bookkeeping fields before updating the frontend. No CI/core changes.
+  Static review only; regression sources added but not executed locally.
+
 - Access: preserve independent native CRUD selection, add reviewed opt-in live profile propagation with personal denies, atomic audit and stale-review protection; separate secretary draft and attachment operations and reject unsupported readless account mutations. Existing snapshots remain unchanged. No new schema migration; static review only, no tests/build/analyzer/CI run.
 
 - Access: unify designated administrator identity, explicit primary ownership and

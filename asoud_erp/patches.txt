@@ -27,3 +27,5 @@ asoud_erp.patches.v0_22.party_finance_scope
 asoud_erp.patches.v0_22.secretariat_correspondence
 asoud_erp.patches.v0_22.directive_discarded
 asoud_erp.patches.v0_22.site_admin_ownership
+asoud_erp.patches.v0_22.announcement_delivery
+asoud_erp.patches.v0_22.workflow_reminder_retry

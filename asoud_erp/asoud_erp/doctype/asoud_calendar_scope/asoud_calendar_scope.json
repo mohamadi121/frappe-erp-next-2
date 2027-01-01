@@ -13,7 +13,10 @@
     "active",
     "last_mutation",
     "fingerprint",
-    "notified_version"
+    "notified_version",
+    "delivery_attempts",
+    "delivery_retry_after",
+    "skipped_version"
   ],
   "fields": [
     {
@@ -64,6 +67,27 @@
       "fieldname": "notified_version",
       "fieldtype": "Datetime",
       "label": "notified version"
+    },
+    {
+      "fieldname": "delivery_attempts",
+      "fieldtype": "Int",
+      "label": "Delivery attempts",
+      "read_only": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "delivery_retry_after",
+      "fieldtype": "Datetime",
+      "label": "Delivery retry after",
+      "read_only": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "skipped_version",
+      "fieldtype": "Datetime",
+      "label": "Ineligible event version",
+      "read_only": 1,
+      "hidden": 1
     }
   ],
   "permissions": [

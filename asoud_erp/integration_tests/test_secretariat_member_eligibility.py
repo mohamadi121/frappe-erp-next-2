@@ -88,6 +88,20 @@ class SecretariatMemberFixture:
 
 
 class TestSecretariatMemberEligibility(SecretariatMemberFixture, APITestCase):
+    def test_guarded_notification_batch_preserves_live_denial(self):
+        from asoud_erp.services.daily_work import _notification_batch, notification_target
+
+        task = self.task(EMPLOYEE_USER)
+        rows = [frappe._dict(for_user=EMPLOYEE_USER, document_type=doc.doctype, document_name=doc.name)
+                for doc in (self.instance, task)]
+        frappe.set_user(EMPLOYEE_USER)
+        batch = _notification_batch(rows, EMPLOYEE_USER, self.company)
+        for row in rows:
+            key = row.document_type, row.document_name
+            self.assertIn(key, batch)
+            self.assertIsNone(batch[key])
+            self.assertIsNone(notification_target(row, EMPLOYEE_USER, self.company))
+
     def test_no_operation_permission_and_no_live_fallback(self):
         scope = eligibility.scope_for(self.instance, self.stage)
         self.assertEqual(eligibility._members(scope), [APPROVER_USER, EMPLOYEE_USER])

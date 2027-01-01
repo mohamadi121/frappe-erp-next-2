@@ -232,27 +232,50 @@ def _record_draft_saved(doc) -> None:
     )
 
 
+@frappe.whitelist()
+def get_notification_preferences():
+    _require_signed_in()
+    from asoud_erp.services.notification_delivery import preferences
+    return success(preferences())
+
+
+@frappe.whitelist(methods=["POST"])
+def save_notification_preferences(payload):
+    _require_signed_in()
+    from asoud_erp.services.notification_delivery import preferences
+    values = frappe.parse_json(payload) if isinstance(payload, str) else payload
+    if not isinstance(values, dict):
+        frappe.throw("تنظیمات اعلان معتبر نیست.")
+    return success(preferences(values))
+
+
 def _notify_user(
     user: str,
     subject: str,
     instance,
     *,
     message: str = "",
-) -> None:
+    task=None,
+    include_self=False,
+):
     """Create an in-app Frappe notification without sending external push."""
-    if not user or user in {"Guest", frappe.session.user}:
+    if not user or user == "Guest" or (user == frappe.session.user and not include_self):
         return
     from asoud_erp.services.daily_work import insert_notification
 
-    insert_notification(
+    return insert_notification(
         {
             "doctype": "Notification Log",
             "subject": subject,
             "for_user": user,
             "from_user": frappe.session.user,
             "type": "Alert",
-            "document_type": "ASOUD Workflow Instance",
-            "document_name": instance.name,
+            "document_type": "ASOUD Workflow Task" if task else (
+                instance.reference_doctype if instance.reference_doctype in {
+                    "ASOUD Workflow Request", "ASOUD Form Entry"} else "ASOUD Workflow Instance"),
+            "document_name": task.name if task else (
+                instance.reference_name if instance.reference_doctype in {
+                    "ASOUD Workflow Request", "ASOUD Form Entry"} else instance.name),
             "email_content": message,
             "read": 0,
         }
@@ -325,6 +348,9 @@ def _users_for_roles(roles: list[str], company: str | None = None) -> list[str]:
     """
     if not roles:
         return []
+    if company:
+        from asoud_erp.services.daily_work import notification_role_users
+        return notification_role_users(roles, company)
     users = frappe.get_all(
         "Has Role",
         filters={"role": ["in", roles], "parenttype": "User"},
@@ -698,7 +724,7 @@ def _activate_stage(instance, stage, source_task=None, automatic_trigger=None) -
                 user,
                 _("New workflow task: {0}").format(stage.stage_title),
                 instance,
-                message=instance.subject,
+                message=instance.subject, task=task,
             )
 
 
@@ -1664,7 +1690,7 @@ def get_workflow_instance_summaries(names) -> dict:
 
 @frappe.whitelist()
 def list_my_workflow_notifications(unread_only: int | str = 0, company: str | None = None,
-                                   paged=False, cursor=None) -> dict:
+                                   paged=False, cursor=None, page_size: int | str = 200) -> dict:
     _require_signed_in()
     from asoud_erp.services.daily_work import notification_target, notifications
     from asoud_erp.services.request_access import require_company
@@ -1679,7 +1705,14 @@ def list_my_workflow_notifications(unread_only: int | str = 0, company: str | No
         if not notification_target(anchor, frappe.session.user, company):
             frappe.throw("اعلان در دسترس نیست.", frappe.PermissionError)
         before = (str(anchor.creation), anchor.name)
-    result = notifications(company, frappe.session.user, limit=200, before=before,
+    # The larger window is opt-in for paged refresh; legacy callers retain 200.
+    size = 200
+    if _is_paged(paged):
+        try:
+            size = max(1, min(1000, int(page_size)))
+        except (ValueError, TypeError, OverflowError):
+            frappe.throw("اندازه صفحه اعلان‌ها معتبر نیست.")
+    result = notifications(company, frappe.session.user, limit=size, before=before,
                            unread_only=str(unread_only).lower() in {"1", "true"})
     rows = [{"name": row["id"], "subject": row["title"], "email_content": row["message"],
              "document_name": row["instance"], "document_type": row["document_type"],
@@ -1687,7 +1720,7 @@ def list_my_workflow_notifications(unread_only: int | str = 0, company: str | No
             for row in result["items"]]
     if _is_paged(paged):
         return success({"items": rows, "unread": result["unread"],
-                        "next_cursor": rows[-1]["name"] if len(rows) == 200 else None})
+                        "next_cursor": rows[-1]["name"] if len(rows) == size else None})
     return success(rows, meta={"total": len(rows), "unread": result["unread"]})
 
 
@@ -1702,6 +1735,14 @@ def mark_workflow_notification_read(notification: str, company: str | None = Non
         require_company(company)
     if not isinstance(notification, str) or len(notification) > 140 or not frappe.db.exists("Notification Log", notification):
         frappe.throw(_("اعلان در دسترس نیست."), frappe.PermissionError)
+    doc = frappe.get_doc("Notification Log", notification)
+    if not notification_target(doc, frappe.session.user, company):
+        frappe.throw(_("اعلان در دسترس نیست."), frappe.PermissionError)
+    if doc.document_type == "Note":
+        from asoud_erp.services.announcement_access import mark_read
+        # Match the Note -> Notification Log lock order of the reader/scheduler.
+        mark_read(doc.document_name)
+        return success({"name": doc.name, "read": True})
     doc = frappe.get_doc("Notification Log", notification, for_update=True)
     if not notification_target(doc, frappe.session.user, company):
         frappe.throw(_("اعلان در دسترس نیست."), frappe.PermissionError)
@@ -2495,7 +2536,7 @@ def next_keyset_cursor(names, page_size: int):
     return names[-1]
 
 
-def _deadline_task_names(filters):
+def _deadline_task_names(filters, *, or_filters=None):
     """Yield due task names in bounded keyset pages, ordered by name.
 
     One scheduler run must never load every open task into memory. Each page
@@ -2513,6 +2554,7 @@ def _deadline_task_names(filters):
         page = frappe.get_all(
             "ASOUD Workflow Task",
             filters=page_filters,
+            or_filters=or_filters,
             pluck="name",
             order_by="name asc",
             limit_page_length=DEADLINE_BATCH,
@@ -2530,23 +2572,24 @@ def process_workflow_deadlines() -> None:
     from frappe.utils import get_datetime
 
     from asoud_erp.services.workflow_secretariat_members import marked_instance
+    from asoud_erp.services import workflow_reminder_delivery as retry
 
     current = now_datetime()
+    attempt_filter, retry_filter = retry.filters(current)
     for name in _deadline_task_names({
         "status": "Open",
         "reminder_on": ["<=", current],
         "due_on": [">", current],
         "reminder_sent_on": ["is", "not set"],
-    }):
+        **attempt_filter,
+    }, or_filters=retry_filter):
         frappe.db.savepoint("asoud_deadline_reminder")
         try:
             instance_name = frappe.db.get_value('ASOUD Workflow Task', name, 'workflow_instance')
             instance = frappe.get_doc('ASOUD Workflow Instance', instance_name, for_update=True)
             task = frappe.get_doc('ASOUD Workflow Task', name, for_update=True)
             current = now_datetime()
-            if task.status != 'Open' or task.reminder_sent_on or not task.reminder_on or not task.due_on:
-                continue
-            if get_datetime(task.reminder_on) > current or get_datetime(task.due_on) <= current:
+            if not retry.ready(task, current):
                 continue
             if marked_instance(instance):
                 continue
@@ -2556,16 +2599,22 @@ def process_workflow_deadlines() -> None:
                 continue
             if instance.status != 'Running' or instance.current_stage != task.workflow_stage:
                 continue
-            _notify_user(
+            notice = _notify_user(
                 task.assigned_to,
                 _("Workflow task is nearing its deadline"),
                 instance,
-                message=task.task_title,
+                message=task.task_title, task=task, include_self=True,
             )
+            if notice is None:
+                retry.failure(task, current)
+                continue
             task.reminder_sent_on = current
+            task.reminder_attempts = 0
+            task.reminder_retry_after = None
             task.save(ignore_permissions=True)
         except Exception:
             frappe.db.rollback(save_point="asoud_deadline_reminder")
+            retry.failure_after_rollback(name)
             frappe.log_error(title=f"Workflow deadline reminder failed for task {name}")
 
     for name in _deadline_task_names({
@@ -2600,7 +2649,7 @@ def process_workflow_deadlines() -> None:
                 task.assigned_to,
                 _("Workflow task is overdue"),
                 instance,
-                message=task.task_title,
+                message=task.task_title, task=task, include_self=True,
             )
             escalation_users = _scoped_role_users(config.get("escalation_roles") or [], instance)
             for user in escalation_users:
@@ -2608,7 +2657,7 @@ def process_workflow_deadlines() -> None:
                     user,
                     _("Workflow task requires escalation"),
                     instance,
-                    message=f"{task.task_title}: {task.assigned_to}",
+                    message=f"{task.task_title}: {task.assigned_to}", task=task, include_self=True,
                 )
             if config.get("reassign_on_overdue") and escalation_users:
                 previous = task.assigned_to

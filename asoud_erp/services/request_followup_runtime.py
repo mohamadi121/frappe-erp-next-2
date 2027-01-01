@@ -66,7 +66,7 @@ def create_followup(request, raw: dict) -> str:
         "assigned_on": now_datetime(), "draft_json": json.dumps({rules.MARKER: marker}, ensure_ascii=False),
     }).insert(ignore_permissions=True)
     _activity(task, "تخصیص وظیفه")
-    _notify(request.owner, task.task_title, instance, "پس از دریافت تجهیز آن را تأیید کنید.")
+    _notify(request.owner, task.task_title, instance, "پس از دریافت تجهیز آن را تأیید کنید.", task=task)
     return task.name
 
 
@@ -77,14 +77,16 @@ def _activity(task, action: str, comment: str = "") -> None:
                     "created_on": now_datetime()}).insert(ignore_permissions=True)
 
 
-def _notify(user: str, subject: str, instance: str, message: str = "") -> None:
+def _notify(user: str, subject: str, instance: str, message: str = "", *, task=None, request=None) -> None:
     if not user or user in ("Guest", "Administrator"):
         return
     from asoud_erp.services.daily_work import insert_notification
 
     insert_notification({"doctype": "Notification Log", "for_user": user, "from_user": frappe.session.user,
-                    "type": "Alert", "subject": subject[:140], "document_type": "ASOUD Workflow Instance",
-                    "document_name": instance, "email_content": message[:500], "read": 0}
+                      "type": "Alert", "subject": subject[:140],
+                      "document_type": TASK if task else request.doctype if request else "ASOUD Workflow Instance",
+                      "document_name": task.name if task else request.name if request else instance,
+                      "email_content": message[:500], "read": 0}
                    )
 
 
@@ -132,7 +134,7 @@ def create_hr_review_task(request) -> str | None:
         "draft_json": json.dumps({review.MARKER: marker}, ensure_ascii=False),
     }).insert(ignore_permissions=True)
     _activity(task, "تخصیص وظیفهٔ بررسی")
-    _notify(officer, task.task_title, instance, "نتیجهٔ بررسی این درخواست را ثبت کنید.")
+    _notify(officer, task.task_title, instance, "نتیجهٔ بررسی این درخواست را ثبت کنید.", task=task)
     return task.name
 
 
@@ -322,16 +324,15 @@ def reject(task_name, reason) -> dict:
     result = _close(task, "Rejected", "Reject", reason, marker, movement)
     _activity(task, "عدم دریافت تجهیز", reason)
     for user in _alert_users(request):
-        _notify(user, "عدم دریافت تجهیز در " + request.name, task.workflow_instance, reason)
+        _notify(user, "عدم دریافت تجهیز در " + request.name, task.workflow_instance, reason, request=request)
     return result
 
 
 def _alert_users(request) -> list[str]:
-    holders = frappe.get_all("Has Role", filters={"role": ["in", list(ALERT_ROLES)], "parenttype": "User"},
-                             pluck="parent", limit_page_length=0)
-    enabled = frappe.get_all("User", filters={"name": ["in", holders or [""]], "enabled": 1}, pluck="name")
-    return [user for user in dict.fromkeys(enabled)
-            if user not in ("Administrator", "Guest", request.owner) and company_access(request.company, user)]
+    from asoud_erp.services.daily_work import notification_role_users
+    return [user for user in notification_role_users(list(ALERT_ROLES), request.company)
+            if user not in ("Administrator", "Guest", request.owner)]
+
 
 
 # ------------------------------------------------------------------ movement lifecycle hook

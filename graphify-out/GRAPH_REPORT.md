@@ -2357,3 +2357,12 @@ _Questions this graph is uniquely positioned to answer:_
 Refreshed changed access profile, independent operation, scoped navigation and secretary sources only. Existing native permission/provenance, File and workflow services are reused. Unrelated graph sources are preserved.
 Changed sources: 23; graph: 13151 nodes, 40016 edges.
 Local source extraction only (0 LLM tokens). No application/test/build/analyzer/CI execution; this graph is not runtime validation.
+
+## Notification completion: targeted update
+
+Updated AST only for the notification-task source changes; unrelated semantic architecture is preserved.
+Changed source files: 19. Current graph: 13167 nodes, 39335 edges.
+
+- Shared native notification reads, recipient/office checks and typed targets.
+- Native Note audience/lifecycle and current-session detail handling.
+- Existing native transport, receipts and after-commit behavior retained.

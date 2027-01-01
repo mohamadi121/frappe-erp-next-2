@@ -472,6 +472,8 @@ def save_personal(company, payload):
         event.save(ignore_permissions=True)
         scope.event, scope.kind = event.name, kind
         scope.notified_version = None
+        scope.delivery_attempts = 0
+        scope.delivery_retry_after = scope.skipped_version = None
     scope.last_mutation, scope.fingerprint = mutation, fingerprint
     store(scope)
     _remember_receipt(receipt_key, receipt_hash, 'save_personal')
@@ -594,26 +596,40 @@ def dispatch_reminders():
     current = now_datetime()
     params = {"current": current}
     cursor = ""
-    sent = 0
-    while sent < 200:
+    processed = 0
+    while processed < 200:
         records = frappe.db.sql(
-            """SELECT s.name, e.starts_on FROM `tabASOUD Calendar Scope` s
+            """SELECT s.name, e.starts_on, e.modified FROM `tabASOUD Calendar Scope` s
                INNER JOIN `tabEvent` e ON e.name=s.event
                INNER JOIN `tabUser` u ON u.name=s.user AND u.enabled=1
                WHERE s.active=1 AND s.kind='Reminder' AND e.status='Open'
                  AND e.owner=s.user AND e.starts_on <= %(current)s
-                 AND (s.notified_version IS NULL OR s.notified_version != e.modified)"""
+                 AND NOT EXISTS (SELECT 1 FROM `tabNotification Settings` ns WHERE ns.name=s.user AND ns.enabled=0)
+                 AND (s.notified_version IS NULL OR s.notified_version != e.modified)
+                 AND (s.skipped_version IS NULL OR s.skipped_version != e.modified)
+                 AND COALESCE(s.delivery_attempts,0)<5
+                 AND (s.delivery_retry_after IS NULL OR s.delivery_retry_after<=%(current)s)"""
             + cursor + " ORDER BY e.starts_on, s.name LIMIT 200",
             params, as_dict=True,
         )
         for record in records:
             frappe.db.savepoint("calendar_reminder")
             try:
-                sent += _dispatch_reminder(record.name, current)
+                _dispatch_reminder(record.name, current)
             except Exception:
                 frappe.db.rollback(save_point="calendar_reminder")
+                try:
+                    scope = frappe.get_doc(SCOPE, record.name, for_update=True)
+                    version = frappe.db.get_value("Event", scope.event, "modified")
+                    if str(version) == str(record.modified) and str(scope.notified_version) != str(version):
+                        attempts = int(scope.delivery_attempts or 0) + 1
+                        scope.db_set({"delivery_attempts": attempts,
+                            "delivery_retry_after": current + timedelta(minutes=min(60, 2 ** attempts))}, update_modified=False)
+                except Exception:
+                    frappe.db.rollback(save_point="calendar_reminder")
                 frappe.logger("asoud.calendar").warning("Could not dispatch a calendar reminder")
-            if sent == 200:
+            processed += 1
+            if processed == 200:
                 return
         if len(records) < 200:
             return
@@ -625,19 +641,28 @@ def _dispatch_reminder(name, current):
     scope = frappe.get_doc(SCOPE, name, for_update=True)
     event = frappe.get_doc("Event", scope.event, for_update=True)
     if (not scope.active or scope.kind != "Reminder" or event.status != "Open"
-            or get_datetime(event.starts_on) > current or str(scope.notified_version) == str(event.modified)):
+            or get_datetime(event.starts_on) > current or str(scope.notified_version) == str(event.modified)
+            or str(scope.skipped_version) == str(event.modified) or int(scope.delivery_attempts or 0) >= 5
+            or (scope.delivery_retry_after and get_datetime(scope.delivery_retry_after) > current)):
         return False
     if (event.owner != scope.user or not company_access(scope.company, scope.user)
             or not frappe.db.get_value("User", scope.user, "enabled")):
+        scope.db_set("skipped_version", event.modified, update_modified=False)
         return False
     from asoud_erp.services.daily_work import insert_notification
 
+    from frappe.desk.doctype.notification_settings.notification_settings import is_notifications_enabled
+    if not is_notifications_enabled(scope.user):
+        return False
     notice = insert_notification(dict(doctype="Notification Log", for_user=scope.user, type="Alert",
         subject=escape(event.subject), document_type="Event", document_name=event.name,
         from_user=scope.user))
     if notice is None:
+        scope.db_set("skipped_version", event.modified, update_modified=False)
         return False
     scope.notified_version = event.modified
+    scope.delivery_attempts = 0
+    scope.delivery_retry_after = None
     store(scope)
     return True
 

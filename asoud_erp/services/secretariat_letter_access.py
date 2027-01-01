@@ -33,13 +33,13 @@ def formal(doc):
     return doc and doc.get('letter_direction') in DIRECTIONS
 
 
-def allowed(company, action, user=None):
+def allowed(company, action, user=None, *, for_creation=False):
     user = user or frappe.session.user
     native = {'draft.create': 'create', 'draft.update': 'write'}.get(action, 'read')
     if action == 'draft.update' and not (
             allowed(company, 'registration.read', user) and allowed(company, 'correspondence.read', user)):
         return False
-    return bool('secretariat.' + action in LETTER_ACTIONS and ready() and active_user(user) and office(user, confidential=True) == company
+    return bool('secretariat.' + action in LETTER_ACTIONS and ready() and active_user(user) and (for_creation or office(user, confidential=True) == company)
         and company_access(company, user) and has_grant(user, company, COMMUNICATION, native)
         and has_action_permission(user, company, 'secretariat.' + action))
 
@@ -57,20 +57,20 @@ def delivery_action(doc, kind):
     frappe.throw('نوع رویداد تحویل با جهت نامه مطابقت ندارد.', frappe.PermissionError)
 
 
-def readable(doc, user=None, content=True):
-    visible = bool(formal(doc) and allowed(doc.company, 'registration.read', user)
+def readable(doc, user=None, content=True, *, for_creation=False):
+    visible = bool(formal(doc) and allowed(doc.company, 'registration.read', user, for_creation=for_creation)
         and covered(doc)
         and record_scope(doc, user)
-        and (not content or allowed(doc.company, 'correspondence.read', user))
-        and confidential_allowed(doc, user))
+        and (not content or allowed(doc.company, 'correspondence.read', user, for_creation=for_creation))
+        and confidential_allowed(doc, user, for_creation=for_creation))
     if visible and content and doc.confidential:
         from asoud_erp.services.security_audit import admin_read
         admin_read(COMMUNICATION, doc.name, company=doc.company, user=user)
     return visible
 
 
-def confidential_allowed(doc, user=None):
-    return bool(allowed(doc.company, 'correspondence.confidential.read', user) or (
+def confidential_allowed(doc, user=None, *, for_creation=False):
+    return bool(allowed(doc.company, 'correspondence.confidential.read', user, for_creation=for_creation) or (
         not doc.confidential and (not doc.get('reply_to') or not frappe.db.exists(COMMUNICATION, {
             'name': doc.reply_to, 'company': doc.company, 'letter_direction': 'Incoming', 'confidential': 1,
         }))))
@@ -100,7 +100,7 @@ def record_scope(doc, user=None):
                 or member(doc.company, doc.secretariat, user))
 
 
-def scope_clause(company, user, table):
+def scope_clause(company, user, table, *, record_scope_exact=False):
     if is_system_admin(user) and not getattr(frappe.local, 'asoud_personnel_representation', None):
         return '1=1'
     from asoud_erp.services.form_execution.exit import ended_employees
@@ -108,6 +108,9 @@ def scope_clause(company, user, table):
     candidates = frappe.get_all('Employee', filters={'company': company, 'user_id': user,
         'status': 'Active'}, pluck='name', limit_page_length=0)
     eligible = sorted(set(candidates) - ended_employees(company, candidates))
+    if record_scope_exact and is_system_admin(user):
+        # Represented site administrators do not inherit secretariat membership in member().
+        eligible = []
     employees = ','.join(frappe.db.escape(name) for name in eligible) or "''"
     actor = frappe.db.escape(user)
     return (f"({table}.sender={actor} OR EXISTS (SELECT 1 FROM `tabASOUD Communication Recipient` recipient "
@@ -194,7 +197,7 @@ def operation(doc, action, user=None):
         frappe.throw('دبیرخانه غیرفعال یا خارج از دفتر جاری است.')
 
 
-def query(user=None, content=True, *, table=TABLE):
+def query(user=None, content=True, *, table=TABLE, record_scope_exact=False):
     user = user or frappe.session.user
     company = office(user, confidential=True)
     if not company or not allowed(company, 'registration.read', user) or (
@@ -210,7 +213,21 @@ def query(user=None, content=True, *, table=TABLE):
                         f'WHERE original.name={table}.reply_to AND original.company={table}.company '
                         "AND original.letter_direction='Incoming' AND original.confidential=1)")
     return (f"({table}.company={frappe.db.escape(company)} AND {table}.letter_direction IN ('Incoming','Outgoing')"
-            + confidential + ' AND ' + coverage_clause(table) + ' AND ' + scope_clause(company, user, table) + ')')
+            + confidential + ' AND ' + coverage_clause(table) + ' AND ' + scope_clause(company, user, table, record_scope_exact=record_scope_exact) + ')')
+
+
+def notification_readable_names(names, company, user):
+    """Batch the same live coverage, record scope and confidential reply rules as readable()."""
+    if not names or not company or not ready():
+        return set()
+    rows = frappe.db.sql("SELECT name, confidential FROM " + TABLE
+        + " WHERE name IN %s AND company=%s AND (" + query(user, record_scope_exact=True) + ")",
+        (tuple(names), company), as_dict=True)
+    from asoud_erp.services.security_audit import admin_read
+    for row in rows:
+        if row.confidential:
+            admin_read(COMMUNICATION, row.name, company=company, user=user)
+    return {row.name for row in rows}
 
 
 @contextmanager
@@ -263,14 +280,14 @@ def workflow_source(doc):
     return (source, instance) if formal(source) else (None, None)
 
 
-def workflow_permission(doc, user, raw=False):
+def workflow_permission(doc, user, raw=False, *, for_creation=False):
     source, instance = workflow_source(doc)
     if source is None:
         return None
     from asoud_erp.services import request_access, request_access_policy
 
     levels = (request_access_policy.FULL,) if raw else (request_access_policy.FULL, request_access_policy.MASKED)
-    return readable(source, user) and request_access.instance_level(instance, user, raw=raw) in levels
+    return readable(source, user, for_creation=for_creation) and request_access.instance_level(instance, user, raw=raw) in levels
 
 
 def workflow_clause(user):
